@@ -48,15 +48,6 @@ int64_t now_ms(void) {
 	return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
 }
 
-int64_t asleep_ms(void) {
-	/* CLOCK_BOOTTIME counts the time asleep, CLOCK_MONOTONIC does not. */
-	struct timespec all, awake;
-	clock_gettime(CLOCK_BOOTTIME, &all);
-	clock_gettime(CLOCK_MONOTONIC, &awake);
-	return (int64_t)(all.tv_sec - awake.tv_sec) * 1000 +
-		(all.tv_nsec - awake.tv_nsec) / 1000000;
-}
-
 void child_reset(void) {
 	/* The event loop blocks SIGINT/SIGTERM for its signalfd, and a blocked
 	 * signal mask survives exec. */
@@ -263,14 +254,12 @@ static void handle_session_destroy(struct wl_listener *listener, void *data) {
 	wl_display_terminate(server->display);
 }
 
-static void usage(FILE *out, const char *name, const struct tw_machine *machine) {
-	fprintf(out, "Usage: %s [-h] [-d] [-b seconds] [-l seconds] [-z seconds] [-x seconds]\n"
-		"          [-m seconds] [-s startup-command]\n"
+static void usage(FILE *out, const char *name) {
+	fprintf(out, "Usage: %s [-h] [-d] [-b seconds] [-l seconds] [-x seconds] [-m seconds]\n"
+		"          [-s startup-command]\n"
 		"  -b  turn the screen off after this long without input (0: never;\n"
 		"      default %d)\n"
 		"  -l  lock the session after this long without input (0: never;\n"
-		"      default %d)\n"
-		"  -z  suspend the machine after this long without input (0: never;\n"
 		"      default %d)\n"
 		"  -x  stop the X11 server when no X11 program has been connected for\n"
 		"      this long (0: never; default %d)\n"
@@ -279,8 +268,8 @@ static void usage(FILE *out, const char *name, const struct tw_machine *machine)
 		"  -d  log debug output\n"
 		"  -s  run a shell command once the compositor is up\n"
 		"  -h  show this help\n",
-		name, blank_after_seconds, lock_after_seconds, machine->suspend_after_seconds,
-		x11_idle_seconds, monitor_wait_seconds);
+		name, blank_after_seconds, lock_after_seconds, x11_idle_seconds,
+		monitor_wait_seconds);
 }
 
 /*
@@ -339,12 +328,11 @@ int main(int argc, char *argv[]) {
 	const struct tw_machine *machine = machine_pick();
 	int blank_after = blank_after_seconds;
 	int lock_after = lock_after_seconds;
-	int suspend_after = machine->suspend_after_seconds;
 	int x11_idle = x11_idle_seconds;
 	int monitor_wait = monitor_wait_seconds;
 
 	int c;
-	while ((c = getopt(argc, argv, "b:dl:m:s:x:z:h")) != -1) {
+	while ((c = getopt(argc, argv, "b:dl:m:s:x:h")) != -1) {
 		int *seconds = NULL;
 		switch (c) {
 		case 'b':
@@ -359,9 +347,6 @@ int main(int argc, char *argv[]) {
 		case 'm':
 			seconds = &monitor_wait;
 			break;
-		case 'z':
-			seconds = &suspend_after;
-			break;
 		case 'd':
 			verbosity = WLR_DEBUG;
 			break;
@@ -369,10 +354,10 @@ int main(int argc, char *argv[]) {
 			startup_cmd = optarg;
 			break;
 		case 'h':
-			usage(stdout, argv[0], machine);
+			usage(stdout, argv[0]);
 			return 0;
 		default:
-			usage(stderr, argv[0], machine);
+			usage(stderr, argv[0]);
 			return 1;
 		}
 		if (seconds != NULL && !parse_seconds(optarg, seconds)) {
@@ -381,7 +366,7 @@ int main(int argc, char *argv[]) {
 		}
 	}
 	if (optind < argc) {
-		usage(stderr, argv[0], machine);
+		usage(stderr, argv[0]);
 		return 1;
 	}
 	wlr_log_init(verbosity, NULL);
@@ -391,7 +376,6 @@ int main(int argc, char *argv[]) {
 	server.machine = machine;
 	server.blank_after_ms = seconds_to_ms(blank_after);
 	server.lock_after_ms = seconds_to_ms(lock_after);
-	server.suspend_after_ms = seconds_to_ms(suspend_after);
 	server.x11_idle_ms = seconds_to_ms(x11_idle);
 	server.monitor_wait_ms = seconds_to_ms(monitor_wait);
 

@@ -109,8 +109,7 @@ headset, `non_desktop`) is left alone.
 
 An output's scale and place come from the entry in `src/machines.h` for the
 machine tw runs on, picked once as tw starts by the board name in
-`/sys/class/dmi/id/board_name` (`machine_pick()` in `main.c`), as are the
-machine's sleep settings. Picked at startup rather than when the build is
+`/sys/class/dmi/id/board_name` (`machine_pick()` in `main.c`). Picked at startup rather than when the build is
 set up, so that one installed tw is right on each machine its disk boots.
 The entry names an output by its connector (`eDP-1`). A monitor that goes
 from machine to machine is in `monitors`, after the machines, by the name it
@@ -454,35 +453,47 @@ its first frame on.
 
 ## Screen off and lock
 
-**Idle** (`idle.c`). Three steps, each after its own time without input:
-the outputs go off (`blank_after_seconds`, 120), the session locks
-(`lock_after_seconds`, 900) and the machine is suspended (the machine's
-`suspend_after_seconds`: 1800 on both laptops). Blanking is only
+**Idle** (`idle.c`). Two steps, each after its own time without input:
+the outputs go off (`blank_after_seconds`, 120) and the session locks
+(`lock_after_seconds`, 900). Blanking is only
 that: nothing is locked, programs go on working, and any input brings the
 screen back. The screen is 2.4 W of an idle laptop's 6.4
 ([g533zw.md](g533zw.md#the-screen-and-what-a-frame-costs)), so it goes off
 soon, and locking comes much later so that one is not forever unlocking.
-One timer serves all three, not re-armed per input event: input records a
+One timer serves both, not re-armed per input event: input records a
 timestamp, and when the timer fires it does what is due and sleeps until
 the next thing is. A notification turns the screen back on for another
 `blank_after_seconds` (`idle_wake()`, from `layer.c`: a surface on the top
 or overlay layer that does not ask for the keyboard, as `tw-notify` and
-mako draw, at its first commit). It is not input: locking and suspending
-count from the last input alone, so notifications never keep an empty desk
+mako draw, at its first commit). It is not input: locking counts from the
+last input alone, so notifications never keep an empty desk
 unlocked, and the screen's own clock counts from whichever came later. A
 launcher asks for the keyboard and comes from input anyway. A locker that
-is not installed takes the lock step out as tw starts, as a missing suspend
-command does the suspend one: a lock that is due and refused would keep the
-timer firing. A visible surface with
-an idle inhibitor holds all three off; one on a hidden workspace,
-or a layer surface behind the lock curtain or on a screen that is off, does
-not. While the outputs are off every window is suspended, and the pointer
+is not installed takes the lock step out as tw starts: a lock that is due
+and refused would keep the timer firing. A visible surface with an idle
+inhibitor holds both off; one on a hidden workspace, or a layer surface
+behind the lock curtain or on a screen that is off, does not. So does a
+fullscreen window on screen (`fullscreen_shown()`), inhibitor or not: a
+video or a game is watched and not typed at, and many ask for nothing (a
+browser playing in fullscreen, a game through X11), so the screen went off
+under them every two minutes. A fullscreen window left alone keeps the
+screen lit until it leaves fullscreen or is scrolled away: the price of
+never blanking a film. `strip_arrange()` re-checks after every change, so
+going fullscreen, leaving it and switching workspaces are all seen. While the outputs are off every window is suspended, and the pointer
 is over nothing (`pointer_refocus()`): a cursor a client chose, an animated
 one included, which wlroots steps with a timer, would otherwise stay on the
 dark screen. The client under the pointer gets it back as the outputs come
 on. Input and an
-inhibitor letting go restart the clock the same way (`idle_clock_restart()`),
-failed suspend attempts included.
+inhibitor letting go restart the clock the same way (`idle_clock_restart()`).
+
+**No sleep.** tw never suspends the machine, and its logind drop-in
+(`data/tw-logind.conf`) has the lid, the suspend and hibernate keys and
+being idle do nothing. Sleep did not come back dependably on either of the
+owner's laptops ([g533zw.md](g533zw.md#sleep), [g615lm.md](g615lm.md#sleep)),
+and work left running (a build, Claude Code) has to go on with nobody at the
+keys. The lock and the screen going off are what idleness does. tw-control
+has no Suspend either. `systemctl suspend` typed by hand still suspends;
+nothing in tw notices the wake-up, and the next input turns the screen on.
 
 **Keyboards and mice asleep while the screen is off.** As the screen goes
 off tw runs `screen_off_command` (`tw-power away`), and as it comes back
@@ -514,8 +525,8 @@ runs the machine runs either command: one inside another session would put
 the real machine's keyboards to sleep.
 
 While the user is on another VT, tw gets no input and wlroots has taken its
-outputs away, so the clock stops (`session->events.active`): nothing blanks,
-locks or suspends behind the back of someone working on a text console.
+outputs away, so the clock stops (`session->events.active`): nothing blanks
+or locks behind the back of someone working on a text console.
 Coming back counts as input, which also turns on the outputs wlroots
 brings back, should the screen have been off as they left.
 
@@ -524,21 +535,13 @@ would otherwise stay dark until something else touched it. Input tries such
 outputs again, at most once a second while it lasts, so that one that keeps
 refusing does not fill the log at the pointer's rate.
 
-Nothing tells a compositor that the machine was suspended and has woken, so
-`idle.c` keeps a timer that never expires and that the kernel cancels when
-the wall clock jumps: free until it happens, and it is what turns the screen
-back on after a wake-up. The clock also jumps when the time service sets
-it, so a jump counts as a wake-up only if the time spent asleep
-(`asleep_ms()`, the difference of CLOCK_BOOTTIME and CLOCK_MONOTONIC) grew.
-
 **Lock** (`lock.c`). tw draws no lock screen. A lock client (swaylock) asks
 for the lock through ext-session-lock, or tw takes it by itself with
-`lock_now()`: on Mod+Alt+L, after `lock_after_seconds` without input, before
-a suspend, and when the laptop's own screen is left the only one behind a
-closed lid: the lid closes with no monitor plugged in, or the last monitor
-is unplugged while it is closed. Those are the times logind suspends the
-machine. A docked laptop whose lid closes does not lock: logind does not
-suspend it (`HandleLidSwitchDocked=ignore`), the user works on at the
+`lock_now()`: on Mod+Alt+L, after `lock_after_seconds` without input, and
+when the laptop's own screen is left the only one behind a closed lid: the
+lid closes with no monitor plugged in, or the last monitor is unplugged
+while it is closed. Nobody is at the machine then, which stays awake. A
+docked laptop whose lid closes does not lock: the user works on at the
 monitor, and its own screen goes out of use instead (**The lid** under
 [The strip](#the-strip)). `lock_now()` sets `server->locked` at once, which
 hides every window behind an opaque curtain, and then starts the locker,
@@ -558,10 +561,8 @@ swaylock, `swaylock -C /dev/null` skips a broken config).
 The lock client is told `locked` only once the curtain is on every screen,
 as ext-session-lock requires: each output remembers its `commit_seq` as the
 curtain comes down, and its `present` event for a later frame marks it shown
-(`lock_confirm()`). An output that is off counts as shown. `swaylock -f` in
-a sleep hook waits for `locked`, so the machine never wakes to the last
-unlocked picture. Locking on lid close does not wait for that: logind
-suspends when it suspends, and tw holds no sleep delay of its own.
+(`lock_confirm()`). An output that is off counts as shown. `swaylock -f`
+waits for `locked`, so it returns only once nothing unlocked can be seen.
 
 What a lock guarantees (no bindings but VT switching, input only to lock
 surfaces, locked until a new client unlocks) is a rule in
@@ -800,17 +801,10 @@ changed since, tw runs the command for the state now.
 announcement `handle_change()` reads the supplies (the fullest battery's
 `capacity` among them) and asks `tw_power_look()` in `layout.c` what is
 due: going on battery or off it, and on battery,
-`battery_warn_command` once at `battery_warn_percent`, and a suspend
-(`suspend_now()`: lock, then `suspend_command`) when the charge has fallen
-to `battery_suspend_percent` and again for each percent below that, so that
-a machine woken and left unplugged goes back to sleep before it runs out.
-
-A reading is `fresh` when somebody has just arrived (the cable was pulled,
-tw started, the machine woke up), and then it only sets the mark the charge
-has to fall below: nobody is put to sleep the moment they open the lid.
-Waking is told from the clocks, not from an event that could come after the
-battery's: CLOCK_BOOTTIME runs during sleep and CLOCK_MONOTONIC does not, so
-their difference grows only then (`asleep_ms()`). tw does not look at the
+`battery_warn_command` once at `battery_warn_percent`, again only after the
+cable has been in. tw does not suspend the machine on a low battery either
+([No sleep](#screen-off-and-lock)); the firmware turns it off when the
+battery is empty. tw does not look at the
 charge as it starts, because a notification sent before `tw-session` has
 told D-Bus where the session is would start the notification service
 without a display; the battery's next announcement comes soon enough.
@@ -924,7 +918,7 @@ start the box.
 desktops, in one box on Mod+Escape: the time and date, Wi-Fi, Bluetooth,
 volume, the output sound plays through, the microphone, the screen's
 brightness, the battery, the power mode, the monitors box, and
-locking, logging out, suspending, restarting and powering off. Like the
+locking, logging out, restarting and powering off. Like the
 launcher it runs only while it is open and the key closes it again
 (`box_only_one()` in `box.c`). A row is left out when there is nothing
 behind it: no battery, one sound output. It has no keyboard light: see
@@ -956,7 +950,7 @@ trusted and connected by one Return. Both agents and the looking go with
 the connection when the box closes.
 
 **The session.** Lock runs the locker (`swaylock -f`, which returns once
-the session is locked); suspend does that first; restart and power off go
+the session is locked); restart and power off go
 through `systemctl`. Logging out stops tw as Mod+Shift+E does, by SIGTERM
 to the compositor, whose process the Wayland socket names
 (`box_compositor_pid()`). Logging out, restarting and powering off ask for
@@ -1171,8 +1165,8 @@ installed for logind, makes a short press do nothing and a press held for
 five seconds a clean power-off. On a laptop whose firmware cuts the power
 after four seconds, that clean power-off never comes; `systemctl poweroff`
 always works. Because it is logind's setting, it holds at the text console
-too. The key still wakes a machine from sleep, which is the firmware's
-doing.
+too. The same file has the lid, the suspend and hibernate keys and being
+idle do nothing ([No sleep](#screen-off-and-lock)).
 
 `data/post-install.sh` is what `meson install` runs last: it has systemd,
 polkit, udev, logind and the installing user's systemd read the new files,

@@ -4,8 +4,7 @@
  * There is deliberately no config parser, so configuration costs no code,
  * no memory and no startup time.
  *
- * What depends on the machine (its screens, whether it wakes from sleep) is
- * not in this file but in machines.h, an entry per machine, which tw picks
+ * What depends on the machine (its screens) is not in this file but in machines.h, an entry per machine, which tw picks
  * as it starts.
  */
 #ifndef TW_CONFIG_H
@@ -84,13 +83,15 @@ static const bool cursor_follows_focus = true;
 static const unsigned swipe_fingers = 3;
 static const int swipe_workspace_distance = 60;
 
-/* --- Screen off, lock, sleep ------------------------------------------------- */
+/* --- Screen off and lock ------------------------------------------------------ */
 
 /*
  * Turn the screen off after this many seconds without input; 0 never does.
  * Only the screen: programs go on working, nothing is locked, and any input
  * turns it back on. Windows are told to stop drawing while it is off. A
- * visible window that inhibits idling (a playing video) holds it off.
+ * visible window that inhibits idling (a playing video) holds it off, and so
+ * does a fullscreen window on screen: a video or a game, which are watched
+ * and not typed at.
  * `tw -b` overrides this. The screen is 2.4 W of an idle laptop's 6.4
  * (docs/g533zw.md); two minutes leaves time to read what is on it.
  */
@@ -111,12 +112,12 @@ static const char screen_off_command[] = "tw-power away";
 static const char screen_on_command[] = "tw-power back";
 
 /*
- * Lock the session after this many seconds without input, and before the
- * machine is suspended; 0 does neither. The screen is long off by then. A
- * visible window that inhibits idling holds it off too. tw locks at once and
- * by itself, so nothing is visible or reachable even if the machine suspends
- * before the locker is up; the locker then draws the lock screen. `tw -l`
- * overrides this.
+ * Lock the session after this many seconds without input; 0 never does. The
+ * screen is long off by then. What holds blanking off holds this off too. tw
+ * locks at once and by itself, so nothing is visible or reachable before the
+ * locker is up; the locker then draws the lock screen. `tw -l` overrides
+ * this. tw never suspends the machine, and the logind drop-in
+ * (data/tw-logind.conf) has the lid and the sleep keys do nothing.
  *
  * Also lock when the laptop lid closes with no monitor plugged in (docked,
  * the laptop's own screen just goes off). None of this does anything unless
@@ -124,10 +125,6 @@ static const char screen_on_command[] = "tw-power back";
  */
 static const int lock_after_seconds = 900;
 static const bool lock_on_lid_close = true;
-
-/* What suspends the machine. When that happens is the machine's business:
- * suspend_after_seconds and battery_suspend_percent in machines.h. */
-static const char suspend_command[] = "systemctl suspend";
 
 /* --- On battery -------------------------------------------------------------- */
 

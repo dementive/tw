@@ -1,8 +1,7 @@
 /*
- * Idle handling: power the outputs off after a period without input, lock the
- * session after a longer one and suspend the machine after a longer one
- * still, and let clients (a video player) hold all of it off while they are
- * on screen.
+ * Idle handling: power the outputs off after a period without input and lock
+ * the session after a longer one, and let a video player or a fullscreen
+ * window hold both off while it is on screen. tw never suspends the machine.
  *
  * This is built in rather than left to a helper such as swayidle: no extra
  * process, and it can do what a helper cannot, which is tell every client to
@@ -11,8 +10,8 @@
  * Cost: one timer. It is not re-armed on every input event; input only
  * records a timestamp, and when the timer fires it does what is due and
  * sleeps until the next thing is. That is at most one wakeup per timeout
- * while the machine is in use, and once the outputs are off none unless a
- * suspend is still to come. While inhibited the timer fires at most once
+ * while the machine is in use, and once the outputs are off none unless the
+ * lock is still to come. While inhibited the timer fires at most once
  * more and is not set again until the inhibitor lets go, and while the user
  * is on another VT it is not set at all.
  *
@@ -20,14 +19,12 @@
  * (screen_off_command, screen_on_command): tw-power lets the keyboards and
  * mice plugged in sleep meanwhile. One process each time.
  */
-#include <errno.h>
 #include <stdlib.h>
-#include <sys/timerfd.h>
-#include <unistd.h>
 #include <wlr/backend/session.h>
 #include <wlr/types/wlr_idle_inhibit_v1.h>
 #include <wlr/types/wlr_idle_notify_v1.h>
 #include <wlr/types/wlr_output.h>
+#include <wlr/types/wlr_scene.h>
 #include <wlr/util/log.h>
 
 #include "tw.h"
@@ -46,15 +43,14 @@ static bool away(const struct tw_server *server) {
 }
 
 /* What the screen's time to go off counts from: the last input, or a later
- * notification that turned it on (idle_wake()). Locking and suspending count
- * from input alone. */
+ * notification that turned it on (idle_wake()). Locking counts from input
+ * alone. */
 static int64_t blank_clock(const struct tw_server *server) {
 	return server->woken_ms > server->last_activity_ms ?
 		server->woken_ms : server->last_activity_ms;
 }
 
-/* Sets the timer for whatever is due next: blanking, locking, or a suspend
- * attempt.
+/* Sets the timer for whatever is due next: blanking or locking.
  * Call when one of those has just happened, the screen came back on, an
  * inhibitor let go or the user came back to tw's VT; never per input event
  * (see the top of this file). */
@@ -77,13 +73,6 @@ static void idle_timer_start(struct tw_server *server) {
 			next = due;
 		}
 	}
-	if (server->suspend_after_ms > 0) {
-		int64_t due = server->last_activity_ms +
-			(int64_t)server->suspend_after_ms * (server->suspend_tries + 1);
-		if (next == 0 || due < next) {
-			next = due;
-		}
-	}
 	int64_t wait = next - now_ms();
 	wl_event_source_timer_update(server->idle_timer,
 		next == 0 ? 0 : (wait > 0 ? (int)wait : 1));
@@ -93,7 +82,6 @@ static void idle_timer_start(struct tw_server *server) {
  * held it off let go. */
 static void idle_clock_restart(struct tw_server *server) {
 	server->last_activity_ms = now_ms();
-	server->suspend_tries = 0;
 }
 
 /*
@@ -161,28 +149,8 @@ static int handle_idle_timer(void *data) {
 			now_ms() - blank_clock(server) >= server->blank_after_ms) {
 		set_blanked(server, true);
 	}
-	if (server->suspend_after_ms > 0 &&
-			idle_ms >= (int64_t)server->suspend_after_ms * (server->suspend_tries + 1)) {
-		/* If the machine is still awake after this (something holds a sleep
-		 * inhibitor), the next attempt is one more period away. */
-		server->suspend_tries++;
-		wlr_log(WLR_INFO, "no input for %d seconds, suspending", (int)(idle_ms / 1000));
-		suspend_now(server);
-	}
 	idle_timer_start(server);
 	return 0;
-}
-
-void suspend_now(struct tw_server *server) {
-	if (!program_installed(suspend_command)) {
-		wlr_log(WLR_INFO, "not installed: %s", suspend_command);
-		return;
-	}
-	/* Locked first, so that whoever wakes the machine finds the lock screen. */
-	if (server->lock_after_ms > 0) {
-		lock_now(server);
-	}
-	spawn(suspend_command);
 }
 
 void idle_activity(struct tw_server *server) {
@@ -213,42 +181,6 @@ static void handle_session_active(struct wl_listener *listener, void *data) {
 	idle_timer_start(server); /* stops it while away */
 }
 
-/*
- * Waking up. Nothing tells a Wayland compositor that the machine was
- * suspended, and the key or lid that woke it does not always arrive as input.
- * What does happen is that the wall clock jumps, and the kernel cancels any
- * timer that asked to be told about that. The timer itself never expires, so
- * this costs nothing until it happens.
- *
- * The wall clock also jumps when it is set, as the network time service does
- * when the network comes back. That is told apart by the time spent asleep,
- * which grows only when the machine has slept.
- */
-static void resume_watch_arm(int fd) {
-	struct itimerspec never = {.it_value.tv_sec = (time_t)1 << 40};
-	timerfd_settime(fd, TFD_TIMER_ABSTIME | TFD_TIMER_CANCEL_ON_SET, &never, NULL);
-}
-
-static int handle_clock_jump(int fd, uint32_t mask, void *data) {
-	struct tw_server *server = data;
-	uint64_t expirations;
-	if (read(fd, &expirations, sizeof(expirations)) >= 0 || errno != ECANCELED) {
-		return 0;
-	}
-	resume_watch_arm(fd);
-	int64_t asleep = asleep_ms();
-	bool woke = asleep - server->asleep_ms > 500;
-	server->asleep_ms = asleep;
-	/* Back from suspend: turn the screen on and start the idle clock over.
-	 * Not while the user is on another VT: tw has no outputs to turn on
-	 * there, and coming back counts as activity anyway. */
-	if (woke && !away(server)) {
-		wlr_log(WLR_DEBUG, "woke up");
-		idle_activity(server);
-	}
-	return 0;
-}
-
 void action_blank(struct tw_server *server, const union tw_arg *arg) {
 	set_blanked(server, true);
 }
@@ -265,6 +197,22 @@ void idle_wake(struct tw_server *server) {
 	}
 }
 
+/* Whether a fullscreen window is on screen. That counts as an inhibitor: a
+ * video or a game is watched, not typed at, and many ask nothing (a browser
+ * playing in fullscreen, a game through X11). Scrolled away, on a screen that
+ * is off or behind the lock, its node is disabled. */
+static bool fullscreen_shown(struct tw_server *server) {
+	struct tw_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		struct tw_workspace *workspace = output_workspace(output);
+		struct tw_window *window = workspace != NULL ? workspace_fullscreen(workspace) : NULL;
+		if (window != NULL && window->scene_tree->node.enabled) {
+			return true;
+		}
+	}
+	return false;
+}
+
 /* `dying` is an inhibitor that is being destroyed but is still in the list. */
 static void update_inhibited(struct tw_server *server, struct wlr_idle_inhibitor_v1 *dying) {
 	bool inhibited = false;
@@ -277,6 +225,7 @@ static void update_inhibited(struct tw_server *server, struct wlr_idle_inhibitor
 			break;
 		}
 	}
+	inhibited = inhibited || fullscreen_shown(server);
 	if (inhibited == server->idle_inhibited) {
 		return;
 	}
@@ -329,10 +278,6 @@ void idle_init(struct tw_server *server) {
 	wl_signal_add(&server->idle_inhibit_manager->events.new_inhibitor,
 		&server->new_idle_inhibitor);
 
-	if (server->suspend_after_ms > 0 && !program_installed(suspend_command)) {
-		wlr_log(WLR_INFO, "not suspending when idle: not installed: %s", suspend_command);
-		server->suspend_after_ms = 0;
-	}
 	/* A lock nobody can open is worse than none (lock_now() refuses one), and
 	 * one that is due and refused would keep the timer firing. */
 	if (server->lock_after_ms > 0 && !program_installed(locker)) {
@@ -351,21 +296,13 @@ void idle_init(struct tw_server *server) {
 	server->idle_timer = wl_event_loop_add_timer(server->loop, handle_idle_timer, server);
 	if (server->idle_timer == NULL) {
 		wlr_log(WLR_ERROR, "cannot time idleness: the screen will not blank, "
-			"nor the machine suspend, by itself");
-		server->blank_after_ms = server->suspend_after_ms = 0;
+			"nor the session lock, by itself");
+		server->blank_after_ms = 0;
 	}
 	idle_timer_start(server);
 	if (server->session != NULL) {
 		server->session_active.notify = handle_session_active;
 		wl_signal_add(&server->session->events.active, &server->session_active);
-	}
-
-	server->asleep_ms = asleep_ms();
-	server->resume_fd = timerfd_create(CLOCK_REALTIME, TFD_CLOEXEC | TFD_NONBLOCK);
-	if (server->resume_fd >= 0) {
-		resume_watch_arm(server->resume_fd);
-		server->resume_watch = wl_event_loop_add_fd(server->loop, server->resume_fd,
-			WL_EVENT_READABLE, handle_clock_jump, server);
 	}
 }
 
@@ -377,11 +314,5 @@ void idle_finish(struct tw_server *server) {
 	}
 	if (server->idle_timer != NULL) {
 		wl_event_source_remove(server->idle_timer);
-	}
-	if (server->resume_watch != NULL) {
-		wl_event_source_remove(server->resume_watch);
-	}
-	if (server->resume_fd >= 0) {
-		close(server->resume_fd);
 	}
 }

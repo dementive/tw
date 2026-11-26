@@ -1,10 +1,10 @@
 #!/bin/sh
 # Screen blanking: the outputs power off after a while without input and every
 # window is told to stop drawing; a visible idle inhibitor (a video player)
-# holds that off, and a notification turns the screen back on. Blanking
-# locks nothing. With a locker installed the session
-# locks after a longer time without input, and the machine is suspended after
-# a longer one still.
+# holds that off, and a notification turns the screen back on. So does a
+# fullscreen window on screen. Blanking locks nothing. With a locker installed
+# the session locks after a longer time without input. Nothing ever suspends
+# the machine.
 # $3 = tw-test-keys.
 #
 # "Blanked" is observed through the window state: a visible window is
@@ -174,73 +174,35 @@ sleep 3.1
 locks $((locked_before + 1)) || fail "a notification put the lock off: it counted as input"
 stop_tw
 
-# --- Suspend -------------------------------------------------------------------
-# After a longer time without input tw locks the session and runs the suspend
-# command. The stand-in suspends nothing, so tw finds the machine still awake
-# and tries again after the same time.
+# --- Fullscreen ----------------------------------------------------------------
+# A fullscreen window on screen holds blanking and locking off, as an
+# inhibitor does: a video in a browser or a game asks for neither. Scrolled
+# away it does not, and leaving fullscreen starts the clock over. tw never
+# suspends the machine: the stand-in for systemctl must never run.
 fake_program systemctl "echo \"\$*\" >>'$run_dir/suspend.log'"
-suspends() {
-	n=0
-	[ -e "$run_dir/suspend.log" ] && n=$(grep -c . "$run_dir/suspend.log")
-	[ "$n" = "$1" ]
-}
 locked_before=$(grep -c '^locked' "$run_dir/locker.log")
+start_tw -b 2 -l 5
+start_client movie --fullscreen
+expect_state movie "$on fullscreen=1" "the window to start fullscreen"
+sleep 5.5
+last_line_matches movie configure "suspended=0" ||
+	fail "the screen turned off under a fullscreen window"
+locks "$locked_before" || fail "the session locked under a fullscreen window"
 
-start_tw -b 0 -z 2 # never blank, suspend after two seconds
-start_client e
-expect_state e "$on" "the window to start visible"
-wait_until "the machine to be suspended after two seconds without input" suspends 1
-grep -qx suspend "$run_dir/suspend.log" ||
-	fail "unexpected suspend command: $(cat "$run_dir/suspend.log")"
-wait_until "the session to be locked before suspending" locks $((locked_before + 1))
-expect_state e "suspended=1" "windows to be hidden before suspending"
-wait_until "another attempt while the machine is still awake" suspends 2
+# On workspace 2 the fullscreen window is out of sight: the screen goes off.
+press super+2
+start_client other
+expect_state other "$on" "a window on workspace 2 to be visible"
+expect_state other "suspended=1" "a fullscreen window out of sight not to keep the screen on"
+press super+1
+expect_state movie "$on fullscreen=1" "a key press to wake the screen on workspace 1"
 
-# Input starts the clock over. A visible idle inhibitor then holds suspending
-# off for as long as it is on screen.
-press Return
-expect_state e "$on" "the locker to unlock"
-start_client film --inhibit
-film_pid=$last_client_pid
-expect_state film "$on" "the inhibiting window to be focused"
-sleep 3.5
-suspends 2 || fail "the machine was suspended under a visible idle inhibitor"
-kill "$film_pid"
-wait_until "the machine to be suspended once the inhibitor is gone" suspends 3
-
-# A layer surface's inhibitor (a video on the overlay layer) counts while it
-# is on screen, but not behind the lock curtain: a locked machine suspends.
-press Return
-expect_state e "$on" "the locker to unlock"
-start_client overlay --layer-inhibit
-sleep 3.5
-suspends 3 || fail "the machine was suspended under a visible layer surface's inhibitor"
-locked_now=$(grep -c '^locked' "$run_dir/locker.log")
-press super+alt+l
-wait_until "Mod+Alt+L to lock" locks $((locked_now + 1))
-wait_until "the machine to be suspended with the inhibitor behind the lock" suspends 4
-
+# Out of fullscreen it is an ordinary window again.
+press super+shift+f
+expect_state movie "$on fullscreen=0" "Mod+Shift+F to leave fullscreen"
+expect_state movie "suspended=1" "the screen to turn off once the window left fullscreen"
 stop_tw
-
-# An inhibitor going away starts the clock over as input does, attempts
-# included: the next one is a period away, not one period per attempt that
-# failed before it. Without a locker nothing hides the inhibitor as tw tries.
-rm "$bin_dir/swaylock" "$run_dir/suspend.log"
-start_tw -b 0 -z 1
-start_client g
-expect_state g "$on" "the window to start visible"
-wait_until "three attempts, a second apart" suspends 3
-start_client show --inhibit
-show_pid=$last_client_pid
-expect_state show "$on" "the inhibiting window to be focused"
-sleep 1.5
-attempts=$(grep -c . "$run_dir/suspend.log")
-kill "$show_pid"
-sleep 2.5
-[ "$(grep -c . "$run_dir/suspend.log")" -gt "$attempts" ] ||
-	fail "after the inhibitor went, the next attempt was not a period away"
-
-stop_tw
+[ ! -e "$run_dir/suspend.log" ] || fail "tw ran systemctl: $(cat "$run_dir/suspend.log")"
 
 # As the screen goes off, tw runs tw-power away, and back as it comes on: the
 # keyboards and mice plugged in sleep only meanwhile. One at a time and in
@@ -262,4 +224,4 @@ wait_until "tw-power back to run as the screen comes on" grep -q '^end back$' "$
 [ "$(cat "$inputs_log" | tr '\n' ,)" = "start away,end away,start back,end back," ] ||
 	fail "away and back did not run one after the other: $(cat "$inputs_log" | tr '\n' ,)"
 stop_tw
-echo "ok: blanking, inhibitors, a notification waking the screen, manual power-off, abandoned lock without a locker, lock on idle after blanking and despite a notification, locker restart, suspend, the clock after an inhibitor, keyboards and mice let sleep with the screen"
+echo "ok: blanking, inhibitors, a notification waking the screen, manual power-off, abandoned lock without a locker, lock on idle after blanking and despite a notification, locker restart, a fullscreen window holding the screen on, no suspend, keyboards and mice let sleep with the screen"

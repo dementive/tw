@@ -395,19 +395,16 @@ struct tw_server {
 	struct wl_listener new_idle_inhibitor;
 	struct wl_listener session_active; /* only with a session */
 	struct wl_event_source *idle_timer;
-	struct wl_event_source *resume_watch; /* fires when the machine wakes up */
-	int resume_fd;
-	int64_t asleep_ms; /* asleep_ms() when the clock last jumped */
 	int blank_after_ms;   /* 0 never blanks */
 	int lock_after_ms;    /* 0 never locks by itself */
-	int suspend_after_ms; /* 0 never suspends */
-	int suspend_tries;    /* suspend attempts since the last input */
 	int64_t last_activity_ms;
 	int64_t woken_ms; /* when a notification last turned the screen on */
 	int64_t lit_check_ms; /* when input last looked for an output left dark */
 	bool blanked; /* outputs are powered off */
 	struct tw_runner screen_commands; /* screen_off_command, screen_on_command */
-	bool idle_inhibited; /* a visible surface asked to keep the screen on */
+	/* A visible surface asked to keep the screen on, or a visible window is
+	 * fullscreen. */
+	bool idle_inhibited;
 
 	/* lock.c */
 	struct wlr_session_lock_manager_v1 *lock_manager;
@@ -502,16 +499,11 @@ struct tw_output_rule {
 struct tw_machine {
 	const char *board; /* as the firmware names it; NULL for every other machine */
 	struct tw_output_rule outputs[TW_MACHINE_OUTPUTS]; /* the unused have no name */
-	int suspend_after_seconds;
-	int battery_suspend_percent;
 };
 
 /* main.c */
 /* Monotonic clock in milliseconds. */
 int64_t now_ms(void);
-/* How long the machine has slept since it booted, in milliseconds. If that
- * grew between two looks, it has just woken up. */
-int64_t asleep_ms(void);
 /* Runs a shell command, detached from tw. */
 void spawn(const char *cmd);
 /* In a child of tw, before exec: the signals as a new program expects them,
@@ -778,14 +770,13 @@ void idle_init(struct tw_server *server);
 void idle_finish(struct tw_server *server);
 /* The user did something: restarts the idle clock and wakes the outputs. */
 void idle_activity(struct tw_server *server);
-/* Re-checks whether a visible surface is keeping the screen on. */
+/* Re-checks whether a visible surface or fullscreen window is keeping the
+ * screen on. */
 void idle_update_inhibited(struct tw_server *server);
 /* Turns the screen on, if it is off, for another blank_after_seconds, as a
- * notification does: something wants to be seen. Not input: the lock and
- * suspend clocks go on, so notifications never keep an empty desk unlocked. */
+ * notification does: something wants to be seen. Not input: the lock clock
+ * goes on, so notifications never keep an empty desk unlocked. */
 void idle_wake(struct tw_server *server);
-/* Locks the session (unless lock_after_ms is 0) and runs suspend_command. */
-void suspend_now(struct tw_server *server);
 /* Powers the outputs off until the next input. */
 void action_blank(struct tw_server *server, const union tw_arg *arg);
 

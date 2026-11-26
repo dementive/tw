@@ -93,32 +93,23 @@ struct tw_supplies {
 
 /* What tw remembers about a battery that is running down. */
 struct tw_battery {
-	bool fresh;   /* somebody has just arrived; see tw_power_look() */
-	bool warned;  /* the warning has been given since the machine went on battery */
-	int low_mark; /* the machine is not suspended until the charge is below this */
+	bool warned; /* the warning has been given since the machine went on battery */
 };
 
 #define TW_BATTERY_WARN 1
-#define TW_BATTERY_SUSPEND 2
-#define TW_BATTERY_SWITCH 4 /* the machine went on battery or came off it */
+#define TW_BATTERY_SWITCH 2 /* the machine went on battery or came off it */
 
 /*
  * What a look at the power supplies calls for, as a set of the flags above.
  * Call with each look; `*on_battery` follows what the supplies say: on
- * battery when the machine has one and nothing else supplies it. `woke`
- * says the machine has slept since the last look. Start from a zeroed
- * struct with `fresh` set and `*on_battery` as the machine was found.
+ * battery when the machine has one and nothing else supplies it. Start from
+ * a zeroed struct and `*on_battery` as the machine was found.
  *
  * On battery, with a charge to read, the warning is due once, at `warn_at`
- * or below. Suspending is due when the charge has fallen to `suspend_at` or
- * below, and again for each percent it falls further, so a machine that is
- * woken and left unplugged goes back to sleep before it runs out. The first
- * charge read after somebody has arrived (the cable was pulled, tw started,
- * the machine woke up) is where it starts from, however low, and only a fall
- * from there suspends. A threshold of 0 turns that part off.
+ * or below; 0 never warns.
  */
 int tw_power_look(bool *on_battery, struct tw_battery *battery,
-	struct tw_supplies now, bool woke, int warn_at, int suspend_at);
+	struct tw_supplies now, int warn_at);
 
 /* Whether an output with this connector name is a laptop's own screen
  * (eDP, LVDS or DSI): the one its lid covers. */
@@ -152,8 +143,8 @@ struct tw_lid {
  * closed only if there is no other output, so that there is always a screen.
  * Locking is due when that screen becomes the only one behind a closed lid:
  * the lid closes with no other output, or the last other output goes away
- * while it is closed. That is when logind suspends the machine; with another
- * output it does not, and the user works on there. Before any output has
+ * while it is closed: nobody is at the machine. With another output the
+ * user works on there. Before any output has
  * appeared nothing is due: tw is starting, and which outputs are about to
  * come is not known yet.
  */

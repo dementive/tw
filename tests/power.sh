@@ -94,7 +94,7 @@ expect "a laptop with odd supplies" battery "saver"
 
 # A battery that is already low as tw starts is left for its next
 # announcement. So tw does not warn before the session is up to show it, and
-# does not suspend a machine that somebody has just logged in to.
+# it never suspends the machine.
 fake_program systemctl "echo \"systemctl \$*\" >>'$run_dir/low.log'"
 fake_program notify-send "echo \"notify-send \$*\" >>'$run_dir/low.log'"
 supply BAT0 type=Battery status=Discharging capacity=3

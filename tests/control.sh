@@ -143,7 +143,7 @@ wait_until "tw-bluetooth to be run" was_run "tw-bluetooth on"
 
 # --- The session -------------------------------------------------------------------
 # Restart asks for a second Return; Escape keeps it from happening.
-press Down Down Down Down Down Down Down Down Down Down Right Right Right
+press Down Down Down Down Down Down Down Down Down Down Right Right
 expect_row a "Session: Restart"
 press Return
 wait_until "a second Return to be asked for" grep -q '^status: Return again to restart' "$run_dir/a.log"

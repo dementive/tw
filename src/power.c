@@ -2,7 +2,7 @@
  * Running on battery: the outputs drop to a slower mode and a command sets
  * the machine to save power, and both are undone when the power cable is
  * back (see battery_refresh_hz in config.h). As the battery runs low tw
- * gives a warning, and then suspends the machine.
+ * gives a warning.
  *
  * The kernel announces every change of a power supply, and udev passes that
  * on to whoever asked for that kind of device. So this costs one socket that
@@ -30,7 +30,6 @@ struct tw_power {
 	struct wl_event_source *source;
 	struct tw_battery battery;
 	struct tw_runner profile; /* mains_command, battery_command */
-	int64_t asleep_ms; /* how long the machine had slept at the last look */
 	char dir[];        /* where the kernel lists the power supplies */
 };
 
@@ -130,22 +129,14 @@ static int handle_change(int fd, uint32_t mask, void *data) {
 	struct tw_supplies now = supplies_read(power->dir);
 	wlr_log(WLR_DEBUG, "a power supply changed: battery %d, mains %d, charge %d",
 		now.battery, now.mains, now.charge);
-	int64_t asleep = asleep_ms();
-	bool woke = asleep - power->asleep_ms > 500;
-	power->asleep_ms = asleep;
-
-	int due = tw_power_look(&server->on_battery, &power->battery, now, woke,
-		battery_warn_percent, server->machine->battery_suspend_percent);
+	int due = tw_power_look(&server->on_battery, &power->battery, now,
+		battery_warn_percent);
 	if (due & TW_BATTERY_SWITCH) {
 		apply(server);
 	}
 	if (due & TW_BATTERY_WARN) {
 		wlr_log(WLR_INFO, "battery at %d%%, warning", now.charge);
 		spawn_installed(battery_warn_command);
-	}
-	if (due & TW_BATTERY_SUSPEND) {
-		wlr_log(WLR_INFO, "battery at %d%%, suspending", now.charge);
-		suspend_now(server);
 	}
 	return 0;
 }
@@ -201,8 +192,6 @@ void power_init(struct tw_server *server) {
 	 * announcement: a warning now would come before the session is up to
 	 * show it. */
 	server->on_battery = !now.mains;
-	power->battery.fresh = true;
-	power->asleep_ms = asleep_ms();
 	apply(server);
 }
 

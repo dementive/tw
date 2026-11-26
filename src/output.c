@@ -556,9 +556,8 @@ void outputs_lid(struct tw_server *server, bool closed) {
 			output_leave(output, &output->lid_off);
 		}
 	}
-	/* The laptop's own screen is the only one and the lid is closed, so
-	 * logind suspends the machine: the session has to be locked before it
-	 * does. */
+	/* The laptop's own screen is the only one and the lid is closed: nobody
+	 * is at the machine, which stays awake (tw-logind.conf). */
 	if ((due & TW_LID_LOCK) && lock_on_lid_close) {
 		lock_now(server);
 	}

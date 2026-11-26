@@ -8,15 +8,13 @@
  *
  * tw can also lock by itself (lock_now()): the curtain comes down at once and
  * the locker is started to take over the lock, exactly as it would take over
- * from a locker that died. That is what makes locking on lid close safe: the
- * session is locked before the machine can suspend, however long the locker
- * takes to start.
+ * from a locker that died. So nothing is visible from the moment the lock is
+ * due, however long the locker takes to start.
  *
  * The lock client is told the session is locked only once the curtain is on
  * every screen, as the protocol requires: a frame drawn with it has been
- * presented on each output that is on (output.c). Something that waits for
- * that before suspending (`swaylock -f` in a sleep hook) then never wakes
- * the machine to the last unlocked picture.
+ * presented on each output that is on (output.c), so `swaylock -f` returns
+ * only once nothing unlocked can be seen.
  */
 #include <stdlib.h>
 #include <wlr/types/wlr_compositor.h>

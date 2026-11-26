@@ -44,7 +44,7 @@ attempt "polkit's rules" systemctl try-restart polkit.service
 if command -v udevadm >/dev/null 2>&1; then
 	attempt "udev's rules" udevadm control --reload
 fi
-# What the power key does. logind reads its settings again on SIGHUP and
+# What the power key, the sleep keys and the lid do. logind reads its settings again on SIGHUP and
 # has no reload command of its own.
 attempt "logind's settings" systemctl kill --kill-whom=main --signal=SIGHUP systemd-logind.service
 # The line added to the accessibility bus's unit is read by the systemd of

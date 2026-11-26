@@ -16,14 +16,14 @@ off_screen='activated=0 suspended=1'
 # A timeout that is not a number of seconds is refused. Read as 0 it would
 # mean "never", and a typo would switch the screen blanking off unnoticed.
 "$tw_bin" -h | grep -q -- '-h  show this help' || fail "tw -h does not list -h"
-for bad in '-b five' '-z 1h' '-x -3' '-b 2.5' '-b'; do
+for bad in '-b five' '-l 1h' '-x -3' '-b 2.5' '-b' '-z 0'; do
 	# shellcheck disable=SC2086 # two words on purpose
 	if "$tw_bin" $bad >/dev/null 2>"$run_dir/options.log"; then
 		fail "tw took '$bad' for an option"
 	fi
 done
-if "$tw_bin" -z soon 2>&1 | grep -q "takes a number of seconds, not 'soon'"; then :; else
-	fail "tw did not say what is wrong with '-z soon'"
+if "$tw_bin" -l soon 2>&1 | grep -q "takes a number of seconds, not 'soon'"; then :; else
+	fail "tw did not say what is wrong with '-l soon'"
 fi
 rm -f "$run_dir/options.log"
 

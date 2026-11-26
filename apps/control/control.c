@@ -2,7 +2,7 @@
  * tw-control: what a bar and its menus would give, in one box. The time,
  * Wi-Fi, Bluetooth, volume and where it plays, the microphone, brightness,
  * the battery and the power mode, the monitors, and
- * locking, logging out, suspending, restarting and powering off.
+ * locking, logging out, restarting and powering off.
  *
  * tw starts it for Mod+Escape; it is gone again on Escape, and the same key
  * closes it. While it is closed nothing of it runs.
@@ -1067,8 +1067,8 @@ static const char *const item_names[ITEMS] = {
 	"Battery", "Power mode", "Monitors", "Session",
 };
 
-enum session { SESSION_LOCK, SESSION_LOG_OUT, SESSION_SUSPEND, SESSION_RESTART, SESSION_POWER_OFF };
-static const char *const session_names[] = {"Lock", "Log out", "Suspend", "Restart", "Power off"};
+enum session { SESSION_LOCK, SESSION_LOG_OUT, SESSION_RESTART, SESSION_POWER_OFF };
+static const char *const session_names[] = {"Lock", "Log out", "Restart", "Power off"};
 static enum session session = SESSION_LOCK;
 static bool confirming; /* Return was pressed once on a session action */
 
@@ -1363,9 +1363,6 @@ static void session_do(void) {
 	case SESSION_LOCK:
 		command_leave(lock_command);
 		break;
-	case SESSION_SUSPEND:
-		command_leave(suspend_command);
-		break;
 	case SESSION_RESTART:
 		command_leave(restart_command);
 		break;
@@ -1475,7 +1472,7 @@ static void item_open(enum item item) {
 		box_quit();
 		break;
 	case ITEM_SESSION:
-		if (session == SESSION_LOCK || session == SESSION_SUSPEND || confirming) {
+		if (session == SESSION_LOCK || confirming) {
 			session_do();
 		} else {
 			confirming = true;

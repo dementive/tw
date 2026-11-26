@@ -41,9 +41,9 @@ subprojects' own tests. `--skip-subprojects` keeps wlroots' headers and
 library out of `/usr/local`.
 
 `-d` turns on debug logging; tw logs a `map <app_id> <w>x<h>` line per
-window and an `output <name>` line per monitor. `-b <seconds>`, `-l <seconds>`
-and `-z <seconds>` override the screen-blanking, locking and suspend
-timeouts, `-x <seconds>` how long after the last X11 program the X
+window and an `output <name>` line per monitor. `-b <seconds>` and
+`-l <seconds>` override the screen-blanking and locking timeouts,
+`-x <seconds>` how long after the last X11 program the X
 server is stopped, and `-m <seconds>` how long a monitor that went away is
 waited for before its windows move.
 
@@ -57,7 +57,7 @@ what it would do and starts nothing.
 | File | Role |
 | --- | --- |
 | `src/config.h` | All configuration, compile-time: layout, input, timeouts, programs, key and mouse bindings |
-| `src/machines.h` | What depends on the machine: its outputs, and whether tw may suspend it. An entry per machine; tw takes the one named after the board as it starts (`machine_pick()`), else the last. Then `monitors`: screens carried between machines, by make and model |
+| `src/machines.h` | What depends on the machine: its outputs. An entry per machine; tw takes the one named after the board as it starts (`machine_pick()`), else the last. Then `monitors`: screens carried between machines, by make and model |
 | `src/tw.h` | The server struct and every function shared between files, grouped by file in the order `main()` starts them, as below |
 | `src/main.c` | Startup, options, teardown, `spawn()`, `program_find()`, `runner_run()` (a command per state, one at a time) |
 | `src/output.c` | Outputs, which workspace each shows, which mode each runs in, scene layers, the frame handler and its cap on battery, VRR and tearing for a fullscreen window, outputs set by a program (wlr-output-management), a new renderer after a GPU reset |
@@ -66,15 +66,15 @@ what it would do and starts nothing.
 | `src/strip.c` | Where windows go: each monitor's nine workspaces (its desk) and what happens to them when it goes away, columns, floating dialogs, fullscreen, focus, `strip_arrange()`, scroll animation and swipes, and the actions bound to keys |
 | `src/input.c` | Keyboards and pointers (real and virtual), bindings of keys, mouse buttons and the wheel, a mouse button held as Mod, pointer lock and confinement, drag and drop, moving windows and holding the strip with Mod and the mouse, touchpad settings and gestures, lid switch, seat |
 | `src/clipboard.c` | Keeps what was copied for when its program exits |
-| `src/idle.c` | Screen blanking, locking and suspend after inactivity, idle inhibitors, noticing a wake-up, `suspend_now()`, keyboards and mice let sleep while the screen is off (`tw-power away`, `back`) |
+| `src/idle.c` | Screen blanking and locking after inactivity, idle inhibitors and a fullscreen window holding them off, keyboards and mice let sleep while the screen is off (`tw-power away`, `back`) |
 | `src/lock.c` | Session lock for swaylock; locking by itself (`lock_now()`) and starting the locker |
-| `src/power.c` | On battery: learns from udev when the power cable moves, slows the outputs, runs the power-profile command, warns and suspends on a low battery |
+| `src/power.c` | On battery: learns from udev when the power cable moves, slows the outputs, runs the power-profile command, warns on a low battery |
 | `src/x11.c` | X11 display sockets; starts xwayland-satellite on the first X11 client, stops it when none is left |
 | `src/layout.c` | Strip maths: column widths, stacking, scrolling, the spring; which refresh rate on battery; what the power supplies and the lid call for, and which screen is the laptop's own. Pure functions, no wlroots, unit tested |
 | `apps/` | tw's own programs, each running only while needed. `common/draw.c`: a picture in shared memory, text through fontconfig and FreeType; `common/box.c`: the box in the middle of the screen, its keys and mouse; `common/bus.c`: D-Bus messages with no library (pure, unit tested), and `common/dbus.c`, a connection to the system bus. `control/`: `tw-control` (Mod+Escape), Wi-Fi through iwd, Bluetooth through BlueZ, sound, light, battery, power mode and the session in one box. `launch/`: `tw-launch`, the launcher (Mod+D) and the screen-sharing chooser (`--dmenu`). `monitors/`: `tw-monitors`, screens on and off, mode, scale, place, and `--apply`, which tw runs as screens come and go. `notify/`: `tw-notify`, the list, its window and the session-bus conversation. Each has its `config.h` |
 | `data/tw-session` | Session start script: picks the GPUs, points programs at the keyring, keeps the accessibility bus off, says what to do when tw cannot start |
 | `data/tw-gpu`, `tw-power`, `tw-bluetooth` | The three commands that need root. Each comes with a root helper (`*-root`), a system unit (`*@.service.in`) and a polkit rule (`*.rules`) |
-| `data/` (rest) | udev rules, the Bluetooth blacklist, timer and service drop-in, the accessibility drop-in, the logind drop-in for the power key, the Thunderbolt rule, the login-screen entry, the portal configuration, the D-Bus entry that starts `tw-notify`, and `post-install.sh`, which `meson install` runs to have the system read all of it |
+| `data/` (rest) | udev rules, the Bluetooth blacklist, timer and service drop-in, the accessibility drop-in, the logind drop-in for the power key, the sleep keys and the lid, the Thunderbolt rule, the login-screen entry, the portal configuration, the D-Bus entry that starts `tw-notify`, and `post-install.sh`, which `meson install` runs to have the system read all of it |
 | `protocols/` | Protocol XML that wayland-protocols does not ship, copied from the pinned wlroots |
 | `tests/` | `lib.sh` starts tw headless with a private runtime directory and PATH; `client.c`, `keys.c`, `clip.c` and `capture.c` are the test programs; one `.sh` per area. [docs/testing.md](docs/testing.md) lists them |
 
@@ -116,12 +116,10 @@ the teardown in `main()`.
 **Idle means zero wakeups.** No polling, no periodic work, no helper
 threads. Anything time-based must be driven by output frame events, or be a
 one-shot timer that is not re-armed per input event (see `idle.c`: input
-records a timestamp, the one timer sorts out blanking and suspending when it
+records a timestamp, the one timer sorts out blanking and locking when it
 fires), and must stop when it has nothing left to do. Waiting for something
-that may never happen has to be free: the wake-up watch in `idle.c` is a
-timer that never expires and that the kernel cancels when the clock jumps.
-The budget test enforces 0. The one wakeup tw cannot refuse is the kernel's:
-on a machine with a battery, batteries and chargers announce themselves
+that may never happen has to be free. The budget test enforces 0. The one
+wakeup tw cannot refuse is the kernel's: on a machine with a battery, batteries and chargers announce themselves
 every minute or so with nothing changed, and `power.c` has to look
 ([docs/design.md](docs/design.md#on-battery)). The tests run without a
 battery, so the budget does not see it; keep that handler cheap.
@@ -141,10 +139,11 @@ it. Any new input path or binding mechanism must respect this, with a test.
 tw never locks by itself unless the locker is installed
 (`program_installed()`): a lock nobody can open is worse than none.
 
-**Nothing sends a machine to sleep that has not been seen to wake.**
-`suspend_after_seconds` and `battery_suspend_percent` are 0 in the last
-entry of `src/machines.h` and stay 0 in a machine's own entry until its
-owner has suspended it by hand and seen it come back. The G533ZW did not.
+**Nothing sends a machine to sleep.** tw never suspends, and its logind
+drop-in (`data/tw-logind.conf`) has the lid and the sleep keys do nothing.
+The owner took sleep away on every machine: it never woke dependably, and
+the machine has to stay on while Claude Code works unattended. Do not add
+it back unasked.
 
 **Stay out of the pixel business.** tw draws nothing around windows: no
 borders, blur, shadows, rounded corners or text. They need custom shaders
@@ -208,8 +207,8 @@ machines. What they have decided, so that it is not put to them again:
   fontconfig like any program; a font drawn into the binary at build time
   was taken out. Measuring and migration scripts are not kept in the tree
   once their job is done.
-- On their laptop: sleep after 30 idle minutes (not while Claude Code
-  works) and on lid close. Huge pages stay on, and the list of
+- No sleep on any machine, ever: not when idle, not on lid close, not on
+  a low battery. A fullscreen window keeps the screen on. Huge pages stay on, and the list of
   kernel settings they took and declined is closed. See
   [docs/g533zw.md](docs/g533zw.md#decisions).
 
@@ -222,5 +221,5 @@ and no program is behind it.
 Never suspend the machine, run `sudo`, `pacman` or `meson install`, or type
 their password: those steps are theirs. Give the exact command instead, and
 say when a reinstall or a new package is needed. To run tw by hand, use the
-headless backend in a private `XDG_RUNTIME_DIR` under `build/`, with `-z 0
--b 0`, and wrap anything that talks to D-Bus in `dbus-run-session`.
+headless backend in a private `XDG_RUNTIME_DIR` under `build/`, with `-b 0`,
+and wrap anything that talks to D-Bus in `dbus-run-session`.

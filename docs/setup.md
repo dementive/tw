@@ -57,12 +57,12 @@ A few more are named where a check below needs them: `bluez` and
 
 ### This machine's settings
 
-Two things about a machine are compiled in: its screens (scale, position)
-and whether tw may put it to sleep. They are an entry per machine in
+What is compiled in about a machine is its screens (scale, position): an
+entry per machine in
 [src/machines.h](../src/machines.h), named after the machine's board, and
 tw picks the entry as it starts, so one installed tw serves every machine
 its disk boots. A machine without an entry gets the last one: every screen
-at scale 1, no sleep. That works everywhere, so this step can wait until
+at scale 1. That works everywhere, so this step can wait until
 after the first login.
 
 ```sh
@@ -468,55 +468,29 @@ Each sends a notification only while every screen is off (no connector's
 
 ## 3. Sleep
 
-tw can suspend the machine after a time without input and when the battery
-runs low. Both are off in a new entry of `src/machines.h`, and stay off
-until the machine has been seen to wake: the G533ZW once did not, and had
-to be switched off and on again ([g533zw.md](g533zw.md#sleep)).
+There is none. tw never suspends the machine, not after a time without
+input and not on a low battery, and the logind drop-in tw installs
+(`tw.conf` in `/usr/local/lib/systemd/logind.conf.d`) has closing the lid,
+the suspend and hibernate keys and being idle do nothing. Sleep did not
+come back dependably on either laptop ([g533zw.md](g533zw.md#sleep),
+[g615lm.md](g615lm.md#sleep)), and work left running has to go on with
+nobody there. The screen still goes off after two minutes and the session
+locks after fifteen; closing the lid with no monitor plugged in locks it at
+once. On battery the laptop runs until it is empty: the warning at 10% is
+all there is, so plug in when it shows.
 
-Try it by hand first, with nothing unsaved open:
-
-```sh
-systemctl suspend
-```
-
-Press a key or the power button. If the machine comes back with its screen
-and its network, give its entry in `src/machines.h` a time and a charge
-(`suspend_after_seconds = 900`, `battery_suspend_percent = 5`), build and
-install. A long job run as `systemd-inhibit --what=sleep <command>` holds
-the idle suspend off; a refused attempt is tried again one period later, so
-the machine sleeps up to one period after the job ends. Closing the lid
-suspends at once whatever holds it off (systemd's default), unless a monitor
-is plugged in; tw locks the session as the lid closes.
-
-Claude Code holds nothing off by itself on Linux (it does on macOS), so a
-long run left alone would be suspended in the middle. Three more hooks in
-`~/.claude/settings.json` hold a sleep inhibitor from the prompt to the end
-of the answer; it also goes when that Claude Code exits, however it exits:
-
-```json
-"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "f=\"$XDG_RUNTIME_DIR/claude-awake.$PPID\"; [ -e \"$f\" ] || setsid -f sh -c 'echo $$ >\"$1\"; exec systemd-inhibit --what=sleep --who=\"Claude Code\" --why=\"Working\" waitpid \"$2\"' - \"$f\" \"$PPID\" </dev/null >/dev/null 2>&1; true"}]}],
-"SessionEnd": [{"hooks": [{"type": "command", "command": "f=\"$XDG_RUNTIME_DIR/claude-awake.$PPID\"; [ -e \"$f\" ] && kill -- -\"$(cat \"$f\")\" 2>/dev/null; rm -f \"$f\"; true"}]}]
-```
-
-and the `SessionEnd` command once more as a second hook under `Stop`. An
-answer stopped with Esc runs no `Stop` hook, so the inhibitor then stays
-until the next answer ends or Claude Code exits. `systemd-inhibit --list`
-shows it. Costs: two sleeping processes per working session, no wakeups
-(`waitpid` waits on a pidfd).
-
-If it does not come back, leave both at 0 and take sleep away from the two
-things outside tw that still lead there: closing the lid (systemd does
-that by itself) and `systemctl suspend` typed by hand.
+The drop-in takes effect at `meson install`, which has logind read it
+again. `systemctl suspend` typed by hand still suspends; to take that away
+too:
 
 ```sh
-sudo systemctl mask sleep.target suspend.target
+sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
 ```
 
-Closing the lid then only locks the session, and with a monitor plugged
-in only turns the laptop's own screen off. On battery the laptop runs
-until it is empty: the warning at 10% is all there is, so plug in when it
-shows. `sudo systemctl unmask sleep.target suspend.target` gives sleep
-back.
+The Claude Code hooks that held a sleep inhibitor while it worked
+(`UserPromptSubmit`, `Stop` and `SessionEnd` in `~/.claude/settings.json`,
+each with `claude-awake` in its command) have nothing left to hold off and
+can go.
 
 ## 4. After a system update, and when something is wrong
 
