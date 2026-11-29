@@ -19,6 +19,7 @@
 #include <wlr/util/edges.h>
 #include <wlr/util/log.h>
 
+#include "tw-windows-v1-protocol.h"
 #include "tw.h"
 #include "config.h"
 
@@ -761,6 +762,7 @@ static void handle_new_toplevel(struct wl_listener *listener, void *data) {
 		return;
 	}
 	window->server = server;
+	window->id = ++server->window_ids;
 	window->xdg_toplevel = toplevel;
 	wl_list_init(&window->overview_nodes);
 	wl_list_init(&window->overview_link);
@@ -828,6 +830,97 @@ static void handle_request_activate(struct wl_listener *listener, void *data) {
 	}
 	window_focus(server, window);
 	strip_arrange(server);
+}
+
+/* --- tw_windows_v1 ------------------------------------------------------------ */
+
+/* The state of the world, said on request and kept nowhere: the windows
+ * and workspaces tw-control lists, and the requests to go to one. */
+
+static void windows_send_window(struct tw_window *window, void *data) {
+	struct wl_resource *resource = data;
+	struct tw_workspace *workspace = window->workspace;
+	struct tw_server *server = window->server;
+	const char *monitor = workspace->desk->output->wlr_output->name;
+	uint32_t flags = (window == server->focused ? TW_WINDOWS_V1_FLAGS_FOCUSED : 0) |
+		(window->floating ? TW_WINDOWS_V1_FLAGS_FLOATING : 0);
+	tw_windows_v1_send_window(resource, window->id, monitor,
+		(uint32_t)workspace_index(workspace) + 1, flags,
+		window->xdg_toplevel->app_id, window->xdg_toplevel->title);
+}
+
+static void windows_list(struct wl_client *client, struct wl_resource *resource) {
+	struct tw_server *server = wl_resource_get_user_data(resource);
+	struct tw_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		if (output->desk != NULL) {
+			tw_windows_v1_send_monitor(resource, output->wlr_output->name,
+				(uint32_t)output->desk->shown + 1);
+		}
+	}
+	strip_each_window(server, windows_send_window, resource);
+	tw_windows_v1_send_done(resource);
+}
+
+/* Only the client that has the keyboard may send the user somewhere, and not
+ * while the session is locked: the same proof of a user's hand that
+ * handle_request_activate() asks for, without a token. */
+static bool windows_may_go(struct tw_server *server, struct wl_client *client) {
+	struct wlr_surface *focus = server->seat->keyboard_state.focused_surface;
+	return !server->locked && focus != NULL && wl_resource_get_client(focus->resource) == client;
+}
+
+struct window_find {
+	uint32_t id;
+	struct tw_window *window;
+};
+
+static void windows_match(struct tw_window *window, void *data) {
+	struct window_find *find = data;
+	if (window->id == find->id) {
+		find->window = window;
+	}
+}
+
+static void windows_focus(struct wl_client *client, struct wl_resource *resource, uint32_t id) {
+	struct tw_server *server = wl_resource_get_user_data(resource);
+	struct window_find find = {.id = id};
+	if (!windows_may_go(server, client)) {
+		return;
+	}
+	strip_each_window(server, windows_match, &find);
+	if (find.window != NULL) {
+		window_focus(server, find.window);
+		strip_arrange(server);
+	}
+}
+
+static void windows_show(struct wl_client *client, struct wl_resource *resource,
+		const char *monitor, uint32_t workspace) {
+	struct tw_server *server = wl_resource_get_user_data(resource);
+	if (windows_may_go(server, client)) {
+		strip_show_workspace(server, monitor, workspace);
+	}
+}
+
+static void windows_destroy(struct wl_client *client, struct wl_resource *resource) {
+	wl_resource_destroy(resource);
+}
+
+static const struct tw_windows_v1_interface windows_impl = {
+	.destroy = windows_destroy,
+	.list = windows_list,
+	.focus = windows_focus,
+	.show = windows_show,
+};
+
+static void windows_bind(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
+	struct wl_resource *resource = wl_resource_create(client, &tw_windows_v1_interface, 1, id);
+	if (resource == NULL) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+	wl_resource_set_implementation(resource, &windows_impl, data, NULL);
 }
 
 /* --- Decorations ------------------------------------------------------------ */
@@ -1005,6 +1098,8 @@ void window_init(struct tw_server *server) {
 	server->request_activate.notify = handle_request_activate;
 	wl_signal_add(&server->activation->events.request_activate, &server->request_activate);
 
+	server->windows = wl_global_create(server->display, &tw_windows_v1_interface, 1, server,
+		windows_bind);
 	wl_list_init(&server->captured);
 	server->toplevel_list = wlr_ext_foreign_toplevel_list_v1_create(server->display, 1);
 	server->toplevel_capture =
@@ -1016,6 +1111,9 @@ void window_init(struct tw_server *server) {
 }
 
 void window_finish(struct tw_server *server) {
+	if (server->windows != NULL) {
+		wl_global_destroy(server->windows);
+	}
 	wl_list_remove(&server->new_toplevel.link);
 	wl_list_remove(&server->new_popup.link);
 	wl_list_remove(&server->new_decoration.link);

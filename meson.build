@@ -124,6 +124,8 @@ protocols = {
 	'wlr-data-control-unstable-v1': 'protocols/wlr-data-control-unstable-v1.xml',
 	'wlr-virtual-pointer-unstable-v1': 'protocols/wlr-virtual-pointer-unstable-v1.xml',
 	'wlr-output-management-unstable-v1': 'protocols/wlr-output-management-unstable-v1.xml',
+	# tw's own: the windows and workspaces, for tw-control's list.
+	'tw-windows-v1': 'protocols/tw-windows-v1.xml',
 }
 server_header = {}
 client_header = {}
@@ -167,6 +169,8 @@ tw = executable(
 	'src/layout.c',
 	# wlroots' layer-shell header includes this generated one.
 	server_header['wlr-layer-shell-unstable-v1'],
+	server_header['tw-windows-v1'],
+	protocol_code['tw-windows-v1'],
 	dependencies: [wlroots, wayland_server, xkbcommon, libinput, libudev, egl, glesv2, libm],
 	install: true,
 )
@@ -337,6 +341,8 @@ if apps_draw
 		'apps/common/dbus.c',
 		'apps/common/draw.c',
 		app_protocols,
+		client_header['tw-windows-v1'],
+		protocol_code['tw-windows-v1'],
 		include_directories: 'apps/common',
 		dependencies: [wayland_client, xkbcommon, fontconfig, freetype],
 		install: true,
@@ -485,6 +491,8 @@ test_client = executable(
 	protocol_code['content-type-v1'],
 	client_header['tearing-control-v1'],
 	protocol_code['tearing-control-v1'],
+	client_header['tw-windows-v1'],
+	protocol_code['tw-windows-v1'],
 	dependencies: wayland_client,
 )
 # Lists the windows and records one, the way a screen recorder does.
@@ -543,6 +551,8 @@ headless_tests = {
 	'rules': [tw, test_client, test_keys],
 	# screen blanking, inhibitors, locking on idle, with a two-second timeout
 	'idle': [tw, test_client, test_keys],
+	# tw_windows_v1: the snapshot of windows and workspaces, and going to one
+	'windows': [tw, test_client, test_keys],
 	# a copy outlives the program it was made in
 	'clipboard': [tw, test_client, test_clip],
 	# the window list and recording a window, as a screen recorder does

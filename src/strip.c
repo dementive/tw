@@ -1316,9 +1316,34 @@ void action_focus_window(struct tw_server *server, const union tw_arg *arg) {
 	strip_arrange(server);
 }
 
-/* Looking for the window raise-or-spawn goes to. The windows are visited in
- * the same order each time, so that pressing the key again goes on to the
- * next of a program's windows. */
+/* Monitor by monitor (those that are here), workspace by workspace with the
+ * scratchpad last, each strip left to right and top to bottom, then its
+ * dialogs: an order the same each time. */
+void strip_each_window(struct tw_server *server,
+		void (*visit)(struct tw_window *window, void *data), void *data) {
+	struct tw_desk *desk;
+	wl_list_for_each(desk, &server->desks, link) {
+		if (desk->output == NULL) {
+			continue;
+		}
+		for (size_t i = 0; i < TW_SLOTS; i++) {
+			struct tw_workspace *workspace = &desk->workspaces[i];
+			struct tw_column *column;
+			struct tw_window *window;
+			wl_list_for_each(column, &workspace->columns, link) {
+				wl_list_for_each(window, &column->windows, link) {
+					visit(window, data);
+				}
+			}
+			wl_list_for_each(window, &workspace->floating, link) {
+				visit(window, data);
+			}
+		}
+	}
+}
+
+/* Looking for the window raise-or-spawn goes to. Pressing the key again goes
+ * on to the next of a program's windows. */
 struct raise_scan {
 	const char *app_id;
 	const struct tw_window *focused;
@@ -1327,7 +1352,8 @@ struct raise_scan {
 	bool passed;             /* the focused window has been visited */
 };
 
-static void raise_visit(struct raise_scan *scan, struct tw_window *window) {
+static void raise_visit(struct tw_window *window, void *data) {
+	struct raise_scan *scan = data;
 	const char *own = window->xdg_toplevel->app_id;
 	if (own != NULL && strcmp(own, scan->app_id) == 0) {
 		if (scan->first == NULL) {
@@ -1342,30 +1368,9 @@ static void raise_visit(struct raise_scan *scan, struct tw_window *window) {
 	}
 }
 
-/* Monitor by monitor (those that are here), workspace by workspace with the
- * scratchpad last, each strip left to right and top to bottom, then its
- * dialogs. */
 void action_raise_or_spawn(struct tw_server *server, const union tw_arg *arg) {
 	struct raise_scan scan = {.app_id = arg->raise->app_id, .focused = server->focused};
-	struct tw_desk *desk;
-	wl_list_for_each(desk, &server->desks, link) {
-		if (desk->output == NULL) {
-			continue;
-		}
-		for (size_t i = 0; i < TW_SLOTS; i++) {
-			struct tw_workspace *workspace = &desk->workspaces[i];
-			struct tw_column *column;
-			struct tw_window *window;
-			wl_list_for_each(column, &workspace->columns, link) {
-				wl_list_for_each(window, &column->windows, link) {
-					raise_visit(&scan, window);
-				}
-			}
-			wl_list_for_each(window, &workspace->floating, link) {
-				raise_visit(&scan, window);
-			}
-		}
-	}
+	strip_each_window(server, raise_visit, &scan);
 	struct tw_window *target = scan.next != NULL ? scan.next : scan.first;
 	if (target == NULL) {
 		spawn_installed(arg->raise->command);
@@ -1583,6 +1588,17 @@ static void workspace_show(struct tw_server *server, struct tw_workspace *worksp
 	}
 	focus_update(server);
 	strip_arrange(server);
+}
+
+void strip_show_workspace(struct tw_server *server, const char *monitor, unsigned number) {
+	struct tw_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		if (output->desk != NULL && number >= 1 && number <= TW_SLOTS &&
+				strcmp(output->wlr_output->name, monitor) == 0) {
+			workspace_show(server, &output->desk->workspaces[number - 1]);
+			return;
+		}
+	}
 }
 
 void strip_focus_output(struct tw_server *server, struct tw_output *output) {

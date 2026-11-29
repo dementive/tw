@@ -23,6 +23,13 @@
  *   closed                                              asked to close; it exits
  *   token, activate, activate forged                    see the focus modes below
  *   x11 connected, x11 served, x11 closed               with --x11
+ *   windows monitor <name> <shown>, windows window <id> <monitor> <workspace>
+ *                      <flags> <app_id> | <title>, windows done    with
+ *                      TW_TEST_WINDOWS=list or steal in the environment: the
+ *                      snapshot of tw_windows_v1, asked for as the client
+ *                      starts. With steal it also asks, at once and at every
+ *                      keyboard enter, to go to each window and to workspace
+ *                      2 of the first monitor, and says "windows asked".
  *
  * Modes:
  *   (none)        one ordinary window
@@ -146,6 +153,7 @@
 #include "pointer-constraints-unstable-v1-client-protocol.h"
 #include "relative-pointer-unstable-v1-client-protocol.h"
 #include "tearing-control-v1-client-protocol.h"
+#include "tw-windows-v1-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "xdg-activation-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
@@ -597,6 +605,55 @@ static void keyboard_keymap(void *data, struct wl_keyboard *wl_keyboard, uint32_
 	close(fd);
 }
 
+/* tw_windows_v1 (TW_TEST_WINDOWS): what the snapshot said, and the requests
+ * that go to every window in it. */
+static struct tw_windows_v1 *windows_proxy;
+static bool windows_steal;
+static uint32_t window_ids[64];
+static size_t window_id_count;
+static char first_monitor[32];
+
+static void windows_monitor(void *data, struct tw_windows_v1 *proxy, const char *name,
+		uint32_t shown) {
+	printf("windows monitor %s %u\n", name, shown);
+	if (first_monitor[0] == '\0') {
+		snprintf(first_monitor, sizeof(first_monitor), "%s", name);
+	}
+}
+
+static void windows_window(void *data, struct tw_windows_v1 *proxy, uint32_t id,
+		const char *monitor, uint32_t workspace, uint32_t flags, const char *app_id,
+		const char *title) {
+	printf("windows window %u %s %u %u %s | %s\n", id, monitor, workspace, flags,
+		app_id != NULL ? app_id : "(none)", title != NULL ? title : "(none)");
+	if (window_id_count < 64) {
+		window_ids[window_id_count++] = id;
+	}
+}
+
+static void windows_done(void *data, struct tw_windows_v1 *proxy) {
+	say("windows done");
+}
+
+static const struct tw_windows_v1_listener windows_listener = {
+	.monitor = windows_monitor,
+	.window = windows_window,
+	.done = windows_done,
+};
+
+/* Asks to go everywhere. Honoured only for a client that has the keyboard,
+ * and not while locked. */
+static void windows_ask(void) {
+	if (!windows_steal || windows_proxy == NULL) {
+		return;
+	}
+	for (size_t i = 0; i < window_id_count; i++) {
+		tw_windows_v1_focus(windows_proxy, window_ids[i]);
+	}
+	tw_windows_v1_show(windows_proxy, first_monitor, 2);
+	say("windows asked");
+}
+
 static void keyboard_enter(void *data, struct wl_keyboard *wl_keyboard, uint32_t serial,
 		struct wl_surface *wl_surface, struct wl_array *keys) {
 	if (keys->size > 0) {
@@ -605,6 +662,7 @@ static void keyboard_enter(void *data, struct wl_keyboard *wl_keyboard, uint32_t
 	} else {
 		say("keyboard enter");
 	}
+	windows_ask();
 	if (open_menu && !menu_opened) {
 		menu_opened = true;
 		menu_open(serial);
@@ -1082,6 +1140,10 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t n
 	} else if (strcmp(interface, wp_tearing_control_manager_v1_interface.name) == 0) {
 		tearing_manager = wl_registry_bind(registry, name,
 			&wp_tearing_control_manager_v1_interface, 1);
+	} else if (strcmp(interface, tw_windows_v1_interface.name) == 0 && getenv("TW_TEST_WINDOWS") != NULL) {
+		windows_proxy = wl_registry_bind(registry, name, &tw_windows_v1_interface, 1);
+		tw_windows_v1_add_listener(windows_proxy, &windows_listener, NULL);
+		windows_steal = strcmp(getenv("TW_TEST_WINDOWS"), "steal") == 0;
 	} else if (strcmp(interface, wl_data_device_manager_interface.name) == 0 && version >= 3) {
 		/* Version 3 is the first with drag-and-drop actions. */
 		data_manager = wl_registry_bind(registry, name, &wl_data_device_manager_interface, 3);
@@ -1257,6 +1319,11 @@ int main(int argc, char *argv[]) {
 			constraints == NULL || relative_manager == NULL || output == NULL) {
 		fprintf(stderr, "compositor is missing a required global\n");
 		return 1;
+	}
+	if (windows_proxy != NULL) {
+		tw_windows_v1_list(windows_proxy);
+		wl_display_roundtrip(display);
+		windows_ask();
 	}
 	if (drag_source || drop_target || copy_late) {
 		if (data_manager == NULL) {

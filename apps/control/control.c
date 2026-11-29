@@ -1,7 +1,7 @@
 /*
- * tw-control: what a bar and its menus would give, in one box. The time,
- * Wi-Fi, Bluetooth, volume and where it plays, the microphone, brightness,
- * the battery and the power mode, the monitors, and
+ * tw-control: what a bar and its menus would give, in one box. The windows
+ * and workspaces, the time, Wi-Fi, Bluetooth, volume and where it plays, the
+ * microphone, brightness, the battery and the power mode, the monitors, and
  * locking, logging out, restarting and powering off.
  *
  * tw starts it for Mod+Escape; it is gone again on Escape, and the same key
@@ -11,9 +11,13 @@
  *   -d              say what it does, on stderr
  *
  * Keys: Up and Down pick a row, Left and Right change it, Return opens it or
- * does it (the Wi-Fi and Bluetooth rows open a list of networks or devices,
- * where Return connects and Escape comes back). Logging out, restarting and
+ * does it (the Windows, Wi-Fi and Bluetooth rows open a list of windows and
+ * workspaces, networks or devices, where Return goes there or connects and
+ * Escape comes back). Logging out, restarting and
  * powering off ask for Return a second time.
+ *
+ * The windows and workspaces are tw's, asked for over tw_windows_v1 (tw's
+ * own protocol) as the box opens and whenever the list is opened.
  *
  * Wi-Fi is iwd's and Bluetooth BlueZ's, asked over the system bus with no
  * library (apps/common/dbus.c); a network's password is typed here, when iwd
@@ -41,6 +45,7 @@
 #include "config.h"
 #include "dbus.h"
 #include "draw.h"
+#include "tw-windows-v1-client-protocol.h"
 
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 
@@ -1052,18 +1057,136 @@ static void bus_ready(void) {
 	}
 }
 
+/* --- Windows and workspaces -------------------------------------------------- */
+
+/* What tw says about them (tw_windows_v1), asked for as the box opens and
+ * whenever its page is opened, and kept only for as long as the box runs.
+ * More than these are not listed. */
+enum { MAX_MONITORS = 4, MAX_WINDOWS = 64, MAX_ROWS = MAX_MONITORS * 10 + MAX_WINDOWS };
+
+static struct tw_windows_v1 *windows_proxy;
+static struct {
+	char name[32];
+	unsigned shown;
+} monitors[MAX_MONITORS];
+static struct window_info {
+	uint32_t id;
+	char monitor[32];
+	unsigned workspace;
+	uint32_t flags;
+	char app_id[64], title[96];
+} windows[MAX_WINDOWS];
+static size_t monitor_count, window_count;
+static bool windows_filling; /* events of a snapshot are arriving */
+
+/* The list as rows: a workspace (of a monitor with windows on it, or that
+ * it shows) and the windows on it. */
+static struct window_row {
+	bool workspace;
+	size_t monitor;   /* of a workspace row */
+	unsigned number;  /* of a workspace row */
+	size_t window;    /* of a window row */
+} window_rows[MAX_ROWS];
+static size_t window_row_count;
+
+static void windows_rows(void) {
+	window_row_count = 0;
+	for (size_t m = 0; m < monitor_count; m++) {
+		for (unsigned number = 1; number <= 10; number++) {
+			size_t first = window_row_count;
+			window_rows[window_row_count++] = (struct window_row){
+				.workspace = true, .monitor = m, .number = number};
+			for (size_t w = 0; w < window_count; w++) {
+				if (windows[w].workspace == number &&
+						strcmp(windows[w].monitor, monitors[m].name) == 0) {
+					window_rows[window_row_count++] = (struct window_row){.window = w};
+				}
+			}
+			/* A workspace nobody is on, and that is not shown, is left out. */
+			if (window_row_count == first + 1 && monitors[m].shown != number) {
+				window_row_count--;
+			}
+		}
+	}
+}
+
+static void windows_begin(void) {
+	if (!windows_filling) {
+		windows_filling = true;
+		monitor_count = window_count = 0;
+	}
+}
+
+static void windows_monitor(void *data, struct tw_windows_v1 *proxy, const char *name,
+		uint32_t shown) {
+	windows_begin();
+	if (monitor_count < MAX_MONITORS) {
+		copy(monitors[monitor_count].name, sizeof(monitors[0].name), name);
+		monitors[monitor_count++].shown = shown;
+	}
+}
+
+static void windows_window(void *data, struct tw_windows_v1 *proxy, uint32_t id,
+		const char *monitor, uint32_t workspace, uint32_t flags, const char *app_id,
+		const char *title) {
+	windows_begin();
+	if (window_count < MAX_WINDOWS) {
+		windows[window_count].id = id;
+		copy(windows[window_count].monitor, sizeof(windows[0].monitor), monitor);
+		windows[window_count].workspace = workspace;
+		windows[window_count].flags = flags;
+		copy(windows[window_count].app_id, sizeof(windows[0].app_id), app_id);
+		copy(windows[window_count].title, sizeof(windows[0].title), title);
+		window_count++;
+	}
+}
+
+static void windows_done(void *data, struct tw_windows_v1 *proxy) {
+	windows_begin(); /* an empty snapshot */
+	windows_filling = false;
+	windows_rows();
+	say("windows: %zu on %zu monitors", window_count, monitor_count);
+	box_redraw();
+}
+
+static const struct tw_windows_v1_listener windows_listener = {
+	.monitor = windows_monitor,
+	.window = windows_window,
+	.done = windows_done,
+};
+
+static void windows_ask(void) {
+	if (windows_proxy != NULL) {
+		tw_windows_v1_list(windows_proxy);
+	}
+}
+
+static void global(struct wl_registry *registry, uint32_t name, const char *interface,
+		uint32_t version) {
+	if (strcmp(interface, tw_windows_v1_interface.name) == 0) {
+		windows_proxy = wl_registry_bind(registry, name, &tw_windows_v1_interface, 1);
+		tw_windows_v1_add_listener(windows_proxy, &windows_listener, NULL);
+	}
+}
+
+/* What a program calls itself, short: "firefox" for "org.mozilla.firefox". */
+static const char *app_name(const char *app_id) {
+	const char *dot = strrchr(app_id, '.');
+	return dot != NULL && dot[1] != '\0' ? dot + 1 : app_id;
+}
+
 /* --- The pages --------------------------------------------------------------- */
 
-enum page { PAGE_MAIN, PAGE_WIFI, PAGE_BLUETOOTH };
+enum page { PAGE_MAIN, PAGE_WIFI, PAGE_BLUETOOTH, PAGE_WINDOWS };
 static enum page page;
 static size_t cursor, first; /* the row picked on this page, the one at the top */
 
 enum item {
-	ITEM_WIFI, ITEM_BLUETOOTH, ITEM_VOLUME, ITEM_OUTPUT, ITEM_MIC, ITEM_BRIGHTNESS,
+	ITEM_WINDOWS, ITEM_WIFI, ITEM_BLUETOOTH, ITEM_VOLUME, ITEM_OUTPUT, ITEM_MIC, ITEM_BRIGHTNESS,
 	ITEM_BATTERY, ITEM_PROFILE, ITEM_MONITORS, ITEM_SESSION, ITEMS
 };
 static const char *const item_names[ITEMS] = {
-	"Wi-Fi", "Bluetooth", "Volume", "Output", "Microphone", "Brightness",
+	"Windows", "Wi-Fi", "Bluetooth", "Volume", "Output", "Microphone", "Brightness",
 	"Battery", "Power mode", "Monitors", "Session",
 };
 
@@ -1074,6 +1197,8 @@ static bool confirming; /* Return was pressed once on a session action */
 
 static bool item_shown(enum item item) {
 	switch (item) {
+	case ITEM_WINDOWS:
+		return windows_proxy != NULL;
 	case ITEM_BLUETOOTH:
 		return bt.driver || installed(bluetooth_command);
 	case ITEM_VOLUME:
@@ -1113,6 +1238,8 @@ static size_t page_length(void) {
 		return 1 + (wifi.powered ? wifi.order_count : 0);
 	case PAGE_BLUETOOTH:
 		return 1 + (bt.powered ? bt.order_count : 0);
+	case PAGE_WINDOWS:
+		return window_row_count;
 	default:
 		return items_shown(items);
 	}
@@ -1134,6 +1261,10 @@ static void item_line(enum item item, struct line *line) {
 	copy(line->label, sizeof(line->label), item_names[item]);
 	const struct network *network;
 	switch (item) {
+	case ITEM_WINDOWS:
+		snprintf(line->value, sizeof(line->value), window_count == 0 ? "none" :
+			window_count == 1 ? "1 open" : "%zu open", window_count);
+		break;
 	case ITEM_WIFI:
 		line->changes = wifi.there && wifi.device[0] != '\0';
 		network = wifi_connected();
@@ -1215,6 +1346,33 @@ static void page_line(size_t row, struct line *line) {
 		}
 		return;
 	}
+	if (page == PAGE_WINDOWS) {
+		if (row >= window_row_count) {
+			return;
+		}
+		const struct window_row *entry = &window_rows[row];
+		if (entry->workspace) {
+			if (entry->number == 10) {
+				copy(line->label, sizeof(line->label), "Scratchpad");
+			} else {
+				snprintf(line->label, sizeof(line->label), "Workspace %u", entry->number);
+			}
+			if (monitor_count > 1) {
+				copy(line->value, sizeof(line->value), monitors[entry->monitor].name);
+			}
+			if (monitors[entry->monitor].shown == entry->number) {
+				copy(line->note, sizeof(line->note), "shown");
+			}
+		} else {
+			const struct window_info *window = &windows[entry->window];
+			copy(line->label, sizeof(line->label), app_name(window->app_id));
+			copy(line->value, sizeof(line->value), window->title);
+			copy(line->note, sizeof(line->note),
+				window->flags & TW_WINDOWS_V1_FLAGS_FOCUSED ? "focused" :
+				window->flags & TW_WINDOWS_V1_FLAGS_FLOATING ? "dialog" : "");
+		}
+		return;
+	}
 	if (page == PAGE_WIFI) {
 		if (row == 0) {
 			copy(line->label, sizeof(line->label), "Wi-Fi");
@@ -1278,7 +1436,8 @@ static void draw(struct picture *picture) {
 		time_t now = time(NULL);
 		strftime(title, sizeof(title), clock_format, localtime(&now));
 	} else {
-		copy(title, sizeof(title), page == PAGE_WIFI ? "Wi-Fi networks" : "Bluetooth devices");
+		copy(title, sizeof(title), page == PAGE_WIFI ? "Wi-Fi networks" :
+			page == PAGE_WINDOWS ? "Windows and workspaces" : "Bluetooth devices");
 	}
 	text_line(picture, inside, right, inside + lift, title, colour_selected_text);
 
@@ -1337,6 +1496,7 @@ static void draw(struct picture *picture) {
 	} else {
 		copy(hint, sizeof(hint), page == PAGE_MAIN ?
 			"Left and Right change, Return opens, Escape leaves" :
+			page == PAGE_WINDOWS ? "Return goes there, Escape goes back" :
 			"Return connects or disconnects, Escape goes back");
 	}
 	text_line(picture, inside, right, picture->height - inside - line_height + lift, hint,
@@ -1443,11 +1603,23 @@ static void page_open(enum page to) {
 	} else if (to == PAGE_BLUETOOTH) {
 		bluez_refresh();
 		bluetooth_look(true);
+	} else if (to == PAGE_WINDOWS) {
+		windows_ask();
+		/* On the workspace shown, or the window that has the focus. */
+		for (size_t row = 0; row < window_row_count; row++) {
+			const struct window_row *entry = &window_rows[row];
+			if (!entry->workspace && (windows[entry->window].flags & TW_WINDOWS_V1_FLAGS_FOCUSED)) {
+				cursor = row;
+			}
+		}
 	}
 }
 
 static void item_open(enum item item) {
 	switch (item) {
+	case ITEM_WINDOWS:
+		page_open(PAGE_WINDOWS);
+		break;
 	case ITEM_WIFI:
 		if (wifi.there) {
 			page_open(PAGE_WIFI);
@@ -1491,6 +1663,8 @@ static void row_change(int by) {
 		if (cursor < items_shown(items)) {
 			item_change(items[cursor], by);
 		}
+	} else if (page == PAGE_WINDOWS) {
+		return;
 	} else if (cursor == 0) {
 		if (page == PAGE_WIFI) {
 			wifi_power(by > 0);
@@ -1505,6 +1679,19 @@ static void row_open(void) {
 		enum item items[ITEMS];
 		if (cursor < items_shown(items)) {
 			item_open(items[cursor]);
+		}
+	} else if (page == PAGE_WINDOWS) {
+		if (cursor < window_row_count) {
+			const struct window_row *entry = &window_rows[cursor];
+			if (entry->workspace) {
+				tw_windows_v1_show(windows_proxy, monitors[entry->monitor].name, entry->number);
+			} else {
+				tw_windows_v1_focus(windows_proxy, windows[entry->window].id);
+			}
+			/* Sent before the box goes, which has the keyboard that the
+			 * request is honoured for. */
+			box_roundtrip();
+			box_quit();
 		}
 	} else if (page == PAGE_WIFI && cursor > 0 && cursor - 1 < wifi.order_count) {
 		wifi_pick(&wifi.networks[wifi.order[cursor - 1]]);
@@ -1635,9 +1822,11 @@ int main(int argc, char *argv[]) {
 		.key = key,
 		.click = click,
 		.scroll = scroll,
+		.global = global,
 		.timer = tick,
 	};
 	if (box_connect(&app, verbose)) {
+		windows_ask();
 		if (dbus_open(incoming)) {
 			box_watch(dbus_fd(), bus_ready);
 			dbus_match("type='signal',sender='" IWD "'");

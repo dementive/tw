@@ -115,15 +115,15 @@ start_tw
 
 # --- What it shows ---------------------------------------------------------------
 control a
-for line in "Wi-Fi: not available" "Bluetooth: off" "Volume: 40%" "Output: Speakers" \
+for line in "Windows: none" "Wi-Fi: not available" "Bluetooth: off" "Volume: 40%" "Output: Speakers" \
 		"Microphone: on" "Brightness: 50%" \
 		"Battery: 74%, 4 h 0 min left" "Power mode: balanced" "Monitors: open" "Session: Lock"; do
 	row a "$line" || fail "no row '$line': $(grep '^row' "$run_dir/a.log")"
 done
 
 # --- Changing it -------------------------------------------------------------------
-# Down past Bluetooth to Volume; Right raises it, Return mutes.
-press Down Down Right
+# Down past Wi-Fi and Bluetooth to Volume; Right raises it, Return mutes.
+press Down Down Down Right
 expect_row a "Volume: 45%"
 press Return
 expect_row a "Volume: 45%, muted"
@@ -165,7 +165,7 @@ wait_until "the box to go" gone "$box"
 
 # Monitors opens tw-monitors.
 control c
-for n in 1 2 3 4 5 6 7 8; do press Down; done
+for n in 1 2 3 4 5 6 7 8 9; do press Down; done
 press Return
 wait_until "tw-monitors to be run" was_run "tw-monitors"
 # Gone before the next starts, or the next would take itself for the key
@@ -180,6 +180,48 @@ env XDG_RUNTIME_DIR="$run_dir" "$control_bin" -d 2>"$run_dir/e.log" </dev/null |
 grep -qx "closed the one that was open" "$run_dir/e.log" || fail "the second box did not close the first"
 wait_until "the first box to go" gone "$first"
 
+# --- Windows and workspaces ----------------------------------------------------
+# The first row lists them, workspace by workspace; Return on a window goes to
+# it, and on a workspace shows it. One window on workspace 1, one on 2.
+alpha() { # <name> <app_id> <title>
+	TW_TEST_APP_ID=$2 TW_TEST_TITLE=$3
+	export TW_TEST_APP_ID TW_TEST_TITLE
+	start_client "$1"
+	unset TW_TEST_APP_ID TW_TEST_TITLE
+}
+on='activated=1 suspended=0'
+alpha one org.example.alpha Alpha
+press super+2
+alpha two org.example.beta Beta
+press super+1
+expect_state one "$on" "the window on workspace 1 to be focused"
+control g
+expect_row g "Windows: 2 open"
+press Return
+expect_row g "Workspace 1:  shown"
+expect_row g "alpha: Alpha focused"
+expect_row g "Workspace 2: "
+expect_row g "beta: Beta"
+# Down to the window on workspace 2 and go there.
+press Down Down
+press Return
+wait_until "the box to go" gone "$box"
+expect_state two "$on" "Return on a window to go to it, on its workspace"
+expect_state one "suspended=1" "the workspace it was on to be left"
+expect_keyboard two enter "the window to have the keyboard once the box is gone"
+# A workspace row shows that workspace: workspace 1, which is two rows up.
+control h
+press Return Up Up Up Return
+wait_until "the box to go" gone "$box"
+expect_state one "$on" "Return on a workspace to show it, with the focus on what it had"
+expect_keyboard one enter "the window to have the keyboard once the box is gone"
+press super+q
+expect_line one closed "Mod+Q to close the window"
+press super+2
+press super+q
+expect_line two closed "Mod+Q to close the other"
+press super+1
+
 # Logging out stops tw, as Mod+Shift+E does.
 control f
 for n in 1 2 3 4 5 6 7 8 9 10; do press Down; done
@@ -192,4 +234,4 @@ tw_pid=
 for log in "$run_dir"/*.log; do
 	! grep -q 'Sanitizer\|runtime error' "$log" || fail "sanitizer report in $(basename "$log")"
 done
-echo "ok: rows, sound, light, power mode, Bluetooth, session actions and their question, one at a time, logging out"
+echo "ok: rows, sound, light, power mode, Bluetooth, windows and workspaces, session actions and their question, one at a time, logging out"

@@ -1115,7 +1115,7 @@ start the box.
 ## What a bar would show: tw-control
 
 `tw-control` (`apps/control/`) is what a bar and its menus give on other
-desktops, in one box on Mod+Escape: the time and date, Wi-Fi, Bluetooth,
+desktops, in one box on Mod+Escape: the windows and workspaces, the time and date, Wi-Fi, Bluetooth,
 volume, the output sound plays through, the microphone, the screen's
 brightness, the battery, the power mode, the monitors box, and
 locking, logging out, restarting and powering off. Like the
@@ -1123,6 +1123,26 @@ launcher it runs only while it is open and the key closes it again
 (`box_only_one()` in `box.c`). A row is left out when there is nothing
 behind it: no battery, one sound output. It has no keyboard light: see
 [The built-in keyboard](#the-built-in-keyboard).
+
+**Windows and workspaces** are the first row, and its page lists each
+monitor's workspaces that have a window on them or that it shows, with the
+windows under each (the program's short name, the title, and a note for the
+focused window, a dialog or the workspace shown); the cursor starts on the
+focused window. Return on a window goes there, on a workspace shows it, and
+the box closes. What `ext-foreign-toplevel-list` has for a window is its name
+and nothing of where it is, and `wlr-foreign-toplevel-management` has no
+workspaces either, so tw has a protocol of its own for this
+(`protocols/tw-windows-v1.xml`, `tw_windows_v1`, in `window.c`). A `list`
+request is answered with a snapshot (a `monitor` event for each, a `window`
+event for each, `done`) built from `strip_each_window()`, the same walk that
+Mod+B uses, and nothing is kept for the client: no listener per window, no
+event as a title changes. The box asks as it opens and each time the page is
+opened, so a window that opens while it is up shows the next time. `focus`
+and `show` are honoured only from the client that has the keyboard, and not
+while locked (`windows_may_go()`): the proof of a user's hand that
+xdg-activation asks a token for, without one. A window has an `id` from a
+counter, never reused, that `focus` names it by. It lists at most 64 windows
+on 4 monitors.
 
 **Where each thing comes from.** Most rows read a short command each time
 something changes: `wpctl` for sound (the outputs from `wpctl status`),

@@ -180,6 +180,7 @@ struct tw_window {
 	/* tw_column.windows, or tw_workspace.floating; valid only while mapped. */
 	struct wl_list link;
 	struct tw_server *server;
+	uint32_t id; /* tw_windows_v1 names it by this; never another's */
 	struct tw_workspace *workspace; /* NULL unless mapped */
 	/* The desk it was taken from when that monitor went away, to go back
 	 * to when it returns; NULL if it is where it belongs, or was moved by
@@ -324,6 +325,8 @@ struct tw_server {
 	struct wlr_ext_foreign_toplevel_list_v1 *toplevel_list;
 	struct wlr_ext_foreign_toplevel_image_capture_source_manager_v1 *toplevel_capture;
 	struct wl_list captured; /* tw_window.capture_link */
+	struct wl_global *windows; /* tw_windows_v1 (window.c) */
+	uint32_t window_ids;       /* the last window id given out */
 	struct wl_listener new_capture_request;
 	struct wl_listener new_capture_session;
 	struct wl_listener new_toplevel;
@@ -799,6 +802,15 @@ void strip_arrange(struct tw_server *server);
 /* Advances the scroll animation of the workspace on this output by one
  * frame; true if it needs another. */
 bool strip_animate(struct tw_output *output);
+/* Calls visit for every window on the monitors that are here, in an order
+ * that is the same each time: monitor by monitor, workspace by workspace
+ * (the scratchpad last), the strip left to right and top to bottom, then the
+ * dialogs. The layout must not change in it. */
+void strip_each_window(struct tw_server *server,
+	void (*visit)(struct tw_window *window, void *data), void *data);
+/* Shows a workspace (1 to 9, or 10 for the scratchpad) of the monitor with
+ * this connector name, and moves the focus there; nothing for none. */
+void strip_show_workspace(struct tw_server *server, const char *monitor, unsigned number);
 /* A fullscreen window of this workspace, or NULL. */
 struct tw_window *workspace_fullscreen(const struct tw_workspace *workspace);
 /* Whether a window of this workspace that a rule has keep the screen on

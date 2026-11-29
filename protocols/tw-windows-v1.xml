@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="tw_windows_v1">
+  <!-- tw's own, not wlroots': what tw-control's list of windows and
+       workspaces needs, which ext-foreign-toplevel-list does not say (where a
+       window is) and wlr-foreign-toplevel-management cannot be asked to
+       say. A snapshot on request: tw keeps nothing for a client between
+       one request and the next. -->
+  <interface name="tw_windows_v1" version="1">
+    <description summary="the windows and workspaces, and going to one">
+      A snapshot of every monitor, its workspaces and the windows on them,
+      and requests to go to a window or a workspace. A request to go
+      somewhere is honoured only from the client that has the keyboard, and
+      never while the session is locked, as a request for the focus
+      (xdg-activation) is.
+    </description>
+
+    <request name="destroy" type="destructor"/>
+
+    <request name="list">
+      <description summary="ask for the snapshot">
+        Answered with one monitor event for each monitor that is here, one
+        window event for each window on them, and then done. Monitors, and
+        the windows of each, come in the order the user knows them: its
+        workspaces from the first to the scratchpad, and on each the strip from
+        left to right and top to bottom, then its dialogs.
+      </description>
+    </request>
+
+    <event name="monitor">
+      <description summary="a monitor, and the workspace it shows"/>
+      <arg name="name" type="string" summary="the connector, such as eDP-1"/>
+      <arg name="shown" type="uint" summary="the workspace it shows, 1 to 9, or 10 for the scratchpad"/>
+    </event>
+
+    <enum name="flags" bitfield="true">
+      <entry name="focused" value="1" summary="the window that has the focus now"/>
+      <entry name="floating" value="2" summary="a dialog, outside the strip"/>
+    </enum>
+
+    <event name="window">
+      <description summary="a window"/>
+      <arg name="id" type="uint" summary="what focus asks for; never used for another window"/>
+      <arg name="monitor" type="string" summary="the connector of the monitor whose workspace it is on"/>
+      <arg name="workspace" type="uint" summary="1 to 9, or 10 for the scratchpad"/>
+      <arg name="flags" type="uint" enum="flags"/>
+      <arg name="app_id" type="string" allow-null="true"/>
+      <arg name="title" type="string" allow-null="true"/>
+    </event>
+
+    <event name="done">
+      <description summary="the snapshot is complete"/>
+    </event>
+
+    <request name="focus">
+      <description summary="go to a window">
+        Shows the window's workspace on its monitor and gives it the focus.
+        Nothing happens for a window that is gone.
+      </description>
+      <arg name="id" type="uint"/>
+    </request>
+
+    <request name="show">
+      <description summary="go to a workspace">
+        Shows the workspace on that monitor, with the focus on what it had.
+        Nothing happens for a monitor that is not here.
+      </description>
+      <arg name="monitor" type="string"/>
+      <arg name="workspace" type="uint"/>
+    </request>
+  </interface>
+</protocol>
