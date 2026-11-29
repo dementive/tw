@@ -2,7 +2,7 @@
 # Screen blanking: the outputs power off after a while without input and every
 # window is told to stop drawing; a visible idle inhibitor (a video player)
 # holds that off, and a notification turns the screen back on. So does a
-# fullscreen window on screen. Blanking locks nothing. With a locker installed
+# fullscreen window on screen, and a window a rule says so for. Blanking locks nothing. With a locker installed
 # the session locks after a longer time without input. Nothing ever suspends
 # the machine.
 # $3 = tw-test-keys.
@@ -64,6 +64,24 @@ last_line_matches video configure "suspended=0" ||
 kill "$video_pid"
 expect_state a "suspended=1" "the screen to turn off once the inhibitor is gone"
 
+stop_tw
+
+# A window a rule says keeps the screen on does so while it is on screen,
+# with no inhibitor to ask for it (config.h: app_id tw.test.idle), and no
+# longer once it has gone.
+start_tw -b 2
+start_client other
+TW_TEST_APP_ID=tw.test.idle
+export TW_TEST_APP_ID
+start_client held
+unset TW_TEST_APP_ID
+held_pid=$last_client_pid
+expect_state held "$on" "the window a rule holds the screen for to be focused"
+sleep 3.5
+last_line_matches other configure "suspended=0" ||
+	fail "the screen turned off under a window a rule keeps it on for"
+kill "$held_pid"
+expect_state other "suspended=1" "the screen to turn off once that window is gone"
 stop_tw
 
 # A notification turns the screen back on, for another blank timeout; a

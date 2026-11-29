@@ -65,11 +65,20 @@ the window has said by its first commit is kept in `window->rule`: found once,
 in `initial_commit()`, so that the window is configured the way the rule says
 from its first frame, and a program that sets its app_id or title only after
 it has mapped gets none. A rule can make a window a dialog (`floating`), send
-it to a workspace of the focused monitor (`workspace`: 1 to 9, or 10 for the
-scratchpad) and give its column a width (`width`). A window sent to another
-workspace opens there without taking the focus from the one in view
-(`strip_add()` puts it in that workspace and leaves `server->active` alone).
-A rule costs one string comparison per rule as a window first commits.
+it to a workspace (`workspace`: 1 to 9, or 10 for the scratchpad) of the
+focused monitor or of the one it names (`output`, matched by
+`tw_output_named()` like machines.h's entries; a monitor that is not here is
+the focused one), and give its column a width (`width`) or the whole output
+(`maximized`). `unfocused` has it open without taking the focus; `inhibit_idle`
+keeps the screen on while it is on screen (see Screen off and lock). Where a
+window goes is `rule_workspace()`, which `strip_initial_size()` asks too, so
+that a window for another monitor is first sized for that monitor. A window
+sent to another workspace or monitor opens there without taking the focus
+from the one in view (`strip_add()` puts it in that workspace and leaves
+`server->active` alone). `unfocused` leaves `workspace->focused` as it is,
+unless nothing has it, and `workspace->tiled` unless there is none, since the
+strip scrolls to that one and a new column opens beside it. A rule costs
+one string comparison per rule as a window first commits.
 
 tw has no maximized or minimized state and no window menu, and tells each
 window so as it appears (`wm_capabilities`: fullscreen only). Left to
@@ -81,6 +90,11 @@ a width of its own in thousandths of the output (`permille`) once Mod+= or
 Mod+- has resized it by `resize_step`, which `tw_width_step()` keeps between
 one step and the whole output; Mod+R from a width of its own goes to the first
 preset wider than it. `maximized` overrides both and is left by a step.
+**Filling** (Mod+Ctrl+F, `action_expand_width()`) gives the column the room the
+other columns fully in view leave (`tw_width_fill()`, as a width of its own),
+niri's expand-column-to-available-width: beside a third, two thirds; with
+nothing else in view, the whole output. It rounds down so that what was in
+view stays in view, and counts the view as it is going to be (`view_x`).
 **Centring** (Mod+C, `action_center_column()`) sets the workspace's `view_x`
 to `tw_view_center()` clamped. `tw_view_clamp()` lets a strip that fits on the
 output sit anywhere on it, so a lone column can be centred; a longer strip
@@ -104,6 +118,18 @@ current one (`server->previous`, set by `focus_update()` as the focus
 changes, cleared as that window unmaps), on whichever workspace or monitor it
 is. The scratchpad terminal (Mod+Shift+T) is `footclient -a scratch`, which
 the `scratch` rule sends there at two thirds of the width.
+
+**Raise or spawn** (`RAISE(app_id, command)` in a binding,
+`action_raise_or_spawn()`). The focus goes to a window of that program
+(exactly its app_id) wherever it is, on any monitor that is here and any
+workspace, the scratchpad too; the workspace is shown for it and the pointer
+follows the focus as for any key. With several windows of the program, and
+one of them focused, it goes to the next in a fixed order (monitor by
+monitor, workspace by workspace, each strip left to right and top to bottom,
+then the dialogs), round to the first. With none, the command is started
+(`spawn_installed()`). It looks at every window of the machine once per key
+press and keeps nothing; a second press before a slow program has mapped
+its window starts it a second time.
 
 **Outputs.** Each monitor has nine workspaces of its own, a desk
 (`struct tw_desk`), and its output shows one of them (`desk->shown`); Mod+1
@@ -608,13 +634,16 @@ is not installed takes the lock step out as tw starts: a lock that is due
 and refused would keep the timer firing. A visible surface with an idle
 inhibitor holds both off; one on a hidden workspace, or a layer surface
 behind the lock curtain or on a screen that is off, does not. So does a
-fullscreen window on screen (`fullscreen_shown()`), inhibitor or not: a
+fullscreen window on screen (`held_shown()`), inhibitor or not: a
 video or a game is watched and not typed at, and many ask for nothing (a
 browser playing in fullscreen, a game through X11), so the screen went off
 under them every two minutes. A fullscreen window left alone keeps the
 screen lit until it leaves fullscreen or is scrolled away: the price of
 never blanking a film. `strip_arrange()` re-checks after every change, so
-going fullscreen, leaving it and switching workspaces are all seen. While the outputs are off every window is suspended, and the pointer
+going fullscreen, leaving it and switching workspaces are all seen. A rule can
+give a window the same hold (`inhibit_idle`, `workspace_holds_idle()`) for a
+program that asks for nothing and is not fullscreen: while its node is
+enabled, that is, on screen. While the outputs are off every window is suspended, and the pointer
 is over nothing (`pointer_refocus()`): a cursor a client chose, an animated
 one included, which wlroots steps with a timer, would otherwise stay on the
 dark screen. The client under the pointer gets it back as the outputs come

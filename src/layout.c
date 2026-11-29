@@ -55,6 +55,24 @@ int tw_width_step(int permille, int step, int direction) {
 	return permille < 1000 ? permille : 1000;
 }
 
+int tw_width_fill(int view_width, int gap, int view_x, const int *widths, size_t count,
+		size_t index) {
+	int free = view_width - 2 * gap;
+	int x = gap;
+	for (size_t i = 0; i < count; i++) {
+		if (i != index && x >= view_x && x + widths[i] <= view_x + view_width) {
+			free -= widths[i] + gap;
+		}
+		x += widths[i] + gap;
+	}
+	int span = view_width - gap;
+	if (span < 1) {
+		return 1000;
+	}
+	int permille = (int)((long)(free + gap) * 1000 / span);
+	return permille < 1 ? 1 : permille < 1000 ? permille : 1000;
+}
+
 bool tw_column_visible(int view_x, int view_width, int col_x, int col_width) {
 	return col_x + col_width > view_x && col_x < view_x + view_width;
 }

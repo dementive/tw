@@ -130,5 +130,60 @@ expect_line two closed "Mod+Q to close the window on workspace 2"
 press super+Tab
 press super+1
 
+# --- More of a rule: maximized, unfocused ---------------------------------------
+# config.h: tw.test.maximized opens as wide as the output; tw.test.unfocused
+# opens beside the focused column without taking the focus (reached with
+# Mod+L like any other), and so does a dialog.
+press super+1
+open maxed tw.test.maximized
+expect_state maxed "$on" "a window to take the focus"
+[ "$(width maxed)" = 1280 ] || fail "a maximized rule's window is $(width maxed) wide, not 1280"
+press super+q
+expect_line maxed closed "Mod+Q to close it"
+expect_state plain "$on" "the window before to have the focus back"
+open side tw.test.unfocused
+expect_state side "activated=0 suspended=0" "an unfocused rule's window to open in view, without the focus"
+expect_state plain "$on" "the focused window to keep the focus"
+expect_keyboard plain enter "the keyboard to stay where it was"
+press super+l
+expect_state side "$on" "Mod+L to reach the column it opened in beside the focused one"
+press super+q
+expect_line side closed "Mod+Q to close it"
+open box tw.test.unfocused-dialog
+expect_state box "activated=0 suspended=0 fullscreen=0 tiled=0" "an unfocused dialog to open in front, without the focus"
+expect_state plain "$on" "the window under it to keep the focus"
+press super+q
+expect_line plain closed "Mod+Q to close the focused window, not the dialog"
+expect_state box "$on" "the dialog to take the focus once nothing else has it"
+press super+q
+expect_line box closed "Mod+Q to close the dialog"
+
+# --- Raise or spawn -------------------------------------------------------------
+# Mod+B: a Firefox window wherever it is, the next one when the focused window
+# is one, else Firefox is started. There are two, on workspace 7: browser in
+# the strip and the dialog pip, after it.
+fake_program firefox "echo started >>'$run_dir/firefox.log'"
+open plain2 org.example.plain
+press super+1
+expect_state plain2 "$on" "a window on workspace 1 to be focused"
+press super+b
+expect_state browser "$on" "Mod+B to go to the Firefox window on another workspace"
+expect_state plain2 "$hidden" "workspace 1 to be left"
+press super+b
+expect_state pip "$on" "Mod+B again to go on to the next Firefox window"
+expect_state browser "activated=0" "the first to lose the focus"
+press super+b
+expect_state browser "$on" "Mod+B to go round to the first again"
+[ ! -e "$run_dir/firefox.log" ] || fail "Firefox was started with a window of it open"
+press super+q
+expect_line browser closed "Mod+Q to close it"
+press super+b
+expect_state pip "$on" "Mod+B to go to the one left"
+press super+q
+expect_line pip closed "Mod+Q to close it"
+press super+b
+wait_until "Mod+B with no Firefox window to start it" test -s "$run_dir/firefox.log"
+[ "$(grep -c started "$run_dir/firefox.log")" = 1 ] || fail "Firefox was started more than once"
+
 stop_tw
-echo "ok: window rules, the scratchpad, back to the previous workspace and window"
+echo "ok: window rules, the scratchpad, back to the previous workspace and window, raise or spawn"

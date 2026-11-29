@@ -532,9 +532,17 @@ static inline bool screen_on(const struct tw_server *server) {
 	return !server->blanked && !server->locked;
 }
 
+/* For action_raise_or_spawn: a window of this program (by app_id), else the
+ * command that starts it. */
+struct tw_raise {
+	const char *app_id;
+	const char *command;
+};
+
 union tw_arg {
 	int i;
 	const char *s;
+	const struct tw_raise *raise;
 };
 
 typedef void (*tw_action)(struct tw_server *server, const union tw_arg *arg);
@@ -581,7 +589,11 @@ struct tw_rule {
 	const char *title;  /* a part of it; NULL for any */
 	bool floating;      /* a dialog: centred, at the size its program chooses */
 	int workspace;      /* 1 to 9, or 10 for the scratchpad; 0 for where it would open */
+	const char *output; /* a monitor (as machines.h names one) to open on; NULL for the focused one */
 	struct tw_fraction width; /* its column's width; {0, 0} for the usual */
+	bool maximized;     /* its column opens as wide as the output */
+	bool unfocused;     /* opens without taking the focus */
+	bool inhibit_idle;  /* keeps the screen on while it is on screen */
 };
 
 struct tw_output_rule {
@@ -789,6 +801,9 @@ void strip_arrange(struct tw_server *server);
 bool strip_animate(struct tw_output *output);
 /* A fullscreen window of this workspace, or NULL. */
 struct tw_window *workspace_fullscreen(const struct tw_workspace *workspace);
+/* Whether a window of this workspace that a rule has keep the screen on
+ * (`inhibit_idle`) is on screen. */
+bool workspace_holds_idle(const struct tw_workspace *workspace);
 /* Moves the focus to the workspace this output shows. */
 void strip_focus_output(struct tw_server *server, struct tw_output *output);
 /* The output in use that shows this workspace, or NULL if it is hidden. It
@@ -832,6 +847,10 @@ void action_focus_column(struct tw_server *server, const union tw_arg *arg);
 void action_focus_edge(struct tw_server *server, const union tw_arg *arg);
 void action_move(struct tw_server *server, const union tw_arg *arg);
 void action_move_edge(struct tw_server *server, const union tw_arg *arg);
+/* arg.raise: the focus goes to a window of that program, on whichever
+ * workspace or monitor it is (the next one if the focused window is one of
+ * several); with none, its command is started. */
+void action_raise_or_spawn(struct tw_server *server, const union tw_arg *arg);
 /* Windows within a column. arg.i is -1 up, +1 down. */
 void action_focus_window(struct tw_server *server, const union tw_arg *arg);
 void action_move_window(struct tw_server *server, const union tw_arg *arg);
@@ -845,6 +864,8 @@ void action_expel(struct tw_server *server, const union tw_arg *arg);
 void action_cycle_width(struct tw_server *server, const union tw_arg *arg);
 /* arg.i is +1 for a step wider, -1 for a step narrower. */
 void action_resize_width(struct tw_server *server, const union tw_arg *arg);
+/* The column takes the room the other columns in view leave free. */
+void action_expand_width(struct tw_server *server, const union tw_arg *arg);
 void action_center_column(struct tw_server *server, const union tw_arg *arg);
 void action_maximize(struct tw_server *server, const union tw_arg *arg);
 void action_fullscreen(struct tw_server *server, const union tw_arg *arg);

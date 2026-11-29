@@ -30,7 +30,8 @@ static const size_t default_column_width = 1; /* index into column_widths */
 /*
  * Mod+= and Mod+- make the focused column one step wider or narrower: this
  * fraction of the output, between one step and the whole output. Mod+R still
- * cycles through column_widths, and Mod+C centres the column.
+ * cycles through column_widths, Mod+Ctrl+F widens the column to the room the
+ * others in view leave, and Mod+C centres it.
  */
 static const struct tw_fraction resize_step = {1, 10};
 
@@ -38,18 +39,32 @@ static const struct tw_fraction resize_step = {1, 10};
  * What a window is told when it first appears. The first rule whose app_id
  * (exactly) and title (a part of it) match is used; a rule leaves out what it
  * has no say in. `floating`: a dialog, centred at the size its program
- * chooses. `workspace`: 1 to 9, or 10 for the scratchpad (Mod+S), on the
- * focused monitor, where it opens without taking the focus from the
- * workspace in view. `width`: its column's width as a fraction of the output.
- * Only what a program has set by its first commit counts: look at what it
- * says with `tw -d`, which logs each window's app_id as it maps.
+ * chooses. `workspace`: 1 to 9, or 10 for the scratchpad (Mod+S). `output`: a
+ * monitor, by connector ("eDP-1") or by its own name ("<make> <model>", as in
+ * machines.h); one that is not here is the focused one. A window sent to
+ * another workspace or monitor opens there without taking the focus from the
+ * one in view. `width`: its column's width as a fraction of the output.
+ * `maximized`: its column as wide as the output. `unfocused`: it opens without
+ * taking the focus (beside the focused column, or alone). `inhibit_idle`: the
+ * screen is kept on while the window is on it, for a program that does not
+ * ask (a fullscreen window already does). Only what a program has set by its
+ * first commit counts: look at what it says with `tw -d`, which logs each
+ * window's app_id as it maps.
  */
 static const struct tw_rule window_rules[] = {
-	/* app_id                        title                 floating workspace width */
+	/* app_id                        title                 what */
 	{.app_id = "scratch",                                          .workspace = TW_SCRATCH + 1,
 	 .width = {2, 3}}, /* the scratchpad's terminal, Mod+Shift+T */
 	{.app_id = "firefox", .title = "Picture-in-Picture",  .floating = true},
 	{.app_id = "org.pulseaudio.pavucontrol",              .floating = true},
+	/* Not the app_id of any program: what tests/rules.sh opens to see each
+	 * of the fields above at work. */
+	{.app_id = "tw.test.maximized",                       .maximized = true},
+	{.app_id = "tw.test.unfocused",                       .unfocused = true},
+	{.app_id = "tw.test.unfocused-dialog",                .unfocused = true, .floating = true},
+	{.app_id = "tw.test.idle",                            .inhibit_idle = true},
+	{.app_id = "tw.test.output",                          .output = "HEADLESS-2"},
+	{.app_id = "tw.test.output-workspace",                .output = "HEADLESS-2", .workspace = 4},
 };
 
 /*
@@ -372,6 +387,9 @@ static const size_t clipboard_keep_bytes = 64 << 20;
  * Keys are written unshifted: Mod+Shift+E is {MOD | SHIFT, XKB_KEY_e}.
  */
 #define MOD TW_MOD
+/* The argument of action_raise_or_spawn: a program's app_id, and the command
+ * that starts it. */
+#define RAISE(app_id, command) {.raise = &(const struct tw_raise){app_id, command}}
 #define SHIFT WLR_MODIFIER_SHIFT
 #define CTRL WLR_MODIFIER_CTRL
 #define ALT WLR_MODIFIER_ALT
@@ -411,6 +429,9 @@ static const struct tw_binding bindings[] = {
 	{MOD,           XKB_KEY_Escape,     action_spawn,                       {.s = control}},
 	{MOD,           XKB_KEY_q,          action_close,                       {0}},
 	{MOD | SHIFT,   XKB_KEY_e,          action_quit,                        {0}},
+	/* The browser: its window wherever it is (the next one when the focused
+	 * window is one too), else started. */
+	{MOD,           XKB_KEY_b,          action_raise_or_spawn,              RAISE("firefox", "firefox")},
 
 	/* Screen: lock, power off until the next input, screenshots. */
 	{MOD | ALT,     XKB_KEY_l,          action_lock,                        {0}},
@@ -446,6 +467,7 @@ static const struct tw_binding bindings[] = {
 	{MOD,           XKB_KEY_r,          action_cycle_width,                 {0}},
 	{MOD,           XKB_KEY_equal,      action_resize_width,                {.i = +1}},
 	{MOD,           XKB_KEY_minus,      action_resize_width,                {.i = -1}},
+	{MOD | CTRL,    XKB_KEY_f,          action_expand_width,                {0}},
 	{MOD,           XKB_KEY_c,          action_center_column,               {0}},
 	{MOD,           XKB_KEY_Tab,        action_focus_previous,              {0}},
 	{MOD | SHIFT,   XKB_KEY_Tab,        action_workspace_previous,          {0}},

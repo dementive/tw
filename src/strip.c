@@ -99,6 +99,26 @@ struct tw_window *workspace_fullscreen(const struct tw_workspace *workspace) {
 	return NULL;
 }
 
+bool workspace_holds_idle(const struct tw_workspace *workspace) {
+	struct tw_column *column;
+	struct tw_window *window;
+	wl_list_for_each(column, &workspace->columns, link) {
+		wl_list_for_each(window, &column->windows, link) {
+			if (window->rule != NULL && window->rule->inhibit_idle &&
+					window->scene_tree->node.enabled) {
+				return true;
+			}
+		}
+	}
+	wl_list_for_each(window, &workspace->floating, link) {
+		if (window->rule != NULL && window->rule->inhibit_idle &&
+				window->scene_tree->node.enabled) {
+			return true;
+		}
+	}
+	return false;
+}
+
 /* The column whose window gets the focus when this one leaves the strip:
  * the one on its left, else the one on its right, else NULL. */
 static struct tw_column *column_heir(struct tw_column *column) {
@@ -267,17 +287,45 @@ static int column_margin(const struct tw_column *column) {
 	return column_fullscreen(column) ? 0 : gap;
 }
 
+/* The workspace a window opens on: the focused monitor's, or the one a rule
+ * names (`output`: that monitor's; `workspace`: that number of it, else the
+ * one it shows). A monitor that is not here is not found, and the focused
+ * one is used. */
+static struct tw_workspace *rule_workspace(struct tw_server *server,
+		const struct tw_rule *rule) {
+	struct tw_workspace *active = active_workspace(server);
+	if (rule == NULL) {
+		return active;
+	}
+	struct tw_desk *desk = active->desk;
+	struct tw_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		const struct wlr_output *wlr_output = output->wlr_output;
+		if (rule->output != NULL && output->desk != NULL &&
+				tw_output_named(rule->output, wlr_output->name, wlr_output->make,
+					wlr_output->model, wlr_output->serial)) {
+			desk = output->desk;
+			break;
+		}
+	}
+	if (rule->workspace >= 1 && rule->workspace <= TW_SLOTS) {
+		return &desk->workspaces[rule->workspace - 1];
+	}
+	return desk == active->desk ? active : &desk->workspaces[desk->shown];
+}
+
 bool strip_initial_size(struct tw_server *server, bool fullscreen, int *width, int *height,
 		const struct tw_rule *rule) {
 	struct wlr_box area, full;
-	if (!workspace_boxes(server, active_workspace(server), &area, &full)) {
+	if (!output_boxes(rule_workspace(server, rule)->desk->output, &area, &full)) {
 		return false;
 	}
 	if (fullscreen) {
 		*width = full.width;
 		*height = full.height;
 	} else {
-		*width = tw_column_width(area.width, gap, rule != NULL && rule->width.den > 0 ?
+		*width = tw_column_width(area.width, gap, rule != NULL && rule->maximized ?
+			(struct tw_fraction){1, 1} : rule != NULL && rule->width.den > 0 ?
 			(struct tw_fraction){permille(rule->width), 1000} :
 			column_widths[default_column_width]);
 		*height = tw_stack_height(area.height - 2 * gap, gap, 1, 0);
@@ -1017,31 +1065,37 @@ void window_set_fullscreen(struct tw_window *window, bool fullscreen) {
 
 bool strip_add(struct tw_window *window) {
 	struct tw_server *server = window->server;
-	struct tw_workspace *workspace = active_workspace(server);
 	const struct tw_rule *rule = window->rule;
-	if (rule != NULL && rule->workspace >= 1 && rule->workspace <= TW_SLOTS) {
-		/* A rule sends it to a workspace of the focused monitor, where it
-		 * opens without taking the focus from the one in view. */
-		workspace = &workspace->desk->workspaces[rule->workspace - 1];
-	}
+	/* A rule can send it to another workspace or monitor, where it opens
+	 * without taking the focus from the one in view (`server->active` stays
+	 * where it is). */
+	struct tw_workspace *workspace = rule_workspace(server, rule);
 	/* Its state is settled here as if it had been asked for now: the
 	 * initial commit only told the client what to expect. A client may have
 	 * changed its mind about fullscreen since. */
 	bool fullscreen = window->xdg_toplevel->requested.fullscreen;
+	/* `unfocused` leaves the focus where it is, unless nothing has it. */
+	bool focus = rule == NULL || !rule->unfocused || workspace->focused == NULL;
 	window->fullscreen = window->float_after_fullscreen = false;
 	window->home = NULL;
 	if (window->floating) {
 		window->workspace = workspace;
 		floating_push(workspace, window);
 	} else if (strip_insert(workspace, window)) {
-		workspace->tiled = window;
-		if (rule != NULL && rule->width.den > 0) {
+		if (focus || workspace->tiled == NULL) {
+			workspace->tiled = window;
+		}
+		if (rule != NULL && rule->maximized) {
+			window->column->maximized = true;
+		} else if (rule != NULL && rule->width.den > 0) {
 			window->column->permille = permille(rule->width);
 		}
 	} else {
 		return false;
 	}
-	workspace->focused = window;
+	if (focus) {
+		workspace->focused = window;
+	}
 	window_set_fullscreen(window, fullscreen);
 	if (window->floating && window->fullscreen_applied) {
 		/* Told it was fullscreen at its first commit, which it no longer
@@ -1262,6 +1316,65 @@ void action_focus_window(struct tw_server *server, const union tw_arg *arg) {
 	strip_arrange(server);
 }
 
+/* Looking for the window raise-or-spawn goes to. The windows are visited in
+ * the same order each time, so that pressing the key again goes on to the
+ * next of a program's windows. */
+struct raise_scan {
+	const char *app_id;
+	const struct tw_window *focused;
+	struct tw_window *first; /* the first window of the program */
+	struct tw_window *next;  /* the first after the focused one */
+	bool passed;             /* the focused window has been visited */
+};
+
+static void raise_visit(struct raise_scan *scan, struct tw_window *window) {
+	const char *own = window->xdg_toplevel->app_id;
+	if (own != NULL && strcmp(own, scan->app_id) == 0) {
+		if (scan->first == NULL) {
+			scan->first = window;
+		}
+		if (scan->passed && scan->next == NULL) {
+			scan->next = window;
+		}
+	}
+	if (window == scan->focused) {
+		scan->passed = true;
+	}
+}
+
+/* Monitor by monitor (those that are here), workspace by workspace with the
+ * scratchpad last, each strip left to right and top to bottom, then its
+ * dialogs. */
+void action_raise_or_spawn(struct tw_server *server, const union tw_arg *arg) {
+	struct raise_scan scan = {.app_id = arg->raise->app_id, .focused = server->focused};
+	struct tw_desk *desk;
+	wl_list_for_each(desk, &server->desks, link) {
+		if (desk->output == NULL) {
+			continue;
+		}
+		for (size_t i = 0; i < TW_SLOTS; i++) {
+			struct tw_workspace *workspace = &desk->workspaces[i];
+			struct tw_column *column;
+			struct tw_window *window;
+			wl_list_for_each(column, &workspace->columns, link) {
+				wl_list_for_each(window, &column->windows, link) {
+					raise_visit(&scan, window);
+				}
+			}
+			wl_list_for_each(window, &workspace->floating, link) {
+				raise_visit(&scan, window);
+			}
+		}
+	}
+	struct tw_window *target = scan.next != NULL ? scan.next : scan.first;
+	if (target == NULL) {
+		spawn_installed(arg->raise->command);
+		return;
+	}
+	window_focus(server, target);
+	strip_arrange(server);
+}
+
 /* Past either end of the strip the column goes on to the monitor on that
  * side, if there is one, and comes in at the near end of the strip there:
  * moving it back the other way returns it. */
@@ -1392,6 +1505,37 @@ void action_resize_width(struct tw_server *server, const union tw_arg *arg) {
 	struct tw_column *column = window->column;
 	column->permille = tw_width_step(column_permille(column), permille(resize_step), arg->i);
 	column->maximized = false;
+	strip_arrange(server);
+}
+
+/* The focused column takes the room the other columns fully in view leave:
+ * beside one half-width column, the other half. Nothing else changes, so a
+ * column that is further off stays where it is, out of view. */
+void action_expand_width(struct tw_server *server, const union tw_arg *arg) {
+	struct tw_window *window = focused_tiled(server);
+	struct wlr_box area, full;
+	if (window == NULL || window->fullscreen ||
+			!workspace_boxes(server, window->workspace, &area, &full)) {
+		return;
+	}
+	struct tw_workspace *workspace = window->workspace;
+	size_t count = (size_t)wl_list_length(&workspace->columns), index = 0, i = 0;
+	int *widths = malloc(count * sizeof(*widths));
+	if (widths == NULL) {
+		return;
+	}
+	struct tw_column *column;
+	wl_list_for_each(column, &workspace->columns, link) {
+		widths[i] = column_width(column, &area);
+		if (column == window->column) {
+			index = i;
+		}
+		i++;
+	}
+	window->column->permille = tw_width_fill(area.width, gap, workspace->view_x, widths,
+		count, index);
+	window->column->maximized = false;
+	free(widths);
 	strip_arrange(server);
 }
 

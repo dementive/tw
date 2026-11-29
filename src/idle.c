@@ -202,16 +202,21 @@ void idle_wake(struct tw_server *server) {
 	}
 }
 
-/* Whether a fullscreen window is on screen. That counts as an inhibitor: a
+/* Whether a window that holds the screen on is on screen: a fullscreen one,
+ * or one a rule says does (`inhibit_idle`). That counts as an inhibitor: a
  * video or a game is watched, not typed at, and many ask nothing (a browser
  * playing in fullscreen, a game through X11). Scrolled away, on a screen that
  * is off or behind the lock, its node is disabled. */
-static bool fullscreen_shown(struct tw_server *server) {
+static bool held_shown(struct tw_server *server) {
 	struct tw_output *output;
 	wl_list_for_each(output, &server->outputs, link) {
 		struct tw_workspace *workspace = output_workspace(output);
-		struct tw_window *window = workspace != NULL ? workspace_fullscreen(workspace) : NULL;
-		if (window != NULL && window->scene_tree->node.enabled) {
+		if (workspace == NULL) {
+			continue;
+		}
+		struct tw_window *window = workspace_fullscreen(workspace);
+		if ((window != NULL && window->scene_tree->node.enabled) ||
+				workspace_holds_idle(workspace)) {
 			return true;
 		}
 	}
@@ -230,7 +235,7 @@ static void update_inhibited(struct tw_server *server, struct wlr_idle_inhibitor
 			break;
 		}
 	}
-	inhibited = inhibited || fullscreen_shown(server);
+	inhibited = inhibited || held_shown(server);
 	if (inhibited == server->idle_inhibited) {
 		return;
 	}

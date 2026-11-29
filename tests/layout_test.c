@@ -94,6 +94,28 @@ int main(void) {
 	CHECK(tw_width_step(100, 100, -1) == 100);
 	CHECK(tw_width_step(500, 0, +1) == 501);
 
+	/* A column fills what the others fully in view leave free. Alone it takes
+	 * the whole output; beside one half column, the other half; the one
+	 * scrolled out of view is not counted. */
+	int widths[3] = {w, w, w};
+	CHECK(tw_width_fill(view, gap, 0, widths, 1, 0) == 1000);
+	CHECK(tw_width_fill(view, gap, 0, widths, 2, 1) == 500);
+	CHECK(tw_width_fill(view, gap, 0, widths, 2, 0) == 500);
+	CHECK(tw_width_fill(view, gap, 0, widths, 3, 1) == 500); /* the third is out of view */
+	CHECK(tw_width_fill(view, gap, w + gap, widths, 3, 1) == 500);
+	/* Rounded down: the others stay in view, never pushed out by a pixel. */
+	int third_w = tw_column_width(view, 0, third);
+	int uneven[2] = {third_w, 100};
+	int filled = tw_width_fill(view, 0, 0, uneven, 2, 1);
+	CHECK(filled == 667);
+	CHECK(third_w + tw_column_width(view, 0, (struct tw_fraction){filled, 1000}) <= view);
+	/* Never zero, never more than the output, even for odd outputs. */
+	int wide[2] = {2 * view, 100};
+	CHECK(tw_width_fill(view, gap, 0, wide, 2, 1) == 1000);
+	CHECK(tw_width_fill(view, gap, 0, widths, 0, 0) == 1000);
+	CHECK(tw_width_fill(0, gap, 0, widths, 2, 1) == 1000);
+	CHECK(tw_width_fill(view, gap, 0, (int[2]){view - 2 * gap, 5}, 2, 1) >= 1);
+
 	/* Stacked windows share a column and always fill it exactly. */
 	CHECK(tw_stack_height(560, gap, 1, 0) == 560);
 	CHECK(tw_stack_height(560, gap, 2, 0) == 276);

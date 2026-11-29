@@ -311,5 +311,31 @@ press Return
 expect_line locker unlocked "the session to unlock"
 entered_since m2 "$point" $right && fail "a window moved with the mouse while locked"
 
+# --- A rule sends a window to a monitor -----------------------------------------
+# config.h: tw.test.output opens on the left monitor and tw.test.output-workspace
+# on its workspace 4. The focus is on the right monitor (m2 was carried there)
+# and stays; a window on a workspace the left monitor does not show is hidden
+# until it is.
+start_as() { # <name> <app_id>
+	TW_TEST_APP_ID=$2
+	export TW_TEST_APP_ID
+	start_client "$1"
+	unset TW_TEST_APP_ID
+}
+start_as ro tw.test.output
+expect_line ro "output enter $left" "a rule's window to open on the monitor it names"
+expect_state ro "$visible" "it to open without taking the focus"
+expect_state m2 "$on" "the focused window on the other monitor to keep the focus"
+never_on ro $right
+start_as rw tw.test.output-workspace
+expect_state rw "$hidden" "a window for a workspace the monitor does not show to be hidden"
+sleep 0.2
+never_on rw $left
+never_on rw $right
+press super+shift+j
+press super+4
+expect_state rw "$on" "workspace 4 of the left monitor to show it, focused"
+expect_line rw "output enter $left" "it to be drawn on the monitor it names"
+
 stop_tw
 echo "ok: two monitors, focus and columns between them and across the ends of the strip, workspaces, mouse, moving with the mouse, a bar, fullscreen, trimming"

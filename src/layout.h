@@ -13,6 +13,7 @@
 #define TW_LAYOUT_H
 
 #include <stdbool.h>
+#include <stddef.h>
 
 struct tw_fraction {
 	int num, den;
@@ -56,6 +57,16 @@ int tw_view_center(int view_width, int col_x, int col_width);
  * output.
  */
 int tw_width_step(int permille, int step, int direction);
+
+/*
+ * The width, in thousandths of the output, that makes column `index` take
+ * what the other columns fully in view leave free. `widths` are the outer
+ * widths of the `count` columns, left to right, and `view_x` is where the
+ * strip is seen from. With nothing else in view it is the whole output.
+ * Rounded down, so that what was in view stays in view.
+ */
+int tw_width_fill(int view_width, int gap, int view_x, const int *widths, size_t count,
+	size_t index);
 
 /* Whether any part of the column is on the output. */
 bool tw_column_visible(int view_x, int view_width, int col_x, int col_width);

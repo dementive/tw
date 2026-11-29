@@ -265,6 +265,28 @@ wait_until "Mod+- to leave the maximized state by a step" wide w 1152
 for _ in 1 2 3 4 5 6 7 8 9 10; do press super+minus; done
 wait_until "the column not to get narrower than one step" wide w 128
 
+# --- Filling the room the other columns leave ---------------------------------
+# Mod+Ctrl+F gives the focused column what the columns fully in view leave
+# free: beside a third (426 pixels), two thirds less a pixel, as the width is
+# in thousandths of the output and rounded down so that nothing is pushed out
+# of view. A column the strip has scrolled out of view is not counted.
+press super+7
+start_client x
+start_client y
+wait_until "the second of two windows to open at half the output" wide y 640
+press super+j
+press super+r
+press super+r
+wait_until "the first column to go round to a third" wide x 426
+press super+l
+press super+ctrl+f
+wait_until "Mod+Ctrl+F to fill what the third leaves" wide y 853
+expect_state x "activated=0 suspended=0" "the column beside it to stay in view"
+start_client z
+wait_until "a window opened beside to be half the output" wide z 640
+press super+ctrl+f
+wait_until "Mod+Ctrl+F to take the whole output when the others are out of view" wide z 1280
+
 # --- Centring a column -----------------------------------------------------------
 # A lone column goes to the middle of the output, and the pointer's position
 # in it shows where it is. Mod+C again puts the strip back.
@@ -288,4 +310,4 @@ expect_state side "$on" "a window opened beside a centred column to be in view"
 expect_state mid "activated=0 suspended=0" "both columns to be in view"
 
 stop_tw
-echo "ok: stacked columns, floating dialogs, mapping again, a remapped dialog in front, a game fullscreen without the focus, a dialog's shadow, resizing and centring a column"
+echo "ok: stacked columns, floating dialogs, mapping again, a remapped dialog in front, a game fullscreen without the focus, a dialog's shadow, resizing, filling and centring a column"
