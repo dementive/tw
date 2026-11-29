@@ -231,5 +231,61 @@ expect_state shadow "configure 0x0 $on fullscreen=0 tiled=0" "the dialog with a 
 pointer_to 480 300
 expect_line shadow "pointer enter 10 60" "the pointer to reach the dialog's shadow"
 
+# --- Resizing a column ---------------------------------------------------------
+# Mod+= and Mod+- change a column's width by a tenth of the output (128 pixels
+# of 1280), from wherever it is; Mod+R goes on cycling the presets. A window
+# opens at half the output.
+wide() { [ "$(width "$1")" = "$2" ]; }
+press super+5
+start_client w
+wait_until "a new window to open at half the output" wide w 640
+press super+equal
+wait_until "Mod+= to make the column a tenth wider" wide w 768
+press super+equal
+wait_until "Mod+= again to widen it by another tenth" wide w 896
+press super+minus
+press super+minus
+wait_until "Mod+- twice to bring it back" wide w 640
+press super+minus
+wait_until "Mod+- to make it a tenth narrower than half" wide w 512
+# From a width of its own, Mod+R goes to the first preset that is wider.
+press super+r
+wait_until "Mod+R to go to the next preset wider than a width of its own" wide w 640
+press super+r
+wait_until "Mod+R to go on to two thirds" wide w 853
+press super+r
+wait_until "Mod+R to go round to a third" wide w 426
+# The whole output is the widest, and Mod+- leaves it by a step.
+press super+f
+wait_until "Mod+F to maximize" wide w 1280
+press super+equal
+wait_until "Mod+= not to widen a maximized column" wide w 1280
+press super+minus
+wait_until "Mod+- to leave the maximized state by a step" wide w 1152
+for _ in 1 2 3 4 5 6 7 8 9 10; do press super+minus; done
+wait_until "the column not to get narrower than one step" wide w 128
+
+# --- Centring a column -----------------------------------------------------------
+# A lone column goes to the middle of the output, and the pointer's position
+# in it shows where it is. Mod+C again puts the strip back.
+press super+6
+start_client mid
+wait_until "a new window to open at half the output" wide mid 640
+pointer_to 330 100
+wait_until "the pointer to be in the window, at the left edge of the screen" \
+	last_line_matches mid pointer "pointer (enter|motion) 330 100"
+press super+c
+wait_until "Mod+C to put the column in the middle: its left edge at 320" \
+	last_line_matches mid pointer "pointer (enter|motion) 10 100"
+press super+c
+wait_until "Mod+C again to put the strip back" \
+	last_line_matches mid pointer "pointer (enter|motion) 330 100"
+# A window that opens beside a centred one is shown whole, as it always is,
+# and the strip is no longer held off its edge.
+press super+c
+start_client side
+expect_state side "$on" "a window opened beside a centred column to be in view"
+expect_state mid "activated=0 suspended=0" "both columns to be in view"
+
 stop_tw
-echo "ok: stacked columns, floating dialogs, mapping again, a remapped dialog in front, a game fullscreen without the focus, a dialog's shadow"
+echo "ok: stacked columns, floating dialogs, mapping again, a remapped dialog in front, a game fullscreen without the focus, a dialog's shadow, resizing and centring a column"

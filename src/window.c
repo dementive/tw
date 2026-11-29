@@ -4,7 +4,9 @@
  * has the focus is strip.c's business; this file carries that out, sending
  * the client only what has changed.
  */
+#include <math.h>
 #include <stdlib.h>
+#include <string.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_ext_foreign_toplevel_list_v1.h>
 #include <wlr/types/wlr_ext_image_capture_source_v1.h>
@@ -18,6 +20,7 @@
 #include <wlr/util/log.h>
 
 #include "tw.h"
+#include "config.h"
 
 #define ALL_EDGES (WLR_EDGE_TOP | WLR_EDGE_BOTTOM | WLR_EDGE_LEFT | WLR_EDGE_RIGHT)
 
@@ -83,7 +86,16 @@ struct tw_window *window_at(struct tw_server *server, double lx, double ly,
 static void window_restack(struct tw_window *window) {
 	struct tw_server *server = window->server;
 	struct wlr_scene_tree *layer = server->window_tree;
-	if (window->floating) {
+	if (window->overviewed) {
+		/* Above the top layer? No: in the overview even a fullscreen
+		 * window is an ordinary card under the bars. One being carried is
+		 * above the other cards, but still under the bars. */
+		if (window->overview_raised) {
+			layer = server->float_tree;
+		} else {
+			layer = window->floating ? server->float_tree : server->window_tree;
+		}
+	} else if (window->floating) {
 		layer = server->float_tree;
 	} else if (window->fullscreen_applied) {
 		layer = server->fullscreen_tree;
@@ -193,6 +205,191 @@ void window_show(struct tw_window *window, bool on_screen, bool wanted) {
 	}
 }
 
+/*
+ * The overview's scaling. wlroots' scene has no per-node scale, but a buffer
+ * can be drawn at another destination size, and a node can be moved. So every
+ * node under the window's surface tree has its position scaled, and every
+ * buffer its destination size, by the card's zoom. wlroots resets a surface
+ * buffer's destination on each commit and moves subsurface nodes back, so the
+ * unscaled values are remembered here and re-applied before each frame.
+ *
+ * The cache holds only the nodes that exist right now. A walk marks what it
+ * saw and the rest is dropped without being touched, since a client may
+ * destroy a subsurface at any time.
+ */
+struct tw_overview_node {
+	struct wl_list link; /* tw_window.overview_nodes */
+	struct wlr_scene_node *node;
+	bool buffer;
+	bool seen;
+	int base_x, base_y, applied_x, applied_y;
+	int base_w, base_h, applied_w, applied_h;
+};
+
+static struct tw_overview_node *overview_node_find(struct tw_window *window,
+		struct wlr_scene_node *node) {
+	struct tw_overview_node *entry;
+	wl_list_for_each(entry, &window->overview_nodes, link) {
+		if (entry->node == node) {
+			return entry;
+		}
+	}
+	return NULL;
+}
+
+static void overview_node_apply(struct tw_overview_node *entry, double zoom) {
+	/* A position wlroots put back is adopted as the unscaled one; the value
+	 * written by this function is left alone. */
+	if (entry->node->x != entry->applied_x || entry->node->y != entry->applied_y) {
+		entry->base_x = entry->node->x;
+		entry->base_y = entry->node->y;
+	}
+	int x = (int)lround(entry->base_x * zoom);
+	int y = (int)lround(entry->base_y * zoom);
+	wlr_scene_node_set_position(entry->node, x, y);
+	entry->applied_x = x;
+	entry->applied_y = y;
+	if (!entry->buffer) {
+		return;
+	}
+	struct wlr_scene_buffer *buffer = wlr_scene_buffer_from_node(entry->node);
+	if (buffer->dst_width != entry->applied_w || buffer->dst_height != entry->applied_h) {
+		entry->base_w = buffer->dst_width;
+		entry->base_h = buffer->dst_height;
+	}
+	int width = (int)lround(entry->base_w * zoom);
+	int height = (int)lround(entry->base_h * zoom);
+	wlr_scene_buffer_set_dest_size(buffer, width, height);
+	entry->applied_w = width;
+	entry->applied_h = height;
+}
+
+static void overview_walk(struct tw_window *window, struct wlr_scene_node *node,
+		double zoom) {
+	struct tw_overview_node *entry = overview_node_find(window, node);
+	if (entry == NULL) {
+		entry = calloc(1, sizeof(*entry));
+		if (entry == NULL) {
+			wlr_log(WLR_ERROR, "out of memory: a window cannot be scaled");
+			return;
+		}
+		entry->node = node;
+		entry->buffer = node->type == WLR_SCENE_NODE_BUFFER;
+		if (entry->buffer) {
+			struct wlr_scene_buffer *buffer = wlr_scene_buffer_from_node(node);
+			entry->base_w = buffer->dst_width;
+			entry->base_h = buffer->dst_height;
+			entry->applied_w = entry->base_w;
+			entry->applied_h = entry->base_h;
+		}
+		entry->base_x = node->x;
+		entry->base_y = node->y;
+		entry->applied_x = node->x;
+		entry->applied_y = node->y;
+		wl_list_insert(&window->overview_nodes, &entry->link);
+	}
+	entry->seen = true;
+	overview_node_apply(entry, zoom);
+	if (node->type == WLR_SCENE_NODE_TREE) {
+		struct wlr_scene_node *child;
+		wl_list_for_each(child, &wlr_scene_tree_from_node(node)->children, link) {
+			overview_walk(window, child, zoom);
+		}
+	}
+}
+
+static void overview_prune(struct tw_window *window) {
+	struct tw_overview_node *entry, *tmp;
+	wl_list_for_each_safe(entry, tmp, &window->overview_nodes, link) {
+		if (!entry->seen) {
+			wl_list_remove(&entry->link);
+			free(entry);
+		}
+	}
+}
+
+static void overview_mark_unseen(struct tw_window *window) {
+	struct tw_overview_node *entry;
+	wl_list_for_each(entry, &window->overview_nodes, link) {
+		entry->seen = false;
+	}
+}
+
+void window_scale(struct tw_window *window, const struct wlr_box *box, double zoom) {
+	struct tw_server *server = window->server;
+	if (!window->overviewed) {
+		window->overviewed = true;
+		wl_list_insert(&server->overviewed, &window->overview_link);
+		window_restack(window);
+	}
+	window->overview_box = *box;
+	window->overview_zoom = zoom;
+	wlr_scene_node_set_position(&window->scene_tree->node, box->x, box->y);
+	overview_mark_unseen(window);
+	overview_walk(window, &window->surface_tree->node, zoom);
+	overview_prune(window);
+}
+
+void window_scale_apply(struct tw_window *window) {
+	if (!window->overviewed || !window->scene_tree->node.enabled) {
+		/* A card off screen draws nothing and its client is suspended.
+		 * The card's next placement re-scales it anyway. */
+		return;
+	}
+	overview_mark_unseen(window);
+	overview_walk(window, &window->surface_tree->node, window->overview_zoom);
+	overview_prune(window);
+}
+
+void window_unscale(struct tw_window *window) {
+	if (!window->overviewed) {
+		return;
+	}
+	/* Only the nodes still in the tree are touched; one the client has
+	 * destroyed since the last frame is dropped unseen. */
+	overview_mark_unseen(window);
+	overview_walk(window, &window->surface_tree->node, 1.0);
+	struct tw_overview_node *entry, *tmp;
+	wl_list_for_each_safe(entry, tmp, &window->overview_nodes, link) {
+		if (entry->seen) {
+			if (entry->buffer) {
+				wlr_scene_buffer_set_dest_size(
+					wlr_scene_buffer_from_node(entry->node), 0, 0);
+			}
+			wlr_scene_node_set_position(entry->node, entry->base_x, entry->base_y);
+		}
+		wl_list_remove(&entry->link);
+		free(entry);
+	}
+	wl_list_remove(&window->overview_link);
+	window->overviewed = false;
+	window->overview_raised = false;
+	window_restack(window);
+}
+
+void window_overview_raise(struct tw_window *window, bool raised) {
+	if (window->overview_raised == raised) {
+		return;
+	}
+	window->overview_raised = raised;
+	window_restack(window);
+	if (raised) {
+		wlr_scene_node_raise_to_top(&window->scene_tree->node);
+	}
+}
+
+void window_show_overview(struct tw_window *window, bool on_screen, bool wanted) {
+	window_draw(window, on_screen);
+	/* A card shows the window, never its menus. */
+	wlr_scene_node_set_enabled(&window->popup_tree->node, false);
+	/* Being recorded, it is seen even off screen. */
+	wanted = wanted || window->captures > 0;
+	if (window->suspended == wanted) {
+		window->suspended = !wanted;
+		wlr_xdg_toplevel_set_suspended(window->xdg_toplevel, !wanted);
+	}
+}
+
 void window_set_floating(struct tw_window *window, bool floating) {
 	window->floating = floating;
 	window_restack(window);
@@ -208,6 +405,23 @@ void window_set_floating(struct tw_window *window, bool floating) {
 		window->cut_left = window->cut_right = 0;
 		wlr_xdg_toplevel_set_size(window->xdg_toplevel, 0, 0);
 	}
+}
+
+/* The first rule that matches what the window has told us so far. */
+static const struct tw_rule *rule_find(const struct wlr_xdg_toplevel *toplevel) {
+	for (size_t i = 0; i < LENGTH(window_rules); i++) {
+		const struct tw_rule *rule = &window_rules[i];
+		if (rule->app_id != NULL &&
+				(toplevel->app_id == NULL || strcmp(rule->app_id, toplevel->app_id) != 0)) {
+			continue;
+		}
+		if (rule->title != NULL &&
+				(toplevel->title == NULL || strstr(toplevel->title, rule->title) == NULL)) {
+			continue;
+		}
+		return rule;
+	}
+	return NULL;
 }
 
 /* A dialog: has a parent, or cannot be resized. */
@@ -364,6 +578,7 @@ static void decoration_detach(struct tw_window *window) {
 static void window_unmap(struct tw_window *window) {
 	struct tw_server *server = window->server;
 	window->mapped = false;
+	window_unscale(window);
 	window_draw(window, false);
 	strip_remove(window);
 	x11_window_closed(server);
@@ -404,7 +619,7 @@ static void handle_map(struct wl_listener *listener, void *data) {
 	const char *app_id = window->xdg_toplevel->app_id;
 	wlr_log(WLR_DEBUG, "map %s %dx%d workspace=%zu decorations=%s%s%s",
 		app_id != NULL ? app_id : "(no app_id)", window->width, window->height,
-		workspace_index(server->active) + 1, window->decoration != NULL ? "server" : "client",
+		workspace_index(window->workspace) + 1, window->decoration != NULL ? "server" : "client",
 		window->fullscreen ? " fullscreen" : "", window->floating ? " floating" : "");
 }
 
@@ -433,14 +648,15 @@ static void initial_commit(struct tw_window *window) {
 	struct wlr_xdg_toplevel *toplevel = window->xdg_toplevel;
 	decoration_apply(window);
 
-	window->floating = wants_float(toplevel);
+	window->rule = rule_find(toplevel);
+	window->floating = wants_float(toplevel) || (window->rule != NULL && window->rule->floating);
 	bool fullscreen = toplevel->requested.fullscreen &&
 		(!window->floating || toplevel->parent == NULL);
 	bool tiled = !window->floating || fullscreen;
 	/* With no output showing the workspace, it picks its own size for now. */
 	int width = 0, height = 0;
 	if (tiled) {
-		strip_initial_size(window->server, fullscreen, &width, &height);
+		strip_initial_size(window->server, fullscreen, &width, &height, window->rule);
 	}
 	struct wlr_xdg_toplevel_configure configure = {
 		/* tw has no maximized or minimized state and no window menu: told
@@ -475,6 +691,10 @@ static void handle_commit(struct wl_listener *listener, void *data) {
 	if (!window->floating) {
 		/* Its geometry may have moved within its surface. */
 		window_update_clip(window);
+	} else if (window->overviewed) {
+		/* Re-place it in its card; a dialog that resized must not go back
+		 * to its normal position for a frame. */
+		strip_arrange(window->server);
 	} else if (workspace_boxes(window->server, window->workspace, &area, &full)) {
 		/* Its size is its own, so re-centre when it changes. */
 		window_centre(window, &area);
@@ -487,6 +707,7 @@ static void handle_destroy(struct wl_listener *listener, void *data) {
 	if (window->mapped) {
 		window_unmap(window);
 	}
+	window_unscale(window);
 	/* The decoration object can outlive this handler; it must not call back
 	 * into listeners that live in the memory freed below. */
 	if (window->decoration != NULL) {
@@ -541,6 +762,8 @@ static void handle_new_toplevel(struct wl_listener *listener, void *data) {
 	}
 	window->server = server;
 	window->xdg_toplevel = toplevel;
+	wl_list_init(&window->overview_nodes);
+	wl_list_init(&window->overview_link);
 
 	bool ok = (window->scene_tree = wlr_scene_tree_create(server->window_tree)) != NULL;
 	ok = ok && (window->surface_tree =

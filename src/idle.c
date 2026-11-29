@@ -114,6 +114,11 @@ static void set_blanked(struct tw_server *server, bool blanked) {
 	if (server->blanked == blanked) {
 		return;
 	}
+	if (blanked) {
+		/* No overview on a screen that goes dark; it comes back to the
+		 * normal view. */
+		strip_overview_close(server);
+	}
 	server->blanked = blanked;
 	outputs_power(server, !blanked);
 	runner_run(&server->screen_commands);

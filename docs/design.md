@@ -10,6 +10,7 @@ change has to keep are in [CLAUDE.md](../CLAUDE.md).
 - [The clipboard](#the-clipboard)
 - [Recording a window](#recording-a-window)
 - [On battery](#on-battery)
+- [The lock screen: tw-lock](#the-lock-screen-tw-lock)
 - [The launcher: tw-launch](#the-launcher-tw-launch)
 - [Setting the screens: tw-monitors](#setting-the-screens-tw-monitors)
 - [What a bar would show: tw-control](#what-a-bar-would-show-tw-control)
@@ -21,11 +22,11 @@ change has to keep are in [CLAUDE.md](../CLAUDE.md).
 - [Power profiles: tw-power](#power-profiles-tw-power)
 - [Thunderbolt](#thunderbolt)
 
-What tw's C code does is in `src/`. `tw-launch` and `tw-notify` are
-programs of their own in `apps/`, sharing their drawing (`apps/common/`) but
-no code with tw. Everything else is shell scripts and
-unit files in `data/`, installed with tw but not part of the compositor:
-they would work under another one.
+What tw's C code does is in `src/`. tw's own programs are in `apps/`
+(`tw-lock`, `tw-launch`, `tw-monitors`, `tw-control`, `tw-notify`), sharing
+their drawing (`apps/common/`) but no code with tw. Everything else is shell
+scripts and unit files in `data/`, installed with tw but not part of the
+compositor: they would work under another one.
 
 ## The strip
 
@@ -58,10 +59,51 @@ first configure carries the window's whole state (`initial_commit()` in
 what it was last told, which wlroots keeps, and one hidden at the time
 would come back `suspended` and might never draw.
 
+**Window rules** (`window_rules` in `config.h`, `rule_find()` in `window.c`).
+The first rule whose `app_id` (exactly) and `title` (a part of it) match what
+the window has said by its first commit is kept in `window->rule`: found once,
+in `initial_commit()`, so that the window is configured the way the rule says
+from its first frame, and a program that sets its app_id or title only after
+it has mapped gets none. A rule can make a window a dialog (`floating`), send
+it to a workspace of the focused monitor (`workspace`: 1 to 9, or 10 for the
+scratchpad) and give its column a width (`width`). A window sent to another
+workspace opens there without taking the focus from the one in view
+(`strip_add()` puts it in that workspace and leaves `server->active` alone).
+A rule costs one string comparison per rule as a window first commits.
+
 tw has no maximized or minimized state and no window menu, and tells each
 window so as it appears (`wm_capabilities`: fullscreen only). Left to
 wlroots' default, a program that draws its own title bar (GTK 4) shows
 buttons for them that do nothing.
+
+**Column width.** A column has a preset (`width_idx`, cycled by Mod+R), or
+a width of its own in thousandths of the output (`permille`) once Mod+= or
+Mod+- has resized it by `resize_step`, which `tw_width_step()` keeps between
+one step and the whole output; Mod+R from a width of its own goes to the first
+preset wider than it. `maximized` overrides both and is left by a step.
+**Centring** (Mod+C, `action_center_column()`) sets the workspace's `view_x`
+to `tw_view_center()` clamped. `tw_view_clamp()` lets a strip that fits on the
+output sit anywhere on it, so a lone column can be centred; a longer strip
+still never shows blank space past its ends. A workspace with no columns has
+its view reset, so the next window does not open off-centre. A second press
+puts `view_x` back at 0, and the usual smallest scroll then shows the column.
+
+**The scratchpad and going back.** A desk has `TW_SLOTS` (10) workspaces:
+the nine of the numbering and `TW_SCRATCH`, an ordinary strip that Mod+S
+shows in place of the workspace there and, pressed again, leaves for the
+one before (`desk->previous`, kept by `desk_show()` whenever the shown
+workspace changes; Mod+Shift+Tab goes back to it). It has no card in the
+overview: opening the overview first leaves it, and nothing can show it while
+the overview is open (`workspace_activate()` refuses). Mod+Shift+S carries
+the focused column there without following it (`window_carry()` with
+`follow` false, so the focus stays on what is left); from the scratchpad it
+carries it back to the workspace the scratchpad was opened from, and follows.
+A monitor that goes away takes its scratchpad along with its other workspaces
+(`desks_merge()`). Mod+Tab goes back to the window focused before the
+current one (`server->previous`, set by `focus_update()` as the focus
+changes, cleared as that window unmaps), on whichever workspace or monitor it
+is. The scratchpad terminal (Mod+Shift+T) is `footclient -a scratch`, which
+the `scratch` rule sends there at two thirds of the width.
 
 **Outputs.** Each monitor has nine workspaces of its own, a desk
 (`struct tw_desk`), and its output shows one of them (`desk->shown`); Mod+1
@@ -287,6 +329,75 @@ scene node (no frame callbacks) and sends it the xdg `suspended` state.
 That is the battery win of a scrolling layout: most windows are not being
 drawn.
 
+**The overview (Mod+O).** Every monitor shows its own desk as a vertical
+column of its nine workspaces, the one it shows centred at `overview_zoom`
+(0.5) and the others above and below at `overview_peer_scale` of that,
+`overview_gap` of the shown card's height apart. It is one state for all
+monitors, as in niri: `server->overview_open`, not one per output. Each card
+is the workspace's current view, scaled; a workspace with two columns shows
+both if they fit the view, exactly as it would on screen. Clients are not
+resized or configured: `window_scale()` moves each window's scene tree into
+its card and scales every node and buffer under it, and `window_unscale()`
+puts them back. niri draws every card the same size; the smaller neighbours
+are tw's choice, a cue for the shown workspace in a compositor that draws no
+borders.
+
+wlroots' scene has no per-node scale, but a buffer can be drawn at another
+destination size, so that is what a card is: for every buffer in a window's
+surface tree, `dest_size = size * zoom`, and for every node its position
+scaled. wlroots resets a surface buffer's destination on each client commit
+and moves subsurface nodes back, so the unscaled values are kept in
+`window->overview_nodes` and re-applied before every frame
+(`window_scale_apply()`). No texture is made. tw draws one dim rectangle per
+output (`overview_backdrop_color`) in its own scene layer under all windows,
+so the wallpaper and bottom layers dim while top and overlay layers stay
+above, and one rectangle under each workspace on the output
+(`overview_card_color`), so a card has an edge and an empty workspace can be
+seen. All of them are made when the overview opens and destroyed when it
+closes; a card off the output keeps no node.
+
+The shown workspace of each desk stays live and keeps drawing; the other
+eight stay xdg-suspended and show their last frame. Cards that miss the
+output have their windows disabled, so the overview costs nothing for what
+is not on screen. Moving, resizing, closing or carrying a column still goes
+through the normal actions; `strip_arrange()` scrolls the shown workspace's
+card to its focus at once (the overview does not glide) and re-places
+everything. The cache of scaled nodes exists only while the overview is
+open.
+
+The keyboard is the overview's: `focus_update()` gives it to no surface
+unless a top or overlay layer surface asked for it, so typing reaches no
+window. All configured bindings still run first; on top of them, and only
+while the overview has the keyboard, Escape and Return toggle it closed and
+the unmodified arrows move the focus column or the window above or below
+(else the workspace). Pointer focus is the same: a top or overlay layer
+under the pointer can be clicked, and everything else is the overview's.
+A left click on a card (a press that moved less than
+`overview_drag_threshold`) focuses its window and closes; a click on the
+backdrop focuses that monitor and stays; a plain wheel steps the workspace
+of the monitor under the pointer (50 ms apart), Shift or a tilted wheel
+steps a column, and with Mod the wheel keeps its normal bindings. A press
+that moves carries the window: its column, or the dialog itself, is drawn
+above the other cards and follows the pointer (the drag wakes it if its
+workspace was frozen), and the workspace under the pointer's middle is lit
+with `overview_card_target_color`. Let go, the column goes to that
+workspace beside the column under the pointer, on the side its middle is
+on, or at the end of an empty one; a drop outside every card puts it back,
+and one on its own workspace changes nothing. `window_carry()` does the
+move, so the dropped window is focused and its workspace comes to the
+middle; the overview stays open. A key cancels the carry before its binding
+runs. The hot corner is the top-left pixel of a monitor, entering it only
+(sitting there does nothing more), and it toggles the overview. It does
+nothing while any monitor shows a fullscreen window; Mod+O still opens the
+overview there, as over any window.
+
+A fullscreen window may be in the overview: `Mod+O` works over it, its
+window is moved into the ordinary window layer for the duration so top and
+overlay layers stay above, and `output_fullscreen()` reports none, so no
+direct scanout, VRR or tearing while it lasts. On close the window is
+fullscreen again. Locking and blanking close the overview; unplugging one
+monitor leaves the others showing theirs.
+
 **Focus.** Each workspace has `focused` (tiled or floating; gets the
 keyboard) and `tiled` (the strip's focus, which the view scrolls to). They
 differ only while a dialog is focused. Focus has two parts, both derived by
@@ -295,8 +406,8 @@ differ only while a dialog is focused. Focus has two parts, both derived by
 - the active window: the focused window of the active workspace. Its client
   is told it is activated, and tw draws nothing to mark it;
 - the keyboard, which goes to the lock screen if locked, else to a layer
-  surface that asked for exclusive focus (a launcher), else to the active
-  window.
+  surface that asked for exclusive focus (a launcher), else nowhere while
+  the overview is open, else to the active window.
 
 Change `workspace->focused`, `server->active`, `server->keyboard_layer` or
 the lock state, then call `focus_update()`. Nothing else sends focus events.
@@ -329,7 +440,9 @@ over.
 (`focus_follows_mouse` and `cursor_follows_focus` in `config.h`). The
 pointer moved onto another window gives it the focus (`focus_follow()` in
 `input.c`), as a click does; moved onto another output, over no window
-there, it gives that output the focus, so the next window opens on it. Only
+there, it gives that output the focus, so the next window opens on it.
+In the overview a card takes no hover focus, but moving onto another
+monitor still focuses that monitor. Only
 movement onto a window counts, as in sway: `server->hovered` is the window
 under the pointer when it last moved or was last given to what is under it
 (`pointer_refocus()`), and the focus follows only onto a window other than
@@ -370,6 +483,28 @@ changes, after each pointer movement and when the client sets the region
 binding releases a lock. Taking hold only inside the region is what the
 protocol asks, and wlroots cannot confine a pointer that starts outside
 it: the pointer would roam free while the client thinks it confined.
+
+**Hiding the pointer** (`input.c`, "The pointer's picture"). A key hides it
+(`hide_cursor_when_typing`), and so does `hide_cursor_after_seconds` without
+the mouse moving; the mouse, a button or the wheel shows it. What it looks
+like is also kept in `server` (`cursor_surface`, `cursor_name`), because
+wlroots has no way to hide the cursor and show it as it was: every picture
+set goes through `cursor_set_name()` or `cursor_set_surface()`, and showing
+it again sets the kept one. The delay is one timer, armed when the pointer is
+shown and not per event: events only record `pointer_ms`, and the timer, when
+it fires, hides the pointer or sleeps for what is left. Hidden, nothing runs.
+A held button keeps it shown and the timer is not re-armed until the next
+pointer event. Typing does not hide it while a button is held or a window is
+carried.
+
+**Programs that hold the keyboard** (keyboard-shortcuts-inhibit). A virtual
+machine or remote desktop asks for every key while its window has the
+keyboard. `shortcuts_inhibit_update()` activates the inhibitor of the surface
+with the keyboard, and `focus_update()` calls it as that changes; while one
+is in force `run_bindings()` skips every binding but Mod+Shift+Escape
+(`action_shortcuts_override()`), which toggles `inhibitor->data` so a program
+that holds on forever can be left. The virtual terminal switch and a locked
+session are checked before it and unaffected.
 
 **Drag and drop.** A client starts a drag from a button press; tw lets it
 if the press was real (its serial) and the session is not locked, and
@@ -535,7 +670,8 @@ would otherwise stay dark until something else touched it. Input tries such
 outputs again, at most once a second while it lasts, so that one that keeps
 refusing does not fill the log at the pointer's rate.
 
-**Lock** (`lock.c`). tw draws no lock screen. A lock client (swaylock) asks
+**Lock** (`lock.c`). tw draws no lock screen. A lock client (`tw-lock`,
+[below](#the-lock-screen-tw-lock)) asks
 for the lock through ext-session-lock, or tw takes it by itself with
 `lock_now()`: on Mod+Alt+L, after `lock_after_seconds` without input, and
 when the laptop's own screen is left the only one behind a closed lid: the
@@ -551,18 +687,19 @@ in that state starts the locker again, at most once a second. A lock
 surface's first picture takes the pointer if it is under it, which rests as
 the locker arrives: a click reaches it without the mouse moving first.
 
-A locker that is installed but cannot start (its config rejected after an
-update, a library missing) leaves the session locked with nobody to unlock
+A locker that is installed but cannot start (a library missing, PAM
+refusing to load) leaves the session locked with nobody to unlock
 it. tw does not unlock by itself; any ext-session-lock client may take the
-lock over and unlock it, so the way out is from a text console: a locker
-that works, started with `WAYLAND_DISPLAY` set to tw's socket (for
-swaylock, `swaylock -C /dev/null` skips a broken config).
+lock over and unlock it, so the way out is from a text console: start a
+locker that works as the same user, with `XDG_RUNTIME_DIR` and
+`WAYLAND_DISPLAY` pointing at tw's socket.
 
 The lock client is told `locked` only once the curtain is on every screen,
 as ext-session-lock requires: each output remembers its `commit_seq` as the
 curtain comes down, and its `present` event for a later frame marks it shown
-(`lock_confirm()`). An output that is off counts as shown. `swaylock -f`
-waits for `locked`, so it returns only once nothing unlocked can be seen.
+(`lock_confirm()`). An output that is off counts as shown. A locker that
+waits for `locked` (tw-lock does) returns only once nothing unlocked can be
+seen.
 
 What a lock guarantees (no bindings but VT switching, input only to lock
 surfaces, locked until a new client unlocks) is a rule in
@@ -809,6 +946,40 @@ charge as it starts, because a notification sent before `tw-session` has
 told D-Bus where the session is would start the notification service
 without a display; the battery's next announcement comes soon enough.
 
+## The lock screen: tw-lock
+
+`tw-lock` is tw's lock client, in `apps/lock/`. It speaks
+ext-session-lock-v1 as any lock client would, so tw's half is the one
+[Lock](#screen-off-and-lock) describes; it works under another compositor
+that implements the protocol too.
+
+It covers every screen with a black picture and draws one box in the middle
+of each, with `draw.c` as the other apps draw. The box shows one dot per
+character of the password and one line under it: what to do, that it is
+checking, that the password was wrong, or that Caps Lock is on. There is no
+image, blur, clock or animation, and the pointer is told to show no cursor.
+
+The check is PAM's: `pam_service` in `apps/lock/config.h` names the file in
+`/etc/pam.d` to use, and that is `login`, the one a console login uses
+(swaylock's own file only included it). So the password rules, the failure
+count and the keyring handover are the machine's, not tw's. It runs in a
+child of its own, one child per attempt, which writes PAM's answer to a
+pipe and exits. That is what keeps the box drawing and reading keys through
+PAM's failure delay (`FAIL_DELAY` in `/etc/login.defs`, three seconds
+here). The password is not checked while it is empty, and both processes
+wipe their copy once the answer is in; on success tw-lock sends
+`unlock_and_destroy` and waits for the server to take it, as the protocol
+asks before a client leaves.
+
+Nothing runs between keystrokes: no timer, no repaint, no process but the
+locker. A key redraws each screen with a fresh picture. That picture is the
+cost while locked: one buffer per screen as large as the screen at its
+scale, and nothing else. A screen that appears while locked gets its lock
+surface when the compositor announces it.
+
+What only a hand check can reach with the real PAM stack and real screens
+is in [testing.md](testing.md#what-no-test-reaches).
+
 ## The launcher: tw-launch
 
 `tw-launch` (`apps/launch/`) starts programs. tw runs it for Mod+D and
@@ -949,8 +1120,8 @@ looks for devices until the list is closed; a device found is paired,
 trusted and connected by one Return. Both agents and the looking go with
 the connection when the box closes.
 
-**The session.** Lock runs the locker (`swaylock -f`, which returns once
-the session is locked); restart and power off go
+**The session.** Lock runs `tw-lock`, which locks the session and takes the
+password; restart and power off go
 through `systemctl`. Logging out stops tw as Mod+Shift+E does, by SIGTERM
 to the compositor, whose process the Wayland socket names
 (`box_compositor_pid()`). Logging out, restarting and powering off ask for

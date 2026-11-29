@@ -214,7 +214,9 @@ bool output_set_power(struct tw_output *output, bool on) {
  * not scrolled away or hidden behind the lock. */
 static struct tw_window *output_fullscreen(const struct tw_output *output) {
 	struct tw_workspace *workspace = output_workspace(output);
-	if (workspace == NULL) {
+	if (workspace == NULL || output->server->overview_open) {
+		/* In the overview a fullscreen window is an ordinary card: no
+		 * direct scanout, VRR or tearing while it lasts. */
 		return NULL;
 	}
 	struct tw_window *window = workspace_fullscreen(workspace);
@@ -358,6 +360,14 @@ static void handle_frame(struct wl_listener *listener, void *data) {
 	if (scene_output == NULL) {
 		return; /* left dark; see output_enter() */
 	}
+	/* A client commit puts a surface buffer's destination size back; do not
+	 * let the overview's cards snap to full size for a frame. */
+	if (server->overview_open) {
+		struct tw_window *window;
+		wl_list_for_each(window, &server->overviewed, overview_link) {
+			window_scale_apply(window);
+		}
+	}
 
 	/* Too soon after the last frame while capped: held back until its turn,
 	 * and so is the frame-done event, so that a client waiting for it (most
@@ -414,6 +424,16 @@ static void handle_request_state(struct wl_listener *listener, void *data) {
 
 /* Detaches an output from its wlr_output and frees it. */
 static void output_free(struct tw_output *output) {
+	if (output->overview_backdrop != NULL) {
+		wlr_scene_node_destroy(&output->overview_backdrop->node);
+		output->overview_backdrop = NULL;
+	}
+	for (size_t i = 0; i < TW_WORKSPACES; i++) {
+		if (output->overview_cards[i] != NULL) {
+			wlr_scene_node_destroy(&output->overview_cards[i]->node);
+			output->overview_cards[i] = NULL;
+		}
+	}
 	if (output->frame_timer != NULL) {
 		wl_event_source_remove(output->frame_timer);
 	}
@@ -946,6 +966,7 @@ void output_init(struct tw_server *server) {
 	struct wlr_scene_tree *root = &server->scene->tree;
 	server->layer_trees[0] = wlr_scene_tree_create(root);
 	server->layer_trees[1] = wlr_scene_tree_create(root);
+	server->overview_tree = wlr_scene_tree_create(root);
 	server->window_tree = wlr_scene_tree_create(root);
 	server->layer_trees[2] = wlr_scene_tree_create(root);
 	server->fullscreen_tree = wlr_scene_tree_create(root);

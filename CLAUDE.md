@@ -44,8 +44,9 @@ library out of `/usr/local`.
 window and an `output <name>` line per monitor. `-b <seconds>` and
 `-l <seconds>` override the screen-blanking and locking timeouts,
 `-x <seconds>` how long after the last X11 program the X
-server is stopped, and `-m <seconds>` how long a monitor that went away is
-waited for before its windows move.
+server is stopped, `-m <seconds>` how long a monitor that went away is
+waited for before its windows move, and `-c <seconds>` how long the pointer
+is still before it is hidden.
 
 Never run `data/tw-session` from inside a desktop session to try it out: it
 publishes its `WAYLAND_DISPLAY` to the user's D-Bus and systemd environment.
@@ -56,22 +57,22 @@ what it would do and starts nothing.
 
 | File | Role |
 | --- | --- |
-| `src/config.h` | All configuration, compile-time: layout, input, timeouts, programs, key and mouse bindings |
+| `src/config.h` | All configuration, compile-time: layout, window rules, the overview, input, timeouts, programs, key and mouse bindings |
 | `src/machines.h` | What depends on the machine: its outputs. An entry per machine; tw takes the one named after the board as it starts (`machine_pick()`), else the last. Then `monitors`: screens carried between machines, by make and model |
 | `src/tw.h` | The server struct and every function shared between files, grouped by file in the order `main()` starts them, as below |
 | `src/main.c` | Startup, options, teardown, `spawn()`, `program_find()`, `runner_run()` (a command per state, one at a time) |
 | `src/output.c` | Outputs, which workspace each shows, which mode each runs in, scene layers, the frame handler and its cap on battery, VRR and tearing for a fullscreen window, outputs set by a program (wlr-output-management), a new renderer after a GPU reset |
 | `src/layer.c` | Layer shell: launchers, notifications, wallpapers, bars, and their menus |
-| `src/window.c` | One window: its xdg-shell client, scene nodes, size and state sent, menus (popups), title-bar mode, focus requests (xdg-activation), the window list and recording a window |
-| `src/strip.c` | Where windows go: each monitor's nine workspaces (its desk) and what happens to them when it goes away, columns, floating dialogs, fullscreen, focus, `strip_arrange()`, scroll animation and swipes, and the actions bound to keys |
-| `src/input.c` | Keyboards and pointers (real and virtual), bindings of keys, mouse buttons and the wheel, a mouse button held as Mod, pointer lock and confinement, drag and drop, moving windows and holding the strip with Mod and the mouse, touchpad settings and gestures, lid switch, seat |
+| `src/window.c` | One window: its xdg-shell client, scene nodes, size and state sent, menus (popups), title-bar mode, focus requests (xdg-activation), the window list, recording a window, and its scaled card in the overview |
+| `src/strip.c` | Where windows go: each monitor's nine workspaces and scratchpad (its desk) and what happens to them when it goes away, columns, floating dialogs, fullscreen, focus, `strip_arrange()`, scroll animation and swipes, the overview, and the actions bound to keys |
+| `src/input.c` | Keyboards and pointers (real and virtual), bindings of keys, programs holding the keyboard, the pointer hiding, mouse buttons and the wheel, a mouse button held as Mod, pointer lock and confinement, drag and drop, moving windows and holding the strip with Mod and the mouse, touchpad settings and gestures, the hot corner and the overview's keys and pointer, lid switch, seat |
 | `src/clipboard.c` | Keeps what was copied for when its program exits |
 | `src/idle.c` | Screen blanking and locking after inactivity, idle inhibitors and a fullscreen window holding them off, keyboards and mice let sleep while the screen is off (`tw-power away`, `back`) |
-| `src/lock.c` | Session lock for swaylock; locking by itself (`lock_now()`) and starting the locker |
+| `src/lock.c` | Session lock (ext-session-lock-v1): the curtain, the lock surfaces and where they go; locking by itself (`lock_now()`) and starting the locker |
 | `src/power.c` | On battery: learns from udev when the power cable moves, slows the outputs, runs the power-profile command, warns on a low battery |
 | `src/x11.c` | X11 display sockets; starts xwayland-satellite on the first X11 client, stops it when none is left |
 | `src/layout.c` | Strip maths: column widths, stacking, scrolling, the spring; which refresh rate on battery; what the power supplies and the lid call for, and which screen is the laptop's own. Pure functions, no wlroots, unit tested |
-| `apps/` | tw's own programs, each running only while needed. `common/draw.c`: a picture in shared memory, text through fontconfig and FreeType; `common/box.c`: the box in the middle of the screen, its keys and mouse; `common/bus.c`: D-Bus messages with no library (pure, unit tested), and `common/dbus.c`, a connection to the system bus. `control/`: `tw-control` (Mod+Escape), Wi-Fi through iwd, Bluetooth through BlueZ, sound, light, battery, power mode and the session in one box. `launch/`: `tw-launch`, the launcher (Mod+D) and the screen-sharing chooser (`--dmenu`). `monitors/`: `tw-monitors`, screens on and off, mode, scale, place, and `--apply`, which tw runs as screens come and go. `notify/`: `tw-notify`, the list, its window and the session-bus conversation. Each has its `config.h` |
+| `apps/` | tw's own programs, each running only while needed. `common/draw.c`: a picture in shared memory, text through fontconfig and FreeType; `common/box.c`: the box in the middle of the screen, its keys and mouse; `common/bus.c`: D-Bus messages with no library (pure, unit tested), and `common/dbus.c`, a connection to the system bus. `control/`: `tw-control` (Mod+Escape), Wi-Fi through iwd, Bluetooth through BlueZ, sound, light, battery, power mode and the session in one box. `launch/`: `tw-launch`, the launcher (Mod+D) and the screen-sharing chooser (`--dmenu`). `lock/`: `tw-lock`, the lock screen (Mod+Alt+L, the lid, idle), a client of ext-session-lock-v1 that checks the password through PAM. `monitors/`: `tw-monitors`, screens on and off, mode, scale, place, and `--apply`, which tw runs as screens come and go. `notify/`: `tw-notify`, the list, its window and the session-bus conversation. Each has its `config.h` |
 | `data/tw-session` | Session start script: picks the GPUs, points programs at the keyring, keeps the accessibility bus off, says what to do when tw cannot start |
 | `data/tw-gpu`, `tw-power`, `tw-bluetooth` | The three commands that need root. Each comes with a root helper (`*-root`), a system unit (`*@.service.in`) and a polkit rule (`*.rules`) |
 | `data/` (rest) | udev rules, the Bluetooth blacklist, timer and service drop-in, the accessibility drop-in, the logind drop-in for the power key, the sleep keys and the lid, the Thunderbolt rule, the login-screen entry, the portal configuration, the D-Bus entry that starts `tw-notify`, and `post-install.sh`, which `meson install` runs to have the system read all of it |

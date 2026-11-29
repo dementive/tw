@@ -28,6 +28,31 @@ static const struct tw_fraction column_widths[] = {{1, 3}, {1, 2}, {2, 3}};
 static const size_t default_column_width = 1; /* index into column_widths */
 
 /*
+ * Mod+= and Mod+- make the focused column one step wider or narrower: this
+ * fraction of the output, between one step and the whole output. Mod+R still
+ * cycles through column_widths, and Mod+C centres the column.
+ */
+static const struct tw_fraction resize_step = {1, 10};
+
+/*
+ * What a window is told when it first appears. The first rule whose app_id
+ * (exactly) and title (a part of it) match is used; a rule leaves out what it
+ * has no say in. `floating`: a dialog, centred at the size its program
+ * chooses. `workspace`: 1 to 9, or 10 for the scratchpad (Mod+S), on the
+ * focused monitor, where it opens without taking the focus from the
+ * workspace in view. `width`: its column's width as a fraction of the output.
+ * Only what a program has set by its first commit counts: look at what it
+ * says with `tw -d`, which logs each window's app_id as it maps.
+ */
+static const struct tw_rule window_rules[] = {
+	/* app_id                        title                 floating workspace width */
+	{.app_id = "scratch",                                          .workspace = TW_SCRATCH + 1,
+	 .width = {2, 3}}, /* the scratchpad's terminal, Mod+Shift+T */
+	{.app_id = "firefox", .title = "Picture-in-Picture",  .floating = true},
+	{.app_id = "org.pulseaudio.pavucontrol",              .floating = true},
+};
+
+/*
  * Stiffness of the spring that glides the strip to its place. Higher is
  * snappier (niri uses 800); 0 turns the animation off and the strip jumps.
  * Nothing is drawn or computed once the strip has arrived.
@@ -42,6 +67,30 @@ static const int scroll_stiffness = 800;
  * returns.
  */
 static const int monitor_wait_seconds = 5;
+
+/*
+ * The overview (Mod+O, or the pointer moved into a monitor's top-left pixel):
+ * every monitor shows the workspaces of its own desk in a vertical column,
+ * the shown one centred at overview_zoom and the others at that times
+ * overview_peer_scale, with overview_gap of the shown card's height between
+ * them. It is a view: clients keep their sizes and are not configured. The
+ * shown workspace of each monitor keeps drawing; the others stay suspended
+ * and show their last frame. overview_backdrop_color is drawn behind the cards
+ * (alpha 0 draws nothing), and overview_card_color under each workspace so
+ * that a card has an edge and an empty workspace can be seen; the card under
+ * a window being dragged between workspaces takes the target color. All three
+ * are premultiplied, as wlroots takes them. The hot corner does nothing while
+ * a fullscreen window is showing on any monitor; Mod+O still works there.
+ */
+static const bool overview_hot_corner = true;
+static const struct tw_fraction overview_zoom = {1, 2};
+static const struct tw_fraction overview_peer_scale = {85, 100};
+static const struct tw_fraction overview_gap = {1, 10};
+static const float overview_backdrop_color[4] = {0.0f, 0.0f, 0.0f, 0.55f};
+static const float overview_card_color[4] = {0.14f, 0.15f, 0.18f, 0.90f};
+static const float overview_card_target_color[4] = {0.26f, 0.30f, 0.40f, 0.92f};
+/* How far a press must move to carry a window instead of clicking it. */
+static const int overview_drag_threshold = 8;
 
 /*
  * Variable refresh rate (VRR: FreeSync, "G-Sync compatible") while a window is
@@ -74,6 +123,15 @@ static const bool touchpad_disable_while_typing = true;
  */
 static const bool focus_follows_mouse = true;
 static const bool cursor_follows_focus = true;
+
+/*
+ * The pointer is hidden while a key is typed, and after it has not moved for
+ * hide_cursor_after_seconds (0: never); the mouse, a button or the wheel
+ * brings it back. A hidden pointer costs no cursor update and no wakeup;
+ * `tw -c` overrides the delay.
+ */
+static const bool hide_cursor_when_typing = true;
+static const int hide_cursor_after_seconds = 5;
 
 /*
  * A swipe with this many fingers belongs to tw: sideways drags the strip,
@@ -191,7 +249,12 @@ static const char launcher[] = "tw-launch";
 /* Wi-Fi, Bluetooth, sound, light, the battery, the power mode and the
  * session in one box (apps/control); the same key closes it. */
 static const char control[] = "tw-control";
-static const char locker[] = "swaylock";
+/* The lock screen is tw's own (apps/lock): it covers every screen, takes the
+ * password and asks PAM (/etc/pam.d/login) to check it. Another
+ * ext-session-lock client does instead; its name goes here. */
+static const char locker[] = "tw-lock";
+/* The scratchpad's terminal: the rule above sends app_id "scratch" there. */
+static const char scratch_terminal[] = "footclient -E -N -a scratch || foot -a scratch";
 static const char screenshot[] = "grim";
 static const char screenshot_region[] = "grim -g \"$(slurp)\"";
 
@@ -342,6 +405,7 @@ static const size_t clipboard_keep_bytes = 64 << 20;
 static const struct tw_binding bindings[] = {
 	/* modifiers    key                 action                              argument */
 	{MOD,           XKB_KEY_t,          action_spawn,                       {.s = terminal}},
+	{MOD | SHIFT,   XKB_KEY_t,          action_spawn,                       {.s = scratch_terminal}},
 	{MOD,           XKB_KEY_d,          action_spawn,                       {.s = launcher}},
 	{MOD,           XKB_KEY_space,      action_spawn,                       {.s = launcher}},
 	{MOD,           XKB_KEY_Escape,     action_spawn,                       {.s = control}},
@@ -377,10 +441,25 @@ static const struct tw_binding bindings[] = {
 	{MOD,           XKB_KEY_comma,      action_consume,                     {0}},
 	{MOD,           XKB_KEY_period,     action_expel,                       {0}},
 
-	/* Column width. */
+	/* Column width, and the way back: Mod+Tab to the window you were on,
+	 * Mod+Shift+Tab to the workspace. */
 	{MOD,           XKB_KEY_r,          action_cycle_width,                 {0}},
+	{MOD,           XKB_KEY_equal,      action_resize_width,                {.i = +1}},
+	{MOD,           XKB_KEY_minus,      action_resize_width,                {.i = -1}},
+	{MOD,           XKB_KEY_c,          action_center_column,               {0}},
+	{MOD,           XKB_KEY_Tab,        action_focus_previous,              {0}},
+	{MOD | SHIFT,   XKB_KEY_Tab,        action_workspace_previous,          {0}},
+	/* The scratchpad, a tenth workspace of each monitor: Mod+S shows it and,
+	 * again, goes back; Mod+Shift+S puts the focused column away in it, or
+	 * brings it back out. */
+	{MOD,           XKB_KEY_s,          action_scratchpad,                  {0}},
+	{MOD | SHIFT,   XKB_KEY_s,          action_scratchpad_move,             {0}},
+	/* A program that took the keyboard for itself (a virtual machine, a
+	 * remote desktop) gets every key, even these; this key is the way out. */
+	{MOD | SHIFT,   XKB_KEY_Escape,     action_shortcuts_override,          {0}},
 	{MOD,           XKB_KEY_f,          action_maximize,                    {0}},
 	{MOD | SHIFT,   XKB_KEY_f,          action_fullscreen,                  {0}},
+	{MOD,           XKB_KEY_o,          action_overview,                    {0}},
 
 	/* Workspaces by Page_Up and Page_Down too, and by number. */
 	{MOD,           XKB_KEY_Page_Down,  action_workspace_relative,          {.i = +1}},

@@ -29,15 +29,100 @@ int tw_view_fit(int view_x, int view_width, int col_x, int col_width, int gap) {
 }
 
 int tw_view_clamp(int view_x, int view_width, int strip_width) {
+	/* A strip that fits on the output may sit anywhere on it, so that its
+	 * columns can be centred; a longer one never shows blank space past
+	 * either end. */
+	int min = strip_width < view_width ? strip_width - view_width : 0;
 	int max = strip_width > view_width ? strip_width - view_width : 0;
 	if (view_x > max) {
 		view_x = max;
 	}
-	return view_x > 0 ? view_x : 0;
+	return view_x > min ? view_x : min;
+}
+
+int tw_view_center(int view_width, int col_x, int col_width) {
+	return col_x + col_width / 2 - view_width / 2;
+}
+
+int tw_width_step(int permille, int step, int direction) {
+	if (step < 1) {
+		step = 1;
+	}
+	permille += direction < 0 ? -step : direction > 0 ? step : 0;
+	if (permille < step) {
+		permille = step;
+	}
+	return permille < 1000 ? permille : 1000;
 }
 
 bool tw_column_visible(int view_x, int view_width, int col_x, int col_width) {
 	return col_x + col_width > view_x && col_x < view_x + view_width;
+}
+
+double tw_overview_zoom(struct tw_fraction zoom) {
+	double z = zoom.den > 0 ? (double)zoom.num / zoom.den : 0.5;
+	/* The same ceiling niri puts on it, so the shown workspace never
+	 * covers the output. */
+	if (z > 0.75) {
+		z = 0.75;
+	}
+	return z > 0.0001 ? z : 0.0001;
+}
+
+void tw_overview_cells(struct tw_box full, size_t shown, size_t count,
+		double zoom, double peer_scale, int gap, struct tw_box *cells) {
+	if (count == 0) {
+		return;
+	}
+	if (shown >= count) {
+		shown = 0;
+	}
+	for (size_t i = 0; i < count; i++) {
+		double z = i == shown ? zoom : zoom * peer_scale;
+		int width = (int)lround(full.width * z);
+		int height = (int)lround(full.height * z);
+		cells[i].width = width > 1 ? width : 1;
+		cells[i].height = height > 1 ? height : 1;
+		cells[i].x = full.x + (full.width - cells[i].width) / 2;
+	}
+	int y = full.y + (full.height - cells[shown].height) / 2;
+	cells[shown].y = y;
+	for (size_t k = shown; k > 0; k--) {
+		size_t i = k - 1;
+		y -= gap + cells[i].height;
+		cells[i].y = y;
+	}
+	y = cells[shown].y + cells[shown].height;
+	for (size_t i = shown + 1; i < count; i++) {
+		y += gap;
+		cells[i].y = y;
+		y += cells[i].height;
+	}
+}
+
+struct tw_box tw_overview_map(struct tw_box box, struct tw_box full,
+		struct tw_box cell, double zoom) {
+	int x0 = cell.x + (int)lround((box.x - full.x) * zoom);
+	int y0 = cell.y + (int)lround((box.y - full.y) * zoom);
+	int x1 = cell.x + (int)lround((box.x + box.width - full.x) * zoom);
+	int y1 = cell.y + (int)lround((box.y + box.height - full.y) * zoom);
+	struct tw_box out = {x0, y0, x1 - x0, y1 - y0};
+	if (out.width < 1) {
+		out.width = 1;
+	}
+	if (out.height < 1) {
+		out.height = 1;
+	}
+	return out;
+}
+
+int tw_overview_band(const struct tw_box *cells, size_t count, int y) {
+	for (size_t i = 0; i < count; i++) {
+		if (y >= cells[i].y && y < cells[i].y + cells[i].height) {
+			return (int)i;
+		}
+	}
+	return -1;
 }
 
 void tw_spring_step(double *pos, double *vel, double target, double omega, double dt) {

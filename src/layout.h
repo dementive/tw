@@ -41,12 +41,55 @@ int tw_view_fit(int view_x, int view_width, int col_x, int col_width, int gap);
 /*
  * Keeps the view on the strip: never before its start, and never so far that
  * blank space shows past the last column while columns are hidden on the
- * left. `strip_width` is the whole strip including the gaps at both ends.
+ * left. A strip that fits on the output is the exception: it may sit
+ * anywhere on it, so a lone column can be centred. `strip_width` is the whole
+ * strip including the gaps at both ends.
  */
 int tw_view_clamp(int view_x, int view_width, int strip_width);
 
+/* The view_x that puts a column in the middle of the output. */
+int tw_view_center(int view_width, int col_x, int col_width);
+
+/*
+ * A column width, in thousandths of the output, made one `step` wider
+ * (direction > 0) or narrower (< 0), and kept between one step and the whole
+ * output.
+ */
+int tw_width_step(int permille, int step, int direction);
+
 /* Whether any part of the column is on the output. */
 bool tw_column_visible(int view_x, int view_width, int col_x, int col_width);
+
+/*
+ * The overview: each monitor's workspaces in a vertical column, the shown one
+ * centred at `zoom` and the others at `zoom * peer_scale`, with `gap` pixels
+ * between them. All boxes are in layout coordinates.
+ */
+struct tw_box {
+	int x, y, width, height;
+};
+
+/* The configured zoom, clamped to what the overview can draw. */
+double tw_overview_zoom(struct tw_fraction zoom);
+
+/* Fills `cells[0..count)`, centred on `shown` inside `full`. */
+void tw_overview_cells(struct tw_box full, size_t shown, size_t count,
+	double zoom, double peer_scale, int gap, struct tw_box *cells);
+
+/*
+ * Maps a box of the workspace view (`full`) into its overview `cell`. Edges
+ * are rounded, never sizes, so two windows that share an edge in the
+ * workspace still share it in the overview.
+ */
+struct tw_box tw_overview_map(struct tw_box box, struct tw_box full,
+	struct tw_box cell, double zoom);
+
+/*
+ * The workspace whose vertical band holds `y`, or -1. The band is as wide as
+ * the output (the caller knows the output), so an empty workspace can still
+ * be clicked beside its contents.
+ */
+int tw_overview_band(const struct tw_box *cells, size_t count, int y);
 
 /*
  * Advances a critically damped spring by `dt` seconds: *pos moves toward

@@ -51,7 +51,7 @@ static const char bluetooth_command[] = "tw-bluetooth";
 static const char profile_command[] = "tw-power";
 static const char *const profiles[] = {"saver", "balanced", "performance"};
 /* The session. tw never suspends the machine, and neither does this. */
-static const char lock_command[] = "swaylock -f";
+static const char lock_command[] = "tw-lock";
 static const char restart_command[] = "systemctl reboot";
 static const char power_off_command[] = "systemctl poweroff";
 static const char monitors_command[] = "tw-monitors";

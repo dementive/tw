@@ -47,6 +47,10 @@
  *                 the keyboard ("ask fullscreen"), as one does that goes
  *                 fullscreen when its loading is done
  *   --inhibit     a window that asks to keep the screen on, like a video player
+ *   --shortcuts   a window that asks for the keyboard for itself, as a virtual
+ *                 machine does (keyboard-shortcuts-inhibit): "shortcuts active"
+ *                 and "shortcuts inactive" as the compositor holds its keys
+ *                 or lets them go
  *   --video       a window that says it shows a video (content-type-v1), as
  *                 a browser playing one does
  *   --tearing     a window that asks to start fullscreen and to be shown
@@ -138,6 +142,7 @@
 #include "ext-session-lock-v1-client-protocol.h"
 #include "fractional-scale-v1-client-protocol.h"
 #include "idle-inhibit-unstable-v1-client-protocol.h"
+#include "keyboard-shortcuts-inhibit-unstable-v1-client-protocol.h"
 #include "pointer-constraints-unstable-v1-client-protocol.h"
 #include "relative-pointer-unstable-v1-client-protocol.h"
 #include "tearing-control-v1-client-protocol.h"
@@ -158,6 +163,7 @@ static struct xdg_wm_base *wm_base;
 static struct zwlr_layer_shell_v1 *layer_shell;
 static struct ext_session_lock_manager_v1 *lock_manager;
 static struct zwp_idle_inhibit_manager_v1 *inhibit_manager;
+static struct zwp_keyboard_shortcuts_inhibit_manager_v1 *shortcuts_manager;
 static struct xdg_activation_v1 *activation;
 static struct zwp_pointer_constraints_v1 *constraints;
 static struct zwp_relative_pointer_manager_v1 *relative_manager;
@@ -1057,6 +1063,9 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t n
 	} else if (strcmp(interface, zwp_idle_inhibit_manager_v1_interface.name) == 0) {
 		inhibit_manager = wl_registry_bind(registry, name,
 			&zwp_idle_inhibit_manager_v1_interface, 1);
+	} else if (strcmp(interface, zwp_keyboard_shortcuts_inhibit_manager_v1_interface.name) == 0) {
+		shortcuts_manager = wl_registry_bind(registry, name,
+			&zwp_keyboard_shortcuts_inhibit_manager_v1_interface, 1);
 	} else if (strcmp(interface, xdg_activation_v1_interface.name) == 0) {
 		activation = wl_registry_bind(registry, name, &xdg_activation_v1_interface, 1);
 	} else if (strcmp(interface, zwp_pointer_constraints_v1_interface.name) == 0) {
@@ -1195,6 +1204,19 @@ static int x11_serve(int argc, char *argv[]) {
 	return 1;
 }
 
+static void shortcuts_active(void *data, struct zwp_keyboard_shortcuts_inhibitor_v1 *inhibitor) {
+	say("shortcuts active");
+}
+
+static void shortcuts_inactive(void *data, struct zwp_keyboard_shortcuts_inhibitor_v1 *inhibitor) {
+	say("shortcuts inactive");
+}
+
+static const struct zwp_keyboard_shortcuts_inhibitor_v1_listener shortcuts_listener = {
+	.active = shortcuts_active,
+	.inactive = shortcuts_inactive,
+};
+
 int main(int argc, char *argv[]) {
 	const char *mode = argc > 1 ? argv[1] : "";
 
@@ -1296,7 +1318,12 @@ int main(int argc, char *argv[]) {
 		struct xdg_toplevel *toplevel = xdg_surface_get_toplevel(xdg_surface);
 		window_toplevel = toplevel;
 		xdg_toplevel_add_listener(toplevel, &toplevel_listener, NULL);
-		xdg_toplevel_set_title(toplevel, "tw-test-client");
+		/* What a window rule matches on (docs/testing.md). */
+		const char *title = getenv("TW_TEST_TITLE");
+		xdg_toplevel_set_title(toplevel, title != NULL ? title : "tw-test-client");
+		if (getenv("TW_TEST_APP_ID") != NULL) {
+			xdg_toplevel_set_app_id(toplevel, getenv("TW_TEST_APP_ID"));
+		}
 		fickle = strcmp(mode, "--fickle") == 0;
 		game_late = strcmp(mode, "--game-late") == 0;
 		game = strcmp(mode, "--game") == 0 || fickle || game_late;
@@ -1327,6 +1354,11 @@ int main(int argc, char *argv[]) {
 				WP_CONTENT_TYPE_V1_TYPE_VIDEO);
 		} else if (strcmp(mode, "--inhibit") == 0) {
 			zwp_idle_inhibit_manager_v1_create_inhibitor(inhibit_manager, surface);
+		} else if (strcmp(mode, "--shortcuts") == 0 && shortcuts_manager != NULL) {
+			zwp_keyboard_shortcuts_inhibitor_v1_add_listener(
+				zwp_keyboard_shortcuts_inhibit_manager_v1_inhibit_shortcuts(
+					shortcuts_manager, surface, seat),
+				&shortcuts_listener, NULL);
 		}
 		wl_surface_commit(surface);
 	}

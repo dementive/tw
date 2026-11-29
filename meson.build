@@ -106,6 +106,7 @@ protocols = {
 	'xdg-shell': wl_protocol_dir / 'stable/xdg-shell/xdg-shell.xml',
 	'ext-session-lock-v1': wl_protocol_dir / 'staging/ext-session-lock/ext-session-lock-v1.xml',
 	'idle-inhibit-unstable-v1': wl_protocol_dir / 'unstable/idle-inhibit/idle-inhibit-unstable-v1.xml',
+	'keyboard-shortcuts-inhibit-unstable-v1': wl_protocol_dir / 'unstable/keyboard-shortcuts-inhibit/keyboard-shortcuts-inhibit-unstable-v1.xml',
 	'xdg-activation-v1': wl_protocol_dir / 'staging/xdg-activation/xdg-activation-v1.xml',
 	'viewporter': wl_protocol_dir / 'stable/viewporter/viewporter.xml',
 	'fractional-scale-v1': wl_protocol_dir / 'staging/fractional-scale/fractional-scale-v1.xml',
@@ -300,6 +301,7 @@ app_protocols = [
 tw_launch = disabler()
 tw_monitors = disabler()
 tw_control = disabler()
+tw_lock = disabler()
 if apps_draw
 	tw_launch = executable(
 		'tw-launch',
@@ -342,6 +344,24 @@ if apps_draw
 	install_data('data/tw-control.desktop', install_dir: datadir / 'applications')
 	# So that the launcher offers it, as "Monitors"; only in a tw session.
 	install_data('data/tw-monitors.desktop', install_dir: datadir / 'applications')
+	# tw-lock: the lock screen, a client of ext-session-lock-v1. One lock
+	# surface per screen and a box for the password; PAM checks it, the
+	# machine's own stack (/etc/pam.d/login).
+	pam = dependency('pam', version: '>=1.6.0')
+	tw_lock = executable(
+		'tw-lock',
+		'apps/lock/lock.c',
+		'apps/common/draw.c',
+		client_header['ext-session-lock-v1'],
+		protocol_code['ext-session-lock-v1'],
+		client_header['viewporter'],
+		protocol_code['viewporter'],
+		client_header['fractional-scale-v1'],
+		protocol_code['fractional-scale-v1'],
+		include_directories: 'apps/common',
+		dependencies: [wayland_client, xkbcommon, fontconfig, freetype, pam],
+		install: true,
+	)
 	# The screen-sharing portal picks a screen or a window through it. The
 	# portal reads its settings only from /etc/xdg and ~/.config, so this is
 	# the one file tw installs outside its prefix.
@@ -408,6 +428,7 @@ if not apps_draw
 		prefix / datadir / 'applications/tw-monitors.desktop',
 		prefix / bindir / 'tw-control',
 		prefix / datadir / 'applications/tw-control.desktop',
+		prefix / bindir / 'tw-lock',
 	]
 endif
 if not build_notify
@@ -450,6 +471,8 @@ test_client = executable(
 	protocol_code['ext-session-lock-v1'],
 	client_header['idle-inhibit-unstable-v1'],
 	protocol_code['idle-inhibit-unstable-v1'],
+	client_header['keyboard-shortcuts-inhibit-unstable-v1'],
+	protocol_code['keyboard-shortcuts-inhibit-unstable-v1'],
 	client_header['xdg-activation-v1'],
 	protocol_code['xdg-activation-v1'],
 	client_header['pointer-constraints-unstable-v1'],
@@ -514,6 +537,10 @@ headless_tests = {
 	'mouse': [tw, test_client, test_keys],
 	# two monitors: a workspace on each, focus and columns between them
 	'outputs': [tw, test_client, test_keys],
+	# the overview: Mod+O, its keys, cards, the hot corner, fullscreen, lock
+	'overview': [tw, test_client, test_keys],
+	# window rules, the scratchpad, back to the previous workspace and window
+	'rules': [tw, test_client, test_keys],
 	# screen blanking, inhibitors, locking on idle, with a two-second timeout
 	'idle': [tw, test_client, test_keys],
 	# a copy outlives the program it was made in
@@ -531,6 +558,8 @@ headless_tests = {
 	'monitors': [tw, test_client, test_keys, tw_monitors],
 	# tw-control against stand-ins for what it runs
 	'control': [tw, test_client, test_keys, tw_control],
+	# the lock screen: tw-lock against a PAM stack of the test's own
+	'lock': [tw, test_client, test_keys, tw_lock],
 }
 foreach name, args : headless_tests
 	test(

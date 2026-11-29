@@ -17,7 +17,8 @@ has() { [ "$(count "$1" "$2")" = "$3" ]; }
 # line_of <name> <exact line>: where the line first is in a client's log.
 line_of() { grep -n -m 1 -x "$2" "$run_dir/$1.log" | cut -d: -f1; }
 
-start_tw
+# -c 1: the pointer hides after a second without moving.
+start_tw -d -c 1
 start_client a
 start_client game --lock-pointer
 expect_state game "$on" "the second window to be focused"
@@ -287,6 +288,64 @@ spawn_client barmenu --bar-menu
 expect_line barmenu "menu shown" "the bar to open its menu"
 pointer_to 150 61
 expect_line barmenu "pointer enter menu 50 31" "the bar's menu to be over the window, not under it"
+
+# --- The pointer hides while typing and when still -----------------------------
+# A key hides it, the mouse brings it back, and a second without moving it
+# hides it again; hidden, it costs nothing until the mouse moves.
+tw_log_count() { grep -c "$1" "$run_dir/tw.log" || true; }
+hidden_count() { [ "$(tw_log_count 'pointer hidden')" -ge "$1" ]; }
+shown_count() { [ "$(tw_log_count 'pointer shown')" -ge "$1" ]; }
+hidden=$(tw_log_count 'pointer hidden')
+shown=$(tw_log_count 'pointer shown')
+pointer_to 600 300
+press x
+wait_until "a key to hide the pointer" hidden_count $((hidden + 1))
+shown=$(tw_log_count 'pointer shown')
+pointer_by 3 3
+wait_until "moving the mouse to show the pointer again" shown_count $((shown + 1))
+hidden=$(tw_log_count 'pointer hidden')
+wait_until "a second without moving the pointer to hide it" hidden_count $((hidden + 1))
+shown=$(tw_log_count 'pointer shown')
+click
+wait_until "a click to show the pointer" shown_count $((shown + 1))
+# A pointer held still with a button down stays; nothing of it is hidden under
+# a drag.
+press down pause:1800 up &
+holder=$!
+sleep 1.5
+[ "$(tw_log_count 'pointer hidden')" = "$((hidden + 1))" ] ||
+	fail "the pointer was hidden while a button was held"
+wait "$holder"
+
+# --- A program that holds the keyboard for itself -------------------------------
+# While its window has the keyboard no binding runs but Mod+Shift+Escape,
+# which lets go of the holding and, pressed again, takes it back.
+press super+4
+start_client vm --shortcuts
+expect_line vm "shortcuts active" "the program to be told its holding of the shortcuts is in force"
+point=$(lines vm)
+press super+q
+wait_until "Mod+Q to reach the program that holds the shortcuts" \
+	sh -c "tail -n +$((point + 1)) '$run_dir/vm.log' | grep -q '^key '"
+! grep -qx closed "$run_dir/vm.log" || fail "a binding ran while a program held the shortcuts"
+press super+1
+expect_state vm "$on" "Mod+1 not to leave a program that holds the shortcuts"
+press super+shift+Escape
+expect_line vm "shortcuts inactive" "Mod+Shift+Escape to let go of the shortcuts"
+press super+q
+expect_line vm closed "Mod+Q to close the program once the shortcuts are let go"
+start_client vm2 --shortcuts
+expect_line vm2 "shortcuts active" "a program asking for the shortcuts again to hold them"
+press super+shift+Escape
+expect_line vm2 "shortcuts inactive" "the way out to work on the new program"
+press super+shift+Escape
+wait_until "the way out, pressed again, to hold the shortcuts again" \
+	sh -c "[ \"\$(grep -c 'shortcuts active' '$run_dir/vm2.log')\" = 2 ]"
+point=$(lines vm2)
+press super+1
+wait_until "Mod+1 to reach the program that holds the shortcuts again" \
+	sh -c "tail -n +$((point + 1)) '$run_dir/vm2.log' | grep -q '^key '"
+last_line_matches vm2 configure "activated=1" || fail "Mod+1 left a program that holds the shortcuts"
 
 stop_tw
 echo "ok: pointer focus, click to focus, focus following the mouse, the cursor following the focus, lock, raw movement, cursor hint, confinement, locked session, a glide under the pointer, screens off, a held button, a bar's menu"

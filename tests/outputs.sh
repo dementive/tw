@@ -266,6 +266,42 @@ press "move:300,300:$screen_size" down "move:350,320:$screen_size" up
 wait_until "a plain drag to reach the window" eval "since m2 $point | grep -q '^button'"
 since m2 "$point" | grep -q "^output enter $right" && fail "a plain drag moved the window"
 
+# The overview is one view of every monitor: each shows its own column, the
+# wheel moves the monitor under the pointer, and a click on another monitor's
+# card focuses it.
+press super+o
+expect_keyboard m1 leave "Mod+O to open the overview on both monitors"
+point=$(lines m2)
+pointer_to 1920 300
+press wheel:1
+expect_state m1 "suspended=1" "the wheel to move the right monitor's workspace"
+sleep 0.1
+since m2 "$point" | grep -q 'suspended=1' &&
+	fail "the left monitor's workspace moved with the wheel"
+press wheel:-1
+expect_state m1 "$on" "the wheel back to bring the right monitor's window back"
+pointer_to 480 360
+click
+expect_keyboard m2 enter "a click on the left monitor's card to focus its window"
+expect_state m2 "$on" "the left monitor's window to have the focus"
+expect_state m1 "$visible" "the right monitor's window to stay visible"
+
+# A window carried in the overview to the other monitor's card goes there and
+# becomes that monitor's focused window; the overview stays open.
+press super+o
+expect_keyboard m2 leave "Mod+O to carry a window to the other monitor"
+point=$(lines m2)
+press "move:480,360:$screen_size" down "move:1200,360:$screen_size" \
+	"move:1920,360:$screen_size" up
+wait_until "the carried window to reach the right monitor" \
+	entered_since m2 "$point" $right
+sleep 0.1
+since m2 "$point" | grep -q '^keyboard enter' &&
+	fail "a drop across monitors closed the overview"
+press Escape
+expect_keyboard m2 enter "Escape to close after carrying it"
+expect_state m2 "$on" "the carried window to keep the focus"
+
 # Locked, Mod and the button move nothing.
 start_client locker --lock
 expect_line locker locked "the session to lock"

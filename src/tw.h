@@ -17,6 +17,10 @@
 
 /* Mod+1 .. Mod+9 */
 #define TW_WORKSPACES 9
+/* A tenth workspace of each monitor, the scratchpad: out of the numbering and
+ * of the overview, reached by its own key (strip.c). Rules name it 10. */
+#define TW_SCRATCH TW_WORKSPACES
+#define TW_SLOTS (TW_WORKSPACES + 1)
 
 /* In an output rule: let tw place the output, to the right of the others. */
 #define TW_AUTO INT32_MIN
@@ -26,6 +30,7 @@ struct tw_column;
 struct tw_desk;
 struct tw_layer_surface;
 struct tw_lock;
+struct tw_overview_node;
 struct tw_power;
 struct tw_server;
 struct tw_window;
@@ -89,10 +94,11 @@ struct tw_desk {
 	char *name;          /* NULL for the spare */
 	struct tw_output *output; /* NULL while out of sight */
 	size_t shown;        /* index of the workspace its output shows */
+	size_t previous;     /* the one it showed before, for going back */
 	/* Where the focus went when the output went with it, or NULL: the
 	 * focus comes back if it is still there when the monitor does. */
 	struct tw_workspace *focus_fell;
-	struct tw_workspace workspaces[TW_WORKSPACES];
+	struct tw_workspace workspaces[TW_SLOTS]; /* the last is the scratchpad */
 };
 
 struct tw_output {
@@ -136,6 +142,12 @@ struct tw_output {
 	 * the fullscreen window coming or going; not asked again until that
 	 * changes (output_draw()). */
 	bool vrr_refused;
+	/* The dim behind the overview's cards and the cards themselves, made
+	 * the first time they are needed (strip.c) and freed when it closes;
+	 * NULL until then, and again after. A card's rectangle is NULL while
+	 * that workspace is off this output. */
+	struct wlr_scene_rect *overview_backdrop;
+	struct wlr_scene_rect *overview_cards[TW_WORKSPACES];
 	struct wl_listener frame;
 	struct wl_listener present;
 	struct wl_listener request_state;
@@ -174,6 +186,7 @@ struct tw_window {
 	 * the user since. */
 	struct tw_desk *home;
 	struct tw_column *column;       /* NULL unless mapped and tiled; strip.c's */
+	const struct tw_rule *rule;     /* the one its first commit matched, or NULL */
 	struct wlr_xdg_toplevel *xdg_toplevel;
 	struct wlr_xdg_toplevel_decoration_v1 *decoration; /* NULL if none */
 
@@ -197,6 +210,18 @@ struct tw_window {
 	/* How much of the window's left and right side is cut off, because it
 	 * sticks out of its output toward a neighbouring one. */
 	int cut_left, cut_right;
+
+	/* The overview (window.c): the scaled card it is drawn in, the zoom,
+	 * the nodes whose positions and buffers were scaled so they can be put
+	 * back, and its place in server->overviewed while it is scaled. */
+	bool overviewed;
+	/* Being carried between workspaces in the overview, it is drawn above
+	 * the other cards until it is let go. */
+	bool overview_raised;
+	struct wlr_box overview_box;
+	double overview_zoom;
+	struct wl_list overview_nodes; /* tw_overview_node.link */
+	struct wl_list overview_link;  /* tw_server.overviewed */
 
 	/* Its entry in the list of windows other programs see, which a screen
 	 * recorder offers to choose from (ext-foreign-toplevel-list); NULL
@@ -252,9 +277,13 @@ struct tw_server {
 	struct wlr_scene *scene;
 	struct wlr_scene_output_layout *scene_layout;
 	/* Stacking order, bottom to top: layer_trees[background], [bottom],
-	 * window_tree, layer_trees[top], fullscreen_tree, float_tree,
-	 * popup_tree, layer_trees[overlay], lock_tree, drag_icon_tree. */
+	 * overview_tree, window_tree, layer_trees[top], fullscreen_tree,
+	 * float_tree, popup_tree, layer_trees[overlay], lock_tree,
+	 * drag_icon_tree. */
 	struct wlr_scene_tree *layer_trees[4]; /* by zwlr_layer_shell_v1_layer */
+	/* The overview's dim, above the wallpaper and bottom layers and below
+	 * every window (strip.c). */
+	struct wlr_scene_tree *overview_tree;
 	struct wlr_scene_tree *window_tree;
 	struct wlr_scene_tree *fullscreen_tree;
 	struct wlr_scene_tree *float_tree;
@@ -315,6 +344,36 @@ struct tw_server {
 	bool desk_timer_armed;
 	int monitor_wait_ms; /* monitor_wait_seconds, or -m; 0 does not wait */
 	struct tw_window *focused; /* the window whose client is told it is active */
+	struct tw_window *previous; /* the one before it, or NULL; for going back */
+
+	/* The overview is one state for every monitor: each shows its own
+	 * desk's column, centred on the workspace that desk shows. It opens and
+	 * closes at once; the rest is the pointer's business (below). */
+	bool overview_open;
+	/* The pointer was in a hot corner on the last movement, so entering it
+	 * toggles once and not on every event. */
+	bool pointer_in_hot_corner;
+	/* A left press was taken by the overview: the window it was on (NULL on
+	 * the backdrop), and whether the pointer has since carried it. A press
+	 * that did not turn into a drag selects and closes on release. */
+	bool overview_pressed;
+	struct tw_window *overview_press_window;
+	double overview_press_x, overview_press_y;
+	/* The window whose column is being carried between workspaces, and the
+	 * pointer position the cards were last moved to. */
+	bool overview_dragging;
+	struct tw_window *overview_drag;
+	int overview_drag_last_x, overview_drag_last_y;
+	/* The last plain-wheel step, and the accumulated touchpad movement, so
+	 * one gesture is one workspace step. */
+	uint32_t overview_scroll_ms;
+	int overview_scroll_sum[2];
+	/* Every window whose buffers are scaled for the overview (window.c). */
+	struct wl_list overviewed; /* tw_window.overview_link */
+	/* A key an overview toggle was pressed with: its repeats are swallowed
+	 * until it comes up, so holding O does not toggle and holding Return
+	 * does not type into the window that gets the keyboard back. */
+	uint32_t no_repeat_key;
 
 	/* input.c */
 	struct wlr_seat *seat;
@@ -329,6 +388,29 @@ struct tw_server {
 	struct wlr_pointer_constraints_v1 *pointer_constraints;
 	/* The pointer lock or confinement in force, or NULL. */
 	struct wlr_pointer_constraint_v1 *active_constraint;
+	/* What the pointer looks like, kept for when it comes back after being
+	 * hidden: a client's surface and its hotspot, else a theme cursor by
+	 * name, else nothing. The listener is linked only while there is a
+	 * surface. */
+	struct wlr_surface *cursor_surface;
+	int cursor_hotspot_x, cursor_hotspot_y;
+	const char *cursor_name;
+	struct wl_listener cursor_surface_destroy;
+	/* Hidden while typing and after a while without the pointer moving
+	 * (hide_cursor_*); the timer is armed only while the pointer is shown
+	 * and its delay is not out (`cursor_timer_armed`). */
+	bool cursor_hidden;
+	struct wl_event_source *cursor_timer;
+	bool cursor_timer_armed;
+	int64_t pointer_ms; /* when the pointer last did anything */
+	int buttons_down;   /* mouse buttons held, whoever took them */
+	int hide_cursor_ms; /* 0 never hides it for being still */
+	/* A program holding the keyboard for itself (a virtual machine): while
+	 * its surface has the keyboard no binding runs but the one that turns the
+	 * holding off, or on again (input.c). */
+	struct wlr_keyboard_shortcuts_inhibit_manager_v1 *shortcuts_inhibit_manager;
+	struct wl_listener new_shortcuts_inhibitor;
+	bool shortcuts_inhibited;
 	/* A touchpad swipe tw is handling itself rather than passing on. */
 	bool swipe_ours;
 	enum tw_swipe_axis {
@@ -488,6 +570,20 @@ struct tw_scroll_binding {
 	int cooldown_ms;
 };
 
+/*
+ * What a window is told when it first appears (config.h, `window_rules`): the first
+ * rule whose app_id and title match is used. It is looked up once, as the
+ * window makes its first commit, so a program that sets its app_id or title
+ * only after it has mapped gets none.
+ */
+struct tw_rule {
+	const char *app_id; /* exactly; NULL for any */
+	const char *title;  /* a part of it; NULL for any */
+	bool floating;      /* a dialog: centred, at the size its program chooses */
+	int workspace;      /* 1 to 9, or 10 for the scratchpad; 0 for where it would open */
+	struct tw_fraction width; /* its column's width; {0, 0} for the usual */
+};
+
 struct tw_output_rule {
 	const char *name; /* connector name such as "eDP-1" */
 	float scale;
@@ -635,6 +731,23 @@ void window_set_floating(struct tw_window *window, bool floating);
  * is about to go. */
 void windows_capture_stop(struct tw_server *server);
 
+/*
+ * The overview (strip.c places, window.c draws):
+ *
+ * window_scale() moves the window into `box` (output coordinates) and scales
+ * its surface tree's nodes and buffers by `zoom`, without configuring the
+ * client. window_scale_apply() re-applies it, for a client commit that reset a
+ * buffer's destination size. window_unscale() puts the nodes and buffers back.
+ * window_show_overview() draws a window in the overview but leaves its menus
+ * out, and keeps a frozen (suspended) workspace's last frame on screen.
+ */
+void window_scale(struct tw_window *window, const struct wlr_box *box, double zoom);
+void window_scale_apply(struct tw_window *window);
+void window_unscale(struct tw_window *window);
+void window_show_overview(struct tw_window *window, bool on_screen, bool wanted);
+/* Draws the window above the other overview cards while it is carried. */
+void window_overview_raise(struct tw_window *window, bool raised);
+
 /* strip.c */
 void strip_init(struct tw_server *server);
 /*
@@ -648,7 +761,8 @@ void strip_remove(struct tw_window *window);
 /* The size a window that maps now will get, fullscreen or in a column of its
  * own. False, leaving both untouched, if no output shows the active
  * workspace. */
-bool strip_initial_size(struct tw_server *server, bool fullscreen, int *width, int *height);
+bool strip_initial_size(struct tw_server *server, bool fullscreen, int *width, int *height,
+	const struct tw_rule *rule);
 /* The output boxes for a workspace: `area` is what its windows may use,
  * `full` the whole output (for fullscreen). False if no output shows it. */
 bool workspace_boxes(struct tw_server *server, const struct tw_workspace *workspace,
@@ -729,6 +843,9 @@ void action_consume(struct tw_server *server, const union tw_arg *arg);
 /* Puts the focused window into a column of its own, to the right. */
 void action_expel(struct tw_server *server, const union tw_arg *arg);
 void action_cycle_width(struct tw_server *server, const union tw_arg *arg);
+/* arg.i is +1 for a step wider, -1 for a step narrower. */
+void action_resize_width(struct tw_server *server, const union tw_arg *arg);
+void action_center_column(struct tw_server *server, const union tw_arg *arg);
 void action_maximize(struct tw_server *server, const union tw_arg *arg);
 void action_fullscreen(struct tw_server *server, const union tw_arg *arg);
 /* Workspace actions. arg.i is a zero-based index, or -1 up / +1 down for the
@@ -743,6 +860,53 @@ void action_move_to_workspace_relative(struct tw_server *server, const union tw_
 void action_workspace_toward(struct tw_server *server, const union tw_arg *arg);
 void action_move_to_workspace_toward(struct tw_server *server, const union tw_arg *arg);
 
+/* Back to the previous workspace of this monitor, or window. */
+void action_workspace_previous(struct tw_server *server, const union tw_arg *arg);
+void action_focus_previous(struct tw_server *server, const union tw_arg *arg);
+/* The scratchpad: show it or leave it; put the focused column in it or take
+ * it out. */
+void action_scratchpad(struct tw_server *server, const union tw_arg *arg);
+void action_scratchpad_move(struct tw_server *server, const union tw_arg *arg);
+
+/* The overview (Mod+O, the hot corner, and the overview's own keys). */
+void action_overview(struct tw_server *server, const union tw_arg *arg);
+/* Plain Up/Down in the overview: the window above or below in its column, else
+ * the previous or next workspace. */
+void action_focus_window_or_workspace(struct tw_server *server, const union tw_arg *arg);
+/* Closes the overview if it is open, putting every window back. */
+void strip_overview_close(struct tw_server *server);
+/* The column for an output's desk, and the output's box; false if it has no
+ * output to show it on. */
+bool overview_cells_for(struct tw_output *output, struct tw_box cells[TW_WORKSPACES],
+	struct wlr_box *full);
+/* The workspace index under a point on the output, or -1. */
+int overview_workspace_at(struct tw_output *output, double lx, double ly);
+/* The window under the point in that workspace, or NULL. */
+struct tw_window *overview_window_at(struct tw_output *output, int index,
+	double lx, double ly);
+/* Focuses the window under the point, keeping the overview open. */
+bool overview_focus_under(struct tw_server *server, double lx, double ly);
+/* A left click: switch/focus and close; on the backdrop, focus that output
+ * and stay open. */
+void overview_click(struct tw_server *server, double lx, double ly);
+/* A plain wheel step: the workspace shown by the output under the pointer, or
+ * a column of its workspace. */
+void overview_scroll_workspace(struct tw_server *server, struct tw_output *output,
+	int direction);
+void overview_scroll_column(struct tw_server *server, struct tw_output *output,
+	int direction);
+/*
+ * Carrying a window between workspaces in the overview. A press on a card
+ * starts it once the pointer has moved overview_drag_threshold; the window's
+ * column follows the pointer. overview_drag_end() drops it on the workspace
+ * under the pointer (beside the column there, on the side its middle is on)
+ * and keeps the overview open; overview_drag_cancel() puts it back.
+ */
+void overview_drag_begin(struct tw_server *server);
+void overview_drag_update(struct tw_server *server);
+void overview_drag_end(struct tw_server *server, double lx, double ly);
+void overview_drag_cancel(struct tw_server *server);
+
 /* input.c */
 void input_init(struct tw_server *server);
 void input_finish(struct tw_server *server);
@@ -756,6 +920,14 @@ void pointer_constraint_update(struct tw_server *server);
  * without the pointer moving. strip_arrange() and each step of a glide or
  * swipe call it. */
 void pointer_refocus(struct tw_server *server);
+/* What the pointer looks like while a program or tw wants a theme cursor;
+ * after the pointer was hidden it comes back like this. */
+void cursor_set_name(struct tw_server *server, const char *name);
+/* Re-derives whether the surface with the keyboard holds the shortcuts for
+ * itself. focus_update() calls it. */
+void shortcuts_inhibit_update(struct tw_server *server);
+/* Turns the holding off, or on again, for the surface that has it. */
+void action_shortcuts_override(struct tw_server *server, const union tw_arg *arg);
 
 /* clipboard.c */
 /* Keeps what is copied for when its program exits. Call after input_init(). */

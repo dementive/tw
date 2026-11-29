@@ -1,5 +1,5 @@
 /*
- * Session lock (ext-session-lock-v1), the protocol swaylock uses.
+ * Session lock (ext-session-lock-v1), the protocol tw-lock uses.
  *
  * tw draws no lock screen itself. While locked it hides every window behind
  * an opaque curtain, gives input only to the lock client's surfaces, and runs
@@ -13,8 +13,8 @@
  *
  * The lock client is told the session is locked only once the curtain is on
  * every screen, as the protocol requires: a frame drawn with it has been
- * presented on each output that is on (output.c), so `swaylock -f` returns
- * only once nothing unlocked can be seen.
+ * presented on each output that is on (output.c), so a locker that waits for
+ * the `locked` event returns only once nothing unlocked can be seen.
  */
 #include <stdlib.h>
 #include <wlr/types/wlr_compositor.h>
@@ -220,6 +220,8 @@ static void lock_enter(struct tw_server *server) {
 	if (server->locked) {
 		return;
 	}
+	/* The lock screen is not a zoomed-out desktop. */
+	strip_overview_close(server);
 	server->locked = true;
 	/* Each output's next frame shows the curtain; lock_confirm() waits for
 	 * them to be on screen. */

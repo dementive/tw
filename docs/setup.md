@@ -24,19 +24,20 @@ To build:
 ```sh
 sudo pacman -S meson ninja gcc git pkgconf wayland wayland-protocols libxkbcommon \
     libinput pixman libdrm mesa libglvnd systemd-libs seatd hwdata \
-    freetype2 fontconfig noto-fonts
+    freetype2 fontconfig noto-fonts pam
 ```
 
-The last three are for tw's own launcher and notifications (`tw-launch`,
-`tw-notify`). Without `freetype2` and `fontconfig` tw builds and both are
-left out, and Mod+D then starts nothing until `launcher` in
-`src/config.h` names another launcher.
+The last four are for tw's own programs: `tw-launch` and `tw-notify` draw
+through FreeType and fontconfig, and `tw-lock` checks the password through
+PAM. Without `freetype2` and `fontconfig` tw builds without its apps and
+does not lock either (`locker` in `src/config.h` then names a `tw-lock` that
+is not there); without `pam` the build stops at `tw-lock`.
 
 Programs tw starts or works with. None is required to build, but each key
 or feature does nothing without its program:
 
 ```sh
-sudo pacman -S foot swaylock xwayland-satellite \
+sudo pacman -S foot xwayland-satellite \
     grim slurp brightnessctl wl-clipboard wireplumber libnotify \
     xdg-desktop-portal xdg-desktop-portal-gtk xdg-desktop-portal-wlr
 ```
@@ -44,13 +45,17 @@ sudo pacman -S foot swaylock xwayland-satellite \
 | Program | What it is for |
 | --- | --- |
 | foot | terminal (Mod+T); one server process, started with the session, draws every terminal window |
-| swaylock | lock screen (Mod+Alt+L, lid close, idle). Without it tw does not lock at all |
 | xwayland-satellite | X11 programs; started when one runs, stopped when the last has gone |
 | grim, slurp | screenshots (Print, Shift+Print) |
 | wl-clipboard | `wl-copy` and `wl-paste`, the clipboard from a terminal |
 | brightnessctl, wireplumber | brightness, keyboard-light and volume keys |
 | libnotify | `notify-send`, for the low-battery warning and the level the volume and brightness keys set. What shows it is `tw-notify`, which comes with tw |
 | xdg-desktop-portal, -gtk, -wlr | file dialogs and screen capture (OBS, browsers) |
+
+The lock screen is tw's own, `tw-lock`, and comes with tw. `swaylock` is no
+longer needed: once `tw-lock` has unlocked the session once, `sudo pacman
+-Rns swaylock` removes it and its `/etc/pam.d/swaylock` file. Another
+ext-session-lock client does instead, named by `locker` in `src/config.h`.
 
 A few more are named where a check below needs them: `bluez` and
 `bluez-utils` (Bluetooth), `vulkan-tools` (the NVIDIA GPU).
@@ -118,7 +123,7 @@ The install has systemd, udev and polkit read what
 it brought, so nothing needs reloading by hand. A running session keeps the old `tw` until you log
 out and in again.
 
-Everything goes under `/usr/local`: `tw`, `tw-session`, `tw-notify`,
+Everything goes under `/usr/local`: `tw`, `tw-session`, `tw-lock`, `tw-notify`,
 `tw-gpu`, `tw-power`, `tw-bluetooth` in `bin`, their root helpers in
 `libexec`, units and rules under `lib` and `share`. Nothing is written
 outside it, so `sudo ninja -C build-release uninstall` takes all of it away
@@ -148,6 +153,7 @@ without the hardware it is about.
 | Thunderbolt rule | lets a dock in without boltd | below |
 | `tw-power` | power-saver profile on battery, balanced on mains; plugged-in keyboards and mice asleep while the screen is off | `tw-power` says which profile is set |
 | `tw-notify` | shows notifications, and runs only while one shows | `notify-send Hello there` |
+| `tw-lock` | the lock screen: every screen covered, a box for the password, checked through PAM | Mod+Alt+L, then type your password |
 | Keyboard rule | lets a laptop's built-in USB keyboard sleep two seconds after the last key | nothing to do |
 | Power key | a short press does nothing; hold it for five seconds, or type `systemctl poweroff`, to power off | a short press leaves everything running |
 
@@ -540,7 +546,8 @@ same command silences it.
 | --- | --- |
 | tw exits or will not start | run `tw-session` from a text console: what it prints stays on screen. `tw -d` logs everything |
 | a key does nothing | its program is not installed (the table in part 1); `tw -d` logs "not installed" |
-| the session is locked and no lock screen comes | any key starts the locker again. If none comes, swaylock is failing: what it says is on the console tw was started from. To get back in, go to another console (Ctrl+Alt+F3), log in and run `WAYLAND_DISPLAY=wayland-1 swaylock -C /dev/null` (the socket tw logged at start, `ls $XDG_RUNTIME_DIR`), then go back and type your password: any working locker can take over a lock that has none |
+| the session is locked and no lock screen comes | any key starts the locker again. If none comes, `tw-lock` is failing: what it says is on the console tw was started from. To get back in, go to another console (Ctrl+Alt+F3), log in and run `XDG_RUNTIME_DIR="/run/user/$(id -u)" WAYLAND_DISPLAY=wayland-1 tw-lock` (the socket tw logged at start, `ls $XDG_RUNTIME_DIR`), then go back and type your password: any working locker can take over a lock that has none |
+| the lock screen says "Cannot authenticate" | PAM refused for a reason other than a wrong password; the modules' messages are on the console tw was started from and in the journal. The stack is `/etc/pam.d/login`, as for a console login |
 | Xwayland keeps running | [Keep the shell from starting Xwayland](system.md#keep-the-shell-from-starting-xwayland) |
 | the NVIDIA GPU will not go off | `tw-gpu`, then `journalctl -b -u tw-gpu@off` names who has it open |
 | `tw-gpu` says the running kernel's modules are gone, or `tw-bluetooth` that its driver "is not on the disk" | a kernel update removed the running kernel's modules; reboot. Until then the GPU or Bluetooth is left as it is rather than switched off for good |

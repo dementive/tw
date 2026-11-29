@@ -1,6 +1,6 @@
 #!/bin/sh
 # tw-control against stand-ins: wpctl, brightnessctl, tw-power, tw-bluetooth,
-# systemctl, swaylock and tw-monitors keep their state in files and write
+# systemctl, tw-lock and tw-monitors keep their state in files and write
 # down how they were run, and the battery is a made-up one. What each row
 # shows, Left, Right and Return on each, the session actions and the second
 # Return they ask for, one box at a time, and logging out.
@@ -92,7 +92,7 @@ EOF
 stand_in tw-bluetooth <<'EOF'
 [ "$1" = on ] && : >"$sys/class/bluetooth/hci0"
 EOF
-for program in systemctl swaylock tw-monitors; do
+for program in systemctl tw-lock tw-monitors; do
 	stand_in "$program" </dev/null
 done
 
@@ -160,7 +160,7 @@ press Up Up Up Up Up Up Up Up Up Up Up Up
 for n in 1 2 3 4 5 6 7 8 9 10 11; do press Down; done
 expect_row b "Session: Lock"
 press Return
-wait_until "the locker to be run" was_run "swaylock -f"
+wait_until "the locker to be run" was_run "tw-lock"
 wait_until "the box to go" gone "$box"
 
 # Monitors opens tw-monitors.

@@ -51,8 +51,16 @@ keys do the same.
 | Mod+1 … Mod+9 | show that workspace; with Ctrl, take the focused column there |
 | Mod+Page Up / Page Down | previous / next workspace; with Ctrl, take the column along |
 | Mod+R | cycle the column's width: a third, half, two thirds |
+| Mod+= / Mod+- | a tenth of the screen wider / narrower |
+| Mod+C | centre the column; again, put the strip back |
 | Mod+F | column at full width |
 | Mod+Shift+F | fullscreen |
+| Mod+O | the overview: every monitor's workspaces, zoomed out; drag a window to another workspace |
+| Mod+Tab / Mod+Shift+Tab | back to the window / the workspace you were on before |
+| Mod+S | the scratchpad, a tenth workspace of each monitor: show it, and again to go back |
+| Mod+Shift+S | put the focused column away in the scratchpad (the focus stays); in the scratchpad, bring it back out |
+| Mod+Shift+T | a terminal in the scratchpad |
+| Mod+Shift+Escape | a program that holds the keyboard for itself (a virtual machine) lets the bindings go; again, it holds them |
 | Mod+[ / Mod+] | a lone window joins the column on that side; a window sharing a column leaves it |
 | Mod+, / Mod+. | pull the window on the right into this column / put this window into a column of its own |
 | Mod+Alt+L | lock |
@@ -62,7 +70,9 @@ keys do the same.
 | Ctrl+Alt+F1 … F12 | text consoles |
 
 A three-finger swipe sideways drags the strip; up or down switches
-workspace. The volume and brightness keys work.
+workspace. Moving the pointer into a monitor's top-left corner opens the
+overview too, unless a fullscreen window is showing. The volume and
+brightness keys work.
 
 ## Mouse
 
@@ -84,6 +94,8 @@ are the program's, as always (back and forward in a browser).
 | Mod+back / forward | focus the column on the left / right, as Mod+J / L |
 | G6 (sniper, held) | Mod for the mouse: every row above without the keyboard |
 | G9 | launcher |
+| In the overview: left-drag | carry a window's column to another workspace; let it go on that workspace's card |
+| In the overview: wheel | previous / next workspace of the monitor under the pointer; with Shift, column |
 
 G6 and G9 need a one-time setting saved in the mouse:
 [setup.md](docs/setup.md#the-mouse-a-g502s-own-buttons). G7 and G8 still

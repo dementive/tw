@@ -106,6 +106,11 @@ wait_until "the volume to show" levels 'notify-send --app-name=tw --urgency=low 
 start_client a
 expect_state a "configure [1-9][0-9]*x[1-9][0-9]* $on" "the first window to be sized and focused"
 expect_keyboard a enter "the first window to get the keyboard"
+# The overview takes the keyboard while it is open, and gives it back.
+press super+o
+expect_keyboard a leave "Mod+O to open the overview"
+press super+o
+expect_keyboard a enter "Mod+O to close it"
 # tw offers fullscreen and nothing else: told of maximize, minimize or a
 # window menu, a program that draws its own title bar shows buttons for them
 # that do nothing.

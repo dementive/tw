@@ -9,6 +9,8 @@
 #include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_input_device.h>
 #include <wlr/types/wlr_keyboard.h>
+#include <wlr/types/wlr_keyboard_shortcuts_inhibit_v1.h>
+#include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_pointer.h>
 #include <wlr/types/wlr_pointer_constraints_v1.h>
 #include <wlr/types/wlr_pointer_gestures_v1.h>
@@ -61,7 +63,165 @@ struct tw_switch {
 	struct wl_listener destroy;
 };
 
+/* --- The pointer's picture ---------------------------------------------------- */
+
+/*
+ * What the pointer looks like is kept here as well as in the wlr_cursor, so
+ * that it comes back as it was after being hidden. Hidden is the same as a
+ * client asking for no picture: nothing is drawn or updated, and the program
+ * under it is not told. The mouse, a button or the wheel shows it again; a key
+ * hides it (hide_cursor_when_typing), and so does a while without the pointer
+ * moving (hide_cursor_after_seconds).
+ *
+ * The timer for that while is not re-armed per event: events record when the
+ * pointer last did anything, and the timer, when it fires, hides the pointer
+ * or sleeps again for what is left. It is armed once as the pointer is shown
+ * and stops once it is hidden, so a hidden pointer costs nothing.
+ */
+static void cursor_apply(struct tw_server *server) {
+	if (server->cursor_hidden) {
+		wlr_cursor_unset_image(server->cursor);
+	} else if (server->cursor_surface != NULL) {
+		wlr_cursor_set_surface(server->cursor, server->cursor_surface,
+			server->cursor_hotspot_x, server->cursor_hotspot_y);
+	} else if (server->cursor_name != NULL) {
+		wlr_cursor_set_xcursor(server->cursor, server->cursor_manager, server->cursor_name);
+	} else {
+		wlr_cursor_unset_image(server->cursor);
+	}
+}
+
+static void cursor_surface_forget(struct tw_server *server) {
+	if (server->cursor_surface != NULL) {
+		wl_list_remove(&server->cursor_surface_destroy.link);
+		wl_list_init(&server->cursor_surface_destroy.link);
+		server->cursor_surface = NULL;
+	}
+}
+
+static void handle_cursor_surface_destroy(struct wl_listener *listener, void *data) {
+	struct tw_server *server = wl_container_of(listener, server, cursor_surface_destroy);
+	/* wlroots has dropped the picture with the surface. */
+	cursor_surface_forget(server);
+}
+
+void cursor_set_name(struct tw_server *server, const char *name) {
+	cursor_surface_forget(server);
+	server->cursor_name = name;
+	cursor_apply(server);
+}
+
+/* A client's picture; NULL is a client asking for none. */
+static void cursor_set_surface(struct tw_server *server, struct wlr_surface *surface,
+		int hotspot_x, int hotspot_y) {
+	if (surface != server->cursor_surface) {
+		cursor_surface_forget(server);
+		if (surface != NULL) {
+			server->cursor_surface = surface;
+			wl_signal_add(&surface->events.destroy, &server->cursor_surface_destroy);
+		}
+	}
+	server->cursor_name = NULL;
+	server->cursor_hotspot_x = hotspot_x;
+	server->cursor_hotspot_y = hotspot_y;
+	cursor_apply(server);
+}
+
+static void cursor_hide(struct tw_server *server) {
+	if (!server->cursor_hidden) {
+		server->cursor_hidden = true;
+		cursor_apply(server);
+		wlr_log(WLR_DEBUG, "pointer hidden");
+	}
+}
+
+static int handle_cursor_timer(void *data) {
+	struct tw_server *server = data;
+	server->cursor_timer_armed = false;
+	if (server->cursor_hidden || server->hide_cursor_ms <= 0) {
+		return 0;
+	}
+	if (server->buttons_down > 0) {
+		return 0; /* held: the release is a pointer event, and arms it again */
+	}
+	int64_t left = server->pointer_ms + server->hide_cursor_ms - now_ms();
+	if (left > 0) {
+		server->cursor_timer_armed = true;
+		wl_event_source_timer_update(server->cursor_timer, (int)left);
+	} else {
+		cursor_hide(server);
+	}
+	return 0;
+}
+
+/* The pointer did something: it is shown, and stays so for another while. */
+static void cursor_activity(struct tw_server *server) {
+	server->pointer_ms = now_ms();
+	if (server->cursor_hidden) {
+		server->cursor_hidden = false;
+		cursor_apply(server);
+		wlr_log(WLR_DEBUG, "pointer shown");
+	}
+	if (server->hide_cursor_ms > 0 && !server->cursor_timer_armed) {
+		server->cursor_timer_armed = true;
+		wl_event_source_timer_update(server->cursor_timer, server->hide_cursor_ms);
+	}
+}
+
+/* A key was pressed: out of the way of what is typed, unless the mouse is
+ * busy (a button held, a window carried). */
+static void cursor_typing(struct tw_server *server) {
+	if (hide_cursor_when_typing && !server->moving && server->buttons_down == 0) {
+		cursor_hide(server);
+	}
+}
+
 /* --- Keyboard --------------------------------------------------------------- */
+
+/*
+ * A program that asks for the keyboard for itself (keyboard-shortcuts-inhibit:
+ * a virtual machine, a remote desktop) gets every key while its window has
+ * the keyboard: no binding runs, but the one on action_shortcuts_override,
+ * which is the way out of a program that holds on to them. That key turns the
+ * holding off for that program's inhibitor, and on again. Nothing is held
+ * for a program that has not asked, and nothing is polled: this is worked out
+ * as the keyboard focus changes (focus_update()) and as an inhibitor appears.
+ * An inhibitor's `data` is set while the way out was used on it.
+ */
+void shortcuts_inhibit_update(struct tw_server *server) {
+	struct wlr_surface *focus = server->seat->keyboard_state.focused_surface;
+	bool inhibited = false;
+	struct wlr_keyboard_shortcuts_inhibitor_v1 *inhibitor;
+	wl_list_for_each(inhibitor, &server->shortcuts_inhibit_manager->inhibitors, link) {
+		bool hold = focus != NULL && inhibitor->surface == focus && inhibitor->data == NULL;
+		if (hold && !inhibitor->active) {
+			wlr_keyboard_shortcuts_inhibitor_v1_activate(inhibitor);
+		} else if (!hold && inhibitor->active) {
+			wlr_keyboard_shortcuts_inhibitor_v1_deactivate(inhibitor);
+		}
+		inhibited = inhibited || hold;
+	}
+	if (inhibited != server->shortcuts_inhibited) {
+		wlr_log(WLR_DEBUG, "shortcuts %s", inhibited ? "inhibited" : "restored");
+	}
+	server->shortcuts_inhibited = inhibited;
+}
+
+void action_shortcuts_override(struct tw_server *server, const union tw_arg *arg) {
+	struct wlr_surface *focus = server->seat->keyboard_state.focused_surface;
+	struct wlr_keyboard_shortcuts_inhibitor_v1 *inhibitor;
+	wl_list_for_each(inhibitor, &server->shortcuts_inhibit_manager->inhibitors, link) {
+		if (focus != NULL && inhibitor->surface == focus) {
+			inhibitor->data = inhibitor->data == NULL ? inhibitor : NULL;
+		}
+	}
+	shortcuts_inhibit_update(server);
+}
+
+static void handle_new_shortcuts_inhibitor(struct wl_listener *listener, void *data) {
+	struct tw_server *server = wl_container_of(listener, server, new_shortcuts_inhibitor);
+	shortcuts_inhibit_update(server);
+}
 
 /*
  * Runs a binding, of a key or of the mouse. One that moves the focus, or
@@ -72,10 +232,21 @@ struct tw_switch {
  * program started, a window asked to close) leaves the cursor alone.
  */
 static void binding_run(struct tw_server *server, tw_action action, const union tw_arg *arg) {
+	/* A key lets go of a window being carried: bindings act on the layout,
+	 * and a drag must not be left holding a column they may change. */
+	if (server->overview_dragging) {
+		overview_drag_cancel(server);
+	}
 	struct tw_window *before_window = NULL, *window = NULL;
 	struct wlr_box before = {0}, box;
 	bool had = strip_focus_box(server, &before_window, &before);
+	bool was_overview = server->overview_open;
 	action(server, arg);
+	/* Opening or closing the overview changes where the same window is
+	 * drawn; that is no reason to move the pointer. */
+	if (was_overview != server->overview_open) {
+		return;
+	}
 	struct wlr_seat *seat = server->seat;
 	/* Not while the mouse is busy: a button held, a window carried, a
 	 * pointer lock that a key left in place (a column narrowed under a
@@ -107,7 +278,21 @@ static bool binding_mods_match(struct tw_server *server, uint32_t binding_mods, 
 	return want == held;
 }
 
-static bool run_bindings(struct tw_keyboard *keyboard, xkb_keycode_t keycode) {
+/*
+ * Keys the overview adds while it has the keyboard, after every configured
+ * binding has had its turn: Escape and Return close it, the arrows move the
+ * same focus the normal bindings move. Only unmodified keys, as in niri.
+ */
+static const struct tw_binding overview_bindings[] = {
+	{0, XKB_KEY_Escape, action_overview,                   {0}},
+	{0, XKB_KEY_Return, action_overview,                   {0}},
+	{0, XKB_KEY_Left,   action_focus,                      {.i = -1}},
+	{0, XKB_KEY_Right,  action_focus,                      {.i = +1}},
+	{0, XKB_KEY_Up,     action_focus_window_or_workspace,  {.i = -1}},
+	{0, XKB_KEY_Down,   action_focus_window_or_workspace,  {.i = +1}},
+};
+
+static bool run_bindings(struct tw_keyboard *keyboard, xkb_keycode_t keycode, bool repeat) {
 	struct tw_server *server = keyboard->server;
 	struct wlr_keyboard *wlr_keyboard = keyboard->wlr_keyboard;
 	const xkb_keysym_t *syms;
@@ -141,9 +326,37 @@ static bool run_bindings(struct tw_keyboard *keyboard, xkb_keycode_t keycode) {
 	for (int i = 0; i < nsyms; i++) {
 		for (size_t j = 0; j < LENGTH(bindings); j++) {
 			const struct tw_binding *binding = &bindings[j];
+			if (server->shortcuts_inhibited && binding->action != action_shortcuts_override) {
+				continue;
+			}
 			if (binding->sym == syms[i] && binding_mods_match(server, binding->mods, mods)) {
+				if (repeat && binding->action == action_overview) {
+					return true;
+				}
+				if (binding->action == action_overview) {
+					server->no_repeat_key = keycode;
+				}
 				binding_run(server, binding->action, &binding->arg);
 				return true;
+			}
+		}
+	}
+	/* The overview has the keyboard and no layer surface has taken it. */
+	if (server->overview_open && server->keyboard_layer == NULL) {
+		for (int i = 0; i < nsyms; i++) {
+			for (size_t j = 0; j < LENGTH(overview_bindings); j++) {
+				const struct tw_binding *binding = &overview_bindings[j];
+				if (binding->sym == syms[i] &&
+						binding_mods_match(server, binding->mods, mods)) {
+					if (repeat && binding->action == action_overview) {
+						return true;
+					}
+					if (binding->action == action_overview) {
+						server->no_repeat_key = keycode;
+					}
+					binding_run(server, binding->action, &binding->arg);
+					return true;
+				}
 			}
 		}
 	}
@@ -169,6 +382,15 @@ static bool consumed_remove(struct tw_keyboard *keyboard, uint32_t keycode) {
 	return false;
 }
 
+static bool consumed_contains(struct tw_keyboard *keyboard, uint32_t keycode) {
+	for (size_t i = 0; i < LENGTH(keyboard->consumed); i++) {
+		if (keyboard->consumed[i] == keycode) {
+			return true;
+		}
+	}
+	return false;
+}
+
 static void handle_key(struct wl_listener *listener, void *data) {
 	struct tw_keyboard *keyboard = wl_container_of(listener, keyboard, key);
 	struct wlr_keyboard_key_event *event = data;
@@ -179,14 +401,29 @@ static void handle_key(struct wl_listener *listener, void *data) {
 		/* Only presses count as activity. Otherwise letting go of the keys
 		 * that blanked the screen would wake it again at once. */
 		idle_activity(keyboard->server);
+		cursor_typing(keyboard->server);
 		/* A locked session whose lock screen died gets a new one. */
 		lock_key_pressed(keyboard->server);
-		/* libinput keycode -> xkbcommon keycode */
-		handled = run_bindings(keyboard, event->keycode + 8);
-		if (handled) {
+		/* A repeat is a press whose key is already down and was taken. */
+		bool repeat = consumed_contains(keyboard, event->keycode);
+		if (keyboard->server->no_repeat_key == event->keycode + 8) {
+			/* A toggle's repeats do nothing and reach no client, even
+			 * once the overview has closed and the window has the
+			 * keyboard back. */
+			handled = true;
+		} else {
+			/* libinput keycode -> xkbcommon keycode */
+			handled = run_bindings(keyboard, event->keycode + 8, repeat);
+		}
+		/* One entry per physical press, not one per repeat: its release
+		 * removes it, and a held binding must not fill the slots. */
+		if (handled && !repeat) {
 			consumed_add(keyboard, event->keycode);
 		}
 	} else {
+		if (keyboard->server->no_repeat_key == event->keycode + 8) {
+			keyboard->server->no_repeat_key = 0;
+		}
 		handled = consumed_remove(keyboard, event->keycode);
 	}
 
@@ -410,6 +647,24 @@ static void handle_new_input(struct wl_listener *listener, void *data) {
 	}
 }
 
+/*
+ * In the overview only top and overlay layer surfaces keep the pointer, as in
+ * niri: a launcher or a notification can still be clicked, while a window's
+ * card is the overview's to hit-test. NULL means the overview has it.
+ */
+static struct wlr_surface *overview_layer_focus(struct wlr_surface *surface) {
+	if (surface == NULL) {
+		return NULL;
+	}
+	struct wlr_surface *root = wlr_surface_get_root_surface(surface);
+	struct wlr_layer_surface_v1 *layer =
+		wlr_layer_surface_v1_try_from_wlr_surface(root);
+	if (layer == NULL || layer->current.layer < ZWLR_LAYER_SHELL_V1_LAYER_TOP) {
+		return NULL;
+	}
+	return surface;
+}
+
 /* Gives the pointer to `surface`, at sx,sy in it, or to nothing. */
 static void pointer_enter(struct tw_server *server, uint32_t time_msec,
 		struct wlr_surface *surface, double sx, double sy) {
@@ -423,7 +678,7 @@ static void pointer_enter(struct tw_server *server, uint32_t time_msec,
 			(int)server->cursor->x, (int)server->cursor->y);
 	}
 	if (surface == NULL) {
-		wlr_cursor_set_xcursor(server->cursor, server->cursor_manager, "default");
+		cursor_set_name(server, "default");
 		/* Through the grab, like the enter below: a drag over nothing
 		 * must leave the window it was over, or it would drop there. */
 		wlr_seat_pointer_notify_clear_focus(server->seat);
@@ -471,6 +726,11 @@ static void focus_follow(struct tw_server *server, struct tw_window *under,
 	struct wlr_seat *seat = server->seat;
 	struct tw_window *hovered = server->hovered;
 	server->hovered = under;
+	if (server->overview_open) {
+		/* Cards have no hover focus; the output under the pointer is
+		 * focused by pointer_update(). */
+		return;
+	}
 	if (!focus_follows_mouse || server->locked || server->moving ||
 			seat->pointer_state.button_count > 0 ||
 			seat->pointer_state.grab != seat->pointer_state.default_grab) {
@@ -502,6 +762,34 @@ static void focus_follow(struct tw_server *server, struct tw_window *under,
  */
 static void pointer_update(struct tw_server *server, uint32_t time_msec,
 		double from_x, double from_y) {
+	if (server->overview_open && !server->locked) {
+		if (server->overview_dragging) {
+			overview_drag_update(server);
+		} else if (server->overview_pressed && server->overview_press_window != NULL) {
+			double dx = server->cursor->x - server->overview_press_x;
+			double dy = server->cursor->y - server->overview_press_y;
+			if (dx * dx + dy * dy >= overview_drag_threshold * overview_drag_threshold) {
+				overview_drag_begin(server);
+			}
+		}
+		double sx = 0, sy = 0;
+		struct wlr_surface *surface = NULL;
+		window_at(server, server->cursor->x, server->cursor->y, &surface, &sx, &sy);
+		struct wlr_surface *focus = overview_layer_focus(surface);
+		pointer_enter(server, time_msec, focus, sx, sy);
+		if (server->overview_dragging) {
+			/* The cards are the overview's, and the hand carries one. */
+			cursor_set_name(server, "grabbing");
+		}
+		/* Cards do not take the focus, but moving onto another monitor
+		 * does focus that monitor, as in niri. */
+		struct tw_output *output = output_at(server, server->cursor->x, server->cursor->y);
+		if (output != NULL && output != output_focused(server)) {
+			strip_focus_output(server, output);
+		}
+		server->hovered = NULL;
+		return;
+	}
 	if (server->moving_strip && !server->locked) {
 		strip_swipe_update(server, server->cursor->x - from_x, time_msec);
 	}
@@ -535,8 +823,17 @@ void pointer_refocus(struct tw_server *server) {
 	if (seat->pointer_state.button_count > 0 && seat->drag == NULL && !server->locked) {
 		return;
 	}
-	double sx, sy;
+	double sx = 0, sy = 0;
 	struct wlr_surface *surface = NULL;
+	if (server->overview_open && !server->locked) {
+		if (!server->blanked) {
+			window_at(server, server->cursor->x, server->cursor->y, &surface, &sx, &sy);
+		}
+		server->hovered = NULL;
+		pointer_enter(server, (uint32_t)now_ms(),
+			overview_layer_focus(surface), sx, sy);
+		return;
+	}
 	/* With the screens off the pointer is over nothing. Otherwise a cursor
 	 * a client chose would stay on the dark screen, and an animated one
 	 * ("busy") wakes tw at every image. The client gets the pointer back,
@@ -674,12 +971,112 @@ static void handle_new_constraint(struct wl_listener *listener, void *data) {
 	pointer_constraint_update(server);
 }
 
+/*
+ * The hot corner: the top-left pixel of a monitor, on entering it only (a
+ * pointer that sits there does nothing more), toggling the overview. Not
+ * while a button or a move holds the pointer, and, unlike niri, not while a
+ * fullscreen window is showing on any monitor: the user asked for that.
+ */
+static bool overview_hot_corner_check(struct tw_server *server) {
+	bool was = server->pointer_in_hot_corner;
+	server->pointer_in_hot_corner = false;
+	if (!overview_hot_corner || server->locked || server->blanked) {
+		return false;
+	}
+	double x = server->cursor->x, y = server->cursor->y;
+	struct tw_output *output = output_at(server, x, y);
+	if (output == NULL || !output_in_use(output)) {
+		return false;
+	}
+	struct wlr_box area, full;
+	if (!output_boxes(output, &area, &full)) {
+		return false;
+	}
+	if (!(x >= full.x && x < full.x + 1 && y >= full.y && y < full.y + 1)) {
+		return false;
+	}
+	server->pointer_in_hot_corner = true;
+	if (was) {
+		return false;
+	}
+	struct wlr_seat *seat = server->seat;
+	if (server->moving || seat->pointer_state.button_count > 0 ||
+			seat->drag != NULL ||
+			seat->pointer_state.grab != seat->pointer_state.default_grab) {
+		return false;
+	}
+	struct tw_output *other;
+	wl_list_for_each(other, &server->outputs, link) {
+		struct tw_workspace *workspace = output_workspace(other);
+		if (workspace != NULL && workspace_fullscreen(workspace) != NULL) {
+			return false;
+		}
+	}
+	union tw_arg arg = {0};
+	action_overview(server, &arg);
+	return true;
+}
+
+/* A plain wheel or touchpad scroll in the overview: one workspace or column
+ * step per notch (or per 60 logical pixels of a touchpad), 50 ms apart. */
+static void overview_axis(struct tw_server *server,
+		const struct wlr_pointer_axis_event *event) {
+	struct tw_output *output = output_at(server, server->cursor->x, server->cursor->y);
+	if (output == NULL || server->overview_dragging) {
+		/* A card being carried is dropped where it is; the column does not
+		 * move under it. */
+		return;
+	}
+	bool horizontal = event->orientation == WL_POINTER_AXIS_HORIZONTAL_SCROLL;
+	uint32_t mods = 0;
+	struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(server->seat);
+	if (keyboard != NULL) {
+		mods = wlr_keyboard_get_modifiers(keyboard) & BINDING_MODS;
+	}
+	/* Only unmodified scroll, or Shift, is the overview's; any other
+	 * modifier either ran a binding already or goes nowhere, as in niri. */
+	if (mods != 0 && mods != WLR_MODIFIER_SHIFT) {
+		return;
+	}
+	/* Shift turns the wheel into a column step, as in niri. */
+	bool column = horizontal || (mods & WLR_MODIFIER_SHIFT) != 0;
+
+	int steps = 0;
+	if (event->delta_discrete != 0) {
+		if (server->overview_scroll_ms != 0 &&
+				(uint32_t)(event->time_msec - server->overview_scroll_ms) < 50) {
+			return;
+		}
+		steps = event->delta_discrete > 0 ? 1 : -1;
+		server->overview_scroll_ms = event->time_msec;
+	} else {
+		int axis = horizontal ? 1 : 0;
+		server->overview_scroll_sum[axis] += (int)event->delta;
+		if (server->overview_scroll_sum[axis] >= 60 ||
+				server->overview_scroll_sum[axis] <= -60) {
+			steps = server->overview_scroll_sum[axis] > 0 ? 1 : -1;
+			server->overview_scroll_sum[axis] = 0;
+		} else {
+			return;
+		}
+	}
+	if (steps == 0) {
+		return;
+	}
+	if (column) {
+		overview_scroll_column(server, output, steps);
+	} else {
+		overview_scroll_workspace(server, output, steps);
+	}
+}
+
 static void handle_cursor_motion(struct wl_listener *listener, void *data) {
 	struct tw_server *server = wl_container_of(listener, server, cursor_motion);
 	struct wlr_pointer_motion_event *event = data;
 	struct wlr_seat *seat = server->seat;
 	double dx = event->delta_x, dy = event->delta_y;
 	idle_activity(server);
+	cursor_activity(server);
 
 	/* Raw movement, for clients that asked for it: the mouse as a device
 	 * rather than as a cursor position. */
@@ -700,6 +1097,7 @@ static void handle_cursor_motion(struct wl_listener *listener, void *data) {
 	}
 	double from_x = server->cursor->x, from_y = server->cursor->y;
 	wlr_cursor_move(server->cursor, &event->pointer->base, dx, dy);
+	overview_hot_corner_check(server);
 	pointer_update(server, event->time_msec, from_x, from_y);
 }
 
@@ -709,11 +1107,13 @@ static void handle_cursor_motion_absolute(struct wl_listener *listener, void *da
 	struct tw_server *server = wl_container_of(listener, server, cursor_motion_absolute);
 	struct wlr_pointer_motion_absolute_event *event = data;
 	idle_activity(server);
+	cursor_activity(server);
 	if (server->active_constraint != NULL) {
 		return; /* a position cannot be confined or turned into movement */
 	}
 	double from_x = server->cursor->x, from_y = server->cursor->y;
 	wlr_cursor_warp_absolute(server->cursor, &event->pointer->base, event->x, event->y);
+	overview_hot_corner_check(server);
 	pointer_update(server, event->time_msec, from_x, from_y);
 }
 
@@ -742,6 +1142,12 @@ static uint32_t pointer_mods(struct tw_server *server) {
  * moves the focus there, so that the next window opens on it.
  */
 static void click_focus(struct tw_server *server) {
+	if (server->overview_open) {
+		/* A binding that acts on what is under the pointer, as a click
+		 * would: the card's window, not the scene's scaled copy. */
+		overview_focus_under(server, server->cursor->x, server->cursor->y);
+		return;
+	}
 	double sx, sy;
 	struct wlr_surface *surface = NULL;
 	struct tw_window *window = window_at(server,
@@ -772,6 +1178,7 @@ static void click_focus(struct tw_server *server) {
 static bool move_begin(struct tw_server *server, uint32_t button, uint32_t time_msec) {
 	struct wlr_seat *seat = server->seat;
 	if ((button != BTN_LEFT && button != BTN_MIDDLE) || server->locked || server->moving ||
+			server->overview_open ||
 			seat->drag != NULL || seat->pointer_state.button_count > 0 ||
 			pointer_mods(server) != server->mod) {
 		return false;
@@ -797,7 +1204,7 @@ static bool move_begin(struct tw_server *server, uint32_t button, uint32_t time_
 	/* Leaving the window sets the default cursor (handle_pointer_focus_change()),
 	 * and lets go of a pointer lock the window held. */
 	wlr_seat_pointer_notify_clear_focus(seat);
-	wlr_cursor_set_xcursor(server->cursor, server->cursor_manager, "grabbing");
+	cursor_set_name(server, "grabbing");
 	return true;
 }
 
@@ -816,7 +1223,7 @@ static void move_end(struct tw_server *server, uint32_t time_msec) {
 		strip_drop(server, window, server->cursor->x, server->cursor->y);
 	}
 	/* Over nothing the hand would stay; a window sets its own cursor. */
-	wlr_cursor_set_xcursor(server->cursor, server->cursor_manager, "default");
+	cursor_set_name(server, "default");
 	pointer_refocus(server);
 }
 
@@ -864,6 +1271,36 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
 	struct wlr_pointer_button_event *event = data;
 
 	idle_activity(server);
+	cursor_activity(server);
+	if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
+		server->buttons_down++;
+	} else if (server->buttons_down > 0) {
+		server->buttons_down--;
+	}
+	if (event->button == BTN_LEFT &&
+			event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
+		/* A press whose release tw never saw cannot own the next one. */
+		server->overview_pressed = false;
+		server->overview_press_window = NULL;
+	}
+	/* A press that turned into a drag: its release drops what it carries.
+	 * A click (a press that moved less than the threshold) selects. */
+	if (server->overview_dragging && event->button == BTN_LEFT &&
+			event->state == WL_POINTER_BUTTON_STATE_RELEASED) {
+		overview_drag_end(server, server->cursor->x, server->cursor->y);
+		return;
+	}
+	if (server->overview_pressed && event->button == BTN_LEFT &&
+			event->state == WL_POINTER_BUTTON_STATE_RELEASED) {
+		bool select = server->overview_open && !server->locked;
+		double x = server->overview_press_x, y = server->overview_press_y;
+		server->overview_pressed = false;
+		server->overview_press_window = NULL;
+		if (select) {
+			overview_click(server, x, y);
+		}
+		return;
+	}
 	if (server->moving && event->button == server->moving_button) {
 		if (event->state == WL_POINTER_BUTTON_STATE_RELEASED) {
 			move_end(server, event->time_msec);
@@ -871,6 +1308,42 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
 		return;
 	}
 	if (button_take(server, event)) {
+		return;
+	}
+	if (server->overview_open && !server->locked) {
+		struct wlr_seat *seat = server->seat;
+		double sx = 0, sy = 0;
+		struct wlr_surface *surface = NULL;
+		window_at(server, server->cursor->x, server->cursor->y, &surface, &sx, &sy);
+		/* Top and overlay layer surfaces keep their clicks, as do grabs
+		 * (an open menu). The cards belong to the overview. */
+		if (seat->drag != NULL || seat->pointer_state.button_count > 0 ||
+				seat->pointer_state.grab != seat->pointer_state.default_grab ||
+				overview_layer_focus(surface) != NULL) {
+			/* A press that went to a layer keeps its release, wherever the
+			 * pointer is by then. */
+			wlr_seat_pointer_notify_button(seat, event->time_msec,
+				event->button, event->state);
+			return;
+		}
+		if (event->button == BTN_LEFT &&
+				event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
+			server->overview_pressed = true;
+			server->overview_press_x = server->cursor->x;
+			server->overview_press_y = server->cursor->y;
+			/* What a drag would carry: the window on the card the press
+			 * is on, else nothing (the backdrop). */
+			server->overview_press_window = NULL;
+			struct tw_output *output =
+				output_at(server, server->cursor->x, server->cursor->y);
+			int index = output != NULL ? overview_workspace_at(output,
+				server->cursor->x, server->cursor->y) : -1;
+			if (index >= 0) {
+				server->overview_press_window = overview_window_at(output, index,
+					server->cursor->x, server->cursor->y);
+			}
+		}
+		/* Everything else in the overview is tw's, press and release. */
 		return;
 	}
 	wlr_seat_pointer_notify_button(server->seat, event->time_msec, event->button, event->state);
@@ -938,8 +1411,21 @@ static void handle_cursor_axis(struct wl_listener *listener, void *data) {
 	struct tw_server *server = wl_container_of(listener, server, cursor_axis);
 	struct wlr_pointer_axis_event *event = data;
 	idle_activity(server);
+	cursor_activity(server);
 	if (scroll_take(server, event)) {
 		return;
+	}
+	if (server->overview_open && !server->locked) {
+		struct wlr_seat *seat = server->seat;
+		double sx = 0, sy = 0;
+		struct wlr_surface *surface = NULL;
+		window_at(server, server->cursor->x, server->cursor->y, &surface, &sx, &sy);
+		if (seat->drag == NULL &&
+				seat->pointer_state.grab == seat->pointer_state.default_grab &&
+				overview_layer_focus(surface) == NULL) {
+			overview_axis(server, event);
+			return;
+		}
 	}
 	wlr_seat_pointer_notify_axis(server->seat, event->time_msec, event->orientation,
 		event->delta, event->delta_discrete, event->source, event->relative_direction);
@@ -1068,7 +1554,7 @@ static void handle_request_set_cursor(struct wl_listener *listener, void *data) 
 	struct wlr_seat_pointer_request_set_cursor_event *event = data;
 	/* Any client may ask; only the one under the pointer gets its way. */
 	if (server->seat->pointer_state.focused_client == event->seat_client) {
-		wlr_cursor_set_surface(server->cursor, event->surface, event->hotspot_x, event->hotspot_y);
+		cursor_set_surface(server, event->surface, event->hotspot_x, event->hotspot_y);
 	}
 }
 
@@ -1076,7 +1562,7 @@ static void handle_pointer_focus_change(struct wl_listener *listener, void *data
 	struct tw_server *server = wl_container_of(listener, server, pointer_focus_change);
 	struct wlr_seat_pointer_focus_change_event *event = data;
 	if (event->new_surface == NULL) {
-		wlr_cursor_set_xcursor(server->cursor, server->cursor_manager, "default");
+		cursor_set_name(server, "default");
 	}
 	pointer_constraint_update(server);
 }
@@ -1151,14 +1637,17 @@ static void handle_request_set_shape(struct wl_listener *listener, void *data) {
 	struct wlr_cursor_shape_manager_v1_request_set_shape_event *event = data;
 	if (event->device_type == WLR_CURSOR_SHAPE_MANAGER_V1_DEVICE_TYPE_POINTER &&
 			server->seat->pointer_state.focused_client == event->seat_client) {
-		wlr_cursor_set_xcursor(server->cursor, server->cursor_manager,
-			wlr_cursor_shape_v1_name(event->shape));
+		cursor_set_name(server, wlr_cursor_shape_v1_name(event->shape));
 	}
 }
 
 void input_init(struct tw_server *server) {
 	server->cursor = wlr_cursor_create();
 	wlr_cursor_attach_output_layout(server->cursor, server->output_layout);
+	server->cursor_name = "default";
+	server->cursor_surface_destroy.notify = handle_cursor_surface_destroy;
+	wl_list_init(&server->cursor_surface_destroy.link);
+	server->cursor_timer = wl_event_loop_add_timer(server->loop, handle_cursor_timer, server);
 	/* The theme and size come from XCURSOR_THEME and XCURSOR_SIZE, which
 	 * programs read too, so that the pointer looks the same over a window
 	 * as over the empty desktop. */
@@ -1240,6 +1729,10 @@ void input_init(struct tw_server *server) {
 	 * programs, whose pointer grabs Xwayland turns into these. */
 	server->relative_pointer_manager = wlr_relative_pointer_manager_v1_create(server->display);
 	server->pointer_constraints = wlr_pointer_constraints_v1_create(server->display);
+	server->shortcuts_inhibit_manager = wlr_keyboard_shortcuts_inhibit_v1_create(server->display);
+	server->new_shortcuts_inhibitor.notify = handle_new_shortcuts_inhibitor;
+	wl_signal_add(&server->shortcuts_inhibit_manager->events.new_inhibitor,
+		&server->new_shortcuts_inhibitor);
 	server->new_constraint.notify = handle_new_constraint;
 	wl_signal_add(&server->pointer_constraints->events.new_constraint, &server->new_constraint);
 }
@@ -1249,6 +1742,11 @@ void input_finish(struct tw_server *server) {
 	wl_list_remove(&server->new_virtual_keyboard.link);
 	wl_list_remove(&server->new_virtual_pointer.link);
 	wl_list_remove(&server->new_constraint.link);
+	wl_list_remove(&server->new_shortcuts_inhibitor.link);
+	cursor_surface_forget(server);
+	if (server->cursor_timer != NULL) {
+		wl_event_source_remove(server->cursor_timer);
+	}
 	wl_list_remove(&server->cursor_motion.link);
 	wl_list_remove(&server->cursor_motion_absolute.link);
 	wl_list_remove(&server->cursor_button.link);

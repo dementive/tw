@@ -25,6 +25,18 @@ expect_state a "suspended=1" "the screen to turn off after two seconds without i
 # one would leave no way back in.
 press x
 expect_state a "$on" "a key press to turn the screen back on"
+
+# The overview goes when the screen does: waking shows the window, and the
+# pointer reaches it again (an open overview would have kept it away).
+press super+o
+expect_keyboard a leave "Mod+O to open the overview"
+expect_state a "suspended=1" "the screen to go off under the overview"
+point=$(lines a)
+press x
+expect_state a "$on" "the key to turn the screen back on"
+wait_until "waking to close the overview" \
+	sh -c "tail -n +$((point + 1)) '$run_dir/a.log' | grep -q '^pointer enter'"
+
 press super+alt+l
 sleep 0.3
 last_line_matches a configure "$on" || fail "Mod+Alt+L locked the session with no locker installed"
@@ -109,7 +121,7 @@ stop_tw
 # With a locker installed, tw locks by itself after the lock timeout, the
 # screen long off by then, and starts the locker, which takes the lock over.
 # Blanking alone locks nothing. The stand-in is the test client.
-fake_program swaylock "
+fake_program tw-lock "
 echo \$\$ >'$run_dir/locker.pid'
 exec '$client_bin' --lock >>'$run_dir/locker.log' 2>&1"
 locks() { [ "$(grep -c '^locked' "$run_dir/locker.log" 2>/dev/null)" = "$1" ]; }

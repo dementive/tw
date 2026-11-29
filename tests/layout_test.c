@@ -71,6 +71,28 @@ int main(void) {
 	/* A strip that fits on the output never scrolls. */
 	CHECK(tw_view_clamp(view_x, view, 2 * w + 3 * gap) == 0);
 	CHECK(tw_view_clamp(view_x, view, 0) == 0);
+	/* ... but it may sit anywhere on the output, as far as its own width
+	 * leaves room: a lone column that was centred stays centred. */
+	int lone = w + 2 * gap;
+	int centred = tw_view_center(view, gap, w);
+	CHECK(centred == gap + w / 2 - view / 2);
+	CHECK(centred < 0);
+	CHECK(tw_view_clamp(centred, view, lone) == centred);
+	CHECK(tw_view_clamp(lone - view - 1, view, lone) == lone - view);
+	CHECK(tw_view_clamp(-view, view, 0) == -view);
+	CHECK(tw_view_fit(centred, view, gap, w, gap) == centred);
+	/* Centring a column in the middle of a long strip needs no clamp. */
+	CHECK(tw_view_center(view, col1, w) == col1 + w / 2 - view / 2);
+
+	/* A column is made wider or narrower by a step, between one step and the
+	 * whole output. */
+	CHECK(tw_width_step(500, 100, +1) == 600);
+	CHECK(tw_width_step(500, 100, -1) == 400);
+	CHECK(tw_width_step(950, 100, +1) == 1000);
+	CHECK(tw_width_step(1000, 100, +1) == 1000);
+	CHECK(tw_width_step(150, 100, -1) == 100);
+	CHECK(tw_width_step(100, 100, -1) == 100);
+	CHECK(tw_width_step(500, 0, +1) == 501);
 
 	/* Stacked windows share a column and always fill it exactly. */
 	CHECK(tw_stack_height(560, gap, 1, 0) == 560);
@@ -89,6 +111,61 @@ int main(void) {
 		CHECK(tw_stack_height(10, gap, 1000, i) >= 1);
 		CHECK(tw_stack_height(-50, gap, 1000, i) >= 1);
 	}
+
+	/* The overview column: the shown workspace is centred, its neighbours
+	 * are stacked with the gap, and all are centred horizontally. */
+	struct tw_box screen = {0, 0, 1280, 720};
+	struct tw_box cells[9];
+	tw_overview_cells(screen, 4, 9, 0.5, 0.85, 36, cells);
+	CHECK(cells[4].width == 640 && cells[4].height == 360);
+	CHECK(cells[4].x == 320 && cells[4].y == 180);
+	CHECK(cells[3].width == 544 && cells[3].height == 306);
+	CHECK(cells[3].x == 368 && cells[3].y == 180 - 36 - 306);
+	CHECK(cells[5].x == 368 && cells[5].y == 540 + 36);
+	CHECK(cells[2].y == cells[3].y - 36 - 306);
+	CHECK(cells[6].y == cells[5].y + 306 + 36);
+	/* The first workspace shown: nothing above it, the column below. */
+	tw_overview_cells(screen, 0, 9, 0.5, 0.85, 36, cells);
+	CHECK(cells[0].y == 180);
+	CHECK(cells[1].y == 576);
+	/* Zoom is clamped as niri does. */
+	CHECK(tw_overview_zoom((struct tw_fraction){1, 2}) == 0.5);
+	CHECK(tw_overview_zoom((struct tw_fraction){4, 3}) == 0.75);
+	CHECK(tw_overview_zoom((struct tw_fraction){0, 1}) > 0);
+	/* The shown workspace is centred late in the column too. */
+	struct tw_box odd[9];
+	tw_overview_cells(screen, 7, 9, 0.5, 0.85, 36, odd);
+	CHECK(odd[7].y == 180);
+	CHECK(odd[8].y == 576);
+
+	/* Mapping a workspace into a card rounds edges, never sizes: windows
+	 * that touch in the workspace still touch in the overview. */
+	struct tw_box card = {320, 180, 640, 360};
+	struct tw_box mapped = tw_overview_map(
+		(struct tw_box){0, 0, 426, 720}, screen, card, 0.5);
+	CHECK(mapped.x == 320 && mapped.y == 180);
+	CHECK(mapped.width == 213 && mapped.height == 360);
+	struct tw_box top = tw_overview_map(
+		(struct tw_box){0, 0, 1280, 360}, screen, card, 0.5);
+	struct tw_box bottom = tw_overview_map(
+		(struct tw_box){0, 360, 1280, 360}, screen, card, 0.5);
+	CHECK(top.y + top.height == bottom.y);
+	CHECK(top.x == card.x && top.height == 180);
+	struct tw_box left = tw_overview_map(
+		(struct tw_box){0, 0, 640, 720}, screen, card, 0.5);
+	struct tw_box right = tw_overview_map(
+		(struct tw_box){640, 0, 640, 720}, screen, card, 0.5);
+	CHECK(left.x + left.width == right.x);
+	CHECK(left.width == 320 && right.width == 320);
+
+	/* A point chooses the workspace whose full-width band it is in. */
+	tw_overview_cells(screen, 4, 9, 0.5, 0.85, 36, cells);
+	CHECK(tw_overview_band(cells, 9, 180) == 4);
+	CHECK(tw_overview_band(cells, 9, 539) == 4);
+	CHECK(tw_overview_band(cells, 9, 540) == -1);
+	CHECK(tw_overview_band(cells, 9, 576) == 5);
+	CHECK(tw_overview_band(cells, 9, -100) == 3);
+	CHECK(tw_overview_band(cells, 9, 10000) == -1);
 
 	/* The scroll spring. From rest it approaches the target monotonically
 	 * and never passes it. */
