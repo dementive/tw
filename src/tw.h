@@ -142,12 +142,10 @@ struct tw_output {
 	 * the fullscreen window coming or going; not asked again until that
 	 * changes (output_draw()). */
 	bool vrr_refused;
-	/* The dim behind the overview's cards and the cards themselves, made
-	 * the first time they are needed (strip.c) and freed when it closes;
-	 * NULL until then, and again after. A card's rectangle is NULL while
-	 * that workspace is off this output. */
+	/* The dim behind the overview's windows, made the first time it is
+	 * needed (strip.c) and freed when the overview closes; NULL until
+	 * then, and again after. */
 	struct wlr_scene_rect *overview_backdrop;
-	struct wlr_scene_rect *overview_cards[TW_WORKSPACES];
 	struct wl_listener frame;
 	struct wl_listener present;
 	struct wl_listener request_state;

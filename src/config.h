@@ -86,28 +86,25 @@ static const int monitor_wait_seconds = 5;
 /*
  * The overview (Mod+O, or the pointer moved into a monitor's top-left pixel)
  * is exploded: every monitor shows the workspaces of its own desk that have
- * windows, each as a card holding all of its windows side by side, a column
- * after another with a gap between them, a fullscreen window at its own
- * size and not over the rest. The cards sit in rows, all at one zoom, the
- * largest up to overview_zoom at which they all fit. overview_gap, a fraction
- * of the monitor's height before the zoom, is the space between windows and
- * between cards. It is a view: clients keep their sizes and are not
+ * windows, each one's windows side by side, a column after another with a gap
+ * between them, a fullscreen window at its own size and not over the rest.
+ * Nothing is drawn around them: the windows sit on the dimmed background,
+ * and the workspaces are told apart by the space between them, which is
+ * overview_card_spacing times the space between windows. That space,
+ * overview_gap, is a fraction of the monitor's height before the zoom. The
+ * workspaces go in rows, all at one zoom, the largest up to overview_zoom at
+ * which they all fit. It is a view: clients keep their sizes and are not
  * configured. The shown workspace of each monitor keeps drawing; the others
  * stay suspended and show their last frame. overview_backdrop_color is drawn
- * behind the cards (alpha 0 draws nothing), and overview_card_color under
- * each workspace so that a card has an edge; the shown workspace's card takes
- * overview_card_shown_color, and the card under a window being dragged
- * between workspaces the target color. All are premultiplied, as wlroots
- * takes them. The hot corner does nothing while a fullscreen window is
- * showing on any monitor; Mod+O still works there.
+ * behind the windows (premultiplied, as wlroots takes it; alpha 0 draws
+ * nothing). The hot corner does nothing while a fullscreen window is showing
+ * on any monitor; Mod+O still works there.
  */
 static const bool overview_hot_corner = true;
 static const struct tw_fraction overview_zoom = {1, 2};
-static const struct tw_fraction overview_gap = {1, 24};
+static const struct tw_fraction overview_gap = {1, 48};
+static const int overview_card_spacing = 4;
 static const float overview_backdrop_color[4] = {0.0f, 0.0f, 0.0f, 0.55f};
-static const float overview_card_color[4] = {0.14f, 0.15f, 0.18f, 0.90f};
-static const float overview_card_shown_color[4] = {0.20f, 0.22f, 0.27f, 0.92f};
-static const float overview_card_target_color[4] = {0.26f, 0.30f, 0.40f, 0.92f};
 /* How far a press must move to carry a window instead of clicking it. */
 static const int overview_drag_threshold = 8;
 

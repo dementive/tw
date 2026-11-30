@@ -126,11 +126,11 @@ must be empty.
 
 - **How the overview looks.** Its boxes and input are tested and a
   screenshot of a headless tw was checked by hand, but no test compares
-  pixels: the card and highlight colours, a card's edge against the dimmed
-  wallpaper, the carried card above the others, scaled client subsurfaces, a
-  dialog's shadow at a card edge, a fractional output scale, and the 1-pixel
+  pixels: the dim against the wallpaper, the carried window above the
+  others, scaled client subsurfaces, a dialog's shadow beside its
+  neighbours, a fractional output scale, and the 1-pixel
   hot corner on an inner monitor of a multi-monitor layout wait to be seen
-  on the laptops. The exploded layout (the cards in rows, the gaps between
+  on the laptops. The exploded layout (the workspaces in rows, the gaps between
   windows, a fullscreen window beside the others) was seen in a headless
   screenshot with test clients only; how it reads with real windows, and
   with nine busy workspaces on a small panel, has not been.

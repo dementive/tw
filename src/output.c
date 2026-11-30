@@ -428,12 +428,6 @@ static void output_free(struct tw_output *output) {
 		wlr_scene_node_destroy(&output->overview_backdrop->node);
 		output->overview_backdrop = NULL;
 	}
-	for (size_t i = 0; i < TW_WORKSPACES; i++) {
-		if (output->overview_cards[i] != NULL) {
-			wlr_scene_node_destroy(&output->overview_cards[i]->node);
-			output->overview_cards[i] = NULL;
-		}
-	}
 	if (output->frame_timer != NULL) {
 		wl_event_source_remove(output->frame_timer);
 	}

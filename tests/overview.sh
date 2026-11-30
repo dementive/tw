@@ -161,8 +161,8 @@ expect_state c "suspended=1" "the other column to be out of sight behind the ful
 press super+o
 expect_keyboard a leave "Mod+O to work over a fullscreen window"
 expect_state c "suspended=0" "the overview to show the column beside the fullscreen window"
-# The card is 924 wide at (15,185): the fullscreen window drawn at its own
-# size (597 wide) and the column beside it (299 wide), not under it.
+# The fullscreen window is drawn at its own size (593 wide from 30) and the
+# column beside it (296 wide from 630), not under it.
 pointer_to 780 360
 click
 expect_keyboard c enter "a click on the column beside the fullscreen window to focus it"
@@ -199,8 +199,8 @@ expect_keyboard c enter "Escape to close after the wheel"
 # overview. Dropped on another workspace's card it goes there beside the
 # column under it; the overview stays open, and what was left behind freezes.
 # Workspace 1 holds a and c, workspace 3 holds b, 2 is empty and not shown:
-# the cards are 670 wide at (130,173) and 335 wide at (815,173), and each
-# window of a card is 320 wide, 8 pixels in from its edge.
+# a is at 141 to 461, c at 469 to 789 and b at 819 to 1139, 180 to 540 down,
+# the windows 8 pixels apart and the workspaces 30.
 press super+2
 expect_state b "$on" "b on workspace 2"
 press super+ctrl+3
@@ -232,9 +232,8 @@ expect_state c "$on" "the carried window to be on workspace 3"
 
 # Carried from a frozen card (another workspace) onto the shown one: it joins
 # that workspace between the two columns it drops in the gap of, the overview
-# stays open, and the workspace it came from has no card any more. Workspace
-# 1 (a) is the card at (130,173), 335 wide, and workspace 3 (c, b) the one
-# at (495,173), 670 wide.
+# stays open, and the workspace it came from has nothing drawn any more.
+# Workspace 1 (a) is at 141 to 461 and workspace 3 (c, b) from 491.
 press super+o
 expect_keyboard c leave "Mod+O to open it again"
 point=$(lines c)
@@ -251,11 +250,11 @@ press super+3
 expect_state a "$on" "a to be on workspace 3 after c"
 
 # Dropped in the gap between two columns of the card it is on, a column goes
-# beside the nearer one: workspace 3 is c, a, b at 146, 481 and 816, and b
-# dropped at 470 goes after c, so a is third.
+# beside the nearer one: workspace 3 is c, a, b at 153, 481 and 808, and b
+# dropped at 475, in the gap after c, goes after c, so a is third.
 press super+o
 expect_keyboard a leave "Mod+O to open the overview to reorder the columns"
-press "move:950,360:$screen_size" down "move:700,380:$screen_size" "move:470,360:$screen_size" up
+press "move:950,360:$screen_size" down "move:700,380:$screen_size" "move:475,360:$screen_size" up
 sleep 0.1
 pointer_to 950 360
 click

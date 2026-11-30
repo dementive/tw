@@ -294,8 +294,8 @@ expect_keyboard m2 enter "a click on the left monitor's card to focus its window
 expect_state m2 "$on" "the left monitor's window to have the focus"
 expect_state m1 "$visible" "the right monitor's window to stay visible"
 
-# A window carried in the overview to the other monitor's card (workspace 2,
-# the one it shows, at 1928 to 2263) goes there and becomes that monitor's
+# A window carried in the overview to the other monitor's workspace 2 (the
+# one it shows, at 1935 to 2255) goes there and becomes that monitor's
 # focused window; the overview stays open.
 press super+o
 expect_keyboard m2 leave "Mod+O to carry a window to the other monitor"

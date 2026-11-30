@@ -356,25 +356,25 @@ That is the battery win of a scrolling layout: most windows are not being
 drawn.
 
 **The overview (Mod+O).** Exploded, as an assembly is in a CAD drawing:
-every monitor shows the workspaces of its own desk that have windows, each as
-a card holding all of its windows at once, and nothing hides anything else. A
-card is its workspace's whole strip, not the view of it: every column left to
-right with `overview_gap` between them, then its dialogs, each window at the
-size it really has (`workspace_explode()`). So a fullscreen window is drawn
-as big as its output beside the other columns, not over them, and columns
-that are scrolled out of view are there. A workspace with no windows has no
-card; the scratchpad has none either. The cards are packed by
-`tw_overview_pack()` (pure, unit tested): left to right in workspace order,
-on to a new row when the next does not fit, all at one zoom, the largest up
-to `overview_zoom` (0.5) at which every card fits the monitor, the rows
-centred. `overview_gap` is a fraction of the monitor's height before the
-zoom: the space between windows and between cards, half of it inside a card's
-edge. The shown workspace's card has its own colour. It is one state for all
-monitors, as in niri: `server->overview_open`, not one per output. Clients are
-not resized or configured by the overview: they keep the size they have in
-the workspace. `window_scale()` moves each window's scene tree into its card
-and scales every node and buffer under it, and `window_unscale()` puts them
-back.
+every monitor shows the workspaces of its own desk that have windows, each
+with all of its windows at once, and nothing hides anything else. A workspace
+(a "card" in the code) is shown as its whole strip, not the view of it: every
+column left to right with `overview_gap` between them, then its dialogs, each
+window at the size it really has (`workspace_explode()`). So a fullscreen
+window is drawn as big as its output beside the other columns, not over them,
+and columns that are scrolled out of view are there. A workspace with no
+windows is not shown, and the scratchpad never is. Nothing is drawn around
+the windows: they sit on the dimmed background, and which belong to one
+workspace shows only in the space between them, `overview_card_spacing` times
+`overview_gap`. The workspaces are packed by `tw_overview_pack()` (pure, unit
+tested): left to right in workspace order, on to a new row when the next does
+not fit, all at one zoom, the largest up to `overview_zoom` (0.5) at which
+every one fits the monitor, the rows centred. `overview_gap` is a fraction of
+the monitor's height before the zoom. It is one state for all monitors, as in
+niri: `server->overview_open`, not one per output. Clients are not resized or
+configured by the overview: they keep the size they have in the workspace.
+`window_scale()` moves each window's scene tree into its place and scales
+every node and buffer under it, and `window_unscale()` puts them back.
 
 wlroots' scene has no per-node scale, but a buffer can be drawn at another
 destination size, so that is what a card is: for every buffer in a window's
@@ -385,9 +385,7 @@ and moves subsurface nodes back, so the unscaled values are kept in
 (`window_scale_apply()`). No texture is made. tw draws one dim rectangle per
 output (`overview_backdrop_color`) in its own scene layer under all windows,
 so the wallpaper and bottom layers dim while top and overlay layers stay
-above, and one rectangle under each card (`overview_card_color`), so a card
-has an edge. All of them are made when the overview opens and destroyed when
-it closes.
+above. It is made when the overview opens and destroyed when it closes.
 
 The windows of the shown workspace of each desk stay live and keep drawing,
 all of them, since all are on screen; the other workspaces' windows stay
@@ -413,8 +411,8 @@ workspace steps, the arrows' and Mod+Page_Up/Down's too, go to the next
 workspace with windows (`desk_step()`): the others are not drawn, and
 stepping onto one would show nothing. A press that moves carries the window:
 its column, or the dialog itself, is drawn above the other cards and follows
-the pointer (the drag wakes it if its workspace was frozen), and the card
-under the pointer is lit with `overview_card_target_color`. Let go, the
+the pointer (the drag wakes it if its workspace was frozen), and nothing marks where it
+would land. Let go, the
 column goes to that workspace beside the column under the pointer, on the
 side its middle is on, or, over a gap or past the last, beside the nearest
 column; a drop outside every card puts it back, and the carried column's own

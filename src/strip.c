@@ -456,18 +456,18 @@ static void window_explode(struct tw_server *server, struct tw_window *window,
 
 /*
  * One workspace exploded. Its columns go left to right, then its dialogs,
- * `space` apart and `space / 2` in from the card's edge, each window the size
- * it really has: a fullscreen one is as big as its output and does not cover
- * the rest. Returns the card's natural size, 0 if the workspace has no
- * windows. With `card` (where the card is on the output) the windows are
- * also placed in it at `zoom`, `live` ones awake and the rest showing their
- * last frame.
+ * `space` apart, each window the size it really has: a fullscreen one is as
+ * big as its output and does not cover the rest. Returns the card's natural
+ * size, the box around its windows (nothing is drawn behind them), 0 if the
+ * workspace has none. With `card` (where the card is on the output) the
+ * windows are also placed in it at `zoom`, `live` ones awake and the rest
+ * showing their last frame.
  */
 static struct tw_box workspace_explode(struct tw_server *server,
 		struct tw_workspace *workspace, const struct wlr_box *area,
 		const struct wlr_box *full, int space, const struct tw_box *card,
 		double zoom, bool live) {
-	int pad = space / 2, x = pad, bottom = pad;
+	int x = 0, bottom = 0;
 	bool any = false;
 	struct tw_column *column;
 	struct tw_window *window;
@@ -475,7 +475,7 @@ static struct tw_box workspace_explode(struct tw_server *server,
 	wl_list_for_each(column, &workspace->columns, link) {
 		int count = wl_list_length(&column->windows), index = 0;
 		int avail = area->height - 2 * gap;
-		int width = column_width(column, area), y = pad;
+		int width = column_width(column, area), y = 0;
 		wl_list_for_each(window, &column->windows, link) {
 			struct wlr_box box = {x, y, column_width(column, area), 0};
 			if (window->fullscreen) {
@@ -498,10 +498,10 @@ static struct tw_box workspace_explode(struct tw_server *server,
 
 	wl_list_for_each(window, &workspace->floating, link) {
 		const struct wlr_box *geometry = &window->xdg_toplevel->base->geometry;
-		struct wlr_box box = {x, pad, geometry->width > 0 ? geometry->width : 1,
+		struct wlr_box box = {x, 0, geometry->width > 0 ? geometry->width : 1,
 			geometry->height > 0 ? geometry->height : 1};
 		x += box.width + space;
-		bottom = pad + box.height > bottom ? pad + box.height : bottom;
+		bottom = box.height > bottom ? box.height : bottom;
 		any = true;
 		if (card != NULL) {
 			window_explode(server, window, &box, card, zoom, live, false);
@@ -510,7 +510,7 @@ static struct tw_box workspace_explode(struct tw_server *server,
 	if (card != NULL) {
 		workspace->on_output = true;
 	}
-	return any ? (struct tw_box){0, 0, x - space + pad, bottom + pad} : (struct tw_box){0};
+	return any ? (struct tw_box){0, 0, x - space, bottom} : (struct tw_box){0};
 }
 
 /* What the overview makes of one monitor: where each workspace's card is (an
@@ -536,10 +536,11 @@ static bool overview_layout_make(struct tw_output *output, struct wlr_box *area,
 		sizes[i] = workspace_explode(output->server, &output->desk->workspaces[i],
 			area, full, layout->space, NULL, 0, false);
 	}
-	int margin = layout->space / 2;
+	int margin = 2 * layout->space;
 	layout->zoom = tw_overview_pack((struct tw_box){full->x + margin, full->y + margin,
 		full->width - 2 * margin, full->height - 2 * margin}, sizes, TW_WORKSPACES,
-		layout->space, tw_overview_zoom(overview_zoom), layout->cells);
+		overview_card_spacing * layout->space, tw_overview_zoom(overview_zoom),
+		layout->cells);
 	return true;
 }
 
@@ -552,66 +553,6 @@ bool overview_cells_for(struct tw_output *output, struct tw_box cells[TW_WORKSPA
 	}
 	memcpy(cells, layout.cells, sizeof(layout.cells));
 	return true;
-}
-
-/* The dim behind the cards and the cards themselves, one rectangle per
- * output and workspace, made when first used and freed when the overview
- * closes. A workspace with no windows has no card. */
-static void overview_cards_destroy(struct tw_output *output) {
-	for (size_t i = 0; i < TW_WORKSPACES; i++) {
-		if (output->overview_cards[i] != NULL) {
-			wlr_scene_node_destroy(&output->overview_cards[i]->node);
-			output->overview_cards[i] = NULL;
-		}
-	}
-}
-
-static void overview_card_color_set(struct wlr_scene_rect *rect, int index, int target,
-		int shown) {
-	wlr_scene_rect_set_color(rect, index == target ? overview_card_target_color :
-		index == shown ? overview_card_shown_color : overview_card_color);
-}
-
-static void overview_cards_update(struct tw_output *output,
-		const struct tw_box cells[TW_WORKSPACES], int target) {
-	for (size_t i = 0; i < TW_WORKSPACES; i++) {
-		struct wlr_scene_rect **rect = &output->overview_cards[i];
-		if (cells[i].width <= 0) {
-			if (*rect != NULL) {
-				wlr_scene_node_set_enabled(&(*rect)->node, false);
-			}
-			continue;
-		}
-		if (*rect == NULL) {
-			*rect = wlr_scene_rect_create(output->server->overview_tree,
-				cells[i].width, cells[i].height, overview_card_color);
-			if (*rect == NULL) {
-				continue;
-			}
-		}
-		wlr_scene_rect_set_size(*rect, cells[i].width, cells[i].height);
-		wlr_scene_node_set_position(&(*rect)->node, cells[i].x, cells[i].y);
-		overview_card_color_set(*rect, (int)i, target, (int)output->desk->shown);
-		wlr_scene_node_set_enabled(&(*rect)->node, true);
-	}
-}
-
-/* While a card is carried, the workspace it would land on is lit. */
-static void overview_cards_highlight(struct tw_server *server) {
-	struct tw_output *output;
-	wl_list_for_each(output, &server->outputs, link) {
-		int target = -1;
-		if (server->overview_dragging &&
-				output == output_at(server, server->cursor->x, server->cursor->y)) {
-			target = overview_workspace_at(output, server->cursor->x, server->cursor->y);
-		}
-		for (size_t i = 0; i < TW_WORKSPACES; i++) {
-			if (output->overview_cards[i] != NULL && output->desk != NULL) {
-				overview_card_color_set(output->overview_cards[i], (int)i, target,
-					(int)output->desk->shown);
-			}
-		}
-	}
 }
 
 static void overview_backdrop(struct tw_output *output, const struct wlr_box *full,
@@ -700,23 +641,10 @@ void strip_arrange(struct tw_server *server) {
 		bool have_output = over && overview_layout_make(output, &area, &full, &layout);
 		if (have_output) {
 			overview_backdrop(output, &full, true);
-			/* What a card being carried would land on. */
-			int target = -1;
-			if (server->overview_dragging &&
-					output == output_at(server, server->cursor->x, server->cursor->y)) {
-				target = tw_overview_card_at(layout.cells, TW_WORKSPACES,
-					(int)floor(server->cursor->x), (int)floor(server->cursor->y));
-			}
-			overview_cards_update(output, layout.cells, target);
 			/* The overview does not glide. */
 			output->animating = false;
 		} else if (output != NULL) {
 			overview_backdrop(output, NULL, false);
-			for (size_t i = 0; i < TW_WORKSPACES; i++) {
-				if (output->overview_cards[i] != NULL) {
-					wlr_scene_node_set_enabled(&output->overview_cards[i]->node, false);
-				}
-			}
 		}
 
 		for (size_t i = 0; i < TW_SLOTS; i++) {
@@ -1844,7 +1772,6 @@ void overview_drag_update(struct tw_server *server) {
 			overview_drag_shift(member, dx, dy);
 		}
 	}
-	overview_cards_highlight(server);
 }
 
 void overview_drag_end(struct tw_server *server, double lx, double ly) {
@@ -1900,8 +1827,7 @@ void overview_drag_end(struct tw_server *server, double lx, double ly) {
 		 * open. */
 		window_carry(server, window, to, beside, before, true);
 	} else {
-		overview_cards_highlight(server);
-		strip_arrange(server);
+			strip_arrange(server);
 	}
 }
 
@@ -1910,7 +1836,6 @@ void overview_drag_cancel(struct tw_server *server) {
 		return;
 	}
 	overview_drag_reset(server);
-	overview_cards_highlight(server);
 	strip_arrange(server);
 }
 
@@ -1934,7 +1859,6 @@ void strip_overview_close(struct tw_server *server) {
 			wlr_scene_node_destroy(&output->overview_backdrop->node);
 			output->overview_backdrop = NULL;
 		}
-		overview_cards_destroy(output);
 	}
 	focus_update(server);
 	strip_arrange(server);
