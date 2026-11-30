@@ -53,11 +53,18 @@ press Down
 expect_state b "$on" "Down to show workspace 2 again"
 expect_state a "suspended=1" "workspace 1 to freeze again"
 
-# Mod+Page_Down still moves between workspaces, with the overview open.
+# Mod+Page_Up and Mod+Page_Down still move between workspaces with the overview
+# open, but only to those it shows: there is nothing to see on the empty
+# workspace 3 below.
+point=$(lines b)
 press super+Page_Down
-expect_state b "$frozen" "Mod+Page_Down to show the empty workspace 3"
+sleep 0.1
+expect_state b "$on" "Mod+Page_Down to stay where no workspace with windows follows"
 press super+Page_Up
-expect_state b "$on" "Mod+Page_Up to come back"
+expect_state b "$frozen" "Mod+Page_Up to show workspace 1"
+expect_state a "$on" "workspace 1 to be shown"
+press super+Page_Down
+expect_state b "$on" "Mod+Page_Down to come back"
 no_keyboard_since b "$point" || fail "a workspace binding closed the overview"
 
 # Escape closes and gives the keyboard back; Return does the same.
@@ -89,7 +96,7 @@ expect_keyboard c enter "the keyboard to come back to the moved column"
 press super+o
 expect_keyboard c leave "Mod+O to open the overview"
 point=$(lines c)
-pointer_to 800 300
+pointer_to 600 300
 sleep 0.1
 no_keyboard_since c "$point" || fail "a card took the keyboard by itself"
 ! since c "$point" | grep -q '^pointer enter' ||
@@ -114,9 +121,9 @@ press super+2
 expect_state b "$on" "b back on workspace 2"
 press super+o
 expect_keyboard b leave "Mod+O to show both workspaces"
-pointer_to 500 100
+pointer_to 300 300
 click
-expect_keyboard a enter "a click on the card above to focus that workspace"
+expect_keyboard a enter "a click on the other workspace's card to focus its window"
 
 # --- The hot corner -----------------------------------------------------------
 # Entering the top-left pixel toggles; sitting in it does not.
@@ -150,11 +157,22 @@ pointer_to 10 10
 pointer_to 0 0
 sleep 0.2
 no_keyboard_since a "$point" || fail "the hot corner opened over a fullscreen window"
+expect_state c "suspended=1" "the other column to be out of sight behind the fullscreen window"
 press super+o
 expect_keyboard a leave "Mod+O to work over a fullscreen window"
-press super+o
-expect_keyboard a enter "Mod+O to close it again"
+expect_state c "suspended=0" "the overview to show the column beside the fullscreen window"
+# The card is 924 wide at (15,185): the fullscreen window drawn at its own
+# size (597 wide) and the column beside it (299 wide), not under it.
+pointer_to 780 360
+click
+expect_keyboard c enter "a click on the column beside the fullscreen window to focus it"
 expect_state a "fullscreen=1" "the window to stay fullscreen"
+press super+o
+expect_keyboard c leave "Mod+O to open it again"
+pointer_to 300 360
+click
+expect_keyboard a enter "a click on the fullscreen window to focus it again"
+expect_state a "fullscreen=1" "the window to stay fullscreen after the overview"
 press super+shift+f
 expect_state a "fullscreen=0" "Mod+Shift+F to leave fullscreen"
 
@@ -178,8 +196,11 @@ expect_keyboard c enter "Escape to close after the wheel"
 
 # --- Carrying windows between workspaces --------------------------------------
 # A drag carries the window's column, as Mod and the mouse do outside the
-# overview. Dropped on another workspace's card it goes there; the overview
-# stays open, and what was left behind freezes.
+# overview. Dropped on another workspace's card it goes there beside the
+# column under it; the overview stays open, and what was left behind freezes.
+# Workspace 1 holds a and c, workspace 3 holds b, 2 is empty and not shown:
+# the cards are 670 wide at (130,173) and 335 wide at (815,173), and each
+# window of a card is 320 wide, 8 pixels in from its edge.
 press super+2
 expect_state b "$on" "b on workspace 2"
 press super+ctrl+3
@@ -188,62 +209,88 @@ press super+1
 expect_state c "$on" "c focused on workspace 1"
 press super+o
 expect_keyboard c leave "Mod+O to open the overview to carry a window"
+# The wheel goes by the workspaces the overview shows, so it skips the empty
+# workspace 2.
+pointer_to 640 600
+press wheel:1
+expect_state b "$on" "the wheel to skip the empty workspace 2 and show workspace 3"
+expect_state c "suspended=1" "workspace 1 to freeze"
+sleep 0.1
+press wheel:-1
+expect_state c "$on" "the wheel up to show workspace 1 again"
 point=$(lines c)
-press "move:800,360:$screen_size" down "move:760,420:$screen_size" "move:640,650:$screen_size" up
-expect_state c "$on" "the window dropped on the empty workspace to be there"
+press "move:600,360:$screen_size" down "move:700,380:$screen_size" "move:900,360:$screen_size" up
+expect_state c "$on" "the window dropped on the other card to be there"
 expect_state a "suspended=1" "the workspace it left to freeze"
 no_keyboard_since c "$point" || fail "a drop closed the overview"
 press Escape
 expect_keyboard c enter "Escape to close after the drop"
 press super+1
 expect_state c "suspended=1" "the carried window to be off workspace 1"
-press super+2
-expect_state c "$on" "the carried window to be on workspace 2"
+press super+3
+expect_state c "$on" "the carried window to be on workspace 3"
 
-# Carried from a frozen card (another workspace, shown smaller) over a window
-# already on the target: it joins that workspace and the overview stays open.
+# Carried from a frozen card (another workspace) onto the shown one: it joins
+# that workspace between the two columns it drops in the gap of, the overview
+# stays open, and the workspace it came from has no card any more. Workspace
+# 1 (a) is the card at (130,173), 335 wide, and workspace 3 (c, b) the one
+# at (495,173), 670 wide.
 press super+o
 expect_keyboard c leave "Mod+O to open it again"
 point=$(lines c)
-press "move:500,120:$screen_size" down "move:560,200:$screen_size" "move:640,650:$screen_size" up
-expect_state a "$on" "the window carried from the card above to be focused"
+press "move:300,360:$screen_size" down "move:400,380:$screen_size" "move:820,360:$screen_size" up
+expect_state a "$on" "the window carried from the other card to be focused"
 expect_state b "$visible" "the window already there to stay on screen"
-expect_state c "suspended=1" "the workspace left behind to freeze"
+expect_state c "$visible" "the other window already there to stay on screen"
 no_keyboard_since c "$point" || fail "a drop from a frozen card closed the overview"
 press Escape
 expect_keyboard a enter "Escape to close on the dropped window"
+press super+1
+expect_state a "suspended=1" "workspace 1 to be empty and a to be on workspace 3"
+press super+3
+expect_state a "$on" "a to be on workspace 3 after c"
 
-# Dropped in the gap between two cards (the backdrop), nothing moves and
-# nothing closes.
-point=$(lines b)
+# Dropped in the gap between two columns of the card it is on, a column goes
+# beside the nearer one: workspace 3 is c, a, b at 146, 481 and 816, and b
+# dropped at 470 goes after c, so a is third.
+press super+o
+expect_keyboard a leave "Mod+O to open the overview to reorder the columns"
+press "move:950,360:$screen_size" down "move:700,380:$screen_size" "move:470,360:$screen_size" up
+sleep 0.1
+pointer_to 950 360
+click
+expect_keyboard a enter "a click where the third column is to find a there, after b moved"
+
+# Dropped off every card (the backdrop), nothing moves and nothing closes.
 press super+o
 expect_keyboard a leave "Mod+O to open the overview once more"
+expect_state b "$visible" "b to stay on screen in the overview"
+point=$(lines b)
 a_point=$(lines a)
-press "move:480,360:$screen_size" down "move:300,260:$screen_size" "move:100,160:$screen_size" up
+press "move:600,360:$screen_size" down "move:300,260:$screen_size" "move:100,160:$screen_size" up
 sleep 0.1
 since b "$point" | grep -q '^configure' &&
 	fail "a window dropped on the backdrop moved"
 no_keyboard_since a "$a_point" || fail "a drop on the backdrop closed the overview"
 press Escape
 expect_keyboard a enter "Escape to close after the backdrop drop"
-press super+2
-expect_state c "$on" "c back for the lock"
+pointer_to 640 360
 
 # --- The lock -----------------------------------------------------------------
 fake_program tw-lock "exec '$client_bin' --lock >>'$run_dir/locker.log' 2>&1"
 locker_locks() { grep -qx locked "$run_dir/locker.log" 2>/dev/null; }
 press super+o
-expect_keyboard c leave "Mod+O to open the overview once more"
-point=$(lines c)
+expect_keyboard a leave "Mod+O to open the overview once more"
+point=$(lines a)
 press super+alt+l
 wait_until "the locker to lock" locker_locks
-expect_state c "suspended=1" "the session to lock with the overview open"
+expect_state a "suspended=1" "the session to lock with the overview open"
 press Return
 wait_until "the locker to unlock" grep -qx unlocked "$run_dir/locker.log"
-expect_keyboard c enter "the keyboard to come back after unlocking"
+expect_keyboard a enter "the keyboard to come back after unlocking"
 # The overview did not survive the lock: the window gets the pointer again.
 wait_until "the pointer to reach the window" \
-	sh -c "tail -n +$((point + 1)) '$run_dir/c.log' | grep -q '^pointer enter'"
+	sh -c "tail -n +$((point + 1)) '$run_dir/a.log' | grep -q '^pointer enter'"
 
 stop_tw
 echo "ok: Mod+O, its keys, moving, clicking, the hot corner, fullscreen, the wheel, drag, lock"

@@ -134,60 +134,101 @@ int main(void) {
 		CHECK(tw_stack_height(-50, gap, 1000, i) >= 1);
 	}
 
-	/* The overview column: the shown workspace is centred, its neighbours
-	 * are stacked with the gap, and all are centred horizontally. */
+	/* The overview packs the cards that have windows. Zoom is clamped as
+	 * niri does. */
 	struct tw_box screen = {0, 0, 1280, 720};
 	struct tw_box cells[9];
-	tw_overview_cells(screen, 4, 9, 0.5, 0.85, 36, cells);
-	CHECK(cells[4].width == 640 && cells[4].height == 360);
-	CHECK(cells[4].x == 320 && cells[4].y == 180);
-	CHECK(cells[3].width == 544 && cells[3].height == 306);
-	CHECK(cells[3].x == 368 && cells[3].y == 180 - 36 - 306);
-	CHECK(cells[5].x == 368 && cells[5].y == 540 + 36);
-	CHECK(cells[2].y == cells[3].y - 36 - 306);
-	CHECK(cells[6].y == cells[5].y + 306 + 36);
-	/* The first workspace shown: nothing above it, the column below. */
-	tw_overview_cells(screen, 0, 9, 0.5, 0.85, 36, cells);
-	CHECK(cells[0].y == 180);
-	CHECK(cells[1].y == 576);
-	/* Zoom is clamped as niri does. */
 	CHECK(tw_overview_zoom((struct tw_fraction){1, 2}) == 0.5);
 	CHECK(tw_overview_zoom((struct tw_fraction){4, 3}) == 0.75);
 	CHECK(tw_overview_zoom((struct tw_fraction){0, 1}) > 0);
-	/* The shown workspace is centred late in the column too. */
-	struct tw_box odd[9];
-	tw_overview_cells(screen, 7, 9, 0.5, 0.85, 36, odd);
-	CHECK(odd[7].y == 180);
-	CHECK(odd[8].y == 576);
+	/* One card that fits at the largest zoom is drawn at it, centred. */
+	struct tw_box one[9] = {[3] = {0, 0, 1000, 600}};
+	double zoom = tw_overview_pack(screen, one, 9, 40, 0.5, cells);
+	CHECK(zoom == 0.5);
+	CHECK(cells[3].width == 500 && cells[3].height == 300);
+	CHECK(cells[3].x == 390 && cells[3].y == 210);
+	/* The others, with no windows, are left out. */
+	for (int i = 0; i < 9; i++) {
+		CHECK(i == 3 || (cells[i].width == 0 && cells[i].height == 0));
+	}
+	/* Two whole screens are drawn side by side at just under the largest
+	 * zoom, as that is the largest at which they fit. */
+	struct tw_box two[9] = {[0] = {0, 0, 1280, 720}, [5] = {0, 0, 1280, 720}};
+	zoom = tw_overview_pack(screen, two, 9, 40, 0.5, cells);
+	CHECK(zoom < 0.5 && zoom > 0.49);
+	CHECK(cells[0].y == cells[5].y && cells[0].x == 0);
+	CHECK(cells[5].x - (cells[0].x + cells[0].width) == (int)lround(40 * zoom));
+	CHECK(cells[5].x + cells[5].width == 1280);
+	/* A third goes on a row of its own, under the first two, and the zoom
+	 * shrinks until the rows fit the height. */
+	struct tw_box three[9] = {[0] = {0, 0, 1280, 720}, [5] = {0, 0, 1280, 720},
+		[7] = {0, 0, 1280, 720}};
+	zoom = tw_overview_pack(screen, three, 9, 40, 0.5, cells);
+	CHECK(zoom < 0.49 && zoom > 0.48);
+	CHECK(cells[0].y == cells[5].y && cells[7].y > cells[0].y + cells[0].height);
+	CHECK(cells[7].y + cells[7].height <= 720 && cells[0].y >= 0);
+	CHECK(cells[7].x > cells[0].x && cells[7].x < cells[5].x);
+	/* Several narrow cards share a row, centred, in order. */
+	struct tw_box row[9] = {[1] = {0, 0, 400, 300}, [2] = {0, 0, 400, 300},
+		[4] = {0, 0, 400, 300}};
+	zoom = tw_overview_pack(screen, row, 9, 40, 0.5, cells);
+	CHECK(zoom == 0.5);
+	CHECK(cells[1].y == cells[2].y && cells[2].y == cells[4].y);
+	CHECK(cells[1].x < cells[2].x && cells[2].x < cells[4].x);
+	CHECK(cells[1].x - 0 == 1280 - (cells[4].x + cells[4].width));
+	/* Nine cards of a whole screen each still all fit, in a grid. */
+	struct tw_box nine[9];
+	for (int i = 0; i < 9; i++) {
+		nine[i] = (struct tw_box){0, 0, 1280, 720};
+	}
+	zoom = tw_overview_pack(screen, nine, 9, 40, 0.5, cells);
+	CHECK(zoom > 0.2 && zoom < 0.4);
+	for (int i = 0; i < 9; i++) {
+		CHECK(cells[i].x >= 0 && cells[i].y >= 0);
+		CHECK(cells[i].x + cells[i].width <= 1281 && cells[i].y + cells[i].height <= 721);
+		for (int j = 0; j < i; j++) {
+			bool apart = cells[i].x >= cells[j].x + cells[j].width ||
+				cells[j].x >= cells[i].x + cells[i].width ||
+				cells[i].y >= cells[j].y + cells[j].height ||
+				cells[j].y >= cells[i].y + cells[i].height;
+			CHECK(apart);
+		}
+	}
+	/* A card wider than the output makes the zoom smaller, not the card
+	 * leave it. */
+	struct tw_box long_card[9] = {[2] = {0, 0, 6000, 700}};
+	zoom = tw_overview_pack(screen, long_card, 9, 40, 0.5, cells);
+	CHECK(zoom < 0.22 && cells[2].width <= 1280 && cells[2].x >= 0);
+	/* Nothing to show is not an error. */
+	struct tw_box empty[9] = {{0}};
+	zoom = tw_overview_pack(screen, empty, 9, 40, 0.5, cells);
+	CHECK(zoom == 0.5 && cells[0].width == 0);
 
-	/* Mapping a workspace into a card rounds edges, never sizes: windows
-	 * that touch in the workspace still touch in the overview. */
+	/* Mapping a card's space into its cell rounds edges, never sizes:
+	 * windows that touch in the card still touch in the overview. */
 	struct tw_box card = {320, 180, 640, 360};
-	struct tw_box mapped = tw_overview_map(
-		(struct tw_box){0, 0, 426, 720}, screen, card, 0.5);
+	struct tw_box mapped = tw_overview_map((struct tw_box){0, 0, 426, 720}, card, 0.5);
 	CHECK(mapped.x == 320 && mapped.y == 180);
 	CHECK(mapped.width == 213 && mapped.height == 360);
-	struct tw_box top = tw_overview_map(
-		(struct tw_box){0, 0, 1280, 360}, screen, card, 0.5);
-	struct tw_box bottom = tw_overview_map(
-		(struct tw_box){0, 360, 1280, 360}, screen, card, 0.5);
+	struct tw_box top = tw_overview_map((struct tw_box){0, 0, 1280, 361}, card, 0.5);
+	struct tw_box bottom = tw_overview_map((struct tw_box){0, 361, 1280, 359}, card, 0.5);
 	CHECK(top.y + top.height == bottom.y);
-	CHECK(top.x == card.x && top.height == 180);
-	struct tw_box left = tw_overview_map(
-		(struct tw_box){0, 0, 640, 720}, screen, card, 0.5);
-	struct tw_box right = tw_overview_map(
-		(struct tw_box){640, 0, 640, 720}, screen, card, 0.5);
+	CHECK(top.x == card.x);
+	struct tw_box left = tw_overview_map((struct tw_box){0, 0, 641, 720}, card, 0.5);
+	struct tw_box right = tw_overview_map((struct tw_box){641, 0, 639, 720}, card, 0.5);
 	CHECK(left.x + left.width == right.x);
-	CHECK(left.width == 320 && right.width == 320);
 
-	/* A point chooses the workspace whose full-width band it is in. */
-	tw_overview_cells(screen, 4, 9, 0.5, 0.85, 36, cells);
-	CHECK(tw_overview_band(cells, 9, 180) == 4);
-	CHECK(tw_overview_band(cells, 9, 539) == 4);
-	CHECK(tw_overview_band(cells, 9, 540) == -1);
-	CHECK(tw_overview_band(cells, 9, 576) == 5);
-	CHECK(tw_overview_band(cells, 9, -100) == 3);
-	CHECK(tw_overview_band(cells, 9, 10000) == -1);
+	/* A point is in the card that holds it, and the cards left out hold
+	 * nothing. */
+	CHECK(tw_overview_card_at(cells, 9, 100, 100) == -1);
+	tw_overview_pack(screen, row, 9, 40, 0.5, cells);
+	CHECK(tw_overview_card_at(cells, 9, cells[2].x, cells[2].y) == 2);
+	CHECK(tw_overview_card_at(cells, 9, cells[2].x + cells[2].width - 1,
+		cells[2].y + cells[2].height - 1) == 2);
+	CHECK(tw_overview_card_at(cells, 9, cells[2].x + cells[2].width,
+		cells[2].y) != 2);
+	CHECK(tw_overview_card_at(cells, 9, 0, 0) == -1);
+	CHECK(tw_overview_card_at(cells, 9, 10000, 10000) == -1);
 
 	/* The scroll spring. From rest it approaches the target monotonically
 	 * and never passes it. */

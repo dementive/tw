@@ -355,18 +355,26 @@ scene node (no frame callbacks) and sends it the xdg `suspended` state.
 That is the battery win of a scrolling layout: most windows are not being
 drawn.
 
-**The overview (Mod+O).** Every monitor shows its own desk as a vertical
-column of its nine workspaces, the one it shows centred at `overview_zoom`
-(0.5) and the others above and below at `overview_peer_scale` of that,
-`overview_gap` of the shown card's height apart. It is one state for all
-monitors, as in niri: `server->overview_open`, not one per output. Each card
-is the workspace's current view, scaled; a workspace with two columns shows
-both if they fit the view, exactly as it would on screen. Clients are not
-resized or configured: `window_scale()` moves each window's scene tree into
-its card and scales every node and buffer under it, and `window_unscale()`
-puts them back. niri draws every card the same size; the smaller neighbours
-are tw's choice, a cue for the shown workspace in a compositor that draws no
-borders.
+**The overview (Mod+O).** Exploded, as an assembly is in a CAD drawing:
+every monitor shows the workspaces of its own desk that have windows, each as
+a card holding all of its windows at once, and nothing hides anything else. A
+card is its workspace's whole strip, not the view of it: every column left to
+right with `overview_gap` between them, then its dialogs, each window at the
+size it really has (`workspace_explode()`). So a fullscreen window is drawn
+as big as its output beside the other columns, not over them, and columns
+that are scrolled out of view are there. A workspace with no windows has no
+card; the scratchpad has none either. The cards are packed by
+`tw_overview_pack()` (pure, unit tested): left to right in workspace order,
+on to a new row when the next does not fit, all at one zoom, the largest up
+to `overview_zoom` (0.5) at which every card fits the monitor, the rows
+centred. `overview_gap` is a fraction of the monitor's height before the
+zoom: the space between windows and between cards, half of it inside a card's
+edge. The shown workspace's card has its own colour. It is one state for all
+monitors, as in niri: `server->overview_open`, not one per output. Clients are
+not resized or configured by the overview: they keep the size they have in
+the workspace. `window_scale()` moves each window's scene tree into its card
+and scales every node and buffer under it, and `window_unscale()` puts them
+back.
 
 wlroots' scene has no per-node scale, but a buffer can be drawn at another
 destination size, so that is what a card is: for every buffer in a window's
@@ -377,19 +385,17 @@ and moves subsurface nodes back, so the unscaled values are kept in
 (`window_scale_apply()`). No texture is made. tw draws one dim rectangle per
 output (`overview_backdrop_color`) in its own scene layer under all windows,
 so the wallpaper and bottom layers dim while top and overlay layers stay
-above, and one rectangle under each workspace on the output
-(`overview_card_color`), so a card has an edge and an empty workspace can be
-seen. All of them are made when the overview opens and destroyed when it
-closes; a card off the output keeps no node.
+above, and one rectangle under each card (`overview_card_color`), so a card
+has an edge. All of them are made when the overview opens and destroyed when
+it closes.
 
-The shown workspace of each desk stays live and keeps drawing; the other
-eight stay xdg-suspended and show their last frame. Cards that miss the
-output have their windows disabled, so the overview costs nothing for what
-is not on screen. Moving, resizing, closing or carrying a column still goes
-through the normal actions; `strip_arrange()` scrolls the shown workspace's
-card to its focus at once (the overview does not glide) and re-places
-everything. The cache of scaled nodes exists only while the overview is
-open.
+The windows of the shown workspace of each desk stay live and keep drawing,
+all of them, since all are on screen; the other workspaces' windows stay
+xdg-suspended and show their last frame. Moving, resizing, closing or
+carrying a column still goes through the normal actions; `strip_arrange()`
+re-places everything, and scrolls the shown workspace's view to its focus at
+once so that closing the overview finds it settled. The cache of scaled
+nodes exists only while the overview is open.
 
 The keyboard is the overview's: `focus_update()` gives it to no surface
 unless a top or overlay layer surface asked for it, so typing reaches no
@@ -402,14 +408,18 @@ A left click on a card (a press that moved less than
 `overview_drag_threshold`) focuses its window and closes; a click on the
 backdrop focuses that monitor and stays; a plain wheel steps the workspace
 of the monitor under the pointer (50 ms apart), Shift or a tilted wheel
-steps a column, and with Mod the wheel keeps its normal bindings. A press
-that moves carries the window: its column, or the dialog itself, is drawn
-above the other cards and follows the pointer (the drag wakes it if its
-workspace was frozen), and the workspace under the pointer's middle is lit
-with `overview_card_target_color`. Let go, the column goes to that
-workspace beside the column under the pointer, on the side its middle is
-on, or at the end of an empty one; a drop outside every card puts it back,
-and one on its own workspace changes nothing. `window_carry()` does the
+steps a column, and with Mod the wheel keeps its normal bindings. The
+workspace steps, the arrows' and Mod+Page_Up/Down's too, go to the next
+workspace with windows (`desk_step()`): the others are not drawn, and
+stepping onto one would show nothing. A press that moves carries the window:
+its column, or the dialog itself, is drawn above the other cards and follows
+the pointer (the drag wakes it if its workspace was frozen), and the card
+under the pointer is lit with `overview_card_target_color`. Let go, the
+column goes to that workspace beside the column under the pointer, on the
+side its middle is on, or, over a gap or past the last, beside the nearest
+column; a drop outside every card puts it back, and the carried column's own
+place drops where it was. There is no card for an empty workspace to drop on:
+Mod+Ctrl+1 to 9 carries a column to one. `window_carry()` does the
 move, so the dropped window is focused and its workspace comes to the
 middle; the overview stays open. A key cancels the carry before its binding
 runs. The hot corner is the top-left pixel of a monitor, entering it only

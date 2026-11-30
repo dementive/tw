@@ -55,7 +55,7 @@ keys do the same.
 | Mod+C | centre the column; again, put the strip back |
 | Mod+F | column at full width |
 | Mod+Shift+F | fullscreen |
-| Mod+O | the overview: every monitor's workspaces, zoomed out; drag a window to another workspace |
+| Mod+O | the overview: every window of every workspace that has one, exploded and zoomed out; drag a window to another workspace |
 | Mod+Tab / Mod+Shift+Tab | back to the window / the workspace you were on before |
 | Mod+S | the scratchpad, a tenth workspace of each monitor: show it, and again to go back |
 | Mod+Shift+S | put the focused column away in the scratchpad (the focus stays); in the scratchpad, bring it back out |
@@ -95,7 +95,7 @@ are the program's, as always (back and forward in a browser).
 | G6 (sniper, held) | Mod for the mouse: every row above without the keyboard |
 | G9 | launcher |
 | In the overview: left-drag | carry a window's column to another workspace; let it go on that workspace's card |
-| In the overview: wheel | previous / next workspace of the monitor under the pointer; with Shift, column |
+| In the overview: wheel | previous / next workspace with windows on the monitor under the pointer; with Shift, column |
 
 G6 and G9 need a one-time setting saved in the mouse:
 [setup.md](docs/setup.md#the-mouse-a-g502s-own-buttons). G7 and G8 still

@@ -87,43 +87,100 @@ double tw_overview_zoom(struct tw_fraction zoom) {
 	return z > 0.0001 ? z : 0.0001;
 }
 
-void tw_overview_cells(struct tw_box full, size_t shown, size_t count,
-		double zoom, double peer_scale, int gap, struct tw_box *cells) {
-	if (count == 0) {
-		return;
-	}
-	if (shown >= count) {
-		shown = 0;
-	}
+/* Lays the cards out in rows for a block `avail` natural pixels wide: where
+ * each card's top-left goes, with its row starting at x 0, and the height of
+ * the whole. False if a card is wider than the block. */
+static bool overview_rows(const struct tw_box *sizes, size_t count, int spacing,
+		double avail, struct tw_box *at, int *height) {
+	int x = 0, y = 0, row = 0;
 	for (size_t i = 0; i < count; i++) {
-		double z = i == shown ? zoom : zoom * peer_scale;
-		int width = (int)lround(full.width * z);
-		int height = (int)lround(full.height * z);
-		cells[i].width = width > 1 ? width : 1;
-		cells[i].height = height > 1 ? height : 1;
-		cells[i].x = full.x + (full.width - cells[i].width) / 2;
+		if (sizes[i].width <= 0 || sizes[i].height <= 0) {
+			at[i] = (struct tw_box){0};
+			continue;
+		}
+		if (sizes[i].width > avail) {
+			return false;
+		}
+		if (x > 0 && x + sizes[i].width > avail) {
+			y += row + spacing;
+			x = 0;
+			row = 0;
+		}
+		at[i] = (struct tw_box){x, y, sizes[i].width, sizes[i].height};
+		x += sizes[i].width + spacing;
+		row = sizes[i].height > row ? sizes[i].height : row;
 	}
-	int y = full.y + (full.height - cells[shown].height) / 2;
-	cells[shown].y = y;
-	for (size_t k = shown; k > 0; k--) {
-		size_t i = k - 1;
-		y -= gap + cells[i].height;
-		cells[i].y = y;
-	}
-	y = cells[shown].y + cells[shown].height;
-	for (size_t i = shown + 1; i < count; i++) {
-		y += gap;
-		cells[i].y = y;
-		y += cells[i].height;
-	}
+	*height = y + row;
+	return true;
 }
 
-struct tw_box tw_overview_map(struct tw_box box, struct tw_box full,
-		struct tw_box cell, double zoom) {
-	int x0 = cell.x + (int)lround((box.x - full.x) * zoom);
-	int y0 = cell.y + (int)lround((box.y - full.y) * zoom);
-	int x1 = cell.x + (int)lround((box.x + box.width - full.x) * zoom);
-	int y1 = cell.y + (int)lround((box.y + box.height - full.y) * zoom);
+static bool overview_fits(struct tw_box full, const struct tw_box *sizes, size_t count,
+		int spacing, double zoom, struct tw_box *at, int *height) {
+	return overview_rows(sizes, count, spacing, full.width / zoom, at, height) &&
+		*height * zoom <= full.height;
+}
+
+double tw_overview_pack(struct tw_box full, const struct tw_box *sizes, size_t count,
+		int spacing, double max_zoom, struct tw_box *cells) {
+	int height = 0;
+	double zoom = max_zoom;
+	if (full.width < 1 || full.height < 1 || max_zoom <= 0) {
+		memset(cells, 0, count * sizeof(*cells));
+		return max_zoom;
+	}
+	if (!overview_fits(full, sizes, count, spacing, zoom, cells, &height)) {
+		/* Smaller until it fits: a zoom that fits is kept, one that does
+		 * not is ruled out. */
+		double low = 0;
+		for (int i = 0; i < 30; i++) {
+			double mid = (low + zoom) / 2;
+			if (overview_fits(full, sizes, count, spacing, mid, cells, &height)) {
+				low = mid;
+			} else {
+				zoom = mid;
+			}
+		}
+		zoom = low > 0.0001 ? low : 0.0001;
+		overview_fits(full, sizes, count, spacing, zoom, cells, &height);
+	}
+
+	double top = full.y + (full.height - height * zoom) / 2;
+	for (size_t start = 0; start < count;) {
+		if (cells[start].width <= 0) {
+			start++;
+			continue;
+		}
+		/* One row: the cards from here that share this one's top. */
+		int row_y = cells[start].y, right = 0;
+		size_t end = start;
+		for (; end < count && (cells[end].width <= 0 || cells[end].y == row_y); end++) {
+			if (cells[end].width > 0) {
+				right = cells[end].x + cells[end].width;
+			}
+		}
+		double left = full.x + (full.width - right * zoom) / 2;
+		for (size_t i = start; i < end; i++) {
+			if (cells[i].width <= 0) {
+				continue;
+			}
+			int width = (int)lround(cells[i].width * zoom);
+			int cell_height = (int)lround(cells[i].height * zoom);
+			cells[i] = (struct tw_box){
+				(int)lround(left + cells[i].x * zoom),
+				(int)lround(top + cells[i].y * zoom),
+				width > 1 ? width : 1, cell_height > 1 ? cell_height : 1,
+			};
+		}
+		start = end;
+	}
+	return zoom;
+}
+
+struct tw_box tw_overview_map(struct tw_box box, struct tw_box cell, double zoom) {
+	int x0 = cell.x + (int)lround(box.x * zoom);
+	int y0 = cell.y + (int)lround(box.y * zoom);
+	int x1 = cell.x + (int)lround((box.x + box.width) * zoom);
+	int y1 = cell.y + (int)lround((box.y + box.height) * zoom);
 	struct tw_box out = {x0, y0, x1 - x0, y1 - y0};
 	if (out.width < 1) {
 		out.width = 1;
@@ -134,9 +191,10 @@ struct tw_box tw_overview_map(struct tw_box box, struct tw_box full,
 	return out;
 }
 
-int tw_overview_band(const struct tw_box *cells, size_t count, int y) {
+int tw_overview_card_at(const struct tw_box *cells, size_t count, int x, int y) {
 	for (size_t i = 0; i < count; i++) {
-		if (y >= cells[i].y && y < cells[i].y + cells[i].height) {
+		if (x >= cells[i].x && x < cells[i].x + cells[i].width &&
+				y >= cells[i].y && y < cells[i].y + cells[i].height) {
 			return (int)i;
 		}
 	}

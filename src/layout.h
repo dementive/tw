@@ -72,9 +72,9 @@ int tw_width_fill(int view_width, int gap, int view_x, const int *widths, size_t
 bool tw_column_visible(int view_x, int view_width, int col_x, int col_width);
 
 /*
- * The overview: each monitor's workspaces in a vertical column, the shown one
- * centred at `zoom` and the others at `zoom * peer_scale`, with `gap` pixels
- * between them. All boxes are in layout coordinates.
+ * The overview, exploded: each monitor's workspaces that have windows, each a
+ * card holding all of its windows at once, side by side with gaps, and all the
+ * cards in view together. All boxes are in layout coordinates.
  */
 struct tw_box {
 	int x, y, width, height;
@@ -83,24 +83,27 @@ struct tw_box {
 /* The configured zoom, clamped to what the overview can draw. */
 double tw_overview_zoom(struct tw_fraction zoom);
 
-/* Fills `cells[0..count)`, centred on `shown` inside `full`. */
-void tw_overview_cells(struct tw_box full, size_t shown, size_t count,
-	double zoom, double peer_scale, int gap, struct tw_box *cells);
+/*
+ * Packs the cards into `full`. `sizes` are the cards' natural sizes (what
+ * they would measure unscaled); a card with no width or no height is left
+ * out and gets an empty cell. The cards go left to right in order, on to a
+ * new row when the next does not fit, `spacing` natural pixels apart, all at
+ * one zoom: the largest not above `max_zoom` at which every card fits in
+ * `full`. Each row, and the rows together, are centred. Fills `cells[0..count)`
+ * and returns the zoom.
+ */
+double tw_overview_pack(struct tw_box full, const struct tw_box *sizes, size_t count,
+	int spacing, double max_zoom, struct tw_box *cells);
 
 /*
- * Maps a box of the workspace view (`full`) into its overview `cell`. Edges
- * are rounded, never sizes, so two windows that share an edge in the
- * workspace still share it in the overview.
+ * Maps a box of a card's natural space into its `cell`, at `zoom`. Edges are
+ * rounded, never sizes, so two windows that share an edge in the card still
+ * share it in the overview.
  */
-struct tw_box tw_overview_map(struct tw_box box, struct tw_box full,
-	struct tw_box cell, double zoom);
+struct tw_box tw_overview_map(struct tw_box box, struct tw_box cell, double zoom);
 
-/*
- * The workspace whose vertical band holds `y`, or -1. The band is as wide as
- * the output (the caller knows the output), so an empty workspace can still
- * be clicked beside its contents.
- */
-int tw_overview_band(const struct tw_box *cells, size_t count, int y);
+/* The card holding the point, or -1. Cards left out hold nothing. */
+int tw_overview_card_at(const struct tw_box *cells, size_t count, int x, int y);
 
 /*
  * Advances a critically damped spring by `dt` seconds: *pos moves toward

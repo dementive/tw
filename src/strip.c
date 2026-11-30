@@ -403,113 +403,6 @@ static void workspace_suspend(struct tw_workspace *workspace) {
 
 /* --- The overview ----------------------------------------------------------- */
 
-static bool overview_overlaps(const struct tw_box *card, const struct wlr_box *output) {
-	return card->x < output->x + output->width && card->x + card->width > output->x &&
-		card->y < output->y + output->height && card->y + card->height > output->y;
-}
-
-static void overview_make_cells(struct tw_output *output, const struct wlr_box *full,
-		struct tw_box cells[TW_WORKSPACES]) {
-	double zoom = tw_overview_zoom(overview_zoom);
-	double peer = (double)overview_peer_scale.num / overview_peer_scale.den;
-	int gap_pixels = (int)lround(full->height * zoom *
-		(double)overview_gap.num / overview_gap.den);
-	tw_overview_cells((struct tw_box){full->x, full->y, full->width, full->height},
-		output->desk->shown, TW_WORKSPACES, zoom, peer, gap_pixels, cells);
-}
-
-bool overview_cells_for(struct tw_output *output, struct tw_box cells[TW_WORKSPACES],
-		struct wlr_box *full) {
-	struct wlr_box area;
-	if (output == NULL || output->desk == NULL || !output_in_use(output) ||
-			!output_boxes(output, &area, full)) {
-		return false;
-	}
-	overview_make_cells(output, full, cells);
-	return true;
-}
-
-/* The dim behind the cards and the cards themselves, one rectangle per
- * output and workspace, made when first used and freed when the overview
- * closes. A card is only made while some of it is on the output. */
-static void overview_cards_destroy(struct tw_output *output) {
-	for (size_t i = 0; i < TW_WORKSPACES; i++) {
-		if (output->overview_cards[i] != NULL) {
-			wlr_scene_node_destroy(&output->overview_cards[i]->node);
-			output->overview_cards[i] = NULL;
-		}
-	}
-}
-
-static void overview_card_color_set(struct wlr_scene_rect *rect, int index, int target) {
-	wlr_scene_rect_set_color(rect, index == target ?
-		overview_card_target_color : overview_card_color);
-}
-
-static void overview_cards_update(struct tw_output *output, const struct wlr_box *full,
-		const struct tw_box cells[TW_WORKSPACES], int target) {
-	for (size_t i = 0; i < TW_WORKSPACES; i++) {
-		struct wlr_scene_rect **rect = &output->overview_cards[i];
-		if (!overview_overlaps(&cells[i], full)) {
-			if (*rect != NULL) {
-				wlr_scene_node_set_enabled(&(*rect)->node, false);
-			}
-			continue;
-		}
-		if (*rect == NULL) {
-			*rect = wlr_scene_rect_create(output->server->overview_tree,
-				cells[i].width, cells[i].height, overview_card_color);
-			if (*rect == NULL) {
-				continue;
-			}
-		}
-		wlr_scene_rect_set_size(*rect, cells[i].width, cells[i].height);
-		wlr_scene_node_set_position(&(*rect)->node, cells[i].x, cells[i].y);
-		overview_card_color_set(*rect, (int)i, target);
-		wlr_scene_node_set_enabled(&(*rect)->node, true);
-	}
-}
-
-/* While a card is carried, the workspace it would land on is lit. */
-static void overview_cards_highlight(struct tw_server *server) {
-	struct tw_output *output;
-	wl_list_for_each(output, &server->outputs, link) {
-		int target = -1;
-		if (server->overview_dragging &&
-				output == output_at(server, server->cursor->x, server->cursor->y)) {
-			target = overview_workspace_at(output, server->cursor->x, server->cursor->y);
-		}
-		for (size_t i = 0; i < TW_WORKSPACES; i++) {
-			if (output->overview_cards[i] != NULL) {
-				overview_card_color_set(output->overview_cards[i], (int)i, target);
-			}
-		}
-	}
-}
-
-static void overview_backdrop(struct tw_output *output, const struct wlr_box *full,
-		bool shown) {
-	if (!shown || full == NULL) {
-		if (output->overview_backdrop != NULL) {
-			wlr_scene_node_set_enabled(&output->overview_backdrop->node, false);
-		}
-		return;
-	}
-	if (output->overview_backdrop == NULL) {
-		output->overview_backdrop = wlr_scene_rect_create(output->server->overview_tree,
-			full->width, full->height, overview_backdrop_color);
-		if (output->overview_backdrop == NULL) {
-			return;
-		}
-		/* The cards are made after it, but one retried later must not put
-		 * the dim above them. */
-		wlr_scene_node_lower_to_bottom(&output->overview_backdrop->node);
-	}
-	wlr_scene_rect_set_size(output->overview_backdrop, full->width, full->height);
-	wlr_scene_node_set_position(&output->overview_backdrop->node, full->x, full->y);
-	wlr_scene_node_set_enabled(&output->overview_backdrop->node, true);
-}
-
 /* Whether the window is part of what a drag is carrying (its column, or a
  * dialog itself). Those are left where the pointer put them until it drops. */
 static bool overview_drags(const struct tw_server *server, const struct tw_window *window) {
@@ -540,78 +433,208 @@ static void overview_drag_reset(struct tw_server *server) {
 	cursor_set_name(server, "default");
 }
 
+/* One window of an exploded workspace, at `box` in its card's own space
+ * (natural pixels from the card's corner), drawn in the card at `zoom`. The
+ * client keeps the size it has in the workspace: a tiled window is told it
+ * again, a dialog picks its own. */
+static void window_explode(struct tw_server *server, struct tw_window *window,
+		const struct wlr_box *box, const struct tw_box *card, double zoom,
+		bool live, bool configure) {
+	if (overview_drags(server, window)) {
+		/* Carried: where the pointer has it. Its place is kept free in
+		 * the card until it is dropped. */
+		return;
+	}
+	window_apply_fullscreen(window);
+	window_place(window, box, configure, 0, 0);
+	struct tw_box mapped = tw_overview_map(
+		(struct tw_box){box->x, box->y, box->width, box->height}, *card, zoom);
+	window_scale(window, &(struct wlr_box){mapped.x, mapped.y, mapped.width,
+		mapped.height}, zoom);
+	window_show_overview(window, true, live);
+}
+
 /*
- * One workspace's windows in its card. The boxes are the ones the workspace
- * would have on its output (the current view, or the remembered one), mapped
- * into the card; the client is not told a new size. The shown workspace of
- * the desk keeps drawing; the others stay suspended and show their last frame.
+ * One workspace exploded. Its columns go left to right, then its dialogs,
+ * `space` apart and `space / 2` in from the card's edge, each window the size
+ * it really has: a fullscreen one is as big as its output and does not cover
+ * the rest. Returns the card's natural size, 0 if the workspace has no
+ * windows. With `card` (where the card is on the output) the windows are
+ * also placed in it at `zoom`, `live` ones awake and the rest showing their
+ * last frame.
  */
-static void workspace_place_overview(struct tw_server *server,
+static struct tw_box workspace_explode(struct tw_server *server,
 		struct tw_workspace *workspace, const struct wlr_box *area,
-		const struct wlr_box *full, const struct tw_box *card, double zoom,
-		bool live, bool on_output) {
-	int view = (int)lround(workspace->view_pos);
-	int x = gap;
+		const struct wlr_box *full, int space, const struct tw_box *card,
+		double zoom, bool live) {
+	int pad = space / 2, x = pad, bottom = pad;
+	bool any = false;
 	struct tw_column *column;
 	struct tw_window *window;
-	struct tw_box canvas = {full->x, full->y, full->width, full->height};
-	int edge_left = full->x, edge_right = full->x + full->width;
 
 	wl_list_for_each(column, &workspace->columns, link) {
-		int width = column_width(column, area);
-		bool in_view = tw_column_visible(view, area->width, x, width);
-		bool on_screen = on_output && in_view;
-		bool wanted = live && in_view;
-
 		int count = wl_list_length(&column->windows), index = 0;
 		int avail = area->height - 2 * gap;
-		int y = area->y + gap;
+		int width = column_width(column, area), y = pad;
 		wl_list_for_each(window, &column->windows, link) {
-			struct wlr_box box;
+			struct wlr_box box = {x, y, column_width(column, area), 0};
 			if (window->fullscreen) {
-				box = (struct wlr_box){full->x + x - view, full->y, full->width, full->height};
+				box.width = full->width;
+				box.height = full->height;
 			} else {
-				int height = tw_stack_height(avail, gap, count, index);
-				box = (struct wlr_box){area->x + x - view, y, width, height};
-				y += height + gap;
+				box.height = tw_stack_height(avail, gap, count, index);
 			}
 			index++;
-			if (overview_drags(server, window)) {
-				/* Carried: where the pointer has it. Its place is kept
-				 * free in the card until it is dropped. */
-				continue;
+			y += box.height + space;
+			width = box.width > width ? box.width : width;
+			any = true;
+			if (card != NULL) {
+				window_explode(server, window, &box, card, zoom, live, true);
 			}
-			window_apply_fullscreen(window);
-			window_place(window, &box, true, edge_left - box.x,
-				box.x + box.width - edge_right);
-			struct tw_box mapped = tw_overview_map(
-				(struct tw_box){box.x, box.y, box.width, box.height},
-				canvas, *card, zoom);
-			window_scale(window, &(struct wlr_box){mapped.x, mapped.y,
-				mapped.width, mapped.height}, zoom);
-			window_show_overview(window, on_screen, wanted);
 		}
-		x += width + gap;
+		bottom = y - space > bottom ? y - space : bottom;
+		x += width + space;
 	}
 
 	wl_list_for_each(window, &workspace->floating, link) {
-		if (overview_drags(server, window)) {
+		const struct wlr_box *geometry = &window->xdg_toplevel->base->geometry;
+		struct wlr_box box = {x, pad, geometry->width > 0 ? geometry->width : 1,
+			geometry->height > 0 ? geometry->height : 1};
+		x += box.width + space;
+		bottom = pad + box.height > bottom ? pad + box.height : bottom;
+		any = true;
+		if (card != NULL) {
+			window_explode(server, window, &box, card, zoom, live, false);
+		}
+	}
+	if (card != NULL) {
+		workspace->on_output = true;
+	}
+	return any ? (struct tw_box){0, 0, x - space + pad, bottom + pad} : (struct tw_box){0};
+}
+
+/* What the overview makes of one monitor: where each workspace's card is (an
+ * empty cell for one with no windows), at what zoom, and the natural space
+ * between windows and between cards. */
+struct overview_layout {
+	struct tw_box cells[TW_WORKSPACES];
+	double zoom;
+	int space;
+};
+
+/* The monitor's boxes and its layout; false if it has no output to draw on. */
+static bool overview_layout_make(struct tw_output *output, struct wlr_box *area,
+		struct wlr_box *full, struct overview_layout *layout) {
+	if (output == NULL || output->desk == NULL || !output_in_use(output) ||
+			!output_boxes(output, area, full)) {
+		return false;
+	}
+	layout->space = (int)lround(full->height *
+		(double)overview_gap.num / overview_gap.den);
+	struct tw_box sizes[TW_WORKSPACES];
+	for (size_t i = 0; i < TW_WORKSPACES; i++) {
+		sizes[i] = workspace_explode(output->server, &output->desk->workspaces[i],
+			area, full, layout->space, NULL, 0, false);
+	}
+	int margin = layout->space / 2;
+	layout->zoom = tw_overview_pack((struct tw_box){full->x + margin, full->y + margin,
+		full->width - 2 * margin, full->height - 2 * margin}, sizes, TW_WORKSPACES,
+		layout->space, tw_overview_zoom(overview_zoom), layout->cells);
+	return true;
+}
+
+bool overview_cells_for(struct tw_output *output, struct tw_box cells[TW_WORKSPACES],
+		struct wlr_box *full) {
+	struct overview_layout layout;
+	struct wlr_box area;
+	if (!overview_layout_make(output, &area, full, &layout)) {
+		return false;
+	}
+	memcpy(cells, layout.cells, sizeof(layout.cells));
+	return true;
+}
+
+/* The dim behind the cards and the cards themselves, one rectangle per
+ * output and workspace, made when first used and freed when the overview
+ * closes. A workspace with no windows has no card. */
+static void overview_cards_destroy(struct tw_output *output) {
+	for (size_t i = 0; i < TW_WORKSPACES; i++) {
+		if (output->overview_cards[i] != NULL) {
+			wlr_scene_node_destroy(&output->overview_cards[i]->node);
+			output->overview_cards[i] = NULL;
+		}
+	}
+}
+
+static void overview_card_color_set(struct wlr_scene_rect *rect, int index, int target,
+		int shown) {
+	wlr_scene_rect_set_color(rect, index == target ? overview_card_target_color :
+		index == shown ? overview_card_shown_color : overview_card_color);
+}
+
+static void overview_cards_update(struct tw_output *output,
+		const struct tw_box cells[TW_WORKSPACES], int target) {
+	for (size_t i = 0; i < TW_WORKSPACES; i++) {
+		struct wlr_scene_rect **rect = &output->overview_cards[i];
+		if (cells[i].width <= 0) {
+			if (*rect != NULL) {
+				wlr_scene_node_set_enabled(&(*rect)->node, false);
+			}
 			continue;
 		}
-		window_apply_fullscreen(window);
-		window_centre(window, area);
-		struct wlr_box box = {
-			window->scene_tree->node.x, window->scene_tree->node.y,
-			window->width, window->height,
-		};
-		struct tw_box mapped = tw_overview_map(
-			(struct tw_box){box.x, box.y, box.width, box.height},
-			canvas, *card, zoom);
-		window_scale(window, &(struct wlr_box){mapped.x, mapped.y,
-			mapped.width, mapped.height}, zoom);
-		window_show_overview(window, on_output, live);
+		if (*rect == NULL) {
+			*rect = wlr_scene_rect_create(output->server->overview_tree,
+				cells[i].width, cells[i].height, overview_card_color);
+			if (*rect == NULL) {
+				continue;
+			}
+		}
+		wlr_scene_rect_set_size(*rect, cells[i].width, cells[i].height);
+		wlr_scene_node_set_position(&(*rect)->node, cells[i].x, cells[i].y);
+		overview_card_color_set(*rect, (int)i, target, (int)output->desk->shown);
+		wlr_scene_node_set_enabled(&(*rect)->node, true);
 	}
-	workspace->on_output = on_output;
+}
+
+/* While a card is carried, the workspace it would land on is lit. */
+static void overview_cards_highlight(struct tw_server *server) {
+	struct tw_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		int target = -1;
+		if (server->overview_dragging &&
+				output == output_at(server, server->cursor->x, server->cursor->y)) {
+			target = overview_workspace_at(output, server->cursor->x, server->cursor->y);
+		}
+		for (size_t i = 0; i < TW_WORKSPACES; i++) {
+			if (output->overview_cards[i] != NULL && output->desk != NULL) {
+				overview_card_color_set(output->overview_cards[i], (int)i, target,
+					(int)output->desk->shown);
+			}
+		}
+	}
+}
+
+static void overview_backdrop(struct tw_output *output, const struct wlr_box *full,
+		bool shown) {
+	if (!shown || full == NULL) {
+		if (output->overview_backdrop != NULL) {
+			wlr_scene_node_set_enabled(&output->overview_backdrop->node, false);
+		}
+		return;
+	}
+	if (output->overview_backdrop == NULL) {
+		output->overview_backdrop = wlr_scene_rect_create(output->server->overview_tree,
+			full->width, full->height, overview_backdrop_color);
+		if (output->overview_backdrop == NULL) {
+			return;
+		}
+		/* The cards are made after it, but one retried later must not put
+		 * the dim above them. */
+		wlr_scene_node_lower_to_bottom(&output->overview_backdrop->node);
+	}
+	wlr_scene_rect_set_size(output->overview_backdrop, full->width, full->height);
+	wlr_scene_node_set_position(&output->overview_backdrop->node, full->x, full->y);
+	wlr_scene_node_set_enabled(&output->overview_backdrop->node, true);
 }
 
 /* Scrolls a workspace's view just far enough to show the focused column
@@ -672,23 +695,19 @@ void strip_arrange(struct tw_server *server) {
 	wl_list_for_each(desk, &server->desks, link) {
 		struct tw_output *output = desk->output;
 		bool over = overview && output != NULL;
-		struct tw_box cells[TW_WORKSPACES];
+		struct overview_layout layout;
 		struct wlr_box area, full;
-		bool have_output = over && output_boxes(output, &area, &full);
-		double zoom = 0, peer_zoom = 0;
+		bool have_output = over && overview_layout_make(output, &area, &full, &layout);
 		if (have_output) {
-			zoom = tw_overview_zoom(overview_zoom);
-			peer_zoom = zoom * (double)overview_peer_scale.num / overview_peer_scale.den;
-			overview_make_cells(output, &full, cells);
 			overview_backdrop(output, &full, true);
 			/* What a card being carried would land on. */
 			int target = -1;
 			if (server->overview_dragging &&
 					output == output_at(server, server->cursor->x, server->cursor->y)) {
-				target = overview_workspace_at(output,
-					server->cursor->x, server->cursor->y);
+				target = tw_overview_card_at(layout.cells, TW_WORKSPACES,
+					(int)floor(server->cursor->x), (int)floor(server->cursor->y));
 			}
-			overview_cards_update(output, &full, cells, target);
+			overview_cards_update(output, layout.cells, target);
 			/* The overview does not glide. */
 			output->animating = false;
 		} else if (output != NULL) {
@@ -709,16 +728,16 @@ void strip_arrange(struct tw_server *server) {
 					continue;
 				}
 				/* Moving, resizing or closing a column scrolls the
-				 * shown workspace's card to it at once; the overview
-				 * does not glide. */
+				 * shown workspace's view to it at once, so that closing
+				 * the overview finds it settled; the card shows the
+				 * whole strip and does not glide. */
 				if (i == desk->shown && !workspace->swiping) {
 					workspace_view_fit(workspace, &area);
 					workspace->view_pos = workspace->view_x;
 					workspace->view_velocity = 0;
 				}
-				workspace_place_overview(server, workspace, &area, &full,
-					&cells[i], i == desk->shown ? zoom : peer_zoom,
-					i == desk->shown, overview_overlaps(&cells[i], &full));
+				workspace_explode(server, workspace, &area, &full, layout.space,
+					&layout.cells[i], layout.zoom, i == desk->shown);
 				continue;
 			}
 
@@ -1620,8 +1639,10 @@ bool strip_focus_box(struct tw_server *server, struct tw_window **window, struct
 		if (*window != NULL && (*window)->overviewed) {
 			*box = (*window)->overview_box;
 		} else {
+			/* A workspace with no windows has no card: the monitor. */
 			const struct tw_box *card = &cells[workspace->desk->shown];
-			*box = (struct wlr_box){card->x, card->y, card->width, card->height};
+			*box = card->width > 0 ?
+				(struct wlr_box){card->x, card->y, card->width, card->height} : full;
 		}
 		return true;
 	}
@@ -1660,14 +1681,30 @@ static struct tw_workspace *workspace_numbered(struct tw_server *server, int ind
 		&server->active->desk->workspaces[index] : NULL;
 }
 
+/* The workspace before (direction < 0) or after the one at `index` on a desk,
+ * or NULL past the first or the last. The overview draws only workspaces
+ * with windows, so there it is the nearest that has some. */
+static struct tw_workspace *desk_step(struct tw_server *server, struct tw_desk *desk,
+		int index, int direction) {
+	int step = direction < 0 ? -1 : +1;
+	for (int i = index + step; i >= 0 && i < TW_WORKSPACES; i += step) {
+		struct tw_workspace *workspace = &desk->workspaces[i];
+		if (!server->overview_open || !wl_list_empty(&workspace->columns) ||
+				!wl_list_empty(&workspace->floating)) {
+			return workspace;
+		}
+	}
+	return NULL;
+}
+
 /* The previous (direction < 0) or next workspace of the focused monitor, or
  * NULL past the first or the last. */
 static struct tw_workspace *workspace_relative(struct tw_server *server, int direction) {
 	if (workspace_index(server->active) == TW_SCRATCH) {
 		return NULL;
 	}
-	return workspace_numbered(server,
-		(int)workspace_index(server->active) + (direction < 0 ? -1 : +1));
+	return desk_step(server, server->active->desk,
+		(int)workspace_index(server->active), direction);
 }
 
 /* The workspace in a direction (enum wlr_direction): the one on the monitor
@@ -1819,19 +1856,34 @@ void overview_drag_end(struct tw_server *server, double lx, double ly) {
 	int index = output != NULL ? overview_workspace_at(output, lx, ly) : -1;
 	struct tw_workspace *to =
 		index >= 0 ? &output->desk->workspaces[index] : NULL;
-	/* Beside the column under the pointer, on the side its middle is on;
-	 * over the card's own column or its empty part, nothing moves. */
+	/* Beside the column under the pointer, on the side its middle is on; in
+	 * a gap between columns or past the last, beside the nearest one. The
+	 * carried column is drawn at the pointer, so it is never the one under
+	 * it, and its own place, between its neighbours, drops where it was. */
 	struct tw_window *under = to != NULL ?
 		overview_window_at(output, index, lx, ly) : NULL;
-	if (under != NULL && overview_drags(server, under)) {
-		under = NULL;
-	}
 	struct tw_column *beside = NULL;
 	bool before = false;
-	if (to != NULL && !window->floating && under != NULL && !under->floating &&
-			under->workspace == to) {
-		beside = under->column;
-		before = lx < under->overview_box.x + under->overview_box.width / 2.0;
+	if (to != NULL && !window->floating) {
+		if (under != NULL && !under->floating && under->workspace == to) {
+			beside = under->column;
+			before = lx < under->overview_box.x + under->overview_box.width / 2.0;
+		} else if (under == NULL) {
+			double best = 0;
+			struct tw_column *column;
+			wl_list_for_each(column, &to->columns, link) {
+				struct tw_window *first = wl_container_of(column->windows.next, first, link);
+				if (!first->overviewed || overview_drags(output->server, first)) {
+					continue;
+				}
+				double middle = first->overview_box.x + first->overview_box.width / 2.0;
+				if (beside == NULL || fabs(lx - middle) < best) {
+					beside = column;
+					best = fabs(lx - middle);
+					before = lx < middle;
+				}
+			}
+		}
 	}
 	bool move = to != NULL;
 	if (move && window->workspace == to && beside == NULL) {
@@ -1960,7 +2012,7 @@ int overview_workspace_at(struct tw_output *output, double lx, double ly) {
 			ly < full.y || ly >= full.y + full.height) {
 		return -1;
 	}
-	return tw_overview_band(cells, TW_WORKSPACES, (int)floor(ly));
+	return tw_overview_card_at(cells, TW_WORKSPACES, (int)floor(lx), (int)floor(ly));
 }
 
 struct tw_window *overview_window_at(struct tw_output *output, int index,
@@ -1970,16 +2022,17 @@ struct tw_window *overview_window_at(struct tw_output *output, int index,
 	}
 	struct tw_workspace *workspace = &output->desk->workspaces[index];
 	struct tw_window *window;
-	/* Dialogs first: they are above the strip. */
+	/* Dialogs first: they are above the strip. A window being carried is
+	 * drawn at the pointer and is not what is under it. */
 	wl_list_for_each(window, &workspace->floating, link) {
-		if (box_contains_window(window, lx, ly)) {
+		if (box_contains_window(window, lx, ly) && !overview_drags(output->server, window)) {
 			return window;
 		}
 	}
 	struct tw_column *column;
 	wl_list_for_each(column, &workspace->columns, link) {
 		wl_list_for_each(window, &column->windows, link) {
-			if (box_contains_window(window, lx, ly)) {
+			if (box_contains_window(window, lx, ly) && !overview_drags(output->server, window)) {
 				return window;
 			}
 		}
@@ -2037,13 +2090,14 @@ void overview_scroll_workspace(struct tw_server *server, struct tw_output *outpu
 		action_workspace_relative(server, &arg);
 		return;
 	}
-	int index = (int)output->desk->shown + direction;
-	if (index < 0 || index >= TW_WORKSPACES) {
+	struct tw_workspace *to = desk_step(server, output->desk,
+		(int)output->desk->shown, direction);
+	if (to == NULL) {
 		return;
 	}
-	/* Another monitor's column moves without taking the keyboard focus,
+	/* Another monitor's cards move without taking the keyboard focus,
 	 * as niri's focus-workspace-under-mouse does. */
-	desk_show(output->desk, (size_t)index);
+	desk_show(output->desk, workspace_index(to));
 	strip_arrange(server);
 }
 

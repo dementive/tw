@@ -269,30 +269,39 @@ since m2 "$point" | grep -q "^output enter $right" && fail "a plain drag moved t
 # The overview is one view of every monitor: each shows its own column, the
 # wheel moves the monitor under the pointer, and a click on another monitor's
 # card focuses it.
+# A second workspace on the right monitor, with m1 in it: only workspaces with
+# windows are in the overview. Its column goes there, and back after.
+press super+shift+l
+expect_state m1 "$on" "the focus to be on the column of the right monitor"
+press super+ctrl+2
+expect_state m1 "$on" "m1 to go to workspace 2 with the focus"
+expect_state m3 "suspended=1" "the column left on workspace 1 to be hidden"
 press super+o
 expect_keyboard m1 leave "Mod+O to open the overview on both monitors"
 point=$(lines m2)
 pointer_to 1920 300
-press wheel:1
+press wheel:-1
 expect_state m1 "suspended=1" "the wheel to move the right monitor's workspace"
+expect_state m3 "suspended=0" "the wheel to show the other workspace of the right monitor"
 sleep 0.1
 since m2 "$point" | grep -q 'suspended=1' &&
 	fail "the left monitor's workspace moved with the wheel"
-press wheel:-1
+press wheel:1
 expect_state m1 "$on" "the wheel back to bring the right monitor's window back"
-pointer_to 480 360
+pointer_to 600 360
 click
 expect_keyboard m2 enter "a click on the left monitor's card to focus its window"
 expect_state m2 "$on" "the left monitor's window to have the focus"
 expect_state m1 "$visible" "the right monitor's window to stay visible"
 
-# A window carried in the overview to the other monitor's card goes there and
-# becomes that monitor's focused window; the overview stays open.
+# A window carried in the overview to the other monitor's card (workspace 2,
+# the one it shows, at 1928 to 2263) goes there and becomes that monitor's
+# focused window; the overview stays open.
 press super+o
 expect_keyboard m2 leave "Mod+O to carry a window to the other monitor"
 point=$(lines m2)
-press "move:480,360:$screen_size" down "move:1200,360:$screen_size" \
-	"move:1920,360:$screen_size" up
+press "move:600,360:$screen_size" down "move:1200,360:$screen_size" \
+	"move:2100,360:$screen_size" up
 wait_until "the carried window to reach the right monitor" \
 	entered_since m2 "$point" $right
 sleep 0.1
