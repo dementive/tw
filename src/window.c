@@ -351,18 +351,16 @@ void window_unscale(struct tw_window *window) {
 		return;
 	}
 	/* Only the nodes still in the tree are touched; one the client has
-	 * destroyed since the last frame is dropped unseen. */
+	 * destroyed since the last frame is dropped unseen. A walk at zoom 1
+	 * puts back every position and every destination size. The size must
+	 * not be reset to 0x0 ("the buffer's own size") instead: wlroots sets
+	 * it only when the surface commits, so a window that does not commit
+	 * before the next overview would have 0x0 taken for its real size and
+	 * be drawn unscaled there. */
 	overview_mark_unseen(window);
 	overview_walk(window, &window->surface_tree->node, 1.0);
 	struct tw_overview_node *entry, *tmp;
 	wl_list_for_each_safe(entry, tmp, &window->overview_nodes, link) {
-		if (entry->seen) {
-			if (entry->buffer) {
-				wlr_scene_buffer_set_dest_size(
-					wlr_scene_buffer_from_node(entry->node), 0, 0);
-			}
-			wlr_scene_node_set_position(entry->node, entry->base_x, entry->base_y);
-		}
 		wl_list_remove(&entry->link);
 		free(entry);
 	}

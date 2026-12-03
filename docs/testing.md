@@ -154,6 +154,12 @@ must be empty.
   windows, a fullscreen window beside the others) was seen in a headless
   screenshot with test clients only; how it reads with real windows, and
   with nine busy workspaces on a small panel, has not been.
+  A window's scale on the overview's second opening is not tested either:
+  closing it once reset each buffer's destination size to 0x0, which a window
+  that did not commit before the next opening kept, so it was captured as
+  unscaled and drawn at full size among the cards. It was found by logging the
+  captured size (640x720, then 0x0), as nothing the clients or pointer see
+  differs.
 - **The pointer being hidden, and a virtual machine holding the keys.** The
   tests see tw's own state (`tw -d` logs "pointer hidden" and "pointer shown",
   and the client is told "shortcuts active" and "inactive"), not that the
