@@ -623,7 +623,7 @@ its first frame on.
 ## Screen off and lock
 
 **Idle** (`idle.c`). Two steps, each after its own time without input:
-the outputs go off (`blank_after_seconds`, 120) and the session locks
+the outputs go off (`blank_after_seconds`, 300) and the session locks
 (`lock_after_seconds`, 900). Blanking is only
 that: nothing is locked, programs go on working, and any input brings the
 screen back. The screen is 2.4 W of an idle laptop's 6.4

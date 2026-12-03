@@ -167,9 +167,9 @@ static const int swipe_workspace_distance = 60;
  * does a fullscreen window on screen: a video or a game, which are watched
  * and not typed at.
  * `tw -b` overrides this. The screen is 2.4 W of an idle laptop's 6.4
- * (docs/g533zw.md); two minutes leaves time to read what is on it.
+ * (docs/g533zw.md); five minutes leaves time to read what is on it.
  */
-static const int blank_after_seconds = 120;
+static const int blank_after_seconds = 300;
 
 /*
  * Run as the screen goes off, and as it comes back on; "" runs nothing.

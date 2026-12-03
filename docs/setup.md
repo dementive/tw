@@ -457,7 +457,7 @@ the whole screen avoids.
 
 ### The screen back on when Claude Code is done
 
-The screen goes off 2 minutes after the last input, and a notification
+The screen goes off 5 minutes after the last input, and a notification
 turns it back on. Claude Code can send one when it finishes and when it
 needs an answer, through two hooks in `~/.claude/settings.json` (merged
 into what is there; `/hooks` in Claude Code shows them):
@@ -480,7 +480,7 @@ input and not on a low battery, and the logind drop-in tw installs
 the suspend and hibernate keys and being idle do nothing. Sleep did not
 come back dependably on either laptop ([g533zw.md](g533zw.md#sleep),
 [g615lm.md](g615lm.md#sleep)), and work left running has to go on with
-nobody there. The screen still goes off after two minutes and the session
+nobody there. The screen still goes off after five minutes and the session
 locks after fifteen; closing the lid with no monitor plugged in locks it at
 once. On battery the laptop runs until it is empty: the warning at 10% is
 all there is, so plug in when it shows.
