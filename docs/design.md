@@ -69,7 +69,7 @@ it to a workspace (`workspace`: 1 to 9, or 10 for the scratchpad) of the
 focused monitor or of the one it names (`output`, matched by
 `tw_output_named()` like machines.h's entries; a monitor that is not here is
 the focused one), and give its column a width (`width`) or the whole output
-(`maximized`). `unfocused` has it open without taking the focus; `inhibit_idle`
+(`maximized`) or have it open centred (`centered`, as Mod+C). `unfocused` has it open without taking the focus; `inhibit_idle`
 keeps the screen on while it is on screen (see Screen off and lock). Where a
 window goes is `rule_workspace()`, which `strip_initial_size()` asks too, so
 that a window for another monitor is first sized for that monitor. A window
@@ -117,7 +117,10 @@ A monitor that goes away takes its scratchpad along with its other workspaces
 current one (`server->previous`, set by `focus_update()` as the focus
 changes, cleared as that window unmaps), on whichever workspace or monitor it
 is. The scratchpad terminal (Mod+Shift+T) is `footclient -a scratch`, which
-the `scratch` rule sends there at two thirds of the width.
+the `scratch` rule sends there at two thirds of the width and centred (the
+rule's `centered`: `column->centre`, set when the window is added and spent by
+`workspace_view_fit()` the first time the workspace is arranged on an output,
+which for the hidden scratchpad is when it is first shown).
 
 **Raise or spawn** (`RAISE(app_id, command)` in a binding,
 `action_raise_or_spawn()`). The focus goes to a window of that program
@@ -335,18 +338,48 @@ not laid out at all until it is shown again, because sizes depend on the
 output. The maths (column widths, stacking, how far to scroll) is in
 `layout.c`: pure functions, unit tested.
 
-**Scrolling.** The view glides to `view_x` on a critically damped spring.
+**Scrolling.** The view glides to `view_x` on a spring, a little under critically damped (`scroll_damping`, 800 thousandths of critical: it passes its place by about 1.5% and settles back; 1000 lands dead on it).
 `view_pos` is where it is drawn now; `strip_animate()` advances it once per
 frame of the output showing it and stops asking for frames when it arrives.
 A three-finger swipe moves `view_pos` directly and `strip_swipe_end()` picks
 the column edge to settle on, nearest to where the release speed would
-carry it. That speed (`tw_swipe_speed()`) is measured from the events'
+carry it. Past the first or last column the strip resists (`tw_rubber()`,
+`swipe_rubber`: half the movement is taken at that many pixels past the end)
+and springs back when let go. That speed (`tw_swipe_speed()`) is measured from the events'
 timestamps; libinput sends none while the fingers rest, so fingers that
 held still for 0.1 s before lifting, or between two movements, count as
 stopped rather than keeping the speed they last had. A window is drawn where `view_pos` puts it,
 but told to draw (not `suspended`) as soon as it is visible at either
 `view_pos` or `view_x`, so the windows the view is heading for are awake
 when it gets there.
+
+**Sliding.** Columns slide to their places (`slide_ms`, 75 ms, the same on
+mains and on battery; 0 turns it off). `workspace_slide()`, run by every
+arrange, compares where each column goes with where it was last placed
+(`tw_column.x`, `w`): a column that moved starts from where it was (`off_x`), and
+one that opened or grew is uncovered from its left edge (`cut`, clipped through
+the window's `cut_right`, the way the monitor's edge is). Both shrink to nothing
+along `tw_slide_left()`, ease-out, measured from `slide_start_ms`, and
+`strip_animate()` steps them in the same frames as the scroll and stops
+asking for frames when both are done: an idle strip costs nothing. A change
+that arrives mid-slide carries on from where the columns have got to. The
+windows are not resized in between: a program would redraw each frame, so
+only the clip and the place change, and a column that gets narrower takes its
+new size at once while its neighbours close the gap. A column cut off
+entirely keeps one pixel (`window_update_clip()` would switch it off, and
+a window switched on again is shown on every monitor it reaches, clipped or
+not). Windows stacked in a column slide the same way up and down
+(`tw_window.slide_y`, `slide_h`, `slide_off_y`, `slide_cut_y`, clipped from
+below through `cut_bottom`): one that joins the stack is uncovered from its
+top, the others move to their new heights. A window is clipped before it is
+moved (`window_place()`), or it would be told it had entered a monitor its
+cut-off part reaches. The overview's dim fades in and out over the same time
+(`overview_fade_step()`, a rectangle's alpha: nothing else is drawn); the
+overview's windows themselves still appear and go at once. A workspace that
+was not on screen, the overview, and a column that came from another
+workspace do not slide in: they are where they are, or
+open there. Closing has no picture of the window to fade (no texture is
+made): the columns after it close the gap.
 
 **What is on screen.** A window is on screen only if its column is in view,
 an output shows its workspace, the outputs are on (`!server->blanked`) and
@@ -991,10 +1024,34 @@ ext-session-lock-v1 as any lock client would, so tw's half is the one
 that implements the protocol too.
 
 It covers every screen with a black picture and draws one box in the middle
-of each, with `draw.c` as the other apps draw. The box shows one dot per
-character of the password and one line under it: what to do, that it is
-checking, that the password was wrong, or that Caps Lock is on. There is no
-image, blur, clock or animation, and the pointer is told to show no cursor.
+of each, with `draw.c` as the other apps draw. The box holds a picture of an
+animal made of dots, and nothing else: no text. The animal fills in as
+characters are typed, a share of its dots for each, a line of dots at a time
+from the top, all of it at the length of the password, and goes back as
+they are erased. tw-lock cannot know that length (PAM answers yes or no, and
+the password is a hash in `/etc/shadow`), so it learns it: after a password
+unlocks the session it keeps the number of its characters, and that is the
+length at the next lock. The file is `$XDG_STATE_HOME/tw-lock`, else
+`~/.local/state/tw-lock`, mode 0600, holds that number and nothing else, and
+is written only when it changes. Until there is one, and if it holds nonsense,
+`animal_keys` (`config.h`) is used; a new password is learned at its first
+unlock. What it gives away, the length, the animal already shows to anyone
+looking at the screen as it fills in. It is one of the animals in
+`apps/lock/animals.h`, picked at random as tw-lock starts and again after a
+wrong password, which is how a refused password shows: the animal is gone and
+another stands empty. None comes round again before all the others have been
+shown (a pick from the ones not shown yet, so that with 89 of them a run of
+locks shows no repeat): which have been is a bit for each in
+`$XDG_STATE_HOME/tw-lock-seen` (hexadecimal bytes), kept in the same way as the length below. There is no "checking", no "wrong password" and no Caps
+Lock warning.
+
+The animals are braille characters in the source (two dots by four a cell, so
+an editor with a braille font shows the picture), made from Noto Color Emoji.
+tw-lock reads the bits and fills a square for each dot, so it needs no font
+for them, and none is opened: the lock screen draws no text at all. Like the
+dots they replaced, they show only how many characters there are, and the
+picture is redrawn only by a key, never by a timer. There is no blur, clock
+or animation, and the pointer is told to show no cursor.
 
 The check is PAM's: `pam_service` in `apps/lock/config.h` names the file in
 `/etc/pam.d` to use, and that is `login`, the one a console login uses

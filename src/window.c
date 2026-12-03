@@ -144,7 +144,7 @@ static void window_update_clip(struct tw_window *window) {
 			.x = geometry->x + left,
 			.y = geometry->y,
 			.width = at_least_zero(window->width - left - right),
-			.height = window->height,
+			.height = at_least_zero(window->height - window->cut_bottom),
 		};
 	}
 	if (wlr_box_equal(&clip, &window->clip)) {
@@ -158,8 +158,9 @@ static void window_update_clip(struct tw_window *window) {
 	}
 	/* An empty clip would mean "do not clip": a window cut off entirely is
 	 * left out of the picture instead. */
-	wlr_scene_node_set_enabled(&window->surface_tree->node, clip.width > 0);
-	if (clip.width > 0) {
+	bool visible = clip.width > 0 && clip.height > 0;
+	wlr_scene_node_set_enabled(&window->surface_tree->node, visible);
+	if (visible) {
 		wlr_scene_subsurface_tree_set_clip(&window->surface_tree->node, &clip);
 	}
 }
@@ -179,11 +180,14 @@ static void window_resize(struct tw_window *window, int width, int height, bool 
 
 void window_place(struct tw_window *window, const struct wlr_box *box, bool configure,
 		int cut_left, int cut_right) {
-	window_move(window, box->x, box->y);
+	/* Clipped before it moves: a window moved first would, for a moment,
+	 * be drawn unclipped where it is going, and be told it entered a
+	 * monitor it only reaches with the part that is cut off. */
 	window_resize(window, box->width, box->height, configure);
 	window->cut_left = at_least_zero(cut_left);
 	window->cut_right = at_least_zero(cut_right);
 	window_update_clip(window);
+	window_move(window, box->x, box->y);
 }
 
 void window_centre(struct tw_window *window, const struct wlr_box *area) {
@@ -403,7 +407,7 @@ void window_set_floating(struct tw_window *window, bool floating) {
 	window->width = window->height = 0;
 	if (floating) {
 		/* Its size is its own from now on; window_centre() records it. */
-		window->cut_left = window->cut_right = 0;
+		window->cut_left = window->cut_right = window->cut_bottom = 0;
 		wlr_xdg_toplevel_set_size(window->xdg_toplevel, 0, 0);
 	}
 }
@@ -595,7 +599,7 @@ static void window_unmap(struct tw_window *window) {
 	window->clip = (struct wlr_box){0};
 	wlr_scene_node_set_enabled(&window->surface_tree->node, true);
 	wlr_scene_subsurface_tree_set_clip(&window->surface_tree->node, NULL);
-	window->cut_left = window->cut_right = 0;
+	window->cut_left = window->cut_right = window->cut_bottom = 0;
 }
 
 static void handle_map(struct wl_listener *listener, void *data) {

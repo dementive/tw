@@ -44,7 +44,8 @@ static const struct tw_fraction resize_step = {1, 10};
  * machines.h); one that is not here is the focused one. A window sent to
  * another workspace or monitor opens there without taking the focus from the
  * one in view. `width`: its column's width as a fraction of the output.
- * `maximized`: its column as wide as the output. `unfocused`: it opens without
+ * `maximized`: its column as wide as the output. `centered`: its column
+ * opens centred, as Mod+C would. `unfocused`: it opens without
  * taking the focus (beside the focused column, or alone). `inhibit_idle`: the
  * screen is kept on while the window is on it, for a program that does not
  * ask (a fullscreen window already does). Only what a program has set by its
@@ -54,7 +55,7 @@ static const struct tw_fraction resize_step = {1, 10};
 static const struct tw_rule window_rules[] = {
 	/* app_id                        title                 what */
 	{.app_id = "scratch",                                          .workspace = TW_SCRATCH + 1,
-	 .width = {2, 3}}, /* the scratchpad's terminal, Mod+Shift+T */
+	 .width = {2, 3}, .centered = true}, /* the scratchpad's terminal, Mod+Shift+T */
 	{.app_id = "firefox", .title = "Picture-in-Picture",  .floating = true},
 	{.app_id = "org.pulseaudio.pavucontrol",              .floating = true},
 	/* Not the app_id of any program: what tests/rules.sh opens to see each
@@ -73,6 +74,32 @@ static const struct tw_rule window_rules[] = {
  * Nothing is drawn or computed once the strip has arrived.
  */
 static const int scroll_stiffness = 800;
+
+/*
+ * How much the strip's glide is damped, in thousandths of critical damping.
+ * 1000 lands on its place and stops; less overshoots it a little and settles
+ * back (800 is about 1.5% past, 9 pixels on a 600 pixel scroll). It also takes
+ * a few more frames to settle, so a lower figure costs a little more.
+ */
+static const int scroll_damping = 800;
+
+/*
+ * A touchpad swipe, or the strip held with Mod and the mouse, pulled past the
+ * first or last column resists more and more: this many pixels past the end,
+ * half of the movement is taken. The strip springs back when let go. 0: no
+ * resistance.
+ */
+static const int swipe_rubber = 120;
+
+/*
+ * How long, in milliseconds, columns take to slide to their places when one
+ * opens, closes, moves or changes width: neighbours glide apart or together
+ * and a column that opens or grows is uncovered from its left edge, ease-out.
+ * The same on mains and on battery. Windows are not resized in between (their
+ * programs would redraw every frame), only moved and clipped. 0 turns it off.
+ * Nothing is drawn or computed once the slide has ended.
+ */
+static const int slide_ms = 75;
 
 /*
  * Each monitor has nine workspaces of its own. A monitor that goes away (a

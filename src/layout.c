@@ -201,7 +201,26 @@ int tw_overview_card_at(const struct tw_box *cells, size_t count, int x, int y) 
 	return -1;
 }
 
-void tw_spring_step(double *pos, double *vel, double target, double omega, double dt) {
+double tw_rubber(double over, double move, double span) {
+	if (span <= 0 || over == 0 || (over < 0) != (move < 0)) {
+		return move;
+	}
+	return move / (1.0 + fabs(over) / span);
+}
+
+void tw_spring_step(double *pos, double *vel, double target, double omega, double zeta,
+		double dt) {
+	if (zeta < 1.0) {
+		/* Underdamped: x(t) = target + e^(-s t) (a cos(wd t) + c sin(wd t)). */
+		double a = *pos - target;
+		double s = zeta * omega, wd = omega * sqrt(1.0 - zeta * zeta);
+		double c = (*vel + s * a) / wd;
+		double decay = exp(-s * dt), cs = cos(wd * dt), sn = sin(wd * dt);
+		double wave = a * cs + c * sn;
+		*pos = target + decay * wave;
+		*vel = decay * (wd * (c * cs - a * sn) - s * wave);
+		return;
+	}
 	/* x(t) = target + (a + b t) e^(-omega t), with a and b from the state. */
 	double a = *pos - target;
 	double b = *vel + omega * a;
@@ -212,6 +231,17 @@ void tw_spring_step(double *pos, double *vel, double target, double omega, doubl
 
 bool tw_spring_settled(double pos, double vel, double target) {
 	return fabs(pos - target) < 0.5 && fabs(vel) < 10.0;
+}
+
+double tw_slide_left(int64_t elapsed_ms, int duration_ms) {
+	if (duration_ms <= 0 || elapsed_ms >= duration_ms) {
+		return 0;
+	}
+	if (elapsed_ms <= 0) {
+		return 1;
+	}
+	double rest = 1.0 - (double)elapsed_ms / duration_ms;
+	return rest * rest * rest;
 }
 
 /* Libinput sends gesture events only while the fingers move. */

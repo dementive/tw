@@ -12,6 +12,7 @@
  * its client (its size, its scene nodes, what it is told) is window.c's.
  */
 #define _GNU_SOURCE
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,6 +37,13 @@ struct tw_column {
 	size_t width_idx; /* index into column_widths */
 	int permille;     /* a width of its own, in thousandths of the output; 0: width_idx */
 	bool maximized;   /* full width, overriding both */
+	bool centre;      /* to be centred when its workspace is next arranged on an output */
+	/* Where it was last placed, to slide from (workspace_slide()): its place
+	 * in the strip and its width, and what is still to go of the slide in
+	 * progress, as of the workspace's slide_start_ms: a shift of its place and
+	 * a part of its width not yet uncovered, both shrinking to nothing. */
+	bool placed;
+	int x, w, off_x, cut;
 };
 
 static struct tw_workspace *active_workspace(struct tw_server *server) {
@@ -144,6 +152,7 @@ static void column_insert(struct tw_column *column, struct tw_window *window,
 	wl_list_insert(after, &window->link);
 	window->column = column;
 	window->workspace = column->workspace;
+	window->slid = false; /* opens there */
 }
 
 /* Puts the window into the strip, in a column of its own to the right of the
@@ -333,6 +342,113 @@ bool strip_initial_size(struct tw_server *server, bool fullscreen, int *width, i
 	return true;
 }
 
+/* How much of the slide in progress is still to go, 1 to 0. */
+static double slide_left(const struct tw_workspace *workspace) {
+	return workspace->sliding ?
+		tw_slide_left(now_ms() - workspace->slide_start_ms, slide_ms) : 0;
+}
+
+/*
+ * Notes where the columns go now. A column whose place or width differs from
+ * where it was last placed slides from there: the shift of its place and, for
+ * one that opened or grew, the width that is not uncovered yet, shrink to
+ * nothing over slide_ms (the windows are not resized in between, only moved
+ * and clipped). A slide already in progress is carried on from where it has
+ * got to. A workspace that was not on screen, or a column that came from
+ * another workspace, simply is where it is.
+ */
+static void workspace_slide(struct tw_workspace *workspace, const struct wlr_box *area,
+		bool shown) {
+	bool slide = shown && slide_ms > 0 && workspace->placed;
+	bool changed = false;
+	int x = gap;
+	struct tw_column *column;
+	struct tw_window *window;
+	wl_list_for_each(column, &workspace->columns, link) {
+		int width = column_width(column, area);
+		bool fresh = !column->placed;
+		if (!slide) {
+			column->x = x;
+			column->w = width;
+			column->off_x = column->cut = 0;
+		} else if (fresh) {
+			column->x = x;
+			column->w = 0; /* opens: uncovered from nothing */
+			column->off_x = column->cut = 0;
+			changed = true;
+		} else if (column->x != x || column->w != width) {
+			changed = true;
+		}
+		column->placed = true;
+		/* Its windows, one above the other, the same way. One that joins
+		 * the stack is uncovered from its top; a window of a column that
+		 * is new itself is where it is. */
+		int count = wl_list_length(&column->windows), index = 0;
+		int avail = area->height - 2 * gap, y = area->y + gap;
+		wl_list_for_each(window, &column->windows, link) {
+			if (window->fullscreen) {
+				window->slid = false;
+				window->slide_off_y = window->slide_cut_y = 0;
+				index++;
+				continue;
+			}
+			int height = tw_stack_height(avail, gap, count, index++);
+			if (!slide || fresh) {
+				window->slid = true;
+				window->slide_y = y;
+				window->slide_h = height;
+				window->slide_off_y = window->slide_cut_y = 0;
+			} else if (!window->slid) {
+				window->slid = true;
+				window->slide_y = y;
+				window->slide_h = 0;
+				window->slide_off_y = window->slide_cut_y = 0;
+				changed = true;
+			} else if (window->slide_y != y || window->slide_h != height) {
+				changed = true;
+			}
+			y += height + gap;
+		}
+		x += width + gap;
+	}
+	if (!slide) {
+		workspace->sliding = false;
+	} else if (changed) {
+		double left = slide_left(workspace);
+		x = gap;
+		wl_list_for_each(column, &workspace->columns, link) {
+			int width = column_width(column, area);
+			int shift = column->x + (int)lround(column->off_x * left) - x;
+			int visible = column->w - (int)lround(column->cut * left);
+			column->off_x = shift;
+			column->cut = width > visible ? width - visible : 0;
+			column->x = x;
+			column->w = width;
+			x += width + gap;
+
+			int count = wl_list_length(&column->windows), index = 0;
+			int avail = area->height - 2 * gap, y = area->y + gap;
+			wl_list_for_each(window, &column->windows, link) {
+				if (window->fullscreen) {
+					index++;
+					continue;
+				}
+				int height = tw_stack_height(avail, gap, count, index++);
+				int drop = window->slide_y + (int)lround(window->slide_off_y * left) - y;
+				int shown_h = window->slide_h - (int)lround(window->slide_cut_y * left);
+				window->slide_off_y = drop;
+				window->slide_cut_y = height > shown_h ? height - shown_h : 0;
+				window->slide_y = y;
+				window->slide_h = height;
+				y += height + gap;
+			}
+		}
+		workspace->sliding = true;
+		workspace->slide_start_ms = now_ms();
+	}
+	workspace->placed = true;
+}
+
 /*
  * Puts every window of the workspace where the current view position says it
  * goes. Runs on every arrange and on every frame of a scroll animation, so
@@ -342,6 +458,7 @@ static void workspace_place(struct tw_server *server, struct tw_workspace *works
 		const struct wlr_box *area, const struct wlr_box *full, bool shown) {
 	int view = (int)lround(workspace->view_pos);
 	int x = gap;
+	double left = slide_left(workspace);
 	struct tw_column *column;
 	struct tw_window *window;
 	/* A column sticking out past the edge of this output would show up on
@@ -357,21 +474,33 @@ static void workspace_place(struct tw_server *server, struct tw_workspace *works
 		bool wanted = on_screen ||
 			(shown && tw_column_visible(workspace->view_x, area->width, x, width));
 
+		/* Where it is drawn: its slide's shift, and what is not yet uncovered. */
+		int at = x + (int)lround(column->off_x * left);
+		int cut = (int)lround(column->cut * left);
 		int count = wl_list_length(&column->windows), index = 0;
 		int avail = area->height - 2 * gap;
 		int y = area->y + gap;
 		wl_list_for_each(window, &column->windows, link) {
 			window_apply_fullscreen(window);
 			struct wlr_box box;
+			window->cut_bottom = 0;
 			if (window->fullscreen) {
-				box = (struct wlr_box){full->x + x - view, full->y, full->width, full->height};
+				box = (struct wlr_box){full->x + at - view, full->y, full->width, full->height};
 			} else {
 				int height = tw_stack_height(avail, gap, count, index);
-				box = (struct wlr_box){area->x + x - view, y, width, height};
+				box = (struct wlr_box){area->x + at - view,
+					y + (int)lround(window->slide_off_y * left), width, height};
+				int cut_y = (int)lround(window->slide_cut_y * left);
+				window->cut_bottom = cut_y < height ? cut_y : height - 1;
 				y += height + gap;
 			}
+			/* Never all of it: a window cut off entirely is switched off
+			 * (window_update_clip()), and one that comes back on is shown
+			 * on every monitor it reaches, clip or not. */
+			int hide = cut < box.width ? cut : box.width - 1;
+			int trim_right = trim ? box.x + box.width - edge_right : 0;
 			window_place(window, &box, true, trim ? edge_left - box.x : 0,
-				trim ? box.x + box.width - edge_right : 0);
+				hide > trim_right ? hide : trim_right);
 			window_show(window, on_screen, wanted);
 			index++;
 		}
@@ -399,6 +528,7 @@ static void workspace_suspend(struct tw_workspace *workspace) {
 		window_show(window, false, false);
 	}
 	workspace->on_output = false;
+	workspace->placed = workspace->sliding = false;
 }
 
 /* --- The overview ----------------------------------------------------------- */
@@ -446,6 +576,7 @@ static void window_explode(struct tw_server *server, struct tw_window *window,
 		return;
 	}
 	window_apply_fullscreen(window);
+	window->cut_bottom = 0;
 	window_place(window, box, configure, 0, 0);
 	struct tw_box mapped = tw_overview_map(
 		(struct tw_box){box->x, box->y, box->width, box->height}, *card, zoom);
@@ -555,6 +686,42 @@ bool overview_cells_for(struct tw_output *output, struct tw_box cells[TW_WORKSPA
 	return true;
 }
 
+/* The dim at how far its fade has got: all of it unless it is fading. */
+static void overview_fade_apply(struct tw_output *output) {
+	if (output->overview_backdrop == NULL) {
+		return;
+	}
+	double faded = 1;
+	if (output->fading) {
+		double left = tw_slide_left(now_ms() - output->server->overview_fade_ms, slide_ms);
+		faded = output->server->overview_fade_in ? 1.0 - left : left;
+	}
+	float color[4] = {overview_backdrop_color[0], overview_backdrop_color[1],
+		overview_backdrop_color[2], (float)(overview_backdrop_color[3] * faded)};
+	wlr_scene_rect_set_color(output->overview_backdrop, color);
+}
+
+/* The dim and its fade are over; a closed overview keeps nothing. */
+static void overview_fade_end(struct tw_output *output) {
+	output->fading = false;
+	if (!output->server->overview_open && output->overview_backdrop != NULL) {
+		wlr_scene_node_destroy(&output->overview_backdrop->node);
+		output->overview_backdrop = NULL;
+	}
+}
+
+/* One step of the fade, with the output's frame; whether it goes on. */
+static bool overview_fade_step(struct tw_output *output) {
+	if (!output->fading) {
+		return false;
+	}
+	overview_fade_apply(output);
+	if (now_ms() - output->server->overview_fade_ms >= slide_ms) {
+		overview_fade_end(output);
+	}
+	return output->fading;
+}
+
 static void overview_backdrop(struct tw_output *output, const struct wlr_box *full,
 		bool shown) {
 	if (!shown || full == NULL) {
@@ -576,13 +743,18 @@ static void overview_backdrop(struct tw_output *output, const struct wlr_box *fu
 	wlr_scene_rect_set_size(output->overview_backdrop, full->width, full->height);
 	wlr_scene_node_set_position(&output->overview_backdrop->node, full->x, full->y);
 	wlr_scene_node_set_enabled(&output->overview_backdrop->node, true);
+	overview_fade_apply(output);
 }
 
 /* Scrolls a workspace's view just far enough to show the focused column
- * completely. */
+ * completely. A column that a rule asked to have centred (`centre`) is
+ * centred instead, once, as Mod+C would: the first arrange that has an output
+ * to measure by, which for a column opened in the scratchpad is the first time
+ * it is shown. */
 static void workspace_view_fit(struct tw_workspace *workspace,
 		const struct wlr_box *area) {
-	int x = gap;
+	int x = gap, centre_x = 0, centre_w = 0;
+	bool centre = false;
 	struct tw_column *column;
 	if (wl_list_empty(&workspace->columns)) {
 		workspace->view_x = 0; /* nothing left to have centred */
@@ -594,7 +766,16 @@ static void workspace_view_fit(struct tw_workspace *workspace,
 			workspace->view_x = tw_view_fit(workspace->view_x, area->width, x, width,
 				column_margin(column));
 		}
+		if (column->centre) {
+			column->centre = false;
+			centre = true;
+			centre_x = x;
+			centre_w = width;
+		}
 		x += width + gap;
+	}
+	if (centre) {
+		workspace->view_x = tw_view_center(area->width, centre_x, centre_w);
 	}
 	/* x is now the width of the whole strip. Closing or merging columns
 	 * shortens it; scroll back rather than show blank space. */
@@ -615,6 +796,7 @@ static void workspace_arrange(struct tw_server *server, struct tw_workspace *wor
 		}
 	}
 	workspace->on_output = true;
+	workspace_slide(workspace, area, shown);
 	workspace_place(server, workspace, area, full, shown);
 }
 
@@ -641,9 +823,9 @@ void strip_arrange(struct tw_server *server) {
 		bool have_output = over && overview_layout_make(output, &area, &full, &layout);
 		if (have_output) {
 			overview_backdrop(output, &full, true);
-			/* The overview does not glide. */
-			output->animating = false;
-		} else if (output != NULL) {
+			/* The overview does not glide; its dim may fade. */
+			output->animating = output->fading;
+		} else if (output != NULL && !output->fading) {
 			overview_backdrop(output, NULL, false);
 		}
 
@@ -659,6 +841,7 @@ void strip_arrange(struct tw_server *server) {
 				 * shown workspace's view to it at once, so that closing
 				 * the overview finds it settled; the card shows the
 				 * whole strip and does not glide. */
+				workspace->placed = workspace->sliding = false;
 				if (i == desk->shown && !workspace->swiping) {
 					workspace_view_fit(workspace, &area);
 					workspace->view_pos = workspace->view_x;
@@ -679,7 +862,8 @@ void strip_arrange(struct tw_server *server) {
 			/* If the view is not where it should be, glide there. The
 			 * animation is stepped from the output's frame handler, so
 			 * it costs nothing once it has arrived. */
-			if (shown && !workspace->swiping && workspace->view_pos != workspace->view_x) {
+			if (shown && ((!workspace->swiping && workspace->view_pos != workspace->view_x) ||
+					workspace->sliding)) {
 				if (!wo->animating) {
 					wo->animating = true;
 					wo->animation_last_ms = now_ms();
@@ -696,11 +880,12 @@ bool strip_animate(struct tw_output *output) {
 	if (!output->animating) {
 		return false;
 	}
+	bool fading = overview_fade_step(output);
 	if (server->overview_open) {
 		/* The overview is drawn from the settled view; a glide must not
 		 * put the windows back at their unscaled places. */
-		output->animating = false;
-		return false;
+		output->animating = fading;
+		return fading;
 	}
 	struct wlr_box area, full;
 	int64_t now = now_ms();
@@ -710,16 +895,24 @@ bool strip_animate(struct tw_output *output) {
 	struct tw_workspace *workspace = output_workspace(output);
 	if (workspace == NULL || workspace->swiping || !screen_on(server) ||
 			!output_boxes(output, &area, &full)) {
+		if (fading) {
+			overview_fade_end(output);
+		}
 		output->animating = false;
 		return false;
 	}
 	tw_spring_step(&workspace->view_pos, &workspace->view_velocity, workspace->view_x,
-		sqrt(scroll_stiffness), dt < 0.1 ? dt : 0.1);
-	if (tw_spring_settled(workspace->view_pos, workspace->view_velocity, workspace->view_x)) {
+		sqrt(scroll_stiffness), scroll_damping / 1000.0, dt < 0.1 ? dt : 0.1);
+	bool arrived = tw_spring_settled(workspace->view_pos, workspace->view_velocity,
+		workspace->view_x);
+	if (arrived) {
 		workspace->view_pos = workspace->view_x;
 		workspace->view_velocity = 0;
-		output->animating = false;
 	}
+	if (workspace->sliding && now - workspace->slide_start_ms >= slide_ms) {
+		workspace->sliding = false; /* the last step puts every column in its place */
+	}
+	output->animating = !arrived || workspace->sliding || fading;
 	workspace_place(server, workspace, &area, &full, true);
 	windows_moved(server);
 	return output->animating;
@@ -772,7 +965,21 @@ void strip_swipe_update(struct tw_server *server, double dx, uint32_t time_msec)
 	workspace->view_velocity = tw_swipe_speed(workspace->view_velocity, -dx,
 		swipe_seconds(workspace, time_msec));
 	workspace->swipe_time_msec = time_msec;
-	workspace->view_pos -= dx;
+	/* Past either end of the strip the fingers meet resistance. */
+	double move = -dx;
+	if (swipe_rubber > 0) {
+		int total = gap;
+		struct tw_column *column;
+		wl_list_for_each(column, &workspace->columns, link) {
+			total += column_width(column, &area) + gap;
+		}
+		double low = tw_view_clamp(INT_MIN / 2, area.width, total);
+		double high = tw_view_clamp(INT_MAX / 2, area.width, total);
+		double over = workspace->view_pos < low ? workspace->view_pos - low :
+			workspace->view_pos > high ? workspace->view_pos - high : 0;
+		move = tw_rubber(over, move, swipe_rubber);
+	}
+	workspace->view_pos += move;
 
 	workspace_place(server, workspace, &area, &full, screen_on(server));
 	windows_moved(server);
@@ -1037,6 +1244,7 @@ bool strip_add(struct tw_window *window) {
 		} else if (rule != NULL && rule->width.den > 0) {
 			window->column->permille = permille(rule->width);
 		}
+		window->column->centre = rule != NULL && rule->centered;
 	} else {
 		return false;
 	}
@@ -1112,6 +1320,7 @@ static void column_link(struct tw_column *column, struct tw_workspace *to,
 		struct wl_list *after) {
 	wl_list_insert(after, &column->link);
 	column->workspace = to;
+	column->placed = false; /* opens there */
 	struct tw_window *member;
 	wl_list_for_each(member, &column->windows, link) {
 		member->workspace = to;
@@ -1852,12 +2061,21 @@ void strip_overview_close(struct tw_server *server) {
 	wl_list_for_each_safe(window, tmp, &server->overviewed, overview_link) {
 		window_unscale(window);
 	}
-	/* Closed costs nothing, not even the dim's or the cards' nodes. */
+	/* Closed costs nothing, not even the dim's or the cards' nodes: it fades
+	 * out first, if there is a screen to see it on, and is gone with the
+	 * last frame of the fade. */
+	server->overview_fade_in = false;
+	server->overview_fade_ms = now_ms();
 	struct tw_output *output;
 	wl_list_for_each(output, &server->outputs, link) {
-		if (output->overview_backdrop != NULL) {
-			wlr_scene_node_destroy(&output->overview_backdrop->node);
-			output->overview_backdrop = NULL;
+		if (output->overview_backdrop == NULL) {
+			continue;
+		}
+		if (slide_ms > 0 && output->desk != NULL && screen_on(server)) {
+			output->fading = output->animating = true;
+			wlr_output_schedule_frame(output->wlr_output);
+		} else {
+			overview_fade_end(output);
 		}
 	}
 	focus_update(server);
@@ -1897,7 +2115,12 @@ void action_overview(struct tw_server *server, const union tw_arg *arg) {
 		workspace->view_pos = workspace->view_x;
 		workspace->view_velocity = 0;
 		desk->output->animating = false;
+		if (slide_ms > 0) {
+			desk->output->fading = desk->output->animating = true;
+		}
 	}
+	server->overview_fade_in = true;
+	server->overview_fade_ms = now_ms();
 	server->overview_open = true;
 	server->overview_pressed = false;
 	server->overview_press_window = NULL;
@@ -2320,7 +2543,7 @@ void strip_output_leave(struct tw_output *output) {
 	}
 	desk->output = NULL;
 	output->desk = NULL;
-	output->animating = false;
+	output->animating = output->fading = false;
 	if (server->active->desk == desk) {
 		struct tw_output *heir = output_oldest(server, output);
 		struct tw_workspace *to = heir != NULL ? output_workspace(heir) : NULL;

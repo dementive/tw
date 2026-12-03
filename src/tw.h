@@ -78,6 +78,13 @@ struct tw_workspace {
 	bool swiping;
 	uint32_t swipe_time_msec; /* of the last swipe event, to measure speed */
 	bool on_output; /* an output showed it when it was last arranged */
+	/* Columns slide to their places (strip.c, slide_ms): `placed` is set once
+	 * the columns' places have been measured on an output, and while `sliding`
+	 * their offsets (tw_column.off_x, cut) shrink to nothing over slide_ms
+	 * from slide_start_ms. */
+	bool placed;
+	bool sliding;
+	int64_t slide_start_ms;
 };
 
 /*
@@ -113,6 +120,8 @@ struct tw_output {
 	 * of this output, which is also what stops it: no frame, no work. */
 	bool animating;
 	int64_t animation_last_ms;
+	/* The overview's dim is fading in or out (strip.c, overview_fade_step()). */
+	bool fading;
 	/* The lock curtain has been on this output's screen since the session
 	 * was locked: a frame committed after lock_seq has been presented. */
 	bool curtain_shown;
@@ -209,6 +218,12 @@ struct tw_window {
 	/* How much of the window's left and right side is cut off, because it
 	 * sticks out of its output toward a neighbouring one. */
 	int cut_left, cut_right;
+	/* The same from below (a window uncovered from its top as it joins a
+	 * stack), and where it was last placed in its column, to slide from
+	 * (strip.c, workspace_slide()). */
+	int cut_bottom;
+	bool slid;
+	int slide_y, slide_h, slide_off_y, slide_cut_y;
 
 	/* The overview (window.c): the scaled card it is drawn in, the zoom,
 	 * the nodes whose positions and buffers were scaled so they can be put
@@ -351,6 +366,9 @@ struct tw_server {
 	 * desk's column, centred on the workspace that desk shows. It opens and
 	 * closes at once; the rest is the pointer's business (below). */
 	bool overview_open;
+	/* When the overview's dim began to fade, and whether in (opening) or out. */
+	int64_t overview_fade_ms;
+	bool overview_fade_in;
 	/* The pointer was in a hot corner on the last movement, so entering it
 	 * toggles once and not on every event. */
 	bool pointer_in_hot_corner;
@@ -593,6 +611,7 @@ struct tw_rule {
 	const char *output; /* a monitor (as machines.h names one) to open on; NULL for the focused one */
 	struct tw_fraction width; /* its column's width; {0, 0} for the usual */
 	bool maximized;     /* its column opens as wide as the output */
+	bool centered;      /* its column opens centred, as Mod+C would */
 	bool unfocused;     /* opens without taking the focus */
 	bool inhibit_idle;  /* keeps the screen on while it is on screen */
 };

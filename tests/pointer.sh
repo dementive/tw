@@ -287,7 +287,11 @@ wait_until "the window to be under the pointer" \
 spawn_client barmenu --bar-menu
 expect_line barmenu "menu shown" "the bar to open its menu"
 pointer_to 150 61
-expect_line barmenu "pointer enter menu 50 31" "the bar's menu to be over the window, not under it"
+# The bar makes the window shorter and it slides down, and a menu that opens
+# under the pointer meanwhile takes it at once, so the first line may be an
+# enter at 50 30: either way the menu has the pointer at 50 31.
+wait_until "the bar's menu to be over the window, not under it" \
+	last_line_matches barmenu pointer "pointer (enter menu|motion) 50 31"
 
 # --- The pointer hides while typing and when still -----------------------------
 # A key hides it, the mouse brings it back, and a second without moving it

@@ -237,23 +237,23 @@ int main(void) {
 	CHECK(!tw_spring_settled(pos, vel, target));
 	for (int frame = 0; frame < 60; frame++) {
 		double before = pos;
-		tw_spring_step(&pos, &vel, target, omega, 1.0 / 60.0);
+		tw_spring_step(&pos, &vel, target, omega, 1.0, 1.0 / 60.0);
 		CHECK(pos >= before);
 		CHECK(pos <= target);
 	}
 	CHECK(tw_spring_settled(pos, vel, target));
 	/* The step is exact, so the frame rate does not change the motion. */
 	double coarse_pos = 0, coarse_vel = 0, fine_pos = 0, fine_vel = 0;
-	tw_spring_step(&coarse_pos, &coarse_vel, target, omega, 0.1);
+	tw_spring_step(&coarse_pos, &coarse_vel, target, omega, 1.0, 0.1);
 	for (int i = 0; i < 10; i++) {
-		tw_spring_step(&fine_pos, &fine_vel, target, omega, 0.01);
+		tw_spring_step(&fine_pos, &fine_vel, target, omega, 1.0, 0.01);
 	}
 	CHECK(fabs(coarse_pos - fine_pos) < 1e-6);
 	CHECK(fabs(coarse_vel - fine_vel) < 1e-6);
 	/* A swipe that ends moving toward the target gets there sooner. */
 	double flung_pos = 0, flung_vel = 2000, rest_pos = 0, rest_vel = 0;
-	tw_spring_step(&flung_pos, &flung_vel, target, omega, 0.05);
-	tw_spring_step(&rest_pos, &rest_vel, target, omega, 0.05);
+	tw_spring_step(&flung_pos, &flung_vel, target, omega, 1.0, 0.05);
+	tw_spring_step(&rest_pos, &rest_vel, target, omega, 1.0, 0.05);
 	CHECK(flung_pos > rest_pos);
 	/* However it starts, far away, flung either way, at any frame rate up
 	 * to the 0.1 s a step is capped at, it settles within two seconds, so
@@ -266,11 +266,66 @@ int main(void) {
 			vel = starts[s][1];
 			double t = 0;
 			while (!tw_spring_settled(pos, vel, target) && t < 2.0) {
-				tw_spring_step(&pos, &vel, target, omega, steps[d]);
+				tw_spring_step(&pos, &vel, target, omega, 1.0, steps[d]);
 				t += steps[d];
 			}
 			CHECK(tw_spring_settled(pos, vel, target));
 		}
+	}
+	/* A spring damped below critical passes its target once, comes back and
+	 * settles, at any frame rate, and moves the same whether the step is one
+	 * or ten; more damping overshoots less. */
+	double over_max[2] = {0, 0};
+	const double zetas[2] = {0.8, 0.5};
+	for (int z = 0; z < 2; z++) {
+		pos = 0;
+		vel = 0;
+		double t = 0;
+		while (!tw_spring_settled(pos, vel, target) && t < 2.0) {
+			tw_spring_step(&pos, &vel, target, omega, zetas[z], 1.0 / 60.0);
+			t += 1.0 / 60.0;
+			if (pos - target > over_max[z]) {
+				over_max[z] = pos - target;
+			}
+		}
+		CHECK(tw_spring_settled(pos, vel, target));
+		CHECK(over_max[z] > 0);
+	}
+	CHECK(over_max[1] > over_max[0]);
+	CHECK(over_max[0] < 0.03 * target); /* 0.8: about 1.5% */
+	tw_spring_step(&coarse_pos, &coarse_vel, target, omega, 0.8, 0.1);
+	coarse_pos = 0;
+	coarse_vel = 0;
+	fine_pos = 0;
+	fine_vel = 0;
+	tw_spring_step(&coarse_pos, &coarse_vel, target, omega, 0.8, 0.1);
+	for (int i = 0; i < 10; i++) {
+		tw_spring_step(&fine_pos, &fine_vel, target, omega, 0.8, 0.01);
+	}
+	CHECK(fabs(coarse_pos - fine_pos) < 1e-6);
+	CHECK(fabs(coarse_vel - fine_vel) < 1e-6);
+	/* The rubber band: nothing in the way inside or coming back; the further
+	 * out, the less of a pull is taken, to half at one span. */
+	CHECK(tw_rubber(0, 10, 100) == 10);
+	CHECK(tw_rubber(50, -10, 100) == -10);
+	CHECK(tw_rubber(-50, 10, 100) == 10);
+	CHECK(fabs(tw_rubber(100, 10, 100) - 5) < 1e-9);
+	CHECK(fabs(tw_rubber(-100, -10, 100) + 5) < 1e-9);
+	CHECK(tw_rubber(100, 10, 0) == 10);
+	CHECK(tw_rubber(300, 10, 100) < tw_rubber(100, 10, 100));
+	/* A column slide: all to go at its start, none at its end or when it
+	 * takes no time, and ease-out, so more than the straight line is done
+	 * by halfway. It only ever decreases. */
+	CHECK(tw_slide_left(0, 75) == 1);
+	CHECK(tw_slide_left(-5, 75) == 1);
+	CHECK(tw_slide_left(75, 75) == 0);
+	CHECK(tw_slide_left(1000, 75) == 0);
+	CHECK(tw_slide_left(10, 0) == 0);
+	CHECK(tw_slide_left(37, 75) < 0.5);
+	double slide_prev = 1;
+	for (int ms = 1; ms <= 75; ms++) {
+		CHECK(tw_slide_left(ms, 75) <= slide_prev);
+		slide_prev = tw_slide_left(ms, 75);
 	}
 	/* Swipe speed: events 10 ms apart moving 20 px each build up toward
 	 * 2000 px/s; a second half of one event (same time) changes nothing. */
@@ -291,7 +346,7 @@ int main(void) {
 	CHECK(tw_swipe_release(speed, (double)(uint32_t)(5u - 10u) / 1000.0) == 0);
 	/* A zero-length step changes nothing. */
 	double still_pos = 123, still_vel = 45;
-	tw_spring_step(&still_pos, &still_vel, target, omega, 0);
+	tw_spring_step(&still_pos, &still_vel, target, omega, 1.0, 0);
 	CHECK(still_pos == 123 && still_vel == 45);
 
 	/* On battery an output takes a slower mode, down to the floor. The panel

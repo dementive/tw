@@ -13,6 +13,7 @@
 #define TW_LAYOUT_H
 
 #include <stdbool.h>
+#include <stdint.h>
 #include <stddef.h>
 
 struct tw_fraction {
@@ -112,12 +113,30 @@ int tw_overview_card_at(const struct tw_box *cells, size_t count, int x, int y);
  * the target it may pass it once and come back. `omega` is sqrt(stiffness).
  * The step is the exact solution, so it is correct for any frame time, and a
  * retarget or a touchpad swipe that ends with some speed just continues from
- * that state.
+ * that state. `zeta` is the damping, 1 for critical (as above) and less for
+ * a spring that overshoots the target and comes back, the lower the more.
  */
-void tw_spring_step(double *pos, double *vel, double target, double omega, double dt);
+void tw_spring_step(double *pos, double *vel, double target, double omega, double zeta,
+		double dt);
+
+/*
+ * How much of a movement of `move` pixels a view takes when it is `over` pixels
+ * past the end of the strip (negative past the start): all of it moving back
+ * or inside, less and less the further it is pulled out, over `span` pixels
+ * to half. The view then springs back. No resistance for a span of 0.
+ */
+double tw_rubber(double over, double move, double span);
 
 /* Whether a spring is close enough to its target to stop animating. */
 bool tw_spring_settled(double pos, double vel, double target);
+
+/*
+ * How much of a slide is still to go, from 1 as it starts to 0 as it ends,
+ * `elapsed_ms` into one that takes `duration_ms`. Ease-out: it is quickest at
+ * first, so a short slide reads as quick and ends early. 0 for a slide that
+ * has ended, or one that takes no time.
+ */
+double tw_slide_left(int64_t elapsed_ms, int duration_ms);
 
 /*
  * How fast a touchpad swipe moves, in pixels per second. `speed` was the

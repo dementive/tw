@@ -35,7 +35,7 @@ printf 'auth required pam_exec.so expose_authtok quiet %s\n' "$check" >"$pam_dir
 
 start_locker() { # <log name>: the lock screen, saying what it does to
 	# $run_dir/<name>.log; sets locker_pid.
-	XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 \
+	XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 XDG_STATE_HOME="$run_dir/state" \
 		TW_LOCK_PAM_CONFDIR="$pam_dir" "$lock_bin" -d >"$run_dir/$1.log" 2>&1 &
 	locker_pid=$!
 	client_pids="$client_pids $locker_pid"
@@ -62,6 +62,25 @@ if grep -q '^checking' "$run_dir/lock.log"; then
 	fail "an empty password was checked"
 fi
 
+# The animal fills in as characters are typed and empties as they are erased;
+# the log says how many of its marks the last picture showed.
+marks() { grep '^draw ' "$run_dir/${1:-lock}.log" | tail -n 1 | sed 's/.* marks \([0-9]*\)\/.*/\1/'; }
+marks_total() { grep '^draw ' "$run_dir/${1:-lock}.log" | tail -n 1 | sed 's/.*marks [0-9]*\///'; }
+marks_are() { [ "$(marks)" = "$1" ]; }
+marks_over() { [ "$(marks)" -gt "$1" ]; }
+marks_are 0 || fail "an animal was drawn before anything was typed"
+press n o
+wait_until "two characters to draw part of an animal" marks_over 0
+two=$(marks)
+press p e
+wait_until "four characters to draw more of the animal" marks_over "$two"
+press BackSpace BackSpace BackSpace BackSpace
+wait_until "erasing everything to empty the box" marks_are 0
+press 1 2 3 4 5 6 7 8 9 0 a b c d e f g h
+wait_until "a long password to draw the whole animal" marks_are "$(marks_total)"
+press ctrl+u
+wait_until "ctrl+u to empty the box" marks_are 0
+
 # A wrong password is refused, and the session stays locked.
 press n o p e Return
 wait_until "the wrong password to be refused" \
@@ -77,6 +96,33 @@ expect_state a "activated=1 suspended=0" "the window to come back"
 expect_keyboard a enter "the keyboard to come back to the window"
 wait_until "tw-lock to go" locker_gone "$locker_pid"
 wait "$locker_pid" || fail "tw-lock did not exit cleanly after unlocking"
+
+# The password that unlocked it was six characters, and tw-lock kept that,
+# for its user only; the next lock draws the whole animal at six, so three
+# characters draw half of it. Before that it did not know, and used its
+# default (the long password above is past it).
+[ "$(cat "$run_dir/state/tw-lock")" = 6 ] || fail "tw-lock did not keep the length of the password"
+[ "$(stat -c %a "$run_dir/state/tw-lock")" = 600 ] || fail "the kept length is readable by others"
+start_locker again
+wait_until "tw-lock to lock again" grep -qx locked "$run_dir/again.log"
+press x y z
+half_drawn() { [ "$(marks again)" = "$(($(marks_total again) * 3 / 6))" ] && [ "$(marks again)" -gt 0 ]; }
+wait_until "three characters to draw half of the animal" half_drawn
+# Every wrong password gives a new animal, and none of them one shown before
+# (by the first lock either: the ones shown are kept between locks).
+[ "$(stat -c %a "$run_dir/state/tw-lock-seen")" = 600 ] || fail "the animals seen are readable by others"
+refused_times() { [ "$(grep -c '^authentication failed' "$run_dir/again.log")" = "$1" ]; }
+for attempt in 1 2 3 4 5 6; do
+	press ctrl+u n o p e Return
+	wait_until "wrong password $attempt to be refused" refused_times "$attempt"
+done
+shown=$(grep '^draw ' "$run_dir/again.log" "$run_dir/lock.log" | sed 's/.* animal \([0-9]*\) .*/\1/' | uniq)
+[ "$(echo "$shown" | wc -l)" -ge 7 ] || fail "the wrong passwords did not change the animal"
+[ -z "$(echo "$shown" | sort | uniq -d)" ] || fail "an animal was shown twice: $(echo $shown)"
+press ctrl+u s e c r e t Return
+expect_line again unlocked "the right password to unlock again"
+wait_until "tw-lock to go" locker_gone "$locker_pid"
+expect_state a "activated=1 suspended=0" "the window to come back again"
 
 # --- A second locker -----------------------------------------------------------
 # The test client holds the lock, so tw-lock is refused; it leaves without

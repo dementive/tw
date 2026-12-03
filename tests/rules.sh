@@ -3,7 +3,7 @@
 # window. $3 = tw-test-keys.
 #
 # The rules are config.h's: "scratch" goes to the scratchpad at two thirds of
-# the output's width, Firefox's Picture-in-Picture window floats, and so does
+# the output's width, centred, Firefox's Picture-in-Picture window floats, and so does
 # pavucontrol. The screen is 1280x720 and there are no gaps.
 set -eu
 . "$(dirname "$0")/lib.sh"
@@ -57,6 +57,10 @@ wait_until "the log to say which workspace it opened on" on_workspace x scratch 
 press super+s
 expect_state scratch "$on" "Mod+S to show the scratchpad"
 expect_state plain "$hidden" "the workspace it replaced to be hidden"
+# Its rule centres it (852 wide on 1280: its left edge at 214), as Mod+C would.
+pointer_to 300 100
+wait_until "the scratch window to be centred when first shown" \
+	last_line_matches scratch pointer "pointer (enter|motion) 86 100"
 press super+s
 expect_state plain "$on" "Mod+S again to go back"
 expect_state scratch "$hidden" "the scratchpad to be hidden again"

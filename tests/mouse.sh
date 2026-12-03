@@ -109,6 +109,9 @@ press click:$back
 expect_line b "button $back pressed" "the back button without Mod to reach the window"
 press hold:super click:$back
 expect_state a "$on" "Mod and the back button to focus the column on the left"
+# The view glides to a, and which window is under the pointer on the way
+# depends on timing: let it come to rest, with the pointer over a.
+sleep 0.6
 
 # G9 opens the launcher, focusing the window under the pointer first as a
 # click does.
@@ -127,7 +130,7 @@ expect_line locker "button $g9 pressed" "G9 to reach the lock screen"
 [ "$(grep -c . "$run_dir/launched.log")" = 1 ] || fail "G9 started the launcher while locked"
 press Return
 expect_line locker unlocked "the lock client to unlock"
-expect_state b "$on" "the focus to be where it was before the lock, Mod and the wheel having done nothing"
+expect_state a "$on" "the focus to be where it was before the lock, Mod and the wheel having done nothing"
 
 stop_tw
 echo "ok: the wheel and its tilt with Mod, a button held as Mod, the strip held with the mouse, button bindings, nothing while locked"
