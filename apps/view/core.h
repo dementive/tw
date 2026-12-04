@@ -44,6 +44,7 @@ struct renderer {
 extern const struct renderer renderer_text;
 extern const struct renderer renderer_image;
 extern const struct renderer renderer_model;
+extern const struct renderer renderer_drawing;
 #ifdef HAVE_MPV
 extern const struct renderer renderer_video;
 #endif

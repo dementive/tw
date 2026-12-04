@@ -8,20 +8,13 @@
  * screen's pixels, not over the picture's.
  */
 #define _GNU_SOURCE
-#include <errno.h>
 #include <fcntl.h>
-#include <linux/close_range.h>
 #include <math.h>
-#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
-#include <sys/prctl.h>
-#include <sys/socket.h>
 #include <sys/stat.h>
-#include <sys/syscall.h>
-#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -31,6 +24,7 @@
 #include "config.h"
 #include "core.h"
 #include "decode.h"
+#include "reader.h"
 
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
@@ -88,7 +82,7 @@ static unsigned long clock_tick;
 
 /* --- The child ------------------------------------------------------------------------------------- */
 
-static void child_run(const char *path, int socket) {
+static void child_work(const char *path, int socket) {
 	struct decoded decoded;
 	struct result result = {0};
 	char error[160];
@@ -124,22 +118,7 @@ static void child_run(const char *path, int socket) {
 			}
 		}
 	}
-	struct iovec iov = {&result, sizeof(result)};
-	char control[CMSG_SPACE(sizeof(int))] = {0};
-	struct msghdr header = {.msg_iov = &iov, .msg_iovlen = 1};
-	if (result.ok && fd >= 0) {
-		header.msg_control = control;
-		header.msg_controllen = sizeof(control);
-		struct cmsghdr *cmsg = CMSG_FIRSTHDR(&header);
-		cmsg->cmsg_level = SOL_SOCKET;
-		cmsg->cmsg_type = SCM_RIGHTS;
-		cmsg->cmsg_len = CMSG_LEN(sizeof(int));
-		memcpy(CMSG_DATA(cmsg), &fd, sizeof(int));
-	}
-	if (sendmsg(socket, &header, MSG_NOSIGNAL) < 0) {
-		_exit(1);
-	}
-	_exit(0);
+	reader_reply(socket, &result, sizeof(result), result.ok ? fd : -1);
 }
 
 /* --- The cache ----------------------------------------------------------------------------------------- */
@@ -153,10 +132,8 @@ static void levels_free(struct slot *slot) {
 
 static void slot_free(struct slot *slot) {
 	if (slot->state == SLOT_LOADING) {
-		kill(slot->pid, SIGKILL);
-		waitpid(slot->pid, NULL, 0);
 		core_watch(slot->socket, NULL);
-		close(slot->socket);
+		reader_cancel(slot->socket, slot->pid);
 	}
 	if (slot->pixels != NULL) {
 		munmap(slot->pixels, slot->map_size);
@@ -228,27 +205,14 @@ static struct slot *slot_start(const char *path, const struct slot *keep) {
 	if (slot == NULL) {
 		return NULL;
 	}
-	int pair[2];
-	if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair) != 0) {
+	pid_t pid;
+	int socket;
+	if (!reader_start(path, child_work, &pid, &socket)) {
 		return NULL;
 	}
-	pid_t pid = fork();
-	if (pid < 0) {
-		close(pair[0]);
-		close(pair[1]);
-		return NULL;
-	}
-	if (pid == 0) {
-		prctl(PR_SET_PDEATHSIG, SIGKILL);
-		/* Nothing of the viewer's is the child's but its end of the pair. */
-		dup2(pair[1], 3);
-		syscall(SYS_close_range, 4, ~0u, 0);
-		child_run(path, 3);
-	}
-	close(pair[1]);
 	*slot = (struct slot){.path = strdup(path), .mtime = info.st_mtime, .size = info.st_size, .state = SLOT_LOADING,
-		.pid = pid, .socket = pair[0], .used = ++clock_tick};
-	core_watch(pair[0], ready);
+		.pid = pid, .socket = socket, .used = ++clock_tick};
+	core_watch(socket, ready);
 	return slot;
 }
 
@@ -263,26 +227,16 @@ static void ready(void) {
 			continue;
 		}
 		struct result result;
-		char control[CMSG_SPACE(sizeof(int))];
-		struct iovec iov = {&result, sizeof(result)};
-		struct msghdr header = {.msg_iov = &iov, .msg_iovlen = 1, .msg_control = control, .msg_controllen = sizeof(control)};
-		ssize_t got = recvmsg(slot->socket, &header, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
-		if (got < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+		int fd = -1;
+		int got = reader_receive(slot->socket, slot->pid, &result, sizeof(result), &fd);
+		if (got == 0) {
 			continue;
 		}
-		int fd = -1;
-		for (struct cmsghdr *cmsg = CMSG_FIRSTHDR(&header); cmsg != NULL; cmsg = CMSG_NXTHDR(&header, cmsg)) {
-			if (cmsg->cmsg_level == SOL_SOCKET && cmsg->cmsg_type == SCM_RIGHTS) {
-				memcpy(&fd, CMSG_DATA(cmsg), sizeof(int));
-			}
-		}
 		core_watch(slot->socket, NULL);
-		close(slot->socket);
-		waitpid(slot->pid, NULL, 0);
 		slot->socket = -1;
 		slot->pid = 0;
 		slot->state = SLOT_FAILED;
-		if (got != (ssize_t)sizeof(result)) {
+		if (got < 0) {
 			snprintf(slot->error, sizeof(slot->error), "The decoder ended without a picture (it may have crashed on this file)");
 		} else if (!result.ok) {
 			result.error[sizeof(result.error) - 1] = '\0';

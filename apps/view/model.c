@@ -7,19 +7,12 @@
  * moment after it stops it is drawn again at twice the size and brought down.
  */
 #define _GNU_SOURCE
-#include <errno.h>
 #include <fcntl.h>
-#include <linux/close_range.h>
 #include <math.h>
-#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
-#include <sys/prctl.h>
-#include <sys/socket.h>
-#include <sys/syscall.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
 #include "../common/format.h"
@@ -28,6 +21,7 @@
 #include "config.h"
 #include "core.h"
 #include "mesh.h"
+#include "reader.h"
 
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
@@ -75,7 +69,7 @@ static int score(const char *path, const char *mime, const unsigned char *head, 
 
 /* --- The child --------------------------------------------------------------------------------------- */
 
-static void child_run(const char *path, int socket) {
+static void child_work(const char *path, int socket) {
 	struct meshdata mesh;
 	struct reply reply = {0};
 	char error[160];
@@ -108,22 +102,7 @@ static void child_run(const char *path, int socket) {
 			snprintf(reply.format, sizeof(reply.format), "%s", mesh.format);
 		}
 	}
-	struct iovec iov = {&reply, sizeof(reply)};
-	char control[CMSG_SPACE(sizeof(int))] = {0};
-	struct msghdr header = {.msg_iov = &iov, .msg_iovlen = 1};
-	if (reply.ok && fd >= 0) {
-		header.msg_control = control;
-		header.msg_controllen = sizeof(control);
-		struct cmsghdr *cmsg = CMSG_FIRSTHDR(&header);
-		cmsg->cmsg_level = SOL_SOCKET;
-		cmsg->cmsg_type = SCM_RIGHTS;
-		cmsg->cmsg_len = CMSG_LEN(sizeof(int));
-		memcpy(CMSG_DATA(cmsg), &fd, sizeof(int));
-	}
-	if (sendmsg(socket, &header, MSG_NOSIGNAL) < 0) {
-		_exit(1);
-	}
-	_exit(0);
+	reader_reply(socket, &reply, sizeof(reply), reply.ok ? fd : -1);
 }
 
 static void ready(void) {
@@ -132,26 +111,16 @@ static void ready(void) {
 		return;
 	}
 	struct reply reply;
-	char control[CMSG_SPACE(sizeof(int))];
-	struct iovec iov = {&reply, sizeof(reply)};
-	struct msghdr header = {.msg_iov = &iov, .msg_iovlen = 1, .msg_control = control, .msg_controllen = sizeof(control)};
-	ssize_t got = recvmsg(m->socket, &header, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
-	if (got < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+	int fd = -1;
+	int got = reader_receive(m->socket, m->pid, &reply, sizeof(reply), &fd);
+	if (got == 0) {
 		return;
 	}
-	int fd = -1;
-	for (struct cmsghdr *cmsg = CMSG_FIRSTHDR(&header); cmsg != NULL; cmsg = CMSG_NXTHDR(&header, cmsg)) {
-		if (cmsg->cmsg_level == SOL_SOCKET && cmsg->cmsg_type == SCM_RIGHTS) {
-			memcpy(&fd, CMSG_DATA(cmsg), sizeof(int));
-		}
-	}
 	core_watch(m->socket, NULL);
-	close(m->socket);
-	waitpid(m->pid, NULL, 0);
 	m->socket = -1;
 	m->pid = 0;
 	m->state = MODEL_FAILED;
-	if (got != (ssize_t)sizeof(reply)) {
+	if (got < 0) {
 		snprintf(m->error, sizeof(m->error), "The reader ended without a model (it may have crashed on this file)");
 	} else if (!reply.ok) {
 		reply.error[sizeof(reply.error) - 1] = '\0';
@@ -204,31 +173,12 @@ static void *model_open(const char *path, char *error, size_t error_length) {
 	m->path = strdup(path);
 	m->options = (struct view_options){.wire = false, .cull = false, .axes = true, .background = colour_background,
 		.surface = model_surface};
-	int pair[2];
-	if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair) != 0) {
+	if (!reader_start(path, child_work, &m->pid, &m->socket)) {
 		snprintf(error, error_length, "Cannot start reading it");
 		free(m->path);
 		free(m);
 		return NULL;
 	}
-	pid_t pid = fork();
-	if (pid < 0) {
-		close(pair[0]);
-		close(pair[1]);
-		snprintf(error, error_length, "Cannot start reading it");
-		free(m->path);
-		free(m);
-		return NULL;
-	}
-	if (pid == 0) {
-		prctl(PR_SET_PDEATHSIG, SIGKILL);
-		dup2(pair[1], 3);
-		syscall(SYS_close_range, 4, ~0u, 0);
-		child_run(path, 3);
-	}
-	close(pair[1]);
-	m->pid = pid;
-	m->socket = pair[0];
 	m->state = MODEL_LOADING;
 	shown = m;
 	core_watch(m->socket, ready);
@@ -238,10 +188,8 @@ static void *model_open(const char *path, char *error, size_t error_length) {
 static void model_close(void *state) {
 	struct model *m = state;
 	if (m->state == MODEL_LOADING) {
-		kill(m->pid, SIGKILL);
-		waitpid(m->pid, NULL, 0);
 		core_watch(m->socket, NULL);
-		close(m->socket);
+		reader_cancel(m->socket, m->pid);
 	}
 	if (m->map != NULL) {
 		munmap(m->map, m->map_size);

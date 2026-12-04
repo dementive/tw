@@ -1325,7 +1325,7 @@ held. The mouse back and forward buttons go back and forward.
 
 `tw-view` (`apps/view/`) shows a file: the one given and the others in its
 folder, which the arrow keys go through. Text with colours, pictures, video and
-3D meshes are done; the rest (DXF drawings and STEP) is staged in the plan the
+3D meshes and DXF drawings are done; STEP is staged in the plan the
 owner approved, one renderer at a time. It runs only while it is looked at.
 
 **One viewer, two ways of being shown.** `core.c` is the viewer: the list of
@@ -1473,11 +1473,29 @@ information panel has the triangles, the size of the box, the surface and, if
 it closes, the volume. STEP and IGES (OpenCASCADE) are not done: that needs
 the 157 MB package, which is not on this machine.
 
+**Drawings** (`drawing.c`, `dxf.c`). The text form of DXF, read in a child:
+lines, polylines (new and old, with bulges as arcs), circles, arcs,
+ellipses, splines (through their fit points, else along their control
+points: a curve is not worked out), the edges of 3D faces, points, the blocks
+that INSERT and DIMENSION put in (scaled, turned, to eight levels), colours
+from the entity or its layer by AutoCAD's colour index made for a dark
+background. Text, hatches and the like are counted ("Not shown") and not
+drawn; a binary DXF and DWG are refused with the reason. The segments (up to
+8 million) are handed over in shared memory and drawn with Wu's antialiased
+lines, only those that touch the window; the mouse pans, the wheel zooms
+about the pointer, `f` fits, `+` and `-` zoom, Shift with the arrows moves.
+`$INSUNITS` is read for the size's unit. Layers cannot be switched off yet.
+The child plumbing the pictures, models and drawings share is `reader.c`:
+a fork that closes everything but its end of a socketpair and dies with the
+viewer, an answer and a memfd back, `reader_cancel()` for a file looked away
+from.
+
 **Thumbnails by the viewer** (`thumb.c`). `tw-view --thumbnail -s SIZE file out.png`
 is a thumbnailer in the freedesktop.org sense, with no window and no
 compositor, and `data/tw-view.thumbnailer` (installed to `thumbnailers/`)
-names the types: a model (STL, OBJ, glTF) is drawn from a corner, smoothed,
-and the first lines of source or text are set in their colours. tw-files
+names the types: a model (STL, OBJ, glTF) is drawn from a corner, smoothed, a
+drawing (DXF) fitted to the picture, and the first lines of source or text
+are set in their colours. tw-files
 makes them through its own `thumbs.c`, Thunar through tumbler, both into the
 shared cache. Pictures and videos stay with `glycin` and `ffmpegthumbnailer`.
 PLY has no entry in shared-mime-info and so no thumbnail.

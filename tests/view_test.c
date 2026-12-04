@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include "decode.h"
+#include "dxf.h"
 #include "exif.h"
 #include "highlight.h"
 #include "mesh.h"
@@ -843,6 +844,101 @@ static void rasterizing(void) {
 	}
 }
 
+/* --- Drawings ------------------------------------------------------------------------------------ */
+
+static void drawings(void) {
+	static const char dxf[] =
+		"0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1015\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n"
+		"0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n0\nLAYER\n2\nWALLS\n70\n0\n62\n1\n6\nCONTINUOUS\n0\nENDTAB\n0\nENDSEC\n"
+		"0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n2\nBOX\n10\n0\n20\n0\n"
+		"0\nLINE\n8\n0\n10\n0\n20\n0\n11\n1\n21\n0\n0\nLINE\n8\n0\n10\n1\n20\n0\n11\n1\n21\n1\n"
+		"0\nLINE\n8\n0\n10\n1\n20\n1\n11\n0\n21\n1\n0\nLINE\n8\n0\n10\n0\n20\n1\n11\n0\n21\n0\n"
+		"0\nENDBLK\n0\nENDSEC\n"
+		"0\nSECTION\n2\nENTITIES\n"
+		"0\nLINE\n8\nWALLS\n10\n0.0\n20\n0.0\n11\n10.0\n21\n0.0\n"
+		"0\nCIRCLE\n8\n0\n62\n5\n10\n5\n20\n5\n40\n2\n"
+		"0\nARC\n8\n0\n10\n0\n20\n0\n40\n1\n50\n0\n51\n90\n"
+		"0\nLWPOLYLINE\n8\n0\n90\n3\n70\n1\n10\n0\n20\n0\n10\n4\n20\n0\n10\n4\n20\n3\n"
+		"0\nINSERT\n8\n0\n2\nBOX\n10\n20\n20\n20\n41\n2\n42\n2\n"
+		"0\nTEXT\n8\n0\n10\n0\n20\n0\n40\n1\n1\nhello\n"
+		"0\nENDSEC\n0\nEOF\n";
+	char root[] = "/tmp/tw-view-dxf.XXXXXX", path[700], error[200];
+	if (mkdtemp(root) == NULL) {
+		failures++;
+		return;
+	}
+	write_file(root, "a.dxf", dxf, strlen(dxf));
+	snprintf(path, sizeof(path), "%s/a.dxf", root);
+	CHECK(dxf_supported(path) && dxf_supported("B.DXF") && !dxf_supported("a.dwg"));
+	struct drawing d;
+	CHECK(dxf_load(path, &d, error, sizeof(error)));
+	/* The line, the circle (96), the quarter arc (24), the closed triangle (3), the box twice the size (4). */
+	CHECK(d.count == 1 + 96 + 24 + 3 + 4);
+	CHECK(d.units == 4 && d.layers == 1 && d.blocks == 1 && d.skipped == 1);
+	CHECK(d.lower[0] == 0 && d.lower[1] == 0 && fabsf(d.upper[0] - 22) < 1e-4 && fabsf(d.upper[1] - 22) < 1e-4);
+	CHECK(d.segments[0].colour == dxf_colour(1));     /* by its layer's colour */
+	CHECK(d.segments[1].colour == dxf_colour(5));     /* by its own */
+	CHECK(d.segments[1 + 96 + 24 + 3].colour == dxf_colour(7)); /* the block's, on the layer 0 with no colour */
+	/* The circle is a circle: every point is two from its centre. */
+	for (size_t i = 1; i <= 96; i++) {
+		CHECK(fabs(hypot(d.segments[i].x0 - 5, d.segments[i].y0 - 5) - 2) < 1e-3);
+	}
+	/* The box is moved to (20, 20) and doubled in size. */
+	float low = 1e9f, high = -1e9f;
+	for (size_t i = 1 + 96 + 24 + 3; i < d.count; i++) {
+		low = fminf(low, fminf(d.segments[i].x0, d.segments[i].x1));
+		high = fmaxf(high, fmaxf(d.segments[i].x0, d.segments[i].x1));
+	}
+	CHECK(fabsf(low - 20) < 1e-4 && fabsf(high - 22) < 1e-4);
+	dxf_free(&d);
+	CHECK(strcmp(dxf_units(4), "millimetres") == 0 && strcmp(dxf_units(99), "unknown") == 0);
+	CHECK(dxf_colour(1) != dxf_colour(2) && dxf_colour(250) != dxf_colour(255) && dxf_colour(30) != dxf_colour(31));
+
+	/* A polyline with a bulge of one is a half circle: the points are all one from (1, 0) and below the line. */
+	static const char bulge[] = "0\nSECTION\n2\nENTITIES\n0\nLWPOLYLINE\n90\n2\n70\n0\n10\n0\n20\n0\n42\n1\n10\n2\n20\n0\n0\nENDSEC\n0\nEOF\n";
+	write_file(root, "b.dxf", bulge, strlen(bulge));
+	snprintf(path, sizeof(path), "%s/b.dxf", root);
+	CHECK(dxf_load(path, &d, error, sizeof(error)) && d.count > 4);
+	float lowest = 0;
+	for (size_t i = 0; i < d.count; i++) {
+		CHECK(fabs(hypot(d.segments[i].x0 - 1, d.segments[i].y0) - 1) < 1e-3 && d.segments[i].y0 < 1e-4);
+		lowest = fminf(lowest, d.segments[i].y0);
+	}
+	CHECK(lowest < -0.95f);
+	dxf_free(&d);
+	/* The old polyline: POLYLINE, VERTEX, VERTEX, VERTEX, SEQEND. */
+	static const char old[] = "0\nSECTION\n2\nENTITIES\n0\nPOLYLINE\n8\n0\n66\n1\n70\n0\n0\nVERTEX\n10\n0\n20\n0\n0\nVERTEX\n10\n1\n20\n0\n"
+		"0\nVERTEX\n10\n1\n20\n1\n0\nSEQEND\n0\nLINE\n10\n5\n20\n5\n11\n6\n21\n6\n0\nENDSEC\n0\nEOF\n";
+	write_file(root, "c.dxf", old, strlen(old));
+	snprintf(path, sizeof(path), "%s/c.dxf", root);
+	CHECK(dxf_load(path, &d, error, sizeof(error)) && d.count == 3);
+	dxf_free(&d);
+	/* A file with nothing in it, one in binary form, one that is not DXF, and every seventh byte's piece of the first. */
+	static const char nothing[] = "0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n";
+	write_file(root, "empty.dxf", nothing, strlen(nothing));
+	snprintf(path, sizeof(path), "%s/empty.dxf", root);
+	CHECK(!dxf_load(path, &d, error, sizeof(error)) && error[0] != '\0');
+	static const char binary[] = "AutoCAD Binary DXF\r\n\x1a\0 and then bytes";
+	write_file(root, "bin.dxf", binary, sizeof(binary) - 1);
+	snprintf(path, sizeof(path), "%s/bin.dxf", root);
+	CHECK(!dxf_load(path, &d, error, sizeof(error)) && strstr(error, "binary") != NULL);
+	static const char words[] = "just some words\nand more\n";
+	write_file(root, "junk.dxf", words, strlen(words));
+	snprintf(path, sizeof(path), "%s/junk.dxf", root);
+	CHECK(!dxf_load(path, &d, error, sizeof(error)));
+	for (size_t cut = 0; cut < strlen(dxf); cut += 7) {
+		write_file(root, "piece.dxf", dxf, cut);
+		snprintf(path, sizeof(path), "%s/piece.dxf", root);
+		if (dxf_load(path, &d, error, sizeof(error))) {
+			dxf_free(&d);
+		}
+	}
+	snprintf(path, sizeof(path), "rm -rf '%s'", root);
+	if (system(path) != 0) {
+		failures++;
+	}
+}
+
 int main(void) {
 	finding();
 	code();
@@ -854,6 +950,7 @@ int main(void) {
 	mesh_files();
 	smoothing();
 	rasterizing();
+	drawings();
 	if (failures == 0) {
 		puts("ok");
 	}

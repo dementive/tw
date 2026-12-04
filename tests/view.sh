@@ -218,10 +218,40 @@ if grep -q 'Sanitizer\|runtime error' "$run_dir/model.log"; then
 	fail "sanitizer report in tw-view on models"
 fi
 
+# Drawings (DXF): read in a child, drawn with antialiased lines, panned and
+# zoomed; a binary one is refused and the viewer goes on.
+png_signature() { [ "$(head -c 8 "$1" | od -An -tx1 | tr -d ' \n')" = 89504e470d0a1a0a ]; }
+cad=$run_dir/cad
+mkdir -p "$cad"
+printf '0\nSECTION\n2\nENTITIES\n0\nLINE\n10\n0\n20\n0\n11\n10\n21\n5\n0\nCIRCLE\n10\n5\n20\n5\n40\n3\n0\nENDSEC\n0\nEOF\n' >"$cad/plan.dxf"
+printf 'AutoCAD Binary DXF\r\n\032\000junk' >"$cad/solid.dxf"
+view drawing "$cad/plan.dxf"
+expect_said drawing "show $cad/plan.dxf drawing" "the drawing renderer to show the drawing"
+expect_said drawing "drawing plan.dxf 97 lines" "the drawing to be read"
+press f equal equal minus shift+Left shift+Right shift+Up shift+Down 0 i i
+sleep 0.4
+drawn=$(lines drawing)
+sleep 1
+[ "$(lines drawing)" -eq "$drawn" ] || fail "tw-view drew a drawing again with nothing to do"
+at=$(mark drawing)
+press Right
+expect_after drawing "$at" "show $cad/solid.dxf drawing" "Right to the binary drawing"
+expect_after drawing "$at" "drawing solid.dxf failed" "the binary drawing to be refused"
+press f i i
+kill -0 "$view_pid" || fail "tw-view ended on a damaged drawing"
+press Escape
+status=0
+wait "$view_pid" || status=$?
+[ "$status" -eq 0 ] || fail "tw-view exited with status $status after drawings"
+if grep -q 'Sanitizer\|runtime error' "$run_dir/drawing.log"; then
+	fail "sanitizer report in tw-view on drawings"
+fi
+"$view_bin" --thumbnail -s 64 "$cad/plan.dxf" "$run_dir/thumb-dxf.png" || fail "no thumbnail of a drawing"
+png_signature "$run_dir/thumb-dxf.png" || fail "the thumbnail of a drawing is not a PNG"
+
 # As a thumbnailer: `--thumbnail -s SIZE file out.png`, with no window, a
 # picture of a model or of the first lines of a text, and no thumbnail of a
 # file that is neither.
-png_signature() { [ "$(head -c 8 "$1" | od -An -tx1 | tr -d ' \n')" = 89504e470d0a1a0a ]; }
 "$view_bin" --thumbnail -s 64 "$models/tetra.stl" "$run_dir/thumb-model.png" || fail "no thumbnail of a model"
 png_signature "$run_dir/thumb-model.png" || fail "the thumbnail of a model is not a PNG"
 "$view_bin" --thumbnail -s 64 "$dir/b.sh" "$run_dir/thumb-text.png" || fail "no thumbnail of a text"

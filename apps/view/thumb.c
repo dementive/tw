@@ -10,6 +10,7 @@
 #include "../common/image.h"
 #include "../common/ui.h"
 #include "config.h"
+#include "dxf.h"
 #include "highlight.h"
 #include "mesh.h"
 #include "thumb.h"
@@ -57,6 +58,44 @@ static bool model_thumbnail(const char *path, int size, const char *output) {
 	free(pixels);
 	mesh_render_release();
 	mesh_free(&mesh);
+	return ok;
+}
+
+/* A drawing, fitted to the picture. */
+static bool drawing_thumbnail(const char *path, int size, const char *output) {
+	struct drawing drawing;
+	char error[200];
+	if (!dxf_load(path, &drawing, error, sizeof(error))) {
+		fprintf(stderr, "tw-view: %s: %s\n", path, error);
+		return false;
+	}
+	struct picture picture;
+	if (!picture_open(&picture, size, size)) {
+		dxf_free(&drawing);
+		return false;
+	}
+	picture_fill(&picture, 0, 0, size, size, colour_background);
+	float w = drawing.upper[0] - drawing.lower[0], h = drawing.upper[1] - drawing.lower[1];
+	float scale = MIN(w > 0 ? (float)size * 0.9f / w : 1e9f, h > 0 ? (float)size * 0.9f / h : 1e9f);
+	scale = scale >= 1e9f ? 1 : scale;
+	float cx = (drawing.lower[0] + drawing.upper[0]) / 2, cy = (drawing.lower[1] + drawing.upper[1]) / 2;
+	for (size_t i = 0; i < drawing.count; i++) {
+		const struct segment *s = &drawing.segments[i];
+		/* Whole pixels, a line each: a thumbnail is small. */
+		int x0 = (int)((s->x0 - cx) * scale + size / 2.0f), y0 = (int)(size / 2.0f - (s->y0 - cy) * scale);
+		int x1 = (int)((s->x1 - cx) * scale + size / 2.0f), y1 = (int)(size / 2.0f - (s->y1 - cy) * scale);
+		int steps = MAX(abs(x1 - x0), abs(y1 - y0));
+		for (int k = 0; k <= steps && steps < 100000; k++) {
+			int x = steps == 0 ? x0 : x0 + (x1 - x0) * k / steps, y = steps == 0 ? y0 : y0 + (y1 - y0) * k / steps;
+			if (x >= 0 && y >= 0 && x < size && y < size) {
+				picture.pixels[y * size + x] = s->colour;
+			}
+		}
+	}
+	bool ok = save(picture.pixels, size, output);
+	munmap(picture.pixels, picture.size);
+	close(picture.fd);
+	dxf_free(&drawing);
 	return ok;
 }
 
@@ -137,6 +176,9 @@ bool thumbnail_make(const char *path, int size, const char *output) {
 	}
 	if (mesh_supported(path)) {
 		return model_thumbnail(path, size, output);
+	}
+	if (dxf_supported(path)) {
+		return drawing_thumbnail(path, size, output);
 	}
 	return text_thumbnail(path, size, output);
 }

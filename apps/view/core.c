@@ -28,6 +28,7 @@ static const struct renderer *const renderers[] = {
 #endif
 	&renderer_image,
 	&renderer_model,
+	&renderer_drawing,
 	&renderer_text,
 };
 
