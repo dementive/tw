@@ -1321,8 +1321,8 @@ held. The mouse back and forward buttons go back and forward.
 ## The viewer: tw-view
 
 `tw-view` (`apps/view/`) shows a file: the one given and the others in its
-folder, which the arrow keys go through. Text, with colours, is done; the
-rest (pictures, video, 3D meshes, drawings and CAD) is staged in the plan the
+folder, which the arrow keys go through. Text with colours and pictures are
+done; the rest (video, 3D meshes, drawings and CAD) is staged in the plan the
 owner approved, one renderer at a time. It runs only while it is looked at.
 
 **One viewer, two ways of being shown.** `core.c` is the viewer: the list of
@@ -1363,6 +1363,55 @@ line numbers, `/` searches as it is typed (smart case; `n` and `N` go on),
 Ctrl+G goes to a line, Shift with the arrows or the wheel scrolls sideways.
 The code is set on a grid of columns in the picture's own pixels (a column is
 a fraction of a pixel wide), so a long comment does not drift.
+
+**Pictures** (`pic.c`, `decode.c`, `exif.c`). PNG, JPEG (libjpeg-turbo; CMYK
+too), WebP and animated WebP, GIF (frames composed with their disposal),
+HEIC and AVIF (libheif), JPEG XL (libjxl, the first frame), camera RAW
+(libraw: the preview the camera kept if it is over a megapixel, else a
+half-size development), SVG (`rsvg-convert`, drawn 2048 wide so zooming in
+has pixels), and what ffmpeg reads of the rest (BMP, TIFF, ICO, TGA, DDS,
+EXR, PSD, JPEG 2000...). A library that is not there only turns its format
+off (`HAVE_*` in `meson.build`). The picture is always turned upright by its
+Exif (or the format's own flip) and handed on as frames of `0xAARRGGBB`.
+
+**A decoder runs in a child**, a fork of the viewer that closes every
+descriptor but its end of a socketpair and dies with its parent
+(`PR_SET_PDEATHSIG`): a file that crashes a decoder or takes seconds costs
+the viewer nothing, and no thread is needed. It writes the pixels into a
+memfd and sends it with the size, the frame delays and the Exif text; the
+viewer maps it read-only (shared memory, so the child's copy is not paid
+twice). While the current picture is shown the next, the one before and the
+one after that are decoded (two at a time, files under 96 MB, the pictures held
+kept under 384 MB with the least recently used going first), so the arrow
+key finds the next picture ready. A picture that is decoded for the first
+time shows "Reading the picture…" for as long as it takes.
+
+**Drawing** is one pass over the screen's pixels at any zoom: a level of a
+pyramid (the picture at 1/2, 1/4, ... made in one box-filtered pass when it
+is first wanted, the last one kept) at least as big as the screen wants,
+sampled bilinearly (nearest from 4x up, for pixel art), turned by hand in
+quarter turns, over a chequerboard where there is transparency. Fit (a small
+picture is not blown up), 100% (a picture pixel to a screen pixel), fill; `+`
+and `-`, the wheel (about the pointer), a double click (fit and 100% by
+turns at the point), dragging and Shift with the arrows move and zoom it;
+`r` and Shift+`r` turn it, `p` pauses an animation (frames are driven by one
+timer, re-armed per frame, and only while one is shown), `Delete` puts the
+file in the trash (`trash.c`, shared with tw-files) and shows the next. `i`
+shows the information panel: format, size, depth, transparency, frames, and
+the camera, lens, time, focal length, aperture, exposure and ISO from the
+Exif (read from the TIFF structure with every offset checked against the end
+of it). Colour is sRGB as stored: there is no colour management and no HDR.
+The picture is not drawn again while nothing happens (the first version asked
+for a new frame for every frame it drew; `tests/view.sh` now waits and checks).
+
+**Cost.** Measured headless with the release build on a 48-megapixel JPEG:
+0.35 s to the first picture; 270 MB resident while it is shown, of which 190 MB
+is the picture itself in shared memory and the rest the pyramid level on screen;
+the next 48-megapixel picture decoded ahead is another 190 MB (the 384 MB
+cache holds two). That is the price of full-size zoom and instant flipping;
+decoding a reduced size first (JPEG can at 1/2, 1/4 and 1/8) and the full one
+when zoomed in is the way to make it smaller, and has not been done. Nothing
+runs while idle (0 context switches in 3 s).
 
 **In tw-files** (`quick.c`): Space on a selected file opens it (a space goes
 into the type-ahead instead when some name has one there), Escape or Space

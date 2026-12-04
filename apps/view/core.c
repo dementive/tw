@@ -23,6 +23,7 @@
 /* The renderers, the first with the best score wins. More are added as they
  * are written: text is the one that takes whatever is left, as a hex dump. */
 static const struct renderer *const renderers[] = {
+	&renderer_image,
 	&renderer_text,
 };
 
@@ -189,6 +190,7 @@ void core_init(bool say, bool embed) {
 
 void core_exit(void) {
 	close_current();
+	renderer_image_shutdown();
 	for (size_t i = 0; i < file_count; i++) {
 		free(files[i]);
 	}
@@ -211,6 +213,11 @@ void core_files(char **paths, size_t count, size_t index) {
 }
 
 void core_size(int new_width, int new_height, int new_scale) {
+	/* Drawing says the size each time: a size that is the same is no news, or
+	 * every picture would ask for the next. */
+	if (new_width == width && new_height == height && new_scale == scale) {
+		return;
+	}
 	width = new_width;
 	height = new_height;
 	scale = new_scale;
@@ -319,5 +326,48 @@ void core_scroll(int x, int y, int delta, bool wheel, unsigned mods) {
 void core_timer_fired(void) {
 	if (renderer != NULL && state != NULL && renderer->timer != NULL) {
 		renderer->timer(state);
+	}
+}
+
+const char *core_path_at(long delta) {
+	if (file_count == 0 || (delta != 0 && file_count < 2)) {
+		return NULL;
+	}
+	long n = (long)file_count;
+	return files[((long)file_index + delta % n + n) % n];
+}
+
+void core_remove_current(void) {
+	if (file_index >= file_count) {
+		return;
+	}
+	free(files[file_index]);
+	memmove(&files[file_index], &files[file_index + 1], (file_count - file_index - 1) * sizeof(*files));
+	file_count--;
+	if (file_count == 0) {
+		core_quit();
+		return;
+	}
+	if (file_index >= file_count) {
+		file_index = 0;
+	}
+	open_current();
+	core_selected(file_index);
+}
+
+void core_draw_status(const char *text) {
+	ui_font(font_size);
+	ui_fill(0, height - status_height, width, status_height, colour_panel);
+	ui_text(padding, height - status_height + (status_height - ui_line_height()) / 2, text, width - 2 * padding,
+		colour_dim);
+}
+
+void core_say(const char *format, ...) {
+	if (verbose) {
+		va_list args;
+		va_start(args, format);
+		vfprintf(stderr, format, args);
+		va_end(args);
+		fputc('\n', stderr);
 	}
 }

@@ -9,10 +9,14 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <stdbool.h>
 #include <unistd.h>
 
+#include "decode.h"
+#include "exif.h"
 #include "highlight.h"
 #include "proto.h"
+#include "view_fixtures.h"
 
 static int failures;
 
@@ -261,11 +265,294 @@ static void messages(void) {
 	close(pair[1]);
 }
 
+/* --- Pictures ----------------------------------------------------------------------------- */
+
+static void write_file(const char *folder, const char *name, const void *data, size_t size) {
+	char path[600];
+	snprintf(path, sizeof(path), "%s/%s", folder, name);
+	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	if (fd < 0 || write(fd, data, size) != (ssize_t)size) {
+		failures++;
+	}
+	if (fd >= 0) {
+		close(fd);
+	}
+}
+
+static unsigned brightness(uint32_t pixel) {
+	return ((pixel >> 16 & 0xff) + (pixel >> 8 & 0xff) + (pixel & 0xff)) / 3;
+}
+
+/* The fixtures are a white block in the top left quarter of black. */
+static void check_marker(const struct decoded *d, const char *what) {
+	if (d->pixels == NULL || d->width != 16 || d->height != 8) {
+		fprintf(stderr, "%s: wrong size %d x %d\n", what, d->width, d->height);
+		failures++;
+		return;
+	}
+	if (brightness(d->pixels[1 * 16 + 2]) < 190 || brightness(d->pixels[2 * 16 + 5]) < 190 ||
+			brightness(d->pixels[6 * 16 + 13]) > 60 || brightness(d->pixels[1 * 16 + 13]) > 60 ||
+			brightness(d->pixels[6 * 16 + 2]) > 60) {
+		fprintf(stderr, "%s: the block is not where it should be\n", what);
+		failures++;
+	}
+}
+
+static void orientation(void) {
+	/* A 3 x 2 picture with one marked pixel at the top left: where it goes. */
+	static const struct {
+		int number, width, height, x, y;
+	} expected[] = {
+		{1, 3, 2, 0, 0}, {2, 3, 2, 2, 0}, {3, 3, 2, 2, 1}, {4, 3, 2, 0, 1},
+		{5, 2, 3, 0, 0}, {6, 2, 3, 1, 0}, {7, 2, 3, 1, 2}, {8, 2, 3, 0, 2},
+	};
+	for (size_t i = 0; i < sizeof(expected) / sizeof(expected[0]); i++) {
+		struct decoded d = {.width = 3, .height = 2, .frames = 2};
+		d.pixels = calloc(3 * 2 * 2, sizeof(uint32_t));
+		d.pixels[0] = 0xffffffff;
+		d.pixels[6 + 5] = 0xff00ff00; /* the second frame, bottom right */
+		decode_orient(&d, expected[i].number);
+		CHECK(d.width == expected[i].width && d.height == expected[i].height);
+		CHECK(d.pixels[expected[i].y * d.width + expected[i].x] == 0xffffffff);
+		CHECK(d.frames == 2);
+		/* The other frame turned the same way: its bottom right went with the rest. */
+		int found = 0;
+		for (int p = 0; p < 6; p++) {
+			found += d.pixels[6 + p] == 0xff00ff00;
+		}
+		CHECK(found == 1);
+		free(d.pixels);
+	}
+	struct decoded none = {.width = 3, .height = 2, .frames = 1};
+	none.pixels = calloc(6, sizeof(uint32_t));
+	decode_orient(&none, 0);
+	decode_orient(&none, 9);
+	CHECK(none.width == 3 && none.height == 2);
+	free(none.pixels);
+}
+
+/* An Exif block: orientation, make, model, and an Exif IFD with ISO, aperture, exposure and a date. The
+ * layout is fixed: IFD0 at 8, the strings at 62, the Exif IFD at 84, its values at 138. */
+static size_t exif_block(unsigned char *out, bool big, int orientation) {
+	unsigned char *at = out;
+#define PUT16(v) do { unsigned value = (v); if (big) { *at++ = (unsigned char)(value >> 8); *at++ = (unsigned char)value; } \
+	else { *at++ = (unsigned char)value; *at++ = (unsigned char)(value >> 8); } } while (0)
+#define PUT32(v) do { unsigned value = (v); if (big) { *at++ = (unsigned char)(value >> 24); *at++ = (unsigned char)(value >> 16); \
+	*at++ = (unsigned char)(value >> 8); *at++ = (unsigned char)value; } else { *at++ = (unsigned char)value; \
+	*at++ = (unsigned char)(value >> 8); *at++ = (unsigned char)(value >> 16); *at++ = (unsigned char)(value >> 24); } } while (0)
+	*at++ = big ? 'M' : 'I';
+	*at++ = big ? 'M' : 'I';
+	PUT16(42);
+	PUT32(8);
+	PUT16(4);
+	PUT16(0x010f); PUT16(2); PUT32(8); PUT32(62);       /* make */
+	PUT16(0x0110); PUT16(2); PUT32(13); PUT32(70);      /* model */
+	PUT16(0x0112); PUT16(3); PUT32(1); PUT16((unsigned)orientation); PUT16(0);
+	PUT16(0x8769); PUT16(4); PUT32(1); PUT32(84);       /* the Exif IFD */
+	PUT32(0);
+	memcpy(at, "TestCam\0", 8);
+	at += 8;
+	memcpy(at, "TestCam X100\0", 13);
+	at += 13;
+	*at++ = 0; /* up to 84 */
+	PUT16(4);
+	PUT16(0x8827); PUT16(3); PUT32(1); PUT16(400); PUT16(0);
+	PUT16(0x829d); PUT16(5); PUT32(1); PUT32(138);      /* aperture */
+	PUT16(0x829a); PUT16(5); PUT32(1); PUT32(146);      /* exposure */
+	PUT16(0x9003); PUT16(2); PUT32(20); PUT32(154);     /* date taken */
+	PUT32(0);
+	PUT32(28); PUT32(10);                               /* f/2.8 */
+	PUT32(1); PUT32(250);                               /* 1/250 s */
+	memcpy(at, "2026:11:03 14:21:09\0", 20);
+	at += 20;
+	return (size_t)(at - out);
+#undef PUT16
+#undef PUT32
+}
+
+static void exif_tests(void) {
+	for (int big = 0; big < 2; big++) {
+		unsigned char block[256];
+		size_t size = exif_block(block, big != 0, 6);
+		struct exif exif;
+		CHECK(exif_parse(block, size, &exif));
+		CHECK(exif.orientation == 6);
+		CHECK(strcmp(exif.make, "TestCam") == 0 && strcmp(exif.model, "TestCam X100") == 0);
+		CHECK(exif.iso == 400);
+		CHECK(exif.aperture > 2.79 && exif.aperture < 2.81);
+		CHECK(exif.exposure > 0.0039 && exif.exposure < 0.0041);
+		CHECK(strcmp(exif.taken, "2026:11:03 14:21:09") == 0);
+		char text[512];
+		exif_describe(&exif, text, sizeof(text));
+		CHECK(strstr(text, "Camera\tTestCam X100\n") != NULL); /* the make is not said twice */
+		CHECK(strstr(text, "f/2.8") != NULL && strstr(text, "1/250 s") != NULL && strstr(text, "ISO 400") != NULL);
+		/* Every shorter piece of it is read without reading past the end. */
+		for (size_t cut = 0; cut < size; cut++) {
+			unsigned char *copy = malloc(cut > 0 ? cut : 1);
+			memcpy(copy, block, cut);
+			exif_parse(copy, cut, &exif);
+			free(copy);
+		}
+		/* Wrapped as a JPEG and as a HEIF keep it. */
+		unsigned char wrapped[300];
+		memcpy(wrapped, "Exif\0\0", 6);
+		memcpy(wrapped + 6, block, size);
+		CHECK(exif_parse_block(wrapped, size + 6, &exif) && exif.orientation == 6);
+		unsigned char heif[300] = {0, 0, 0, 0};
+		memcpy(heif + 4, block, size);
+		CHECK(exif_parse_block(heif, size + 4, &exif) && exif.orientation == 6);
+	}
+	struct exif exif;
+	CHECK(!exif_parse((const unsigned char *)"not exif at all", 15, &exif));
+	CHECK(!exif_parse((const unsigned char *)"II", 2, &exif));
+	/* An orientation out of range is not one. */
+	unsigned char block[256];
+	size_t size = exif_block(block, false, 9);
+	CHECK(exif_parse(block, size, &exif) && exif.orientation == 0);
+}
+
+static bool in_path(const char *program) {
+	const char *path = getenv("PATH");
+	char *copy = strdup(path != NULL ? path : "/usr/bin:/bin");
+	bool found = false;
+	for (char *at = copy, *next; at != NULL && !found; at = next) {
+		next = strchr(at, ':');
+		if (next != NULL) {
+			*next++ = '\0';
+		}
+		char full[600];
+		snprintf(full, sizeof(full), "%s/%s", at, program);
+		found = access(full, X_OK) == 0;
+	}
+	free(copy);
+	return found;
+}
+
+static void pictures(void) {
+	char root[] = "/tmp/tw-view-pictures.XXXXXX";
+	if (mkdtemp(root) == NULL) {
+		failures++;
+		return;
+	}
+	char path[700], error[200];
+	struct decoded d;
+	struct {
+		const char *name, *format;
+		const unsigned char *data;
+		size_t size;
+	} files[] = {
+		{"a.png", "PNG", fixture_png, sizeof(fixture_png)},
+#ifdef HAVE_JPEG
+		{"a.jpg", "JPEG", fixture_jpg, sizeof(fixture_jpg)},
+#endif
+#ifdef HAVE_WEBP
+		{"a.webp", "WebP", fixture_webp, sizeof(fixture_webp)},
+#endif
+#ifdef HAVE_GIF
+		{"a.gif", "GIF", fixture_gif, sizeof(fixture_gif)},
+#endif
+#ifdef HAVE_HEIF
+		{"a.avif", "HEIF", fixture_avif, sizeof(fixture_avif)},
+		{"a.heic", "HEIF", fixture_heic, sizeof(fixture_heic)},
+#endif
+#ifdef HAVE_JXL
+		{"a.jxl", "JPEG XL", fixture_jxl, sizeof(fixture_jxl)},
+#endif
+	};
+	for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+		write_file(root, files[i].name, files[i].data, files[i].size);
+		snprintf(path, sizeof(path), "%s/%s", root, files[i].name);
+		CHECK(decode_supported(path));
+		if (!decode_file(path, &d, error, sizeof(error))) {
+			fprintf(stderr, "%s: %s\n", files[i].name, error);
+			failures++;
+			continue;
+		}
+		check_marker(&d, files[i].name);
+		CHECK(d.frames == 1 && !d.alpha);
+		CHECK(strncmp(d.format, files[i].format, strlen(files[i].format)) == 0);
+		decoded_free(&d);
+	}
+	CHECK(decode_supported("x/photo.JPEG") && decode_supported("a.CR2") && decode_supported("a.svg") &&
+		decode_supported("a.tiff") && !decode_supported("a.txt") && !decode_supported("noext"));
+
+#ifdef HAVE_GIF
+	/* An animation: two frames, a tenth of a second each, the second the negative. */
+	write_file(root, "anim.gif", fixture_anim_gif, sizeof(fixture_anim_gif));
+	snprintf(path, sizeof(path), "%s/anim.gif", root);
+	CHECK(decode_file(path, &d, error, sizeof(error)));
+	CHECK(d.frames == 2 && d.width == 16 && d.height == 8);
+	CHECK(brightness(d.pixels[1 * 16 + 2]) > 190 && brightness(d.pixels[128 + 1 * 16 + 2]) < 60);
+	CHECK(d.delays_ms[0] == 100 && d.delays_ms[1] == 100);
+	decoded_free(&d);
+#endif
+
+#ifdef HAVE_JPEG
+	/* A JPEG that says it is on its side is turned upright: the white block, top left as
+	 * stored, is top right once turned a quarter clockwise (orientation 6). */
+	unsigned char block[256], app1[300], *jpeg = malloc(sizeof(fixture_jpg) + 400);
+	size_t exif_size = exif_block(block, true, 6);
+	memcpy(app1, "\xff\xe1", 2);
+	app1[2] = (unsigned char)((exif_size + 6 + 2) >> 8);
+	app1[3] = (unsigned char)(exif_size + 6 + 2);
+	memcpy(app1 + 4, "Exif\0\0", 6);
+	memcpy(app1 + 10, block, exif_size);
+	memcpy(jpeg, fixture_jpg, 2); /* the start of image */
+	memcpy(jpeg + 2, app1, exif_size + 10);
+	memcpy(jpeg + 2 + exif_size + 10, fixture_jpg + 2, sizeof(fixture_jpg) - 2);
+	write_file(root, "side.jpg", jpeg, sizeof(fixture_jpg) + exif_size + 10);
+	free(jpeg);
+	snprintf(path, sizeof(path), "%s/side.jpg", root);
+	CHECK(decode_file(path, &d, error, sizeof(error)));
+	CHECK(d.width == 8 && d.height == 16);
+	CHECK(brightness(d.pixels[2 * 8 + 6]) > 190 && brightness(d.pixels[2 * 8 + 1]) < 60 && brightness(d.pixels[13 * 8 + 6]) < 60);
+	CHECK(strcmp(d.exif.model, "TestCam X100") == 0 && d.exif.iso == 400);
+	decoded_free(&d);
+	/* A JPEG cut short is an error, not a crash; so is one that is not a picture. */
+	write_file(root, "cut.jpg", fixture_jpg, sizeof(fixture_jpg) / 2);
+	snprintf(path, sizeof(path), "%s/cut.jpg", root);
+	bool cut_ok = decode_file(path, &d, error, sizeof(error));
+	if (cut_ok) {
+		decoded_free(&d); /* libjpeg may give a grey bottom for a cut picture: allowed */
+	}
+#endif
+	write_file(root, "junk.png", "this is not a PNG file at all, only text", strlen("this is not a PNG file at all, only text"));
+	snprintf(path, sizeof(path), "%s/junk.png", root);
+	CHECK(!decode_file(path, &d, error, sizeof(error)) && error[0] != '\0');
+	write_file(root, "empty.jpg", "", 0);
+	snprintf(path, sizeof(path), "%s/empty.jpg", root);
+	CHECK(!decode_file(path, &d, error, sizeof(error)) && strstr(error, "empty") != NULL);
+	CHECK(!decode_file("/nowhere/at/all.png", &d, error, sizeof(error)));
+	/* Every shorter piece of a PNG is refused whole or read, never read past. */
+	for (size_t cut = 0; cut < sizeof(fixture_png); cut += 7) {
+		write_file(root, "piece.png", fixture_png, cut);
+		snprintf(path, sizeof(path), "%s/piece.png", root);
+		if (decode_file(path, &d, error, sizeof(error))) {
+			decoded_free(&d);
+		}
+	}
+	/* SVG and the rest go through programs; only where they are. */
+	if (in_path("rsvg-convert")) {
+		static const char svg[] = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"10\"><rect width=\"20\" height=\"10\" fill=\"red\"/></svg>";
+		write_file(root, "a.svg", svg, strlen(svg));
+		snprintf(path, sizeof(path), "%s/a.svg", root);
+		CHECK(decode_file(path, &d, error, sizeof(error)) && d.width == 2048 && d.height == 1024 && strcmp(d.format, "SVG") == 0);
+		decoded_free(&d);
+	}
+	snprintf(path, sizeof(path), "rm -rf '%s'", root);
+	if (system(path) != 0) {
+		failures++;
+	}
+}
+
 int main(void) {
 	finding();
 	code();
 	other_kinds();
 	messages();
+	orientation();
+	exif_tests();
+	pictures();
 	if (failures == 0) {
 		puts("ok");
 	}

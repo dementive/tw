@@ -303,6 +303,37 @@ app_protocols = [
 
 # tw-launch starts programs (Mod+D), and with --dmenu picks a screen or a
 # window to share for xdg-desktop-portal-wlr.
+# What tw-view can decode depends on the libraries found; one that is not there
+# only turns its format off.
+view_codecs = []
+view_args = []
+view_formats = {
+	'HAVE_JPEG': ['libjpeg'],
+	'HAVE_WEBP': ['libwebp', 'libwebpdemux'],
+	'HAVE_HEIF': ['libheif'],
+	'HAVE_JXL': ['libjxl'],
+	'HAVE_RAW': ['libraw'],
+}
+foreach macro, packages : view_formats
+	found = []
+	foreach package : packages
+		found += dependency(package, required: false)
+	endforeach
+	all_found = true
+	foreach one : found
+		all_found = all_found and one.found()
+	endforeach
+	if all_found
+		view_args += '-D' + macro
+		view_codecs += found
+	endif
+endforeach
+giflib = cc.find_library('gif', required: false)
+if giflib.found() and cc.has_header('gif_lib.h')
+	view_args += '-DHAVE_GIF'
+	view_codecs += giflib
+endif
+
 tw_launch = disabler()
 tw_monitors = disabler()
 tw_control = disabler()
@@ -352,6 +383,7 @@ if apps_draw
 	)
 	install_data('data/tw-control.desktop', install_dir: datadir / 'applications')
 	install_data('data/tw-files.desktop', install_dir: datadir / 'applications')
+	install_data('data/tw-view.desktop', install_dir: datadir / 'applications')
 	# So that the launcher offers it, as "Monitors"; only in a tw session.
 	install_data('data/tw-monitors.desktop', install_dir: datadir / 'applications')
 	# tw-files: the file manager, laid out and behaving as Thunar does, with
@@ -373,7 +405,7 @@ if apps_draw
 		'apps/view/proto.c',
 		'apps/files/runner.c',
 		'apps/files/thumbs.c',
-		'apps/files/trash.c',
+		'apps/common/trash.c',
 		'apps/common/ui.c',
 		'apps/files/view.c',
 		'apps/common/win.c',
@@ -384,13 +416,17 @@ if apps_draw
 		dependencies: [wayland_client, xkbcommon, fontconfig, freetype, libpng],
 		install: true,
 	)
-	# tw-view: shows a file, text for now, in a window of its own or inside
-	# tw-files (its Quick Look, over a socket and shared memory).
+	# tw-view: shows a file, in a window of its own or inside tw-files (its
+	# Quick Look, over a socket and shared memory). What it can decode depends
+	# on the libraries found; one that is not there only turns its format off.
 	tw_view = executable(
 		'tw-view',
 		'apps/view/main.c',
 		'apps/view/core.c',
 		'apps/view/text.c',
+		'apps/view/pic.c',
+		'apps/view/decode.c',
+		'apps/view/exif.c',
 		'apps/view/highlight.c',
 		'apps/view/proto.c',
 		'apps/common/win.c',
@@ -400,10 +436,12 @@ if apps_draw
 		'apps/common/mime.c',
 		'apps/common/path.c',
 		'apps/common/format.c',
+		'apps/common/trash.c',
 		app_protocols,
 		client_header['xdg-shell'],
 		include_directories: 'apps/common',
-		dependencies: [wayland_client, xkbcommon, fontconfig, freetype, libpng],
+		c_args: view_args,
+		dependencies: [wayland_client, xkbcommon, fontconfig, freetype, libpng, libm] + view_codecs,
 		install: true,
 	)
 	# tw-lock: the lock screen, a client of ext-session-lock-v1. One lock
@@ -492,6 +530,8 @@ if not apps_draw
 		prefix / datadir / 'applications/tw-control.desktop',
 		prefix / bindir / 'tw-files',
 		prefix / datadir / 'applications/tw-files.desktop',
+		prefix / bindir / 'tw-view',
+		prefix / datadir / 'applications/tw-view.desktop',
 		prefix / bindir / 'tw-lock',
 	]
 endif
@@ -527,7 +567,7 @@ test('files-fs', executable(
 	'apps/files/ops.c',
 	'apps/files/runner.c',
 	'apps/files/thumbs.c',
-	'apps/files/trash.c',
+	'apps/common/trash.c',
 	include_directories: ['apps/files', 'apps/common'],
 	dependencies: libpng,
 ))
@@ -538,7 +578,12 @@ test('view-parts', executable(
 	'tests/view_test.c',
 	'apps/view/highlight.c',
 	'apps/view/proto.c',
-	include_directories: 'apps/view',
+	'apps/view/decode.c',
+	'apps/view/exif.c',
+	'apps/common/image.c',
+	include_directories: ['apps/view', 'apps/common', 'tests'],
+	c_args: view_args,
+	dependencies: [libpng, libm] + view_codecs,
 ))
 
 # The D-Bus messages of tw-notify: reading ones that are cut short or wrong.

@@ -12,7 +12,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 
-#include "fs.h"
+#include "path.h"
 #include "trash.h"
 
 static const char *test_home;

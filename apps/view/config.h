@@ -36,6 +36,14 @@ enum {
 	index_eager = 64 << 20, /* how much of a file is split into lines at once */
 };
 
+/* Pictures: how much decoded pictures may take of memory, and the biggest
+ * file that is decoded ahead of being looked at (the ones either side of the
+ * one shown, so that the arrow key finds the next one ready). */
+enum {
+	image_cache_bytes = 384 << 20,
+	image_preload_file_max = 96 << 20,
+};
+
 /* The font, as fontconfig names one: monospace, as the text is set on a grid
  * (the program draws with one font). */
 static const char font[] = "monospace";

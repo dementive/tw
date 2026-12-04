@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Viewer
+GenericName=Image, Text and File Viewer
+Comment=Pictures (JPEG, PNG, WebP, GIF, HEIC, AVIF, JPEG XL, RAW, SVG), text with colours and bytes, with the others in the folder one key away
+Keywords=image;picture;photo;viewer;text;
+Exec=tw-view %F
+Icon=image-x-generic
+Terminal=false
+Categories=Graphics;Viewer;
+MimeType=image/png;image/jpeg;image/webp;image/gif;image/avif;image/heic;image/heif;image/jxl;image/svg+xml;image/bmp;image/tiff;image/x-icon;image/x-dcraw;image/x-canon-cr2;image/x-nikon-nef;image/x-sony-arw;image/x-adobe-dng;text/plain;text/markdown;text/x-csrc;text/x-chdr;text/x-python;application/json;
+OnlyShowIn=tw;

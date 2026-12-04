@@ -160,6 +160,10 @@ int ui_cell64(void) {
 	return text_advance('0');
 }
 
+struct picture *ui_canvas(void) {
+	return canvas;
+}
+
 int ui_width_px(void) {
 	return canvas->width;
 }

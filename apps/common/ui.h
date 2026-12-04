@@ -40,6 +40,8 @@ int ui_run_px(int x, int y, const char *text, size_t length, uint32_t colour);
 /* How far a character of the font in use moves the pen, in 64ths of a pixel
  * (the digit zero: a monospace font has one width). */
 int ui_cell64(void);
+/* The picture drawn on. */
+struct picture *ui_canvas(void);
 /* The picture's size in pixels. */
 int ui_width_px(void);
 int ui_height_px(void);

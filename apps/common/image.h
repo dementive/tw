@@ -18,6 +18,8 @@ struct image {
 /* A PNG file as a picture, or NULL if it is not one, is too big (more than
  * 64 million pixels), or cannot be read. */
 struct image *image_load(const char *path);
+/* The same from a PNG held in memory. */
+struct image *image_load_memory(const void *data, size_t size);
 void image_free(struct image *image);
 /* The value of a text chunk of a PNG file ("Thumb::MTime"), without reading
  * its pixels. False if the file has none of that name. */

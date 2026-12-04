@@ -366,6 +366,25 @@ sudo pacman -Rns thunar
 Its look, keys and defaults (icon view at 250%, hidden files shown, sorted by
 date) are in `apps/files/config.h`.
 
+### The viewer
+
+`tw-view` shows pictures, text and bytes: Space in `tw-files` shows the
+selected file inside its window (arrows go through the folder, Escape or
+Space closes, Enter opens a window of its own), and `tw-view file` is the
+window on its own, with the other files of the folder one arrow key away. Each
+format needs its library at build time, and one that is not there is left out
+of the build: `libjpeg-turbo libwebp libheif libjxl libraw giflib`. SVG
+needs `librsvg` (`rsvg-convert`) and the formats ffmpeg reads (BMP, TIFF,
+ICO...) need `ffmpeg`, both at run time. To make it open pictures and text
+(it takes them from Firefox):
+
+```sh
+xdg-mime default tw-view.desktop image/png image/jpeg image/webp image/gif \
+    image/avif image/heic image/jxl image/svg+xml image/bmp image/tiff
+```
+
+Its colours, sizes and the memory it may hold are in `apps/view/config.h`.
+
 ### Wi-Fi, Bluetooth, sound and the session: Mod+Escape
 
 Mod+Escape opens `tw-control` (also "Control" in the launcher): the time,

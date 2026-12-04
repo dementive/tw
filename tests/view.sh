@@ -27,6 +27,7 @@ view() {
 	name=$1
 	shift
 	env XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 PATH="$bin_dir" HOME="$run_dir/home" \
+		XDG_DATA_HOME="$run_dir/home/.local/share" \
 		"$view_bin" -d "$@" >"$run_dir/$name.log" 2>&1 &
 	view_pid=$!
 	client_pids="$client_pids $view_pid"
@@ -43,6 +44,11 @@ start_tw
 view v "$dir/b.sh"
 expect_said v "show $dir/b.sh text" "the script to be shown"
 expect_said v "draw 640x720" "the window to be drawn"
+# Nothing is drawn again while nothing happens.
+sleep 0.3
+drawn=$(lines v)
+sleep 1
+[ "$(lines v)" -eq "$drawn" ] || fail "tw-view drew again with nothing to do"
 
 # Right and Left go to the next and the previous file of the folder, in the
 # order of the names; the binary file is shown too, as bytes.
@@ -84,6 +90,53 @@ wait "$view_pid" || status=$?
 [ "$status" -eq 0 ] || fail "tw-view exited with status $status"
 if grep -q 'Sanitizer\|runtime error' "$run_dir/v.log"; then
 	fail "sanitizer report in tw-view"
+fi
+
+# Pictures: decoded in a child, drawn at a zoom, flipped through with the next
+# and the one before decoded ahead; a damaged one says so and the viewer goes on.
+pics=$run_dir/pics
+mkdir -p "$pics" "$run_dir/home/.local/share"
+png='\211\120\116\107\015\012\032\012\000\000\000\015\111\110\104\122\000\000\000\002\000\000\000\002\010\006\000\000\000\162\266\015\044\000\000\000\021\111\104\101\124\170\234\143\370\317\300\360\037\204\031\140\014\000\107\312\007\371\147\131\156\267\000\000\000\000\111\105\116\104\256\102\140\202'
+printf "$png" >"$pics/p1.png"
+printf 'this is not a picture' >"$pics/p2.png"
+printf "$png" >"$pics/p3.png"
+printf 'a note\n' >"$pics/p4.txt"
+view pic "$pics/p1.png"
+expect_said pic "show $pics/p1.png image" "a picture to be shown by the picture renderer"
+expect_said pic "picture p1.png 2x2 PNG" "the picture to be decoded"
+sleep 0.3
+drawn=$(lines pic)
+sleep 1
+[ "$(lines pic)" -eq "$drawn" ] || fail "tw-view drew a picture again with nothing to do"
+press equal equal minus 0 1 z z f r shift+r p i i
+kill -0 "$view_pid" || fail "tw-view ended on a picture's keys"
+at=$(mark pic)
+press Right
+expect_after pic "$at" "show $pics/p2.png image" "Right to the damaged picture"
+expect_after pic "$at" "picture p2.png failed" "the damaged picture to be refused"
+press equal 0 i i
+kill -0 "$view_pid" || fail "tw-view ended on a damaged picture"
+at=$(mark pic)
+press Right
+expect_after pic "$at" "show $pics/p3.png image" "Right to the third picture"
+at=$(mark pic)
+press Right
+expect_after pic "$at" "show $pics/p4.txt text" "Right to the text beside the pictures"
+at=$(mark pic)
+press Left Left
+expect_after pic "$at" "show $pics/p2.png image" "Left back over a picture"
+# Delete puts the picture in the trash and shows the next.
+press Left
+wait_until "the first picture again" sh -c "[ \"\$(grep -c '^show $pics/p1.png image' '$run_dir/pic.log')\" -ge 2 ]"
+at=$(mark pic)
+press Delete
+expect_after pic "$at" "show $pics/p2.png image" "Delete to show the next picture"
+[ ! -e "$pics/p1.png" ] || fail "Delete left the picture where it was"
+[ -e "$run_dir/home/.local/share/Trash/files/p1.png" ] || fail "Delete did not put the picture in the trash"
+press Escape
+wait "$view_pid" || fail "tw-view did not exit cleanly after the pictures"
+if grep -q 'Sanitizer\|runtime error' "$run_dir/pic.log"; then
+	fail "sanitizer report in tw-view on pictures"
 fi
 
 # A file that is not there says so, and a folder is not shown as text.

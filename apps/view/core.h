@@ -42,6 +42,9 @@ struct renderer {
 };
 
 extern const struct renderer renderer_text;
+extern const struct renderer renderer_image;
+/* Ends what the image renderer has running and lets go of what it holds. */
+void renderer_image_shutdown(void);
 
 /* Adds a "label: value" line to the information panel. */
 void info_add(struct infobuf *out, const char *label, const char *format, ...)
@@ -80,5 +83,13 @@ void core_motion(int x, int y, unsigned mods);
 void core_scroll(int x, int y, int delta, bool wheel, unsigned mods);
 void core_timer_fired(void);
 const char *core_current_path(void);
+/* The file `delta` places on in the list (wrapping), or NULL if there is no other. */
+const char *core_path_at(long delta);
+/* Takes the file shown out of the list and shows the next. */
+void core_remove_current(void);
+/* A line on stderr, when asked to say what it does (-d). */
+void core_say(const char *format, ...) __attribute__((format(printf, 1, 2)));
+/* Draws the line at the bottom that says where you are. */
+void core_draw_status(const char *text);
 
 #endif

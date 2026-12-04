@@ -36,33 +36,48 @@ void image_free(struct image *image) {
 
 /* --- Reading ------------------------------------------------------------------- */
 
-/* Opens a PNG, with libpng ready at its first chunk after the signature. */
-static bool png_open(const char *path, FILE **file, png_structp *png, png_infop *info) {
-	*file = fopen(path, "rb");
-	if (*file == NULL) {
+/* libpng says what is wrong on stderr by default; a file that is not a picture is not news. */
+static void png_quiet(png_structp png, png_const_charp message) {
+	(void)message;
+	png_longjmp(png, 1);
+}
+
+static void png_quiet_warning(png_structp png, png_const_charp message) {
+	(void)png;
+	(void)message;
+}
+
+/* Sets libpng up on an open file, at its first chunk after the signature. */
+static bool png_open_file(FILE *file, png_structp *png, png_infop *info) {
+	if (file == NULL) {
 		return false;
 	}
 	unsigned char signature[8];
-	if (fread(signature, 1, sizeof(signature), *file) != sizeof(signature) ||
+	if (fread(signature, 1, sizeof(signature), file) != sizeof(signature) ||
 			png_sig_cmp(signature, 0, sizeof(signature)) != 0) {
-		fclose(*file);
+		fclose(file);
 		return false;
 	}
-	*png = png_create_read_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
+	*png = png_create_read_struct(PNG_LIBPNG_VER_STRING, NULL, png_quiet, png_quiet_warning);
 	*info = *png != NULL ? png_create_info_struct(*png) : NULL;
 	if (*png == NULL || *info == NULL) {
 		png_destroy_read_struct(png, info, NULL);
-		fclose(*file);
+		fclose(file);
 		return false;
 	}
 	return true;
 }
 
-struct image *image_load(const char *path) {
-	FILE *file;
+static bool png_open(const char *path, FILE **file, png_structp *png, png_infop *info) {
+	*file = fopen(path, "rb");
+	return png_open_file(*file, png, info);
+}
+
+/* Reads a picture from an open file, which it closes. */
+static struct image *load_from(FILE *file) {
 	png_structp png;
 	png_infop info;
-	if (!png_open(path, &file, &png, &info)) {
+	if (!png_open_file(file, &png, &info)) {
 		return NULL;
 	}
 	struct image *image = NULL;
@@ -129,6 +144,14 @@ struct image *image_load(const char *path) {
 	png_destroy_read_struct(&png, &info, NULL);
 	fclose(file);
 	return image;
+}
+
+struct image *image_load(const char *path) {
+	return load_from(fopen(path, "rb"));
+}
+
+struct image *image_load_memory(const void *data, size_t size) {
+	return load_from(fmemopen((void *)data, size, "rb"));
 }
 
 bool image_text(const char *path, const char *key, char *out, size_t length) {
