@@ -972,9 +972,19 @@ static int fake_height(void *context, enum md_face face, int size) {
 	return 14;
 }
 
+static enum md_image_state fake_image_state = MD_IMAGE_READY;
+
+static enum md_image_state fake_image(void *context, const char *url, int *width, int *height) {
+	(void)context;
+	(void)url;
+	*width = 400;
+	*height = 200;
+	return fake_image_state;
+}
+
 static bool page_of(const char *text, int width, struct md_doc *doc, struct md_page *page) {
 	struct md_metrics metrics = {.width64 = fake_width, .ascent = fake_ascent, .line_height = fake_height,
-		.text_size = 14, .code_size = 13, .width = width};
+		.image = fake_image, .text_size = 14, .code_size = 13, .width = width};
 	if (!md_doc_read(doc, text, strlen(text))) {
 		return false;
 	}
@@ -1101,9 +1111,43 @@ static void markdown(void) {
 	/* A list in a quote in a list; code with a tab; a rule; an image's description; HTML shown as written. */
 	text = "- > quoted\n>\n> - inner\n\n\tindented\ttab\n\n---\n\n![alt text](p.png)\n\n<b>raw</b>\n";
 	CHECK(page_of(text, 300, &doc, &page));
-	CHECK(page.height > 0 && page.plain_length > 0 && strstr(page.plain, "[alt text]") != NULL);
+	CHECK(page.height > 0 && page.plain_length > 0 && strstr(page.plain, "alt text") != NULL);
 	md_page_free(&page);
 	md_doc_free(&doc);
+
+	/* A picture on a line of its own is drawn in a box: as wide as the column, no wider, in proportion; when
+	 * it is not known yet a box of its own; when it cannot be shown, its description. */
+	text = "before\n\n![alt text](p.png)\n\nafter\n";
+	fake_image_state = MD_IMAGE_READY;
+	CHECK(page_of(text, 300, &doc, &page));
+	int boxes = 0;
+	for (size_t i = 0; i < page.item_count; i++) {
+		if (page.items[i].kind == MI_IMAGE) {
+			boxes++;
+			CHECK(page.items[i].width == 300 && page.items[i].height == 150);
+		}
+	}
+	CHECK(boxes == 1);
+	md_page_free(&page);
+	md_doc_free(&doc);
+	CHECK(page_of(text, 500, &doc, &page));
+	for (size_t i = 0; i < page.item_count; i++) {
+		if (page.items[i].kind == MI_IMAGE) {
+			CHECK(page.items[i].width == 400 && page.items[i].height == 200);   /* not bigger than it is */
+		}
+	}
+	md_page_free(&page);
+	md_doc_free(&doc);
+	fake_image_state = MD_IMAGE_FAILED;
+	CHECK(page_of(text, 300, &doc, &page));
+	boxes = 0;
+	for (size_t i = 0; i < page.item_count; i++) {
+		boxes += page.items[i].kind == MI_IMAGE;
+	}
+	CHECK(boxes == 0 && strstr(page.plain, "[alt text]") != NULL);
+	md_page_free(&page);
+	md_doc_free(&doc);
+	fake_image_state = MD_IMAGE_READY;
 
 	/* Nothing, and what is not Markdown at all, is not a crash: random text of its punctuation and bytes. */
 	CHECK(page_of("", 100, &doc, &page) && page.height == 0);

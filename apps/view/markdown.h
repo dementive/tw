@@ -97,6 +97,13 @@ enum md_face {
 	MF_CODE,
 };
 
+/* What the layout knows of a picture: where it is is not known yet, it is, or it cannot be shown. */
+enum md_image_state {
+	MD_IMAGE_UNKNOWN,
+	MD_IMAGE_READY,
+	MD_IMAGE_FAILED,
+};
+
 /* What the layout needs from outside: the widths of text in 64ths of a pixel, and the
  * height of a line and how far above its baseline the tallest letter goes, in pixels. */
 struct md_metrics {
@@ -104,6 +111,9 @@ struct md_metrics {
 	int (*width64)(void *context, enum md_face face, int size, const char *text, size_t length);
 	int (*ascent)(void *context, enum md_face face, int size);
 	int (*line_height)(void *context, enum md_face face, int size);
+	/* Optional: what is known of the picture at `url` (as the document gives it), and its size in pixels if it is
+	 * ready. Without it a picture is its description in the text. */
+	enum md_image_state (*image)(void *context, const char *url, int *width, int *height);
 	int text_size;      /* of the prose, in pixels; the rest goes by it */
 	int code_size;      /* of code */
 	int width;          /* of the page, in pixels */

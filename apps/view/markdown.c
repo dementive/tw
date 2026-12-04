@@ -974,6 +974,59 @@ static const struct lang *lang_for_info(const char *info) {
 
 static void block_one(struct lay *l, int index, int x0, int x1, struct ctx ctx);
 
+/* A paragraph of nothing but pictures (and the breaks between them), whose pictures can be shown. */
+static bool images_only(const struct lay *l, const struct md_node *node) {
+	if (l->m->image == NULL || node->run_count == 0) {
+		return false;
+	}
+	bool any = false;
+	for (size_t i = 0; i < node->run_count; i++) {
+		const struct md_run *run = &l->doc->runs[node->run_first + i];
+		if ((run->flags & MR_IMAGE) != 0) {
+			int w, h;
+			if (run->link < 0 || l->m->image(l->m->context, l->doc->links[run->link], &w, &h) == MD_IMAGE_FAILED) {
+				return false;
+			}
+			any = true;
+		} else if ((run->flags & (MR_SOFTBREAK | MR_HARDBREAK)) == 0) {
+			return false;
+		}
+	}
+	return any;
+}
+
+/* The pictures of such a paragraph, one under another, as wide as they are or the column allows. */
+static void images_block(struct lay *l, const struct md_node *node, int x0, int x1) {
+	for (size_t i = 0; i < node->run_count && !l->failed; i++) {
+		const struct md_run *run = &l->doc->runs[node->run_first + i];
+		if ((run->flags & MR_IMAGE) == 0) {
+			continue;
+		}
+		int w = 0, h = 0, room = x1 - x0;
+		enum md_image_state state = l->m->image(l->m->context, l->doc->links[run->link], &w, &h);
+		if (state == MD_IMAGE_READY && w > 0 && h > 0) {
+			/* Not bigger than it is, nor than the column, nor taller than a screen's worth of the text. */
+			int shown_w = MIN(w, room);
+			int shown_h = (int)((long)h * shown_w / w);
+			int most_h = l->em * 40;
+			if (shown_h > most_h) {
+				shown_w = (int)((long)shown_w * most_h / shown_h);
+				shown_h = most_h;
+			}
+			w = MAX(1, shown_w);
+			h = MAX(1, shown_h);
+		} else {
+			w = room;
+			h = l->em * 6;
+		}
+		item_push(l, &(struct md_item){.kind = MI_IMAGE, .x = x0, .y = l->y, .width = w, .height = h, .text = run->text,
+			.length = run->length, .link = run->link, .source = node->source});
+		plain_word(l, run->text, run->length, false);
+		l->y += h + percent(l->em, 30);
+	}
+	plain_break(l);
+}
+
 static void block_children(struct lay *l, int index, int x0, int x1, struct ctx ctx) {
 	for (int child = l->doc->nodes[index].first; child >= 0 && !l->failed; child = l->doc->nodes[child].next) {
 		block_one(l, child, x0, x1, ctx);
@@ -1205,7 +1258,7 @@ static void list_block(struct lay *l, int index, int x0, int x1, struct ctx ctx)
 		int line_h = text_h + percent(text_h, 18);
 		int marker_y = y0 + (line_h - text_h) / 2;
 		if (node->task != 0) {
-			int box = percent(l->em, 85);
+			int box = percent(l->em, 100);
 			int bx = x0 + marker_room - box - percent(l->em, 40), by = y0 + (line_h - box) / 2;
 			rect_push(l, bx, by, box, box, node->task == 2 ? md_colour_link : md_colour_rule, MI_ROUND);
 			if (node->task == 1) {
@@ -1251,6 +1304,12 @@ static void block_one(struct lay *l, int index, int x0, int x1, struct ctx ctx) 
 	case MK_PARA: {
 		int y0 = l->y;
 		struct style base = {MF_TEXT, l->m->text_size, ctx.colour};
+		if (images_only(l, node)) {
+			images_block(l, node, x0, x1);
+			block_record(l, node->source, y0, l->y, NULL);
+			l->y += percent(em, 80);
+			break;
+		}
 		inline_layout(l, node, x0, x1 - x0, base, 0, true);
 		block_record(l, node->source, y0, l->y, NULL);
 		l->y += ctx.tight || node->tight ? percent(em, 12) : percent(em, 80);

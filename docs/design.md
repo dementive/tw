@@ -1521,8 +1521,14 @@ face and size and colour, and rectangles. Paragraphs are filled to the column
 (a word longer than it is cut), headings are sized, lists, task boxes and
 quotes are indented with their marks, code blocks are panels coloured by
 `highlight.c` by the language after the fence, tables get the width their text
-wants or are shrunk to fit with the cells wrapped, and an image is its
-description for now. The prose is set in fontconfig's `sans-serif` with its bold
+wants or are shrunk to fit with the cells wrapped, and a picture on a line of
+its own is drawn (as wide as it is, at most the column, at most 40 lines
+high): decoded in a child as the picture renderer does, boxed down there to
+twice the column's width, three at a time, **only when it first comes on the
+screen**, then laid out again where it was; a picture that is not local
+(`http://`) is never fetched, as nothing in tw talks to a network, and one
+that cannot be read stays its description in the text; a click on one opens it
+in a viewer. The prose is set in fontconfig's `sans-serif` with its bold
 and italic, the code in the viewer's own monospace; `draw.c` holds several
 fonts for it (`font_add()`, `font_use()`, each with its own size and advances).
 `mdview.c` draws what is on the screen from where it is scrolled to (a scrollbar,

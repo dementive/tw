@@ -5,7 +5,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "../common/draw.h"
 #include "../common/path.h"
@@ -13,8 +15,10 @@
 #include "../common/win.h"
 #include "config.h"
 #include "core.h"
+#include "decode.h"
 #include "markdown.h"
 #include "mdview.h"
+#include "reader.h"
 
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
@@ -79,6 +83,300 @@ static int measure_height(void *context, enum md_face face, int size) {
 	return font_line_height();
 }
 
+/* --- Pictures --------------------------------------------------------------------------------- */
+
+/*
+ * A picture in a page is decoded in a child, as in the picture renderer, and scaled down there to no more
+ * than a page's width twice over; one that is local and not yet asked for starts when it first comes on the
+ * screen, three at a time. One from the web is not fetched (the page shows its description): nothing here
+ * talks to a network.
+ */
+enum {
+	images_max = 24,
+	images_loading_max = 3,
+	images_memory_max = 160 << 20,
+};
+
+struct mdimage {
+	char *path;
+	enum { IMG_NONE, IMG_LOADING, IMG_READY, IMG_FAILED } state;
+	pid_t pid;
+	int socket;
+	uint32_t *pixels;
+	size_t map_size;
+	int width, height;
+};
+
+static struct mdimage images[images_max];
+static struct mdview *image_owner;      /* whose pictures these are: one page at a time */
+static int image_decode_width;          /* for the child, set before it is started */
+
+struct image_result {
+	int ok, width, height;
+	char error[160];
+};
+
+static void image_child(const char *path, int socket) {
+	struct decoded decoded;
+	struct image_result result = {0};
+	char error[160];
+	int fd = -1;
+	if (!decode_file(path, &decoded, error, sizeof(error))) {
+		snprintf(result.error, sizeof(result.error), "%s", error);
+	} else {
+		/* The first frame, boxed down to the width wanted. */
+		int w = decoded.width, h = decoded.height, factor = 1;
+		while (w / factor > image_decode_width && image_decode_width > 0) {
+			factor++;
+		}
+		int out_w = MAX(1, w / factor), out_h = MAX(1, h / factor);
+		uint32_t *pixels = malloc((size_t)out_w * (size_t)out_h * 4);
+		if (pixels != NULL) {
+			for (int y = 0; y < out_h; y++) {
+				for (int x = 0; x < out_w; x++) {
+					uint64_t a = 0, r = 0, g = 0, b = 0, count = 0;
+					for (int sy = y * factor; sy < MIN(h, (y + 1) * factor); sy++) {
+						for (int sx = x * factor; sx < MIN(w, (x + 1) * factor); sx++) {
+							uint32_t p = decoded.pixels[(size_t)sy * (size_t)w + (size_t)sx], alpha = p >> 24;
+							a += alpha;
+							r += (p >> 16 & 0xff) * alpha;
+							g += (p >> 8 & 0xff) * alpha;
+							b += (p & 0xff) * alpha;
+							count++;
+						}
+					}
+					pixels[(size_t)y * (size_t)out_w + (size_t)x] = a == 0 ? 0 :
+						(uint32_t)(a / count) << 24 | (uint32_t)(r / a) << 16 | (uint32_t)(g / a) << 8 | (uint32_t)(b / a);
+				}
+			}
+			fd = memfd_create("tw-view-md-image", MFD_CLOEXEC);
+			size_t bytes = (size_t)out_w * (size_t)out_h * 4, done = 0;
+			bool ok = fd >= 0;
+			while (ok && done < bytes) {
+				ssize_t wrote = write(fd, (const char *)pixels + done, bytes - done);
+				ok = wrote > 0;
+				done += ok ? (size_t)wrote : 0;
+			}
+			if (ok) {
+				result.ok = 1;
+				result.width = out_w;
+				result.height = out_h;
+			}
+			free(pixels);
+		}
+		if (!result.ok) {
+			snprintf(result.error, sizeof(result.error), "Could not hand the picture over");
+		}
+	}
+	reader_reply(socket, &result, sizeof(result), result.ok ? fd : -1);
+}
+
+static void images_clear(void) {
+	for (int i = 0; i < images_max; i++) {
+		struct mdimage *image = &images[i];
+		if (image->state == IMG_LOADING) {
+			core_watch(image->socket, NULL);
+			reader_cancel(image->socket, image->pid);
+		}
+		if (image->pixels != NULL) {
+			munmap(image->pixels, image->map_size);
+		}
+		free(image->path);
+		memset(image, 0, sizeof(*image));
+	}
+}
+
+/* Where the picture is, for an address the document gives: a file; NULL for what is not one. */
+static char *image_path(const struct mdview *view, const char *url) {
+	if (strstr(url, "://") != NULL || strncmp(url, "data:", 5) == 0 || strncmp(url, "mailto:", 7) == 0) {
+		return NULL;
+	}
+	char clean[4096];
+	size_t used = 0;
+	for (const char *at = url; *at != '\0' && *at != '#' && *at != '?' && used + 1 < sizeof(clean); at++) {
+		if (at[0] == '%' && isxdigit((unsigned char)at[1]) && isxdigit((unsigned char)at[2])) {
+			char hex[3] = {at[1], at[2], '\0'};
+			clean[used++] = (char)strtol(hex, NULL, 16);
+			at += 2;
+		} else {
+			clean[used++] = *at;
+		}
+	}
+	clean[used] = '\0';
+	if (used == 0) {
+		return NULL;
+	}
+	if (clean[0] == '/') {
+		return strdup(clean);
+	}
+	char *folder = path_parent(view->path);
+	char *full = folder != NULL ? path_join(folder, clean) : NULL;
+	free(folder);
+	return full;
+}
+
+static struct mdimage *image_find(const char *path, bool make) {
+	for (int i = 0; i < images_max; i++) {
+		if (images[i].path != NULL && strcmp(images[i].path, path) == 0) {
+			return &images[i];
+		}
+	}
+	if (!make) {
+		return NULL;
+	}
+	for (int i = 0; i < images_max; i++) {
+		if (images[i].path == NULL) {
+			images[i].path = strdup(path);
+			images[i].socket = -1;
+			return &images[i];
+		}
+	}
+	return NULL;
+}
+
+static size_t images_held(void) {
+	size_t total = 0;
+	for (int i = 0; i < images_max; i++) {
+		total += images[i].state == IMG_READY ? images[i].map_size : 0;
+	}
+	return total;
+}
+
+static void image_ready(void) {
+	bool changed = false;
+	for (int i = 0; i < images_max; i++) {
+		struct mdimage *image = &images[i];
+		if (image->state != IMG_LOADING) {
+			continue;
+		}
+		struct image_result result;
+		int fd = -1;
+		int got = reader_receive(image->socket, image->pid, &result, sizeof(result), &fd);
+		if (got == 0) {
+			continue;
+		}
+		core_watch(image->socket, NULL);
+		image->socket = -1;
+		image->pid = 0;
+		image->state = IMG_FAILED;
+		if (got > 0 && result.ok && fd >= 0 && result.width > 0 && result.height > 0) {
+			size_t bytes = (size_t)result.width * (size_t)result.height * 4;
+			void *map = images_held() + bytes <= (size_t)images_memory_max ?
+				mmap(NULL, bytes, PROT_READ, MAP_PRIVATE, fd, 0) : MAP_FAILED;
+			if (map != MAP_FAILED) {
+				image->pixels = map;
+				image->map_size = bytes;
+				image->width = result.width;
+				image->height = result.height;
+				image->state = IMG_READY;
+				core_say("md image ready");
+			}
+		}
+		if (fd >= 0) {
+			close(fd);
+		}
+		changed = true;
+	}
+	if (changed && image_owner != NULL) {
+		/* Their sizes are known now: the page is laid out again, where it was. */
+		image_owner->laid_out = false;
+		core_redraw();
+	}
+}
+
+/* Starts decoding the picture at `path` if it is time to. */
+static void image_start(struct mdview *view, struct mdimage *image) {
+	(void)view;
+	int loading = 0;
+	for (int i = 0; i < images_max; i++) {
+		loading += images[i].state == IMG_LOADING;
+	}
+	if (image->state != IMG_NONE || loading >= images_loading_max) {
+		return;
+	}
+	struct stat info;
+	if (stat(image->path, &info) != 0 || !S_ISREG(info.st_mode) || !decode_supported(image->path)) {
+		image->state = IMG_FAILED;
+		image_owner->laid_out = false;
+		return;
+	}
+	if (!reader_start(image->path, image_child, &image->pid, &image->socket)) {
+		image->state = IMG_FAILED;
+		return;
+	}
+	image->state = IMG_LOADING;
+	core_watch(image->socket, image_ready);
+}
+
+static enum md_image_state measure_image(void *context, const char *url, int *width, int *height) {
+	struct mdview *view = context;
+	char *path = image_path(view, url);
+	if (path == NULL) {
+		return MD_IMAGE_FAILED;
+	}
+	struct mdimage *image = image_find(path, true);
+	free(path);
+	if (image == NULL || image->state == IMG_FAILED) {
+		return MD_IMAGE_FAILED;
+	}
+	if (image->state == IMG_READY) {
+		*width = image->width;
+		*height = image->height;
+		return MD_IMAGE_READY;
+	}
+	return MD_IMAGE_UNKNOWN;
+}
+
+/* Draws a picture scaled into the box, over what is there. */
+static void image_draw(const struct mdimage *image, int x, int y, int width, int height, int clip_top, int clip_bottom) {
+	struct picture *canvas = ui_canvas();
+	for (int row = MAX(0, clip_top - y); row < height && y + row < clip_bottom; row++) {
+		if (y + row < 0 || y + row >= canvas->height) {
+			continue;
+		}
+		/* Bilinear: where the row is in the picture, and its two neighbours. */
+		double fy = ((double)row + 0.5) * image->height / height - 0.5;
+		int y0 = MIN(MAX((int)floor(fy), 0), image->height - 1), y1 = MIN(y0 + 1, image->height - 1);
+		double wy = MIN(MAX(fy - y0, 0.0), 1.0);
+		for (int col = 0; col < width; col++) {
+			int px = x + col;
+			if (px < 0 || px >= canvas->width) {
+				continue;
+			}
+			double fx = ((double)col + 0.5) * image->width / width - 0.5;
+			int x0 = MIN(MAX((int)floor(fx), 0), image->width - 1), x1 = MIN(x0 + 1, image->width - 1);
+			double wx = MIN(MAX(fx - x0, 0.0), 1.0);
+			uint32_t p00 = image->pixels[(size_t)y0 * (size_t)image->width + (size_t)x0];
+			uint32_t p10 = image->pixels[(size_t)y0 * (size_t)image->width + (size_t)x1];
+			uint32_t p01 = image->pixels[(size_t)y1 * (size_t)image->width + (size_t)x0];
+			uint32_t p11 = image->pixels[(size_t)y1 * (size_t)image->width + (size_t)x1];
+			double a = 0, r = 0, g = 0, b = 0;
+			const uint32_t samples[4] = {p00, p10, p01, p11};
+			const double weights[4] = {(1 - wx) * (1 - wy), wx * (1 - wy), (1 - wx) * wy, wx * wy};
+			for (int k = 0; k < 4; k++) {
+				double alpha = (samples[k] >> 24) * weights[k];
+				a += alpha;
+				r += (samples[k] >> 16 & 0xff) * alpha;
+				g += (samples[k] >> 8 & 0xff) * alpha;
+				b += (samples[k] & 0xff) * alpha;
+			}
+			if (a < 1.0) {
+				continue;
+			}
+			uint32_t *under = &canvas->pixels[(size_t)(y + row) * (size_t)canvas->width + (size_t)px];
+			double cover = a / 255.0;
+			uint32_t mixed = 0;
+			double over[3] = {r / a, g / a, b / a};
+			for (int c = 0; c < 3; c++) {
+				uint32_t shift = (uint32_t)(16 - 8 * c);
+				double below = (*under >> shift) & 0xff;
+				mixed |= (uint32_t)(below * (1 - cover) + over[c] * cover + 0.5) << shift;
+			}
+			*under = mixed;
+		}
+	}
+}
+
 /* --- Opening ---------------------------------------------------------------------------------- */
 
 struct mdview *mdview_open(const char *path, const char *text, size_t length) {
@@ -98,6 +396,10 @@ struct mdview *mdview_open(const char *path, const char *text, size_t length) {
 void mdview_close(struct mdview *view) {
 	if (view == NULL) {
 		return;
+	}
+	if (image_owner == view) {
+		images_clear();
+		image_owner = NULL;
 	}
 	md_page_free(&view->page);
 	md_doc_free(&view->doc);
@@ -136,8 +438,8 @@ static void layout_if_needed(struct mdview *view, int width, int text_px, int co
 		view->keep = true;
 	}
 	md_page_free(&view->page);
-	struct md_metrics metrics = {.width64 = measure_width, .ascent = measure_ascent, .line_height = measure_height,
-		.text_size = text_px, .code_size = code_px, .width = width};
+	struct md_metrics metrics = {.context = view, .width64 = measure_width, .ascent = measure_ascent, .line_height = measure_height,
+		.image = measure_image, .text_size = text_px, .code_size = code_px, .width = width};
 	view->laid_out = md_layout(&view->doc, &metrics, &view->page);
 	view->built_width = width;
 	view->built_text = text_px;
@@ -184,6 +486,8 @@ void mdview_paint(struct mdview *view, int x, int y, int width, int height, int 
 	view->area_w = pw;
 	view->area_h = ph;
 	view->column_x = px + (pw - column) / 2;
+	image_owner = view;
+	image_decode_width = column * 2;
 	view->scroll = MIN(MAX(view->scroll, 0), max_scroll(view));
 	if (!view->laid_out) {
 		font_use(0);
@@ -203,6 +507,22 @@ void mdview_paint(struct mdview *view, int x, int y, int width, int height, int 
 				fill_round(ix, iy, item->width, item->height, ui_px(4), item->colour);
 			} else {
 				ui_fill_px(ix, iy, item->width, item->height, item->colour);
+			}
+		} else if (item->kind == MI_IMAGE) {
+			char *path = view->doc.links != NULL && item->link >= 0 ? image_path(view, view->doc.links[item->link]) : NULL;
+			struct mdimage *image = path != NULL ? image_find(path, false) : NULL;
+			free(path);
+			if (image != NULL && image->state == IMG_READY) {
+				image_draw(image, ix, iy, item->width, item->height, py, py + ph);
+			} else {
+				if (image != NULL && image->state == IMG_NONE) {
+					image_start(view, image);
+				}
+				fill_round(ix, iy, item->width, item->height, ui_px(4), md_colour_code_back);
+				if (item->length > 0) {
+					face_use(MF_ITALIC, view->built_text);
+					ui_run_px(ix + ui_px(10), iy + item->height / 2 - font_ascent() / 2, item->text, item->length, md_colour_dim);
+				}
 			}
 		} else if (item->kind == MI_TEXT) {
 			if (view->matched && md_item_in(page, i, view->match_from, view->match_to)) {
@@ -295,7 +615,7 @@ static int link_at(const struct mdview *view, int x, int y) {
 	int top = view->area_y + ui_px(padding) - view->scroll;
 	for (size_t i = 0; i < view->page.item_count; i++) {
 		const struct md_item *item = &view->page.items[i];
-		if (item->kind != MI_TEXT || item->link < 0) {
+		if ((item->kind != MI_TEXT && item->kind != MI_IMAGE) || item->link < 0) {
 			continue;
 		}
 		int ix = view->column_x + item->x, iy = top + item->y;

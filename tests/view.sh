@@ -296,6 +296,14 @@ if grep -q HAVE_MD4C "$(dirname "$0")/../meson.build" && [ "$(ldd "$view_bin" | 
 	press Escape
 	press q
 	wait "$view_pid" 2>/dev/null || true
+	# A picture in a page is decoded in a child and drawn when it is ready.
+	pic=$dir/page-with-picture.md
+	printf "$png" >"$dir/pic.png"
+	printf '# Pictures\n\ntext\n\n![a picture](pic.png)\n\n![remote](https://example.com/x.png)\n' >"$pic"
+	view picpage "$pic"
+	expect_said picpage "md image ready" "a picture of a page to be decoded and drawn"
+	press q
+	wait "$view_pid" 2>/dev/null || true
 	printf '\357\273\277# Crlf\r\n\r\ntext in *a* page\r\n' >"$dir/crlf.md"
 	view crlf "$dir/crlf.md"
 	expect_said crlf "show $dir/crlf.md text" "a Markdown file with CR LF to be shown"
