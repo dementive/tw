@@ -24,6 +24,7 @@
 #include "files.h"
 #include "fs.h"
 #include "look.h"
+#include "quick.h"
 #include "trash.h"
 #include "ui.h"
 #include "view.h"
@@ -32,7 +33,7 @@
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 
-static bool verbose;
+bool verbose;
 
 void say(const char *format, ...) {
 	if (verbose) {
@@ -178,6 +179,12 @@ static void title_update(void) {
 	}
 }
 
+void title_restore(void) {
+	free(title_shown);
+	title_shown = NULL;
+	title_update();
+}
+
 /* After a folder was shown. */
 static void shown(void) {
 	trash_full = trash_has_entries();
@@ -192,6 +199,7 @@ static void shown(void) {
 }
 
 void go(const char *path, const char *select) {
+	quick_close();
 	if (view_go(view, path, select)) {
 		shown();
 	} else {
@@ -681,12 +689,16 @@ static void draw(struct picture *picture, int new_width, int new_height) {
 	relayout();
 	/* The view first, and the rest over what it spills past its edges. */
 	view_draw(view, view_area.x, view_area.y);
+	quick_layout();
+	quick_draw(picture);
 	band_draw();
 	toolbar_draw();
 	side_draw();
 	tabbar_draw();
 	status_draw();
-	typeahead_draw();
+	if (!quick_is_open()) {
+		typeahead_draw();
+	}
 	actions_draw();
 }
 
@@ -924,6 +936,11 @@ void act(enum action action) {
 	case ACTION_CLOSE_TAB:
 		tab_close(tab_current);
 		break;
+	case ACTION_QUICK_LOOK:
+		if (!quick_open()) {
+			message_set("There is no file selected to look at");
+		}
+		break;
 	case ACTION_NEW_TAB:
 		tab_open(view->folder.path != NULL ? view->folder.path : home, true);
 		break;
@@ -1060,6 +1077,10 @@ static void typeahead_key(const char *text) {
 }
 
 static void key(xkb_keysym_t sym, const char *text, unsigned mods) {
+	if (quick_is_open()) {
+		quick_key(sym, text, mods);
+		return;
+	}
 	if (actions_key(sym, text, mods)) {
 		return;
 	}
@@ -1082,6 +1103,17 @@ static void key(xkb_keysym_t sym, const char *text, unsigned mods) {
 		}
 		win_redraw();
 		return;
+	}
+	if (typing && sym == XKB_KEY_space && mods == 0) {
+		/* A space goes on a name being looked for if some name has it there;
+		 * if none does, the person is done typing and wants to look. */
+		char longer[sizeof(typeahead.text) + 2];
+		snprintf(longer, sizeof(longer), "%s ", typeahead.text);
+		if (view_find_prefix(view, longer) >= 0) {
+			typeahead_key(text);
+			return;
+		}
+		typeahead_end();
 	}
 	for (size_t i = 0; i < LENGTH(bindings); i++) {
 		if (bindings[i].sym == sym && bindings[i].mods == mods) {
@@ -1218,6 +1250,15 @@ static void click_side(int y) {
 }
 
 static void button(int x, int y, uint32_t which, bool pressed, unsigned mods) {
+	if (quick_is_open()) {
+		if (x >= view_area.x && y >= view_area.y && y < view_area.y + view_area.height) {
+			quick_button(x, y, which, pressed, mods);
+			return;
+		}
+		if (pressed) {
+			quick_close(); /* a click anywhere else is what it would have been */
+		}
+	}
 	if (actions_button(x, y, which, pressed, mods)) {
 		return;
 	}
@@ -1320,6 +1361,10 @@ static void motion(int x, int y, unsigned mods) {
 	if (actions_motion(x, y)) {
 		return;
 	}
+	if (quick_is_open() && x >= view_area.x && y >= view_area.y && y < view_area.y + view_area.height) {
+		quick_motion(x, y, mods);
+		return;
+	}
 	if (dragging == DRAG_SIDE) {
 		side_size = MIN(MAX(x, side_min), width / 2);
 		win_redraw();
@@ -1343,6 +1388,10 @@ static void motion(int x, int y, unsigned mods) {
 
 static void scroll(int x, int y, int delta, bool wheel, unsigned mods) {
 	if (actions_modal()) {
+		return;
+	}
+	if (quick_is_open()) {
+		quick_scroll(x, y, delta, wheel, mods);
 		return;
 	}
 	if ((mods & WIN_CTRL) != 0) {
@@ -1449,6 +1498,7 @@ int main(int argc, char **argv) {
 	win_open();
 	shown();
 	win_run();
+	quick_close();
 	actions_exit();
 	look_close();
 	win_disconnect();

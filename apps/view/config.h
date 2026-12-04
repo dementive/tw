@@ -1,0 +1,71 @@
+/*
+ * tw-view's settings. Compile-time, like tw's own (src/config.h): change
+ * one, build, install.
+ */
+#ifndef TW_VIEW_CONFIG_H
+#define TW_VIEW_CONFIG_H
+
+#include <stdint.h>
+
+#include "highlight.h"
+
+/* The window's first size, in logical pixels, when it has a window of its own. */
+enum {
+	first_width = 1000,
+	first_height = 720,
+};
+
+/* Sizes, in logical pixels. */
+enum {
+	font_size = 13,      /* of text and of the panels */
+	code_size = 13,      /* of source text and the hex dump */
+	tab_width = 4,
+	padding = 12,
+	wheel_lines = 3,     /* lines a notch of the wheel moves */
+	gutter_gap = 12,     /* between the line numbers and the text */
+	scrollbar_width = 8,
+	status_height = 24,
+};
+
+/* Text longer than this is shown without colours, and the end of a line
+ * longer than line_max bytes is not coloured. Bigger files are read from the
+ * start as they are scrolled to. */
+enum {
+	highlight_max = 16 << 20,
+	line_max = 1 << 16,
+	index_eager = 64 << 20, /* how much of a file is split into lines at once */
+};
+
+/* The font, as fontconfig names one: monospace, as the text is set on a grid
+ * (the program draws with one font). */
+static const char font[] = "monospace";
+
+/* Colours, 0xRRGGBB. Dark, close to One Dark. */
+static const uint32_t colour_background = 0x1e2127;
+static const uint32_t colour_panel = 0x282c34;
+static const uint32_t colour_line = 0x3a3f4b;
+static const uint32_t colour_text = 0xabb2bf;
+static const uint32_t colour_dim = 0x636d83;
+static const uint32_t colour_accent = 0x3d7bd6;
+static const uint32_t colour_match = 0x5c4a1c;     /* behind a search match */
+static const uint32_t colour_match_now = 0x8a6a1c; /* the one n goes to */
+static const uint32_t colour_current_line = 0x252a32;
+
+static const uint32_t token_colour[C_CLASS_COUNT] = {
+	[C_NORMAL] = 0xabb2bf,
+	[C_KEYWORD] = 0xc678dd,
+	[C_TYPE] = 0xe5c07b,
+	[C_STRING] = 0x98c379,
+	[C_COMMENT] = 0x7f848e,
+	[C_NUMBER] = 0xd19a66,
+	[C_PREPROC] = 0xe06c75,
+	[C_FUNCTION] = 0x61afef,
+	[C_CONSTANT] = 0xd19a66,
+	[C_KEY] = 0xe06c75,
+	[C_HEADING] = 0x61afef,
+	[C_ADDED] = 0x98c379,
+	[C_REMOVED] = 0xe06c75,
+	[C_EMPHASIS] = 0xe5c07b,
+};
+
+#endif

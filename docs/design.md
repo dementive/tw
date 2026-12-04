@@ -1318,6 +1318,59 @@ folder a thing came from copies it as `name (copy 1)`.
 `~/.config/Thunar/accels.scm`; a key matches only with exactly its modifiers
 held. The mouse back and forward buttons go back and forward.
 
+## The viewer: tw-view
+
+`tw-view` (`apps/view/`) shows a file: the one given and the others in its
+folder, which the arrow keys go through. Text, with colours, is done; the
+rest (pictures, video, 3D meshes, drawings and CAD) is staged in the plan the
+owner approved, one renderer at a time. It runs only while it is looked at.
+
+**One viewer, two ways of being shown.** `core.c` is the viewer: the list of
+files, the one shown, a renderer for it (`struct renderer` in `core.h`:
+`score` says how well it shows a file, `open`, `draw`, the keys, the mouse,
+`info` for the panel on `i`). `main.c` is the two front ends. `tw-view file`
+has a window of its own (`apps/common/win.c`). `tw-view --embed=FD` has none:
+tw-files started it for Quick Look (Space) over a `SOCK_SEQPACKET`
+socketpair, and it draws into two pictures in shared memory (memfds, handed
+over once as `SCM_RIGHTS` with their size) that tw-files copies over its
+view area. A message is a datagram (`proto.h`): to the viewer the list of
+files (a memfd of NUL-ended paths), the size, keys, the mouse, and "the
+picture you gave is free again"; from it "this picture is ready", a title, a
+cursor, "the file now shown is the Nth" (tw-files moves its selection), and
+"I am done". Wayland cannot share a surface between processes, so this is
+what embedded has to be; tw-view's memory (decoders, a text mapped into
+memory) never joins tw-files, and it is gone when Quick Look is.
+
+**Frames.** The viewer draws only when something changed (a key, the mouse, a
+timer) and only into a picture the file manager is not showing: the one on
+show is the viewer's again when the next arrives, so there are two, no frame
+is torn and none is copied twice. With nothing to do both processes are in
+`poll` with no timeout.
+
+**Text** (`text.c`, `highlight.c`). The file is mapped, not read. A line is
+found only when it is scrolled to (the first 64 MB are split at once), so a
+log of a gigabyte opens at once and Home, End and the scrollbar still work;
+the colours of a line need what is open from the lines before it (a block
+comment, a triple-quoted string), which is a state number kept for each line
+as far as it has been needed. One tokenizer and a table of languages (C, C++,
+Python, GDScript, Lua, Rust, Go, JavaScript and TypeScript, JSON, shell,
+GLSL and Godot shaders, Meson, Make, CMake, CSS, HTML and XML, Markdown, diffs,
+and settings files: TOML, YAML, INI, `.desktop`, `.tscn`), chosen by the name
+and, failing that, a `#!` line; no grammar library. Files over 16 MB are not
+coloured. A file with a NUL or mostly not UTF-8 is a hex dump. Keys: arrows,
+j/k, PageUp/Down, Home/End, g/G, `w` wraps (Markdown does by default), `l`
+line numbers, `/` searches as it is typed (smart case; `n` and `N` go on),
+Ctrl+G goes to a line, Shift with the arrows or the wheel scrolls sideways.
+The code is set on a grid of columns in the picture's own pixels (a column is
+a fraction of a pixel wide), so a long comment does not drift.
+
+**In tw-files** (`quick.c`): Space on a selected file opens it (a space goes
+into the type-ahead instead when some name has one there), Escape or Space
+closes it, Left and Right move through the folder's files and the selection
+follows, Enter opens it in a window of its own. While it is open the keys,
+the wheel and the mouse over the view area go to it; a click anywhere else
+closes it and is what it would have been. Changing folder closes it.
+
 ## Setting the screens: tw-monitors
 
 **In tw** (`output.c`, "The monitors tool"): programs may set the outputs

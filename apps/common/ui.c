@@ -134,6 +134,40 @@ void ui_image(int x, int y, int width, int height, const struct image *image, in
 	}
 }
 
+void ui_fill_px(int x, int y, int width, int height, uint32_t colour) {
+	if (clip(&x, &y, &width, &height)) {
+		picture_fill(canvas, x, y, width, height, colour);
+	}
+}
+
+void ui_blend_px(int x, int y, int width, int height, uint32_t colour, int alpha) {
+	if (!clip(&x, &y, &width, &height)) {
+		return;
+	}
+	for (int row = y; row < y + height; row++) {
+		for (int column = x; column < x + width; column++) {
+			uint32_t *pixel = &canvas->pixels[row * canvas->width + column];
+			*pixel = mix(*pixel, colour, alpha);
+		}
+	}
+}
+
+int ui_run_px(int x, int y, const char *text, size_t length, uint32_t colour) {
+	return text_draw(canvas, x, y + font_ascent(), text, length, false, colour);
+}
+
+int ui_cell64(void) {
+	return text_advance('0');
+}
+
+int ui_width_px(void) {
+	return canvas->width;
+}
+
+int ui_height_px(void) {
+	return canvas->height;
+}
+
 /* --- Text -------------------------------------------------------------------- */
 
 void ui_font(int size) {

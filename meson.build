@@ -308,6 +308,7 @@ tw_monitors = disabler()
 tw_control = disabler()
 tw_lock = disabler()
 tw_files = disabler()
+tw_view = disabler()
 if apps_draw
 	tw_launch = executable(
 		'tw-launch',
@@ -361,18 +362,44 @@ if apps_draw
 		'apps/files/files.c',
 		'apps/files/fs.c',
 		'apps/files/icons.c',
-		'apps/files/image.c',
+		'apps/common/format.c',
+		'apps/common/image.c',
 		'apps/files/look.c',
-		'apps/files/mime.c',
+		'apps/common/mime.c',
+		'apps/common/path.c',
 		'apps/files/ops.c',
 		'apps/files/popup.c',
+		'apps/files/quick.c',
+		'apps/view/proto.c',
 		'apps/files/runner.c',
 		'apps/files/thumbs.c',
 		'apps/files/trash.c',
-		'apps/files/ui.c',
+		'apps/common/ui.c',
 		'apps/files/view.c',
 		'apps/common/win.c',
 		'apps/common/draw.c',
+		app_protocols,
+		client_header['xdg-shell'],
+		include_directories: 'apps/common',
+		dependencies: [wayland_client, xkbcommon, fontconfig, freetype, libpng],
+		install: true,
+	)
+	# tw-view: shows a file, text for now, in a window of its own or inside
+	# tw-files (its Quick Look, over a socket and shared memory).
+	tw_view = executable(
+		'tw-view',
+		'apps/view/main.c',
+		'apps/view/core.c',
+		'apps/view/text.c',
+		'apps/view/highlight.c',
+		'apps/view/proto.c',
+		'apps/common/win.c',
+		'apps/common/draw.c',
+		'apps/common/ui.c',
+		'apps/common/image.c',
+		'apps/common/mime.c',
+		'apps/common/path.c',
+		'apps/common/format.c',
 		app_protocols,
 		client_header['xdg-shell'],
 		include_directories: 'apps/common',
@@ -493,14 +520,25 @@ test('files-fs', executable(
 	'tests/files_test.c',
 	'apps/files/fs.c',
 	'apps/files/icons.c',
-	'apps/files/image.c',
-	'apps/files/mime.c',
+	'apps/common/format.c',
+	'apps/common/image.c',
+	'apps/common/mime.c',
+	'apps/common/path.c',
 	'apps/files/ops.c',
 	'apps/files/runner.c',
 	'apps/files/thumbs.c',
 	'apps/files/trash.c',
-	include_directories: 'apps/files',
+	include_directories: ['apps/files', 'apps/common'],
 	dependencies: libpng,
+))
+
+# tw-view: highlighting, and the messages between it and tw-files.
+test('view-parts', executable(
+	'view-test',
+	'tests/view_test.c',
+	'apps/view/highlight.c',
+	'apps/view/proto.c',
+	include_directories: 'apps/view',
 ))
 
 # The D-Bus messages of tw-notify: reading ones that are cut short or wrong.
@@ -616,7 +654,9 @@ headless_tests = {
 	# tw-control against stand-ins for what it runs
 	'control': [tw, test_client, test_keys, tw_control],
 	# tw-files: keys, the mouse and folders, against a made-up tree
-	'files': [tw, test_client, test_keys, tw_files],
+	'files': [tw, test_client, test_keys, tw_files, tw_view],
+	# tw-view in a window of its own: files, arrows, search, information
+	'view': [tw, test_client, test_keys, tw_view],
 	# the lock screen: tw-lock against a PAM stack of the test's own
 	'lock': [tw, test_client, test_keys, tw_lock],
 }

@@ -19,7 +19,10 @@ extern struct view_place {
 } view_area;
 extern char *home;
 
+extern bool verbose;
 void say(const char *format, ...) __attribute__((format(printf, 1, 2)));
+/* The window's title is the folder's name again (after Quick Look had its own). */
+void title_restore(void);
 /* A line in the status bar for a few seconds. */
 void message_set(const char *format, ...) __attribute__((format(printf, 1, 2)));
 /* Shows a folder (or TRASH_PATH), selecting the entry `select` of it if not NULL. */

@@ -3,11 +3,13 @@
 # folder tree made for the purpose. It says what it did on stderr with -d,
 # and the test reads that.
 #
-# $3 = tw-test-keys, $4 = tw-files.
+# $3 = tw-test-keys, $4 = tw-files, $5 = tw-view.
 set -eu
 . "$(dirname "$0")/lib.sh"
 keys_bin=$3
 files_bin=$(cd "$(dirname "$4")" && pwd)/$(basename "$4")
+# Quick Look runs tw-view, which tw-files finds in its PATH.
+ln -s "$(cd "$(dirname "$5")" && pwd)/$(basename "$5")" "$bin_dir/tw-view"
 
 home=$run_dir/home
 # No mounted drives: the trash it empties is the test's own, never one of this machine's.
@@ -355,6 +357,41 @@ select_file renamed.txt r e n
 press alt+t
 wait_until "Alt+T to run the terminal command" exists "$run_dir/term-ran"
 grep -q -- "--working-directory $work" "$run_dir/term-ran" || fail "Alt+T did not ask for the folder shown: $(cat "$run_dir/term-ran")"
+
+# Quick Look: Space shows the selected file in a tw-view of its own inside the
+# window, arrows go through the folder's files and the selection follows,
+# Escape ends it, and no viewer is left running.
+viewers() {
+	for entry in /proc/[0-9]*; do
+		[ "$(cat "$entry/comm" 2>/dev/null)" = tw-view ] && echo "$entry"
+	done
+}
+printf 'line one\nline two\n' >"$work/zz-first.txt"
+printf '#!/bin/sh\necho hi\n' >"$work/zz-second.sh"
+press ctrl+r
+select_file zz-first.txt z z minus f
+at=$(mark ops)
+press space
+expect_after ops "$at" "quick frame" "Space to open Quick Look and draw a frame"
+wait_until "the viewer to show the file" grep -q "^show $work/zz-first.txt text" "$run_dir/ops.log"
+[ -n "$(viewers)" ] || fail "no tw-view is running for Quick Look"
+at=$(mark ops)
+press Right
+wait_until "the next file to be shown" grep -q "^show $work/zz-second.sh text" "$run_dir/ops.log"
+! tail -n +"$(($at + 1))" "$run_dir/ops.log" | grep -qx "quick closed" || fail "Quick Look closed when going to the next file"
+press Left
+wait_until "the first file again" sh -c "[ \"\$(grep -c '^show $work/zz-first.txt text' '$run_dir/ops.log')\" -ge 2 ]"
+at=$(mark ops)
+press Escape
+expect_after ops "$at" "quick closed" "Escape to close Quick Look"
+no_viewers() { [ -z "$(viewers)" ]; }
+wait_until "the viewer to be gone" no_viewers
+# Space again with nothing selected has nothing to show.
+press Escape Escape
+at=$(mark ops)
+press space
+sleep 0.3
+tail -n +"$(($at + 1))" "$run_dir/ops.log" | grep -q "^quick open" && fail "Quick Look opened with nothing selected"
 
 # Shift+Delete asks first, and Escape leaves it alone.
 select_file renamed.txt r e n

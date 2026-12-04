@@ -11,7 +11,7 @@
 #include <stdint.h>
 #include <xkbcommon/xkbcommon.h>
 
-#include "../common/draw.h"
+#include "draw.h"
 
 /* The picture drawn on, and the scale of the screen it is for (120 is 1). */
 void ui_begin(struct picture *picture, int scale);
@@ -29,6 +29,20 @@ void ui_frame(int x, int y, int width, int height, uint32_t colour);
  * the middle of the box, over what is there, as opaque as `alpha` (0-255). */
 struct image;
 void ui_image(int x, int y, int width, int height, const struct image *image, int alpha);
+
+/* The same in pixels of the picture, for text set on a grid of its own (the
+ * viewer's code and hex dump), where a column is a fraction of a pixel wide. */
+void ui_fill_px(int x, int y, int width, int height, uint32_t colour);
+void ui_blend_px(int x, int y, int width, int height, uint32_t colour, int alpha);
+/* Draws `length` bytes with the top of the line at y, and returns where the
+ * pen ended. */
+int ui_run_px(int x, int y, const char *text, size_t length, uint32_t colour);
+/* How far a character of the font in use moves the pen, in 64ths of a pixel
+ * (the digit zero: a monospace font has one width). */
+int ui_cell64(void);
+/* The picture's size in pixels. */
+int ui_width_px(void);
+int ui_height_px(void);
 
 /* The lines of text are `ui_line_height()` tall at the size in use. */
 void ui_font(int size);

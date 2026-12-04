@@ -8,7 +8,7 @@
 #include <strings.h>
 #include <unistd.h>
 
-#include "fs.h"
+#include "path.h"
 #include "mime.h"
 
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))

@@ -11,6 +11,9 @@
 #include <sys/types.h>
 #include <time.h>
 
+#include "format.h"
+#include "path.h"
+
 struct image;
 
 struct entry {
@@ -71,18 +74,5 @@ bool entry_is_dir(const struct entry *entry);
 /* How many entries a folder has, counting hidden ones only if asked; -1 if
  * it cannot be read. */
 int folder_count(const char *path, bool hidden);
-/* Natural order of two names, case folded; <0, 0, >0. */
-int name_compare(const char *a, const char *b);
-/* "4.1 KiB", "12 bytes": into `out`. */
-void size_format(char *out, size_t length, off_t size);
-/* "Today at 14:02", "Yesterday at ...", "Mon 3 Aug ...", with a year when it
- * is not this year: into `out`, for the date `then` seen at `now`. */
-void time_format(char *out, size_t length, time_t then, time_t now);
-/* A path's last part, as a pointer into it ("/" for the root). */
-const char *path_base(const char *path);
-/* The folder a path is in, in a new string. */
-char *path_parent(const char *path);
-/* `name` inside `folder`, in a new string. */
-char *path_join(const char *folder, const char *name);
 
 #endif

@@ -1,0 +1,31 @@
+/*
+ * Quick Look: the viewer (tw-view) inside this window. It runs as a child
+ * that draws into two pictures in shared memory (apps/view/proto.h); the
+ * ones it says are ready are copied over the view area, and the keys and the
+ * mouse that come to this window while it is open are sent to it. Nothing
+ * of it runs, here or there, between two events.
+ */
+#ifndef TW_FILES_QUICK_H
+#define TW_FILES_QUICK_H
+
+#include <stdbool.h>
+#include <xkbcommon/xkbcommon.h>
+
+#include "../common/draw.h"
+
+/* Shows the selected file (or the one the keyboard is on). False if there is
+ * none to show. */
+bool quick_open(void);
+bool quick_is_open(void);
+void quick_close(void);
+/* Tells the viewer the room it has, if that changed. Call after a layout. */
+void quick_layout(void);
+/* Paints the viewer's latest picture over the view area. */
+void quick_draw(struct picture *picture);
+void quick_key(xkb_keysym_t sym, const char *text, unsigned mods);
+/* Each takes a position in the window; those outside the view area are not sent. */
+void quick_button(int x, int y, unsigned button, bool pressed, unsigned mods);
+void quick_motion(int x, int y, unsigned mods);
+void quick_scroll(int x, int y, int delta, bool wheel, unsigned mods);
+
+#endif
