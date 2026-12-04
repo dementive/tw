@@ -1509,6 +1509,32 @@ Not done: a second caret, a split, line wrap while editing a very long line
 that needs to know the language beyond its colours: the buffer is shared
 code, and a `tw-edit` for those would be a front end on it.
 
+**Markdown as a page** (`markdown.c`, `mdview.c`; with `md4c`, a library of 0.6 that
+is small, reads CommonMark with tables, task lists, strikethrough and
+autolinks, and is the only dependency). A `.md` file up to `md_max` (2 MB) opens
+as a page, not as source: `s` goes between them, `e` edits the source (the page
+comes back, at the line the caret was on, when the editing ends). `markdown.c`
+turns the text into blocks and runs of styled text (no Wayland: `tests/view_test.c`
+runs it with a font of one width) and sets them out for a column of the width
+given as a list of things to draw at places on a page: pieces of text in a
+face and size and colour, and rectangles. Paragraphs are filled to the column
+(a word longer than it is cut), headings are sized, lists, task boxes and
+quotes are indented with their marks, code blocks are panels coloured by
+`highlight.c` by the language after the fence, tables get the width their text
+wants or are shrunk to fit with the cells wrapped, and an image is its
+description for now. The prose is set in fontconfig's `sans-serif` with its bold
+and italic, the code in the viewer's own monospace; `draw.c` holds several
+fonts for it (`font_add()`, `font_use()`, each with its own size and advances).
+`mdview.c` draws what is on the screen from where it is scrolled to (a scrollbar,
+the page's text size following Ctrl+plus and minus and Ctrl+wheel, the column
+centred and at most `md_column` wide), follows a link (`#anchor` scrolls to
+the heading with that name, as GitHub names them; a file beside this one opens
+in a viewer; anything with `://` or `mailto:` goes to `xdg-open`, as the
+pointer, a hand over a link, shows), and finds text in the words of the page
+(`/`, `n` and `N`, as for source). The layout is done again only when the width, the
+text size or the file changes, and keeps the place by the source line at the top.
+No part of it runs while nothing happens.
+
 **Pictures** (`pic.c`, `decode.c`, `exif.c`). PNG, JPEG (libjpeg-turbo; CMYK
 too), WebP and animated WebP, GIF (frames composed with their disposal),
 HEIC and AVIF (libheif), JPEG XL (libjxl, the first frame), camera RAW

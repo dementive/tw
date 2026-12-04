@@ -1,0 +1,45 @@
+/*
+ * Markdown as a page in the viewer's window: the page laid out by markdown.c
+ * in a column of the width the window allows, drawn from where it is scrolled
+ * to, with its links, finding, and the text size the viewer is set to. Part of
+ * the text renderer (text.c), which shows a Markdown file this way and as source.
+ */
+#ifndef TW_VIEW_MDVIEW_H
+#define TW_VIEW_MDVIEW_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <xkbcommon/xkbcommon.h>
+
+struct mdview;
+
+/* Reads text as Markdown; NULL if that cannot be done. `path` is the file, for the links that go to files beside it. */
+struct mdview *mdview_open(const char *path, const char *text, size_t length);
+void mdview_close(struct mdview *view);
+/* Reads new text for the same file, keeping the place. False if it cannot be (the old stays). */
+bool mdview_reload(struct mdview *view, const char *text, size_t length);
+
+/* Draws the page into the rectangle x, y, width, height (logical pixels), the text `zoom` percent of its first
+ * size; the rectangle's background is the caller's. */
+void mdview_paint(struct mdview *view, int x, int y, int width, int height, int zoom);
+/* How far down the page the rectangle is, 0 to 100. */
+int mdview_percent(const struct mdview *view);
+
+/* Each says whether it took the event. */
+bool mdview_key(struct mdview *view, xkb_keysym_t sym, unsigned mods);
+bool mdview_scroll(struct mdview *view, int delta, bool wheel);
+/* A press: a link followed. */
+bool mdview_button(struct mdview *view, int x, int y, unsigned button, bool pressed);
+/* The pointer moved: sets the pointer's shape over a link. */
+void mdview_motion(struct mdview *view, int x, int y);
+
+/* Finds `needle` (ignoring case unless it has a capital) after the last match, or before it, going round;
+ * scrolls to it and marks it. False if it is not there. */
+bool mdview_find(struct mdview *view, const char *needle, bool backward, bool from_top);
+void mdview_find_clear(struct mdview *view);
+
+/* Scrolls to where the source offset is (for a preview that follows the caret), and the way back. */
+void mdview_show_source(struct mdview *view, size_t offset);
+size_t mdview_source_at_top(const struct mdview *view);
+
+#endif

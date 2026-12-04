@@ -311,6 +311,8 @@ app_protocols = [
 # only turns its format off.
 view_codecs = []
 view_args = []
+view_markdown = []  # what shows markdown as a page, if md4c is there
+view_markdown_pure = []
 view_formats = {
 	'HAVE_JPEG': ['libjpeg'],
 	'HAVE_WEBP': ['libwebp', 'libwebpdemux'],
@@ -318,6 +320,7 @@ view_formats = {
 	'HAVE_JXL': ['libjxl'],
 	'HAVE_RAW': ['libraw'],
 	'HAVE_MPV': ['mpv'],
+	'HAVE_MD4C': ['md4c'],
 }
 foreach macro, packages : view_formats
 	found = []
@@ -333,6 +336,10 @@ foreach macro, packages : view_formats
 		view_codecs += found
 	endif
 endforeach
+if view_args.contains('-DHAVE_MD4C')
+	view_markdown = ['apps/view/markdown.c', 'apps/view/mdview.c']
+	view_markdown_pure = ['apps/view/markdown.c']
+endif
 giflib = cc.find_library('gif', required: false)
 if giflib.found() and cc.has_header('gif_lib.h')
 	view_args += '-DHAVE_GIF'
@@ -435,6 +442,7 @@ if apps_draw
 		'apps/view/main.c',
 		'apps/view/core.c',
 		'apps/view/text.c',
+		view_markdown,
 		'apps/view/pic.c',
 		'apps/view/video.c',
 		'apps/view/thumb.c',
@@ -608,6 +616,7 @@ test('view-parts', executable(
 	'apps/view/mesh.c',
 	'apps/view/raster.c',
 	'apps/view/dxf.c',
+	view_markdown_pure,
 	'apps/common/image.c',
 	'apps/common/path.c',
 	include_directories: ['apps/view', 'apps/common', 'tests'],

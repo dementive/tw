@@ -70,6 +70,15 @@ enum {
  * (the program draws with one font). */
 static const char font[] = "monospace";
 
+/* Markdown, shown as a page: the font of the prose (the code is in `font`), its size and the widest
+ * column of text, in logical pixels, and the colours that go with Monokai. */
+static const char prose_font[] = "sans-serif";
+enum {
+	prose_size = 15,
+	md_column = 820,
+	md_max = 2 << 20,    /* the biggest file shown set out as a page */
+};
+
 /* Colours, 0xRRGGBB: VS Code's Monokai (its editor and token colours). */
 static const uint32_t colour_background = 0x272822;
 static const uint32_t colour_panel = 0x1e1f1c;
@@ -82,6 +91,17 @@ static const uint32_t colour_match_now = 0x8f7f2a; /* the one n goes to */
 static const uint32_t colour_current_line = 0x2f302a;
 static const uint32_t colour_selection = 0x49483e;  /* behind the selected text of the editor */
 static const uint32_t colour_caret = 0xf8f8f0;
+
+/* And the page's. */
+static const uint32_t md_colour_heading = 0xa6e22e;
+static const uint32_t md_colour_link = 0x66d9ef;
+static const uint32_t md_colour_quote = 0xb3b3a6;
+static const uint32_t md_colour_quote_bar = 0x75715e;
+static const uint32_t md_colour_code_back = 0x1e1f1c;
+static const uint32_t md_colour_code_text = 0xe6db74;
+static const uint32_t md_colour_rule = 0x49483e;
+static const uint32_t md_colour_table_head = 0x2f302a;
+static const uint32_t md_colour_dim = 0x90908a;
 
 static const uint32_t token_colour[C_CLASS_COUNT] = {
 	[C_NORMAL] = 0xf8f8f2,

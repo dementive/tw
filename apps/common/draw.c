@@ -61,39 +61,86 @@ void picture_fill(struct picture *picture, int x, int y, int width, int height,
 /*
  * The font comes from fontconfig, as in any other program. Each face is
  * opened as a character first needs it, so a program that draws only Latin
- * text opens one file.
+ * text opens one file. A program may hold several fonts (a text face, its bold
+ * and italic, a monospace one): the first is font_open()'s, the rest come from
+ * font_add(), and font_use() says which the calls below are for.
  */
+enum {
+	fonts_max = 8,
+};
+
+struct fontset {
+	FcFontSet *fonts;        /* the font, then those to fall back on; NULL without one */
+	FT_Face *faces;          /* by place in `fonts`, opened as a character needs them */
+	bool *unusable;          /* fonts that would not open, or that cannot be scaled */
+	int px;                  /* the size the faces are set to, in pixels */
+	int ascent, line_height; /* of the first font, in pixels */
+	/* Advances already measured, by character: measuring a line loads each
+	 * character once and not once per try. Emptied when the size changes. */
+	struct {
+		uint32_t code;
+		int advance;
+	} advances[256];
+};
+
 static bool verbose;
+static bool freetype_ready;
 static FT_Library library;
-static FcFontSet *fonts;   /* the font, then those to fall back on; NULL without one */
-static FT_Face *faces;     /* by place in `fonts`, opened as a character needs them */
-static bool *unusable;     /* fonts that would not open, or that cannot be scaled */
-static int font_px;        /* the size the faces are set to, in pixels */
-static int ascent, line_height; /* of the first font, in pixels */
+static struct fontset sets[fonts_max];
+static int set_count;
+static struct fontset *current = &sets[0];
 
-/* Advances already measured, by character: measuring a line loads each
- * character once and not once per try. Emptied when the size changes. */
-static struct {
-	uint32_t code;
-	int advance;
-} advances[256];
-
-void font_close(void) {
-	for (int i = 0; fonts != NULL && faces != NULL && i < fonts->nfont; i++) {
-		if (faces[i] != NULL) {
-			FT_Done_Face(faces[i]);
+static void fontset_free(struct fontset *set) {
+	for (int i = 0; set->fonts != NULL && set->faces != NULL && i < set->fonts->nfont; i++) {
+		if (set->faces[i] != NULL) {
+			FT_Done_Face(set->faces[i]);
 		}
 	}
-	free(faces);
-	free(unusable);
-	faces = NULL;
-	unusable = NULL;
-	if (fonts != NULL) {
-		FcFontSetDestroy(fonts);
-		fonts = NULL;
+	free(set->faces);
+	free(set->unusable);
+	if (set->fonts != NULL) {
+		FcFontSetDestroy(set->fonts);
+	}
+	memset(set, 0, sizeof(*set));
+}
+
+void font_close(void) {
+	bool any = set_count > 0;
+	for (int i = 0; i < fonts_max; i++) {
+		fontset_free(&sets[i]);
+	}
+	set_count = 0;
+	current = &sets[0];
+	if (freetype_ready) {
 		FT_Done_FreeType(library);
+		freetype_ready = false;
+	}
+	if (any) {
 		FcFini();
 	}
+}
+
+/* Finds the fonts for a name into `set`. False if there are none. */
+static bool fontset_open(struct fontset *set, const char *name) {
+	FcPattern *pattern = FcNameParse((const FcChar8 *)name);
+	FcResult result;
+	if (pattern != NULL && FcConfigSubstitute(NULL, pattern, FcMatchPattern)) {
+		FcDefaultSubstitute(pattern);
+		set->fonts = FcFontSort(NULL, pattern, FcTrue, NULL, &result);
+	}
+	if (pattern != NULL) {
+		FcPatternDestroy(pattern);
+	}
+	if (set->fonts != NULL && set->fonts->nfont > 0 && (freetype_ready || FT_Init_FreeType(&library) == 0)) {
+		freetype_ready = true;
+		set->faces = calloc((size_t)set->fonts->nfont, sizeof(*set->faces));
+		set->unusable = calloc((size_t)set->fonts->nfont, sizeof(*set->unusable));
+		if (set->faces != NULL && set->unusable != NULL) {
+			return true;
+		}
+	}
+	fontset_free(set);
+	return false;
 }
 
 void font_open(const char *name, bool say) {
@@ -103,44 +150,35 @@ void font_open(const char *name, bool say) {
 	}
 	tried = true;
 	verbose = say;
-	FcPattern *pattern = FcNameParse((const FcChar8 *)name);
-	FcResult result;
-	if (pattern != NULL && FcConfigSubstitute(NULL, pattern, FcMatchPattern)) {
-		FcDefaultSubstitute(pattern);
-		fonts = FcFontSort(NULL, pattern, FcTrue, NULL, &result);
-	}
-	if (pattern != NULL) {
-		FcPatternDestroy(pattern);
-	}
-	if (fonts != NULL && fonts->nfont > 0 && FT_Init_FreeType(&library) == 0) {
-		faces = calloc((size_t)fonts->nfont, sizeof(*faces));
-		unusable = calloc((size_t)fonts->nfont, sizeof(*unusable));
-		if (faces != NULL && unusable != NULL) {
-			return;
-		}
-		free(faces);
-		free(unusable);
-		faces = NULL;
-		unusable = NULL;
-		FT_Done_FreeType(library);
+	if (fontset_open(&sets[0], name)) {
+		set_count = 1;
+		return;
 	}
 	fprintf(stderr, "%s: no font for '%s'\n", program_invocation_short_name, name);
-	if (fonts != NULL) {
-		FcFontSetDestroy(fonts);
-		fonts = NULL;
-	}
 	FcFini();
 }
 
-/* The face of fonts->fonts[i] at the size in use, or NULL. Colour fonts
+int font_add(const char *name) {
+	if (set_count == 0 || set_count >= fonts_max || !fontset_open(&sets[set_count], name)) {
+		return 0;
+	}
+	return set_count++;
+}
+
+void font_use(int id) {
+	current = id > 0 && id < set_count ? &sets[id] : &sets[0];
+}
+
+/* The face of current->fonts->fonts[i] at the size in use, or NULL. Colour fonts
  * (emoji) and bitmap fonts are passed over: their pictures come in sizes of
  * their own and would need scaling. */
 static FT_Face face_get(int i) {
-	if (unusable[i]) {
+	struct fontset *set = current;
+	if (set->unusable[i]) {
 		return NULL;
 	}
-	if (faces[i] == NULL) {
-		FcPattern *pattern = fonts->fonts[i];
+	if (set->faces[i] == NULL) {
+		FcPattern *pattern = set->fonts->fonts[i];
 		FcChar8 *file;
 		int index = 0;
 		FcBool colour = FcFalse, scalable = FcTrue;
@@ -149,47 +187,48 @@ static FT_Face face_get(int i) {
 		FcPatternGetBool(pattern, FC_SCALABLE, 0, &scalable);
 		if (colour || !scalable ||
 				FcPatternGetString(pattern, FC_FILE, 0, &file) != FcResultMatch ||
-				FT_New_Face(library, (const char *)file, index, &faces[i]) != 0) {
-			faces[i] = NULL;
-			unusable[i] = true;
+				FT_New_Face(library, (const char *)file, index, &set->faces[i]) != 0) {
+			set->faces[i] = NULL;
+			set->unusable[i] = true;
 			return NULL;
 		}
 		if (verbose) {
 			fprintf(stderr, "font %s\n", file);
 		}
-		FT_Set_Pixel_Sizes(faces[i], 0, (FT_UInt)font_px);
+		FT_Set_Pixel_Sizes(set->faces[i], 0, (FT_UInt)set->px);
 	}
-	return faces[i];
+	return set->faces[i];
 }
 
 void font_size_set(int size) {
-	if (size == font_px) {
+	struct fontset *set = current;
+	if (size == set->px) {
 		return;
 	}
-	font_px = size;
-	memset(advances, 0, sizeof(advances));
-	for (int i = 0; fonts != NULL && i < fonts->nfont; i++) {
-		if (faces[i] != NULL) {
-			FT_Set_Pixel_Sizes(faces[i], 0, (FT_UInt)size);
+	set->px = size;
+	memset(set->advances, 0, sizeof(set->advances));
+	for (int i = 0; set->fonts != NULL && i < set->fonts->nfont; i++) {
+		if (set->faces[i] != NULL) {
+			FT_Set_Pixel_Sizes(set->faces[i], 0, (FT_UInt)size);
 		}
 	}
 	/* Without a font only the frames are drawn, and their height still goes
 	 * by lines of text. */
-	ascent = size;
-	line_height = size * 4 / 3;
-	FT_Face first = fonts != NULL ? face_get(0) : NULL;
+	set->ascent = size;
+	set->line_height = size * 4 / 3;
+	FT_Face first = set->fonts != NULL ? face_get(0) : NULL;
 	if (first != NULL) {
-		ascent = (int)((first->size->metrics.ascender + 63) >> 6);
-		line_height = (int)((first->size->metrics.height + 32) >> 6);
+		set->ascent = (int)((first->size->metrics.ascender + 63) >> 6);
+		set->line_height = (int)((first->size->metrics.height + 32) >> 6);
 	}
 }
 
 int font_ascent(void) {
-	return ascent;
+	return current->ascent;
 }
 
 int font_line_height(void) {
-	return line_height;
+	return current->line_height;
 }
 
 /*
@@ -198,14 +237,15 @@ int font_line_height(void) {
  * has comes out as the first font's box for a missing one.
  */
 static FT_GlyphSlot glyph_load(uint32_t code, bool render) {
-	if (fonts == NULL) {
+	struct fontset *set = current;
+	if (set->fonts == NULL) {
 		return NULL;
 	}
 	FT_Face face = NULL;
 	FT_UInt index = 0;
-	for (int i = 0; i < fonts->nfont && index == 0; i++) {
+	for (int i = 0; i < set->fonts->nfont && index == 0; i++) {
 		FcCharSet *charset;
-		if (FcPatternGetCharSet(fonts->fonts[i], FC_CHARSET, 0, &charset) == FcResultMatch &&
+		if (FcPatternGetCharSet(set->fonts->fonts[i], FC_CHARSET, 0, &charset) == FcResultMatch &&
 				FcCharSetHasChar(charset, code) && (face = face_get(i)) != NULL) {
 			index = FT_Get_Char_Index(face, code);
 		}
@@ -224,13 +264,14 @@ static FT_GlyphSlot glyph_load(uint32_t code, bool render) {
 }
 
 int text_advance(uint32_t code) {
-	size_t slot = code % LENGTH(advances);
-	if (advances[slot].code != code || advances[slot].advance == 0) {
+	struct fontset *set = current;
+	size_t slot = code % LENGTH(set->advances);
+	if (set->advances[slot].code != code || set->advances[slot].advance == 0) {
 		FT_GlyphSlot glyph = glyph_load(code, false);
-		advances[slot].code = code;
-		advances[slot].advance = glyph != NULL ? (int)glyph->advance.x : 0;
+		set->advances[slot].code = code;
+		set->advances[slot].advance = glyph != NULL ? (int)glyph->advance.x : 0;
 	}
-	return advances[slot].advance;
+	return set->advances[slot].advance;
 }
 
 /* --- Text -------------------------------------------------------------------- */

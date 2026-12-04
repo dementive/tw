@@ -18,6 +18,9 @@
 #include "exif.h"
 #include "highlight.h"
 #include "mesh.h"
+#ifdef HAVE_MD4C
+#include "markdown.h"
+#endif
 #include "proto.h"
 #include "view_fixtures.h"
 
@@ -942,6 +945,187 @@ static void drawings(void) {
 	}
 }
 
+#ifdef HAVE_MD4C
+/* A font with every character 8 pixels wide, so that where a line breaks can be said. */
+static int fake_width(void *context, enum md_face face, int size, const char *text, size_t length) {
+	(void)context;
+	(void)face;
+	(void)size;
+	int chars = 0;
+	for (size_t i = 0; i < length; i++) {
+		chars += ((unsigned char)text[i] & 0xc0) != 0x80;
+	}
+	return chars * 8 * 64;
+}
+
+static int fake_ascent(void *context, enum md_face face, int size) {
+	(void)context;
+	(void)face;
+	(void)size;
+	return 10;
+}
+
+static int fake_height(void *context, enum md_face face, int size) {
+	(void)context;
+	(void)face;
+	(void)size;
+	return 14;
+}
+
+static bool page_of(const char *text, int width, struct md_doc *doc, struct md_page *page) {
+	struct md_metrics metrics = {.width64 = fake_width, .ascent = fake_ascent, .line_height = fake_height,
+		.text_size = 14, .code_size = 13, .width = width};
+	if (!md_doc_read(doc, text, strlen(text))) {
+		return false;
+	}
+	return md_layout(doc, &metrics, page);
+}
+
+static int count_kind(const struct md_doc *doc, enum md_kind kind) {
+	int n = 0;
+	for (size_t i = 0; i < doc->node_count; i++) {
+		n += doc->nodes[i].kind == kind;
+	}
+	return n;
+}
+
+static void markdown(void) {
+	struct md_doc doc;
+	struct md_page page;
+	/* What is read: blocks, spans, a link, a list, a fence with its language. */
+	const char *text = "# Title\n\nhello *world* **bold** `code` [site](http://x.y/z) &amp; &#x41;\n\n- a\n- b\n\n```c\nint x;\n```\n";
+	CHECK(md_doc_read(&doc, text, strlen(text)));
+	CHECK(count_kind(&doc, MK_HEADING) == 1 && count_kind(&doc, MK_PARA) >= 2 && count_kind(&doc, MK_UL) == 1 &&
+		count_kind(&doc, MK_ITEM) == 2 && count_kind(&doc, MK_CODE) == 1);
+	bool bold = false, italic = false, code = false, linked = false, entities = false;
+	for (size_t i = 0; i < doc.run_count; i++) {
+		const struct md_run *run = &doc.runs[i];
+		bold = bold || ((run->flags & MR_BOLD) != 0 && strncmp(run->text, "bold", run->length) == 0);
+		italic = italic || ((run->flags & MR_ITALIC) != 0 && strncmp(run->text, "world", run->length) == 0);
+		code = code || ((run->flags & MR_CODE) != 0 && strncmp(run->text, "code", run->length) == 0);
+		linked = linked || ((run->flags & MR_LINK) != 0 && run->link >= 0 && strcmp(doc.links[run->link], "http://x.y/z") == 0);
+		entities = entities || (run->length >= 4 && memmem(run->text, run->length, "& A", 3) != NULL);
+		CHECK(memmem(run->text, run->length, "&amp;", 5) == NULL);
+	}
+	CHECK(bold && italic && code && linked);
+	CHECK(entities);
+	for (size_t i = 0; i < doc.node_count; i++) {
+		if (doc.nodes[i].kind == MK_CODE) {
+			CHECK(doc.nodes[i].info != NULL && strcmp(doc.nodes[i].info, "c") == 0);
+			CHECK(doc.nodes[i].run_count == 1 && strncmp(doc.runs[doc.nodes[i].run_first].text, "int x;", 6) == 0);
+		}
+		if (doc.nodes[i].kind == MK_UL) {
+			CHECK(doc.nodes[i].tight);
+		}
+	}
+	md_doc_free(&doc);
+
+	/* Tasks, with where the box's character is. */
+	text = "- [x] done\n- [ ] open\n";
+	CHECK(md_doc_read(&doc, text, strlen(text)));
+	int ticked = 0, open = 0;
+	for (size_t i = 0; i < doc.node_count; i++) {
+		if (doc.nodes[i].kind == MK_ITEM && doc.nodes[i].task == 2) {
+			ticked++;
+			CHECK(text[doc.nodes[i].task_offset] == 'x');
+		}
+		if (doc.nodes[i].kind == MK_ITEM && doc.nodes[i].task == 1) {
+			open++;
+			CHECK(text[doc.nodes[i].task_offset] == ' ');
+		}
+	}
+	CHECK(ticked == 1 && open == 1);
+	md_doc_free(&doc);
+
+	/* A paragraph wraps in the column: no line is wider, the words are all there, in order. */
+	CHECK(page_of("aaaa bbbb cccc dddd eeee ffff gggg hhhh", 160, &doc, &page));
+	int lines = 0, last_y = -1, widest = 0;
+	for (size_t i = 0; i < page.item_count; i++) {
+		if (page.items[i].kind == MI_TEXT) {
+			if (page.items[i].y != last_y) {
+				lines++;
+				last_y = page.items[i].y;
+			}
+			widest = widest > page.items[i].x + page.items[i].width ? widest : page.items[i].x + page.items[i].width;
+		}
+	}
+	CHECK(lines >= 2 && lines <= 3 && widest <= 160);
+	CHECK(strncmp(page.plain, "aaaa bbbb cccc dddd eeee ffff gggg hhhh", 38) == 0);
+	CHECK(page.height > 0);
+	md_page_free(&page);
+	md_doc_free(&doc);
+
+	/* A word longer than the column is cut, not run past it. */
+	char long_word[64];
+	memset(long_word, 'x', 50);
+	long_word[50] = '\0';
+	CHECK(page_of(long_word, 160, &doc, &page));
+	widest = 0;
+	int pieces = 0;
+	for (size_t i = 0; i < page.item_count; i++) {
+		if (page.items[i].kind == MI_TEXT) {
+			pieces++;
+			widest = widest > page.items[i].x + page.items[i].width ? widest : page.items[i].x + page.items[i].width;
+		}
+	}
+	CHECK(pieces >= 3 && widest <= 160);
+	md_page_free(&page);
+	md_doc_free(&doc);
+
+	/* Headings: where each is, by the name a link gives it; the same name twice gets a number. */
+	text = "# Hello, World!\n\ntext\n\n## Hello, World!\n\nmore text\n\n## Other_name here\n";
+	CHECK(page_of(text, 400, &doc, &page));
+	int first = md_page_y_of_slug(&page, "hello-world"), second = md_page_y_of_slug(&page, "hello-world-1");
+	CHECK(first >= 0 && second > first && md_page_y_of_slug(&page, "other_name-here") > second);
+	CHECK(md_page_y_of_slug(&page, "nothing") == -1);
+	/* From the source to the page and back. */
+	size_t at_second = strstr(text, "more text") - text;
+	int y = md_page_y_of_source(&page, at_second);
+	CHECK(y > second && md_page_source_at(&page, y) <= at_second && md_page_source_at(&page, y) > 0);
+	md_page_free(&page);
+	md_doc_free(&doc);
+
+	/* A table narrower than its text is made to fit; every text is inside the page. */
+	text = "| Name | Notes |\n| --- | --- |\n| one | a long note that wants more room than there is |\n| two | short |\n";
+	CHECK(page_of(text, 200, &doc, &page));
+	widest = 0;
+	for (size_t i = 0; i < page.item_count; i++) {
+		if (page.items[i].kind == MI_TEXT) {
+			widest = widest > page.items[i].x + page.items[i].width ? widest : page.items[i].x + page.items[i].width;
+		}
+	}
+	CHECK(widest <= 200 && count_kind(&doc, MK_CELL) == 6);
+	md_page_free(&page);
+	md_doc_free(&doc);
+
+	/* A list in a quote in a list; code with a tab; a rule; an image's description; HTML shown as written. */
+	text = "- > quoted\n>\n> - inner\n\n\tindented\ttab\n\n---\n\n![alt text](p.png)\n\n<b>raw</b>\n";
+	CHECK(page_of(text, 300, &doc, &page));
+	CHECK(page.height > 0 && page.plain_length > 0 && strstr(page.plain, "[alt text]") != NULL);
+	md_page_free(&page);
+	md_doc_free(&doc);
+
+	/* Nothing, and what is not Markdown at all, is not a crash: random text of its punctuation and bytes. */
+	CHECK(page_of("", 100, &doc, &page) && page.height == 0);
+	md_page_free(&page);
+	md_doc_free(&doc);
+	srand(7);
+	const char marks[] = "*_`#>-+[]()!|\\n \\t~=&<:abc123.\\n\\n";
+	for (int round = 0; round < 400; round++) {
+		char junk[200];
+		size_t n = (size_t)(rand() % 190) + 1;
+		for (size_t i = 0; i < n; i++) {
+			junk[i] = round % 5 == 0 ? (char)(rand() % 255 + 1) : marks[rand() % (int)(sizeof(marks) - 1)];
+		}
+		junk[n] = '\0';
+		if (page_of(junk, 30 + round % 300, &doc, &page)) {
+			md_page_free(&page);
+		}
+		md_doc_free(&doc);
+	}
+}
+#endif
+
 int main(void) {
 	finding();
 	code();
@@ -954,6 +1138,9 @@ int main(void) {
 	smoothing();
 	rasterizing();
 	drawings();
+#ifdef HAVE_MD4C
+	markdown();
+#endif
 	if (failures == 0) {
 		puts("ok");
 	}

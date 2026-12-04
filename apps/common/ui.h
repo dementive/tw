@@ -37,6 +37,8 @@ void ui_blend_px(int x, int y, int width, int height, uint32_t colour, int alpha
 /* Draws `length` bytes with the top of the line at y, and returns where the
  * pen ended. */
 int ui_run_px(int x, int y, const char *text, size_t length, uint32_t colour);
+/* The width of `length` bytes in the font and size in use, in 64ths of a pixel of the picture. */
+int ui_run_width64(const char *text, size_t length);
 /* How far a character of the font in use moves the pen, in 64ths of a pixel
  * (the digit zero: a monospace font has one width). */
 int ui_cell64(void);

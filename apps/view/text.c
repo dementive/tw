@@ -32,6 +32,9 @@
 #include "config.h"
 #include "core.h"
 #include "highlight.h"
+#ifdef HAVE_MD4C
+#include "mdview.h"
+#endif
 
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
@@ -116,6 +119,10 @@ struct text {
 	bool text_cursor;            /* the pointer is an I-beam */
 	bool reveal_pending;         /* the size changed: the caret is brought into view when drawn next */
 	int zoom_pixels;             /* a touchpad's Ctrl scroll not yet a step */
+	struct mdview *md;           /* a Markdown file as a page, if it can be shown so */
+	char *md_text;               /* the text it was read from: without the byte order mark, CR LF as LF */
+	size_t md_text_length;
+	bool show_source;            /* ... but its source is shown */
 	bool leave_pending;          /* saving, to leave when it is done */
 	size_t search_origin;        /* where a search that is being typed began */
 	int origin_x_px, area_top;   /* where the text begins, as last drawn, for the mouse */
@@ -155,6 +162,11 @@ static int text_font(void) {
 		}
 	}
 	return font_steps[font_step];
+}
+
+/* Is a page being shown (a Markdown file, not its source, not being edited)? */
+static bool rendering(const struct text *t) {
+	return t->md != NULL && !t->show_source && t->buf == NULL;
 }
 
 static struct text *paste_target;
@@ -347,6 +359,76 @@ static bool utf8_valid(const unsigned char *s, size_t n) {
 
 static void text_close(void *state);
 
+#ifdef HAVE_MD4C
+/* A Markdown file is read whole and set out as a page (not beyond md_max). The text is kept as the editor
+ * will have it, so that a line of one is a line of the other. */
+static void md_attach(struct text *t) {
+	bool markdown = !t->hex && t->lang != NULL && strcmp(lang_name(t->lang), "Markdown") == 0 && t->size <= (size_t)md_max;
+	char *data = markdown ? malloc(t->size + 1) : NULL;
+	size_t got = data != NULL ? file_read(t, 0, data, t->size) : 0;
+	if (data == NULL || got != t->size) {
+		free(data);
+		mdview_close(t->md);
+		t->md = NULL;
+		free(t->md_text);
+		t->md_text = NULL;
+		return;
+	}
+	size_t from = t->bom, used = 0, breaks = 0, crlf = 0;
+	for (size_t i = from; i < got; i++) {
+		if (data[i] == '\n') {
+			breaks++;
+			crlf += i > from && data[i - 1] == '\r';
+		}
+	}
+	bool strip = breaks > 0 && crlf == breaks;
+	char *plain = malloc(got + 1);
+	for (size_t i = from; plain != NULL && i < got; i++) {
+		if (!(strip && data[i] == '\r' && i + 1 < got && data[i + 1] == '\n')) {
+			plain[used++] = data[i];
+		}
+	}
+	free(data);
+	if (plain == NULL) {
+		return;
+	}
+	plain[used] = '\0';
+	bool ok = t->md != NULL ? mdview_reload(t->md, plain, used) : (t->md = mdview_open(t->path, plain, used)) != NULL;
+	if (!ok) {
+		free(plain);
+		mdview_close(t->md);
+		t->md = NULL;
+		free(t->md_text);
+		t->md_text = NULL;
+		return;
+	}
+	free(t->md_text);
+	t->md_text = plain;
+	t->md_text_length = used;
+}
+
+/* The line a place in the page's text is in, and where a line begins in it. */
+static size_t md_line_of(const struct text *t, size_t offset) {
+	size_t line = 0;
+	for (size_t i = 0; i < offset && i < t->md_text_length; i++) {
+		line += t->md_text[i] == '\n';
+	}
+	return line;
+}
+
+static size_t md_offset_of_line(const struct text *t, size_t line) {
+	size_t at = 0;
+	for (; line > 0 && at < t->md_text_length; at++) {
+		line -= t->md_text[at] == '\n';
+	}
+	return at;
+}
+#else
+static void md_attach(struct text *t) {
+	(void)t;
+}
+#endif
+
 /* Reads the file named in `t->path`: maps it, looks at what it is, splits the first of it into lines. */
 static bool text_load(struct text *t, char *error, size_t error_length) {
 	const char *path = t->path;
@@ -433,6 +515,7 @@ static bool text_load(struct text *t, char *error, size_t error_length) {
 		t->states_done = 1;
 		scan_to(t, 0, MIN(t->size, (size_t)index_eager));
 	}
+	md_attach(t);
 	free(head_bytes);
 	t->match = 0;
 	return true;
@@ -458,6 +541,10 @@ static void text_close(void *state) {
 	if (t->fd >= 0) {
 		close(t->fd);
 	}
+#ifdef HAVE_MD4C
+	mdview_close(t->md);
+#endif
+	free(t->md_text);
 	for (int i = 0; i < 3; i++) {
 		free(t->ring[i]);
 	}
@@ -699,8 +786,75 @@ static void draw_hex_row(struct text *t, size_t row, int x64, int y) {
 	ui_run_px((x64 + (10 + 50) * cell64 + 32) >> 6, y, ascii, hex_per_row, token_colour[C_STRING]);
 }
 
+static void status_line(struct text *t, int width, int height, size_t top_byte) {
+	int status_y = ui_px(height - status_height);
+	ui_fill_px(0, status_y, ui_width_px(), ui_px(status_height), colour_panel);
+	ui_font(font_size);
+	if (t->confirm != CONFIRM_NONE) {
+		char text[200];
+		edit_status(t, text, sizeof(text));
+		ui_text(padding, height - status_height + (status_height - ui_line_height()) / 2, text, width - 2 * padding,
+			colour_accent);
+	} else if (t->prompt != PROMPT_NONE) {
+		const char *label = t->prompt == PROMPT_SEARCH ? (t->buf != NULL ? "Find: " : "/") :
+			t->prompt == PROMPT_REPLACE ? "Replace: " : t->prompt == PROMPT_REPLACE_WITH ? "With: " : "Go to line: ";
+		int label_width = ui_text_width(label, strlen(label));
+		ui_text(padding, height - status_height + (status_height - ui_line_height()) / 2, label, 200, colour_accent);
+		field_draw(&t->field, padding + label_width, height - status_height, width - 2 * padding - label_width,
+			status_height, colour_panel, colour_text, colour_accent);
+	} else if (t->buf != NULL) {
+		char text[200];
+		edit_status(t, text, sizeof(text));
+		ui_text(padding, height - status_height + (status_height - ui_line_height()) / 2, text, width - 2 * padding,
+			t->notice[0] != '\0' ? colour_accent : colour_dim);
+	} else if (t->notice[0] != '\0') {
+		ui_text(padding, height - status_height + (status_height - ui_line_height()) / 2, t->notice,
+			width - 2 * padding, colour_accent);
+	} else if (rendering(t)) {
+		char text[200], zoom[24] = "";
+		if (text_font() != code_size) {
+			snprintf(zoom, sizeof(zoom), "   zoom %d%%", text_font() * 100 / code_size);
+		}
+#ifdef HAVE_MD4C
+		snprintf(text, sizeof(text), "Markdown   %d%%%s   e: edit   s: source%s", mdview_percent(t->md), zoom,
+			t->needle[0] != '\0' ? "   n/N: next/previous match" : "");
+#else
+		text[0] = '\0';
+#endif
+		ui_text(padding, height - status_height + (status_height - ui_line_height()) / 2, text, width - 2 * padding,
+			colour_dim);
+	} else {
+		char text[200];
+		size_t row_now = t->top + 1;
+		int percent = data_size(t) > 0 ? (int)((double)top_byte * 100 / (double)data_size(t)) : 0;
+		if (t->hex) {
+			snprintf(text, sizeof(text), "Bytes   offset %zx of %zx   %d%%", top_byte, t->size, percent);
+		} else {
+			char total[32];
+			snprintf(total, sizeof(total), t->complete ? "%zu" : "%zu+", line_total(t));
+			char zoom[24] = "";
+			if (text_font() != code_size) {
+				snprintf(zoom, sizeof(zoom), "   zoom %d%%", text_font() * 100 / code_size);
+			}
+			snprintf(text, sizeof(text), "%s   line %zu of %s   %d%%%s%s%s", lang_name(t->lang), row_now, total, percent,
+				t->wrap ? "   wrap" : "", zoom, t->needle[0] != '\0' ? "   n/N: next/previous match" : "");
+		}
+		ui_text(padding, height - status_height + (status_height - ui_line_height()) / 2, text, width - 2 * padding,
+			colour_dim);
+	}
+}
+
 static void text_paint(void *state, int width, int height) {
 	struct text *t = state;
+#ifdef HAVE_MD4C
+	if (rendering(t)) {
+		ui_font(text_font());
+		t->area_top = 0;
+		mdview_paint(t->md, 0, 0, width, height - status_height, text_font() * 100 / code_size);
+		status_line(t, width, height, 0);
+		return;
+	}
+#endif
 	static struct cell *cells;
 	static size_t cell_room;
 	static uint8_t *classes, *marks;
@@ -797,49 +951,7 @@ static void text_paint(void *state, int width, int height) {
 		int at = (int)((double)(bar_height - thumb) * (double)top_byte / (double)data_size(t));
 		ui_fill_px(ui_px(width - scrollbar_width - 2), y0 + at, ui_px(scrollbar_width), thumb, colour_line);
 	}
-	/* The status line. */
-	int status_y = ui_px(height - status_height);
-	ui_fill_px(0, status_y, ui_width_px(), ui_px(status_height), colour_panel);
-	ui_font(font_size);
-	if (t->confirm != CONFIRM_NONE) {
-		char text[200];
-		edit_status(t, text, sizeof(text));
-		ui_text(padding, height - status_height + (status_height - ui_line_height()) / 2, text, width - 2 * padding,
-			colour_accent);
-	} else if (t->prompt != PROMPT_NONE) {
-		const char *label = t->prompt == PROMPT_SEARCH ? (t->buf != NULL ? "Find: " : "/") :
-			t->prompt == PROMPT_REPLACE ? "Replace: " : t->prompt == PROMPT_REPLACE_WITH ? "With: " : "Go to line: ";
-		int label_width = ui_text_width(label, strlen(label));
-		ui_text(padding, height - status_height + (status_height - ui_line_height()) / 2, label, 200, colour_accent);
-		field_draw(&t->field, padding + label_width, height - status_height, width - 2 * padding - label_width,
-			status_height, colour_panel, colour_text, colour_accent);
-	} else if (t->buf != NULL) {
-		char text[200];
-		edit_status(t, text, sizeof(text));
-		ui_text(padding, height - status_height + (status_height - ui_line_height()) / 2, text, width - 2 * padding,
-			t->notice[0] != '\0' ? colour_accent : colour_dim);
-	} else if (t->notice[0] != '\0') {
-		ui_text(padding, height - status_height + (status_height - ui_line_height()) / 2, t->notice,
-			width - 2 * padding, colour_accent);
-	} else {
-		char text[200];
-		size_t row_now = t->top + 1;
-		int percent = data_size(t) > 0 ? (int)((double)top_byte * 100 / (double)data_size(t)) : 0;
-		if (t->hex) {
-			snprintf(text, sizeof(text), "Bytes   offset %zx of %zx   %d%%", top_byte, t->size, percent);
-		} else {
-			char total[32];
-			snprintf(total, sizeof(total), t->complete ? "%zu" : "%zu+", line_total(t));
-			char zoom[24] = "";
-			if (text_font() != code_size) {
-				snprintf(zoom, sizeof(zoom), "   zoom %d%%", text_font() * 100 / code_size);
-			}
-			snprintf(text, sizeof(text), "%s   line %zu of %s   %d%%%s%s%s", lang_name(t->lang), row_now, total, percent,
-				t->wrap ? "   wrap" : "", zoom, t->needle[0] != '\0' ? "   n/N: next/previous match" : "");
-		}
-		ui_text(padding, height - status_height + (status_height - ui_line_height()) / 2, text, width - 2 * padding,
-			colour_dim);
-	}
+	status_line(t, width, height, top_byte);
 }
 
 /* --- Search ------------------------------------------------------------------------------------------------------ */
@@ -943,6 +1055,15 @@ static bool file_find(const struct text *t, size_t from, size_t to, bool backwar
 static void edit_search(struct text *t, bool backward);
 
 static void search_next(struct text *t, bool backward) {
+#ifdef HAVE_MD4C
+	if (rendering(t)) {
+		if (t->needle[0] != '\0') {
+			t->matched = mdview_find(t->md, t->needle, backward, !t->matched);
+			core_say(t->matched ? "found page" : "not found page");
+		}
+		return;
+	}
+#endif
 	if (t->buf != NULL) {
 		edit_search(t, backward);
 		return;
@@ -1533,6 +1654,13 @@ static bool edit_enter_checked(struct text *t) {
 		}
 	}
 	t->buf = buf;
+#ifdef HAVE_MD4C
+	if (t->md != NULL && !t->show_source) {
+		/* From a page: at the top of it. */
+		t->top = md_line_of(t, mdview_source_at_top(t->md));
+		t->sub = 0;
+	}
+#endif
 	t->top = MIN(t->top, buffer_lines(buf) - 1);
 	t->caret = t->anchor = buffer_line_start(buf, t->top);
 	t->want_col = -1;
@@ -1698,6 +1826,7 @@ static bool edit_save(struct text *t, bool force) {
 
 /* Ends editing: the file is shown as it is on disk, or the viewer ends. */
 static void edit_finish(struct text *t, bool quit) {
+	size_t caret_line_now = t->buf != NULL ? buffer_line_of(t->buf, t->caret) : 0;
 	buffer_free(t->buf);
 	t->buf = NULL;
 	t->confirm = CONFIRM_NONE;
@@ -1708,6 +1837,11 @@ static void edit_finish(struct text *t, bool quit) {
 		return;
 	}
 	remap(t);
+#ifdef HAVE_MD4C
+	if (t->md != NULL && !t->show_source) {
+		mdview_show_source(t->md, md_offset_of_line(t, caret_line_now));
+	}
+#endif
 	if (t->text_cursor) {
 		t->text_cursor = false;
 		core_cursor(WIN_CURSOR_DEFAULT);
@@ -1884,6 +2018,11 @@ static void select_line(struct text *t, size_t offset) {
 
 static bool text_button(void *state, int x, int y, unsigned button, bool pressed, unsigned mods) {
 	struct text *t = state;
+#ifdef HAVE_MD4C
+	if (rendering(t)) {
+		return t->prompt == PROMPT_NONE && mdview_button(t->md, x, y, button, pressed);
+	}
+#endif
 	if (button != BTN_LEFT) {
 		return false;
 	}
@@ -1929,6 +2068,12 @@ static bool text_button(void *state, int x, int y, unsigned button, bool pressed
 static void text_motion(void *state, int x, int y, unsigned mods) {
 	struct text *t = state;
 	(void)mods;
+#ifdef HAVE_MD4C
+	if (rendering(t)) {
+		mdview_motion(t->md, x, y);
+		return;
+	}
+#endif
 	if (t->buf == NULL) {
 		return;
 	}
@@ -2102,6 +2247,25 @@ static bool edit_key(struct text *t, xkb_keysym_t sym, const char *text, unsigne
 
 /* --- Input -------------------------------------------------------------------------------------------------------- */
 
+#ifdef HAVE_MD4C
+/* `s`: the page of a Markdown file, or its source, in the same place. */
+static void show_source_toggle(struct text *t) {
+	if (!t->show_source) {
+		size_t line = md_line_of(t, mdview_source_at_top(t->md));
+		need_line(t, line);
+		t->top = MIN(line, t->line_count > 0 ? t->line_count - 1 : 0);
+		t->sub = 0;
+		t->show_source = true;
+		core_say("markdown source");
+	} else {
+		mdview_show_source(t->md, md_offset_of_line(t, t->top));
+		t->show_source = false;
+		core_say("markdown page");
+	}
+	core_redraw();
+}
+#endif
+
 static void zoom_text(struct text *t, int by) {
 	int before = font_step;
 	text_font();
@@ -2215,6 +2379,15 @@ static bool text_key(void *state, xkb_keysym_t sym, const char *text, unsigned m
 	if (zoom_key(t, sym)) {
 		return true; /* the plain keys too, as for a picture */
 	}
+#ifdef HAVE_MD4C
+	if (t->md != NULL && sym == XKB_KEY_s && mods == 0) {
+		show_source_toggle(t);
+		return true;
+	}
+	if (rendering(t) && mdview_key(t->md, sym, mods)) {
+		return true;
+	}
+#endif
 	switch (sym) {
 	case XKB_KEY_e:
 		edit_enter(t);
@@ -2284,6 +2457,11 @@ static bool text_key(void *state, xkb_keysym_t sym, const char *text, unsigned m
 		if (t->needle[0] != '\0') {
 			t->needle[0] = '\0';
 			t->matched = false;
+#ifdef HAVE_MD4C
+			if (t->md != NULL) {
+				mdview_find_clear(t->md);
+			}
+#endif
 			break;
 		}
 		return false;
@@ -2312,6 +2490,11 @@ static bool text_scroll(void *state, int x, int y, int delta, bool wheel, unsign
 		}
 		return true;
 	}
+#ifdef HAVE_MD4C
+	if (rendering(t)) {
+		return mdview_scroll(t->md, delta, wheel);
+	}
+#endif
 	if ((mods & WIN_SHIFT) != 0 && !t->wrap) {
 		t->left = MAX(0, t->left + delta * (wheel ? 8 : 1));
 		core_redraw();

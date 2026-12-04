@@ -156,6 +156,14 @@ int ui_run_px(int x, int y, const char *text, size_t length, uint32_t colour) {
 	return text_draw(canvas, x, y + font_ascent(), text, length, false, colour);
 }
 
+int ui_run_width64(const char *text, size_t length) {
+	int pen = 0;
+	for (const char *at = text; at < text + length;) {
+		pen += text_advance(text_character(&at));
+	}
+	return pen;
+}
+
 int ui_cell64(void) {
 	return text_advance('0');
 }

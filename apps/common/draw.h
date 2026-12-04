@@ -37,6 +37,11 @@ void picture_fill(struct picture *picture, int x, int y, int width, int height,
  */
 void font_open(const char *name, bool verbose);
 void font_close(void);
+/* Another font beside the first, for a bold or an italic or a monospace one: its place (1 and
+ * up), 0 if there is none. Fonts open on first use. */
+int font_add(const char *name);
+/* Which font the calls that follow are for (0: the first). The size is each font's own. */
+void font_use(int id);
 /* The size text is drawn at, in the picture's pixels. */
 void font_size_set(int size);
 /* Of the first font at that size, in pixels. */

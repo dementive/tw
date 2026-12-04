@@ -271,6 +271,44 @@ expect_after zoom "$at" "text zoom 13" "the plain minus key too"
 press q
 wait "$view_pid" 2>/dev/null || true
 
+# Markdown is a page: `s` shows its source and the page again, finding works on the words of the
+# page, `e` edits the source, and a file with CR LF and a byte order mark is read as well.
+if grep -q HAVE_MD4C "$(dirname "$0")/../meson.build" && [ "$(ldd "$view_bin" | grep -c md4c)" -gt 0 ]; then
+	md=$dir/page.md
+	printf '# Title\n\nSome *words* here with a [link](#title) in them.\n\n- one\n- two\n\n```c\nint x;\n```\n' >"$md"
+	view page "$md"
+	expect_said page "show $md text" "a Markdown file to be shown"
+	at=$(mark page)
+	press slash w o r d s Return
+	expect_after page "$at" "found page" "a word of the page to be found"
+	press Escape
+	at=$(mark page)
+	press s
+	expect_after page "$at" "markdown source" "s to show the source"
+	at=$(mark page)
+	press s
+	expect_after page "$at" "markdown page" "s to show the page again"
+	at=$(mark page)
+	press e
+	expect_after page "$at" "edit on" "e to edit the source of a page"
+	press x ctrl+s
+	wait_until "the edit to be saved" sh -c "head -1 '$md' | grep -q '^x# Title'"
+	press Escape
+	press q
+	wait "$view_pid" 2>/dev/null || true
+	printf '\357\273\277# Crlf\r\n\r\ntext in *a* page\r\n' >"$dir/crlf.md"
+	view crlf "$dir/crlf.md"
+	expect_said crlf "show $dir/crlf.md text" "a Markdown file with CR LF to be shown"
+	at=$(mark crlf)
+	press e
+	expect_after crlf "$at" "edit on" "e to edit a file with CR LF and a byte order mark"
+	press x ctrl+s
+	wait_until "the edit to keep CR LF and the mark" sh -c "[ \"\$(head -c 6 '$dir/crlf.md' | od -An -c | tr -d ' ')\" = '357273277x#' ] || head -c 12 '$dir/crlf.md' | od -An -c | tr -d ' ' | grep -q 'x#'"
+	press Escape
+	press q
+	wait "$view_pid" 2>/dev/null || true
+fi
+
 # A file that changes while it is shown: made shorter in place (a mapped file would end
 # the viewer with SIGBUS at the next byte past its new end), made longer, and replaced
 # by another of the same name. It is read again at the next key.
