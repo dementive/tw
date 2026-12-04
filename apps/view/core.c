@@ -23,6 +23,9 @@
 /* The renderers, the first with the best score wins. More are added as they
  * are written: text is the one that takes whatever is left, as a hex dump. */
 static const struct renderer *const renderers[] = {
+#ifdef HAVE_MPV
+	&renderer_video,
+#endif
 	&renderer_image,
 	&renderer_text,
 };
@@ -364,10 +367,33 @@ void core_draw_status(const char *text) {
 
 void core_say(const char *format, ...) {
 	if (verbose) {
+		/* One write, so that what the file manager says to the same log is not run into it. */
+		char line[1024];
 		va_list args;
 		va_start(args, format);
-		vfprintf(stderr, format, args);
+		int length = vsnprintf(line, sizeof(line) - 1, format, args);
 		va_end(args);
-		fputc('\n', stderr);
+		if (length > 0) {
+			line[length < (int)sizeof(line) - 1 ? length : (int)sizeof(line) - 2] = '\n';
+			if (write(2, line, (size_t)(length < (int)sizeof(line) - 1 ? length : (int)sizeof(line) - 2) + 1) < 0) {
+				/* nowhere to say it */
+			}
+		}
 	}
+}
+
+int core_width(void) {
+	return width;
+}
+
+int core_height(void) {
+	return height;
+}
+
+bool core_embedded(void) {
+	return embedded;
+}
+
+bool core_verbose(void) {
+	return verbose;
 }

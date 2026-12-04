@@ -373,7 +373,7 @@ selected file inside its window (arrows go through the folder, Escape or
 Space closes, Enter opens a window of its own), and `tw-view file` is the
 window on its own, with the other files of the folder one arrow key away. Each
 format needs its library at build time, and one that is not there is left out
-of the build: `libjpeg-turbo libwebp libheif libjxl libraw giflib`. SVG
+of the build: `libjpeg-turbo libwebp libheif libjxl libraw giflib mpv` (mpv for video and sound). SVG
 needs `librsvg` (`rsvg-convert`) and the formats ffmpeg reads (BMP, TIFF,
 ICO...) need `ffmpeg`, both at run time. To make it open pictures and text
 (it takes them from Firefox):

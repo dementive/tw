@@ -1321,8 +1321,8 @@ held. The mouse back and forward buttons go back and forward.
 ## The viewer: tw-view
 
 `tw-view` (`apps/view/`) shows a file: the one given and the others in its
-folder, which the arrow keys go through. Text with colours and pictures are
-done; the rest (video, 3D meshes, drawings and CAD) is staged in the plan the
+folder, which the arrow keys go through. Text with colours, pictures and video
+are done; the rest (3D meshes, drawings and CAD) is staged in the plan the
 owner approved, one renderer at a time. It runs only while it is looked at.
 
 **One viewer, two ways of being shown.** `core.c` is the viewer: the list of
@@ -1412,6 +1412,31 @@ cache holds two). That is the price of full-size zoom and instant flipping;
 decoding a reduced size first (JPEG can at 1/2, 1/4 and 1/8) and the full one
 when zoomed in is the way to make it smaller, and has not been done. Nothing
 runs while idle (0 context switches in 3 s).
+
+**Video and sound** (`video.c`) are libmpv's software renderer drawing into the
+viewer's own picture (`bgr0`, straight into the shared memory in Quick
+Look), so one path serves a window and the file manager. mpv decodes (`hwdec`
+`auto-copy` in `config.h`: by the graphics chip when it can, the frames
+copied back) and plays the sound; its own controls, scripts and the owner's
+mpv settings are all off, the controls are the strip at the bottom (play
+state, a seek bar, time, volume). mpv calls two thread-safe callbacks when an
+event or a frame is waiting; they write an eventfd the viewer's loop is
+already polling, so a paused video runs nothing (3 context switches in 3 s over
+all of mpv's 35 threads, none in the viewer's own) and a playing one runs on
+the frames. Keys: `p` or `k` (Space too in a window of its own; in Quick Look it
+closes) pause, `,` and `.` seek 5 s, Shift+Left and Right 10 s, Up and Down and the
+wheel the volume, `m` mute, `[` and `]` the speed, `l` loops, `Home` goes to the
+start, `f` is fullscreen (own window), a click on the picture pauses and a
+double click is fullscreen, a click or drag on the bar seeks (by keyframes
+while dragging, exactly when let go). With `keep-open` the file pauses on its
+last frame at the end and `p` plays it again. While one plays the viewer
+asks for the screen to be kept on and for the window to be marked as video
+(`zwp_idle_inhibitor_v1` and `wp_content_type_v1`, `win_inhibit()` and
+`win_content_video()` in `win.c`; in Quick Look it sends `VP_INHIBIT` and
+tw-files sets them on its own window), so tw neither blanks the screen nor caps
+the frames on battery. Audio files play the same way and show their cover. A
+1080p30 clip (software-rendered) costs 225 MB resident and about a quarter of
+a core in the viewer's thread, the decoders' threads on top.
 
 **In tw-files** (`quick.c`): Space on a selected file opens it (a space goes
 into the type-ahead instead when some name has one there), Escape or Space

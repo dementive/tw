@@ -74,6 +74,8 @@ void quick_close(void) {
 	map_count = 0;
 	sent_width = sent_height = 0;
 	title_restore();
+	win_inhibit(false);
+	win_content_video(false);
 	win_cursor(WIN_CURSOR_DEFAULT);
 	say("quick closed");
 	win_redraw();
@@ -126,6 +128,11 @@ static void ready(void) {
 			break;
 		case VP_CURSOR:
 			win_cursor((enum win_cursor)message.a);
+			break;
+		case VP_INHIBIT:
+			/* A video is playing: the screen stays on, and tw does not slow the window. */
+			win_inhibit(message.a != 0);
+			win_content_video(message.a != 0);
 			break;
 		case VP_SELECT:
 			select_entry(message.a);

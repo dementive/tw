@@ -139,6 +139,39 @@ if grep -q 'Sanitizer\|runtime error' "$run_dir/pic.log"; then
 	fail "sanitizer report in tw-view on pictures"
 fi
 
+# Video, by libmpv drawn into the picture: it plays, pauses with nothing drawn
+# while paused, seeks, ends, starts again, and the sound's volume keys do not
+# end the viewer. Only where ffmpeg can make a clip to play.
+if command -v ffmpeg >/dev/null 2>&1; then
+	vids=$run_dir/vids
+	mkdir -p "$vids"
+	ffmpeg -v error -y -f lavfi -i testsrc=size=160x90:rate=10 -t 2 -c:v mpeg4 "$vids/clip.mp4" ||
+		fail "ffmpeg could not make a clip"
+	view video "$vids/clip.mp4"
+	expect_said video "show $vids/clip.mp4 video" "the clip to be shown by the video renderer"
+	expect_said video "video loaded clip.mp4" "the clip to load"
+	press p
+	sleep 0.4
+	drawn=$(lines video)
+	sleep 1
+	[ "$(lines video)" -eq "$drawn" ] || fail "tw-view drew again while a video was paused"
+	press comma period shift+Right shift+Left Up Down m m bracketright bracketleft Home p
+	at=$(mark video)
+	expect_after video "$at" "video ended" "the clip to play to its end"
+	at=$(mark video)
+	press p
+	expect_after video "$at" "video restarted" "p to play it again from the start"
+	press i i
+	kill -0 "$view_pid" || fail "tw-view ended on a video's keys"
+	press Escape
+	status=0
+	wait "$view_pid" || status=$?
+	[ "$status" -eq 0 ] || fail "tw-view exited with status $status after a video"
+	if grep -q 'Sanitizer\|runtime error' "$run_dir/video.log"; then
+		fail "sanitizer report in tw-view on a video"
+	fi
+fi
+
 # A file that is not there says so, and a folder is not shown as text.
 view missing "$dir/nowhere.txt"
 expect_said missing "show $dir/nowhere.txt error" "an error page for a file that is not there"

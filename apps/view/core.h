@@ -43,6 +43,9 @@ struct renderer {
 
 extern const struct renderer renderer_text;
 extern const struct renderer renderer_image;
+#ifdef HAVE_MPV
+extern const struct renderer renderer_video;
+#endif
 /* Ends what the image renderer has running and lets go of what it holds. */
 void renderer_image_shutdown(void);
 
@@ -83,6 +86,13 @@ void core_motion(int x, int y, unsigned mods);
 void core_scroll(int x, int y, int delta, bool wheel, unsigned mods);
 void core_timer_fired(void);
 const char *core_current_path(void);
+bool core_verbose(void);
+int core_width(void);
+int core_height(void);
+/* Shown inside the file manager, not in a window of its own. */
+bool core_embedded(void);
+/* Fullscreen and back, in a window of its own. */
+void core_fullscreen_toggle(void);
 /* The file `delta` places on in the list (wrapping), or NULL if there is no other. */
 const char *core_path_at(long delta);
 /* Takes the file shown out of the list and shows the next. */

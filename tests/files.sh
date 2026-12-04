@@ -386,6 +386,22 @@ press Escape
 expect_after ops "$at" "quick closed" "Escape to close Quick Look"
 no_viewers() { [ -z "$(viewers)" ]; }
 wait_until "the viewer to be gone" no_viewers
+# A video inside the window: libmpv draws into the viewer's picture, frames come
+# over, and ending Quick Look ends the player too.
+if command -v ffmpeg >/dev/null 2>&1; then
+	ffmpeg -v error -y -f lavfi -i testsrc=size=160x90:rate=10 -t 2 -c:v mpeg4 "$work/zz-video.mp4" ||
+		fail "ffmpeg could not make a clip"
+	press ctrl+r
+	select_file zz-video.mp4 z z minus v
+	at=$(mark ops)
+	press space
+	expect_after ops "$at" "quick frame" "Space to show a video inside the window"
+	wait_until "the player to load the clip" grep -q "^video loaded zz-video.mp4" "$run_dir/ops.log"
+	at=$(mark ops)
+	press Escape
+	expect_after ops "$at" "quick closed" "Escape to close Quick Look on a video"
+	wait_until "the viewer to be gone after a video" no_viewers
+fi
 # Space again with nothing selected has nothing to show.
 press Escape Escape
 at=$(mark ops)

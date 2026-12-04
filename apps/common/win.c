@@ -12,8 +12,10 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
+#include "content-type-v1-client-protocol.h"
 #include "cursor-shape-v1-client-protocol.h"
 #include "fractional-scale-v1-client-protocol.h"
+#include "idle-inhibit-unstable-v1-client-protocol.h"
 #include "viewporter-client-protocol.h"
 #include "win.h"
 #include "xdg-shell-client-protocol.h"
@@ -46,6 +48,11 @@ static struct wp_viewporter *viewporter;
 static struct wp_fractional_scale_manager_v1 *scale_manager;
 static struct wp_cursor_shape_manager_v1 *cursor_shapes;
 static struct wp_cursor_shape_device_v1 *cursor;
+static struct zwp_idle_inhibit_manager_v1 *inhibit_manager;
+static struct zwp_idle_inhibitor_v1 *inhibitor;
+static struct wp_content_type_manager_v1 *content_manager;
+static struct wp_content_type_v1 *content_type;
+static bool want_inhibit, want_video, want_fullscreen;
 static struct wl_data_device_manager *data_manager;
 static struct wl_data_device *data_device;
 static uint32_t last_serial; /* of the last key or click: what taking the clipboard needs */
@@ -89,6 +96,52 @@ static void arm(int fd, int first_ms, int every_ms) {
 
 void win_timer(int ms) {
 	arm(timer_fd, ms, 0);
+}
+
+void win_inhibit(bool on) {
+	want_inhibit = on;
+	if (surface == NULL || inhibit_manager == NULL) {
+		return;
+	}
+	if (on && inhibitor == NULL) {
+		inhibitor = zwp_idle_inhibit_manager_v1_create_inhibitor(inhibit_manager, surface);
+	} else if (!on && inhibitor != NULL) {
+		zwp_idle_inhibitor_v1_destroy(inhibitor);
+		inhibitor = NULL;
+	}
+	if (display != NULL) {
+		wl_display_flush(display);
+	}
+}
+
+void win_content_video(bool on) {
+	want_video = on;
+	if (surface == NULL || content_manager == NULL) {
+		return;
+	}
+	if (content_type == NULL) {
+		content_type = wp_content_type_manager_v1_get_surface_content_type(content_manager, surface);
+	}
+	wp_content_type_v1_set_content_type(content_type, on ? WP_CONTENT_TYPE_V1_TYPE_VIDEO : WP_CONTENT_TYPE_V1_TYPE_NONE);
+	if (display != NULL) {
+		wl_display_flush(display);
+	}
+}
+
+void win_fullscreen(bool on) {
+	want_fullscreen = on;
+	if (toplevel == NULL) {
+		return;
+	}
+	if (on) {
+		xdg_toplevel_set_fullscreen(toplevel, NULL);
+	} else {
+		xdg_toplevel_unset_fullscreen(toplevel);
+	}
+}
+
+bool win_is_fullscreen(void) {
+	return want_fullscreen;
 }
 
 void win_title(const char *title) {
@@ -206,6 +259,11 @@ void win_open(void) {
 		fractional = wp_fractional_scale_manager_v1_get_fractional_scale(scale_manager, surface);
 		wp_fractional_scale_v1_add_listener(fractional, &scale_listener, NULL);
 	}
+	if (want_fullscreen) {
+		xdg_toplevel_set_fullscreen(toplevel, NULL);
+	}
+	win_inhibit(want_inhibit);
+	win_content_video(want_video);
 	wl_surface_commit(surface);
 }
 
@@ -725,6 +783,10 @@ static void registry_global(void *data, struct wl_registry *from, uint32_t name,
 	} else if (strcmp(interface, wp_cursor_shape_manager_v1_interface.name) == 0) {
 		cursor_shapes = wl_registry_bind(from, name,
 			&wp_cursor_shape_manager_v1_interface, 1);
+	} else if (strcmp(interface, zwp_idle_inhibit_manager_v1_interface.name) == 0) {
+		inhibit_manager = wl_registry_bind(from, name, &zwp_idle_inhibit_manager_v1_interface, 1);
+	} else if (strcmp(interface, wp_content_type_manager_v1_interface.name) == 0) {
+		content_manager = wl_registry_bind(from, name, &wp_content_type_manager_v1_interface, 1);
 	} else if (strcmp(interface, wl_data_device_manager_interface.name) == 0) {
 		data_manager = wl_registry_bind(from, name, &wl_data_device_manager_interface, 3);
 	} else if (app->global != NULL) {
@@ -863,6 +925,8 @@ void win_disconnect(void) {
 			(struct wl_proxy *)buffer, (struct wl_proxy *)fractional, (struct wl_proxy *)viewport,
 			(struct wl_proxy *)toplevel, (struct wl_proxy *)xdg_surface,
 			(struct wl_proxy *)surface, (struct wl_proxy *)cursor, (struct wl_proxy *)pointer,
+			(struct wl_proxy *)inhibitor, (struct wl_proxy *)content_type, (struct wl_proxy *)inhibit_manager,
+			(struct wl_proxy *)content_manager,
 			(struct wl_proxy *)keyboard, (struct wl_proxy *)data_device, (struct wl_proxy *)data_manager,
 			(struct wl_proxy *)seat, (struct wl_proxy *)compositor,
 			(struct wl_proxy *)shm, (struct wl_proxy *)wm_base, (struct wl_proxy *)viewporter,

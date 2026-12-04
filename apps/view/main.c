@@ -385,6 +385,15 @@ void core_watch(int fd, void (*ready)(void)) {
 void core_inhibit(bool on) {
 	if (embedded) {
 		send_simple(VP_INHIBIT, on ? 1 : 0);
+	} else {
+		win_inhibit(on);
+		win_content_video(on);
+	}
+}
+
+void core_fullscreen_toggle(void) {
+	if (!embedded) {
+		win_fullscreen(!win_is_fullscreen());
 	}
 }
 
@@ -463,7 +472,9 @@ int main(int argc, char **argv) {
 		core_files(paths, count, index);
 		win_open();
 		win_run();
+		core_exit(); /* the renderer may still have something of the window's to let go of */
 		win_disconnect();
+		return 0;
 	}
 	core_exit();
 	return 0;

@@ -297,6 +297,10 @@ app_protocols = [
 	protocol_code['xdg-activation-v1'],
 	client_header['cursor-shape-v1'],
 	protocol_code['cursor-shape-v1'],
+	client_header['idle-inhibit-unstable-v1'],
+	protocol_code['idle-inhibit-unstable-v1'],
+	client_header['content-type-v1'],
+	protocol_code['content-type-v1'],
 	# Cursor-shape's code refers to the tablet protocol's tools.
 	protocol_code['tablet-v2'],
 ]
@@ -313,6 +317,7 @@ view_formats = {
 	'HAVE_HEIF': ['libheif'],
 	'HAVE_JXL': ['libjxl'],
 	'HAVE_RAW': ['libraw'],
+	'HAVE_MPV': ['mpv'],
 }
 foreach macro, packages : view_formats
 	found = []
@@ -425,6 +430,7 @@ if apps_draw
 		'apps/view/core.c',
 		'apps/view/text.c',
 		'apps/view/pic.c',
+		'apps/view/video.c',
 		'apps/view/decode.c',
 		'apps/view/exif.c',
 		'apps/view/highlight.c',

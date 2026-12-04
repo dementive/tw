@@ -74,6 +74,12 @@ int win_px(int logical);
 /* The scale in 120ths (120 is 1). */
 int win_scale(void);
 void win_title(const char *title);
+/* Keeps the screen on while true (a video plays): an idle inhibitor on the window. */
+void win_inhibit(bool on);
+/* Says the window is showing video, so that the compositor does not slow it. */
+void win_content_video(bool on);
+void win_fullscreen(bool on);
+bool win_is_fullscreen(void);
 void win_cursor(enum win_cursor shape);
 /* Calls app->timer once after `ms`; 0 stops it. */
 void win_timer(int ms);

@@ -37,11 +37,19 @@ bool verbose;
 
 void say(const char *format, ...) {
 	if (verbose) {
+		/* One write: Quick Look's viewer says things to the same log. */
+		char line[1024];
 		va_list args;
 		va_start(args, format);
-		vfprintf(stderr, format, args);
+		int length = vsnprintf(line, sizeof(line) - 1, format, args);
 		va_end(args);
-		fputc('\n', stderr);
+		if (length > 0) {
+			int used = length < (int)sizeof(line) - 1 ? length : (int)sizeof(line) - 2;
+			line[used] = '\n';
+			if (write(2, line, (size_t)used + 1) < 0) {
+				/* nowhere to say it */
+			}
+		}
 	}
 }
 

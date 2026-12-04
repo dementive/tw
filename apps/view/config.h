@@ -44,6 +44,12 @@ enum {
 	image_preload_file_max = 96 << 20,
 };
 
+/* Video: how mpv decodes ("no" in software, "auto-copy" by the graphics chip
+ * with the frames copied back, which is what drawing into a picture needs),
+ * and where its sound goes ("" for its own choice). */
+static const char video_hwdec[] = "auto-copy";
+static const char video_audio_output[] = "";
+
 /* The font, as fontconfig names one: monospace, as the text is set on a grid
  * (the program draws with one font). */
 static const char font[] = "monospace";
