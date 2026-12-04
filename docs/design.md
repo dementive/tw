@@ -1236,7 +1236,8 @@ watched. Split view (F3) is not done yet.
 file or folder, or the folder shown when nothing is selected), `%F`, `%n` and
 `%d` filled in and quoted, and which selections it is offered for. The one
 the owner had, "Open Terminal Here", runs `footclient` (or `foot`) in the
-folder. Alt+Return (or Properties in the menus) shows a dialog: kind,
+folder, and has Alt+T: an action with a key runs on it for the folder shown,
+whatever is selected. Alt+Return (or Properties in the menus) shows a dialog: kind,
 location, size (a folder's item count), modified and accessed times,
 permissions as text and octal, owner and group, a link's target, a folder's
 free space; for several items their number and the size of the files. It is

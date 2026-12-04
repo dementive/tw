@@ -75,7 +75,9 @@ static const char icon_theme_fallback[] = "breeze-dark";
  * Custom actions, as Thunar's uca.xml has them: entries in the menus that
  * run a command. The command is run by /bin/sh; %f is the one file or folder
  * (the folder shown, when nothing is selected), %F all those selected, %n the
- * name of the one, %d the folder shown, each quoted for the shell.
+ * name of the one, %d the folder shown, each quoted for the shell. An action
+ * with a key (`sym`, with exactly `mods` held) runs on that key for the
+ * folder shown, whatever is selected.
  */
 static const struct custom_action {
 	const char *name;
@@ -83,9 +85,11 @@ static const struct custom_action {
 	bool on_folder;   /* offered for one folder selected */
 	bool on_files;    /* for files selected */
 	bool on_nothing;  /* for the folder shown, with nothing selected */
+	unsigned mods;
+	xkb_keysym_t sym; /* 0: no key */
 } custom_actions[] = {
 	{"Open Terminal Here", "footclient --working-directory %f || exec foot --working-directory %f",
-		true, false, true},
+		true, false, true, WIN_ALT, XKB_KEY_t},
 };
 
 /* Colours, as 0xRRGGBB. Dark, near the owner's GTK theme. */

@@ -348,6 +348,13 @@ click
 wait_until "the custom action to run its command" exists "$run_dir/term-ran"
 grep -q -- "--working-directory $work" "$run_dir/term-ran" || fail "the terminal was not asked for the folder shown: $(cat "$run_dir/term-ran")"
 press ctrl+1
+# Alt+T is the same action from the keyboard, for the folder shown even with
+# something selected.
+rm -f "$run_dir/term-ran"
+select_file renamed.txt r e n
+press alt+t
+wait_until "Alt+T to run the terminal command" exists "$run_dir/term-ran"
+grep -q -- "--working-directory $work" "$run_dir/term-ran" || fail "Alt+T did not ask for the folder shown: $(cat "$run_dir/term-ran")"
 
 # Shift+Delete asks first, and Escape leaves it alone.
 select_file renamed.txt r e n

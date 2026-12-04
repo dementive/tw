@@ -742,10 +742,13 @@ static void quote_append(char **out, const char *text) {
 	free(quoted);
 }
 
-static void custom_run(size_t index) {
+static void custom_run(size_t index, bool folder_shown) {
 	const struct custom_action *action = &custom_actions[index];
 	long *indexes;
 	size_t count = selected_indexes(&indexes);
+	if (folder_shown) {
+		count = 0; /* a key is for the folder, whatever is selected */
+	}
 	char *command = strdup(""), *first = NULL, *all = strdup(""), *name = NULL;
 	for (size_t i = 0; i < count; i++) {
 		char *path = entry_path(&view->folder, &view->folder.entries[indexes[i]]);
@@ -1078,7 +1081,7 @@ static void menu_picked(int id) {
 		break;
 	default:
 		if (id >= MENU_CUSTOM) {
-			custom_run((size_t)(id - MENU_CUSTOM));
+			custom_run((size_t)(id - MENU_CUSTOM), false);
 		}
 		break;
 	}
@@ -1164,6 +1167,14 @@ bool actions_key(xkb_keysym_t sym, const char *text, unsigned mods) {
 	if (sym == XKB_KEY_Escape && mods == 0 && card_shown) {
 		job_cancel();
 		return true;
+	}
+	for (size_t i = 0; i < sizeof(custom_actions) / sizeof(custom_actions[0]); i++) {
+		if (custom_actions[i].sym == sym && custom_actions[i].mods == mods && sym != 0) {
+			if (!view->folder.trash) {
+				custom_run(i, true);
+			}
+			return true;
+		}
 	}
 	return false;
 }
