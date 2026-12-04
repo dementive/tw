@@ -34,6 +34,12 @@ void apps_free(struct apps *apps);
  * those that name a type it is a kind of (a text file for a program of
  * "text/plain"). Indices into apps->list; returns how many. */
 size_t apps_for(const struct apps *apps, const char *type, size_t *found, size_t max);
+/* Makes a program the one that opens a type: the line `type=id;` of the
+ * [Default Applications] group of mimeapps.list in the user's config folder
+ * (`file` if given, for tests), put in place of the one there and the rest of the
+ * file as it was; written whole to a new file and renamed over. This is what
+ * xdg-open, a browser and every file manager read. False if it cannot be written. */
+bool apps_set_default(const char *file, const char *type, const char *id);
 /* The Exec line as the program and its arguments, for these files: %f %u take
  * the first, %F %U all of them, %c the name, %i %k and the deprecated codes
  * are dropped or filled. NULL-ended, in new strings; NULL for a line that

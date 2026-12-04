@@ -541,9 +541,12 @@ static struct {
 	long *shown;           /* the items that match, best first */
 	size_t shown_count;
 	size_t selected;       /* a place in `shown` */
-	void (*done)(long index, void *data);
+	void (*done)(long index, bool checked, void *data);
 	void *data;
+	char *check_label;     /* a box under the list, or NULL */
+	bool checked;
 	int x, y, width, row_height, first;
+	int check_y;           /* where the box is, as last drawn */
 } picker;
 
 enum {
@@ -577,7 +580,8 @@ static void picker_filter(void) {
 	picker.first = 0;
 }
 
-void picker_open(const char *title, char *const *labels, size_t count, void (*done)(long index, void *data), void *data) {
+void picker_open(const char *title, char *const *labels, size_t count,
+		void (*done)(long index, bool checked, void *data), void *data) {
 	picker_close();
 	picker.title = strdup(title);
 	picker.labels = calloc(count + 1, sizeof(char *));
@@ -592,6 +596,14 @@ void picker_open(const char *title, char *const *labels, size_t count, void (*do
 	picker_filter();
 }
 
+void picker_checkbox(const char *label) {
+	if (picker.open) {
+		free(picker.check_label);
+		picker.check_label = strdup(label);
+		picker.checked = false;
+	}
+}
+
 bool picker_is_open(void) {
 	return picker.open;
 }
@@ -601,6 +613,7 @@ void picker_close(void) {
 		return;
 	}
 	free(picker.title);
+	free(picker.check_label);
 	for (size_t i = 0; i < picker.count; i++) {
 		free(picker.labels[i]);
 	}
@@ -618,7 +631,7 @@ void picker_draw(int window_width, int window_height) {
 	int line = ui_line_height(), row = line + 10;
 	int width = MIN(picker_width, window_width - 40);
 	size_t rows = MIN(picker.shown_count, (size_t)picker_rows);
-	int height = 16 + line + 10 + line + 12 + 8 + (int)MAX(rows, 1) * row + 12;
+	int height = 16 + line + 10 + line + 12 + 8 + (int)MAX(rows, 1) * row + 12 + (picker.check_label != NULL ? row + 4 : 0);
 	int x = (window_width - width) / 2, y = MAX(20, (window_height - height) / 4);
 	picker.x = x;
 	picker.y = y;
@@ -652,26 +665,39 @@ void picker_draw(int window_width, int window_height) {
 		}
 		ui_text(x + 18, ry + 5, picker.labels[picker.shown[at]], width - 36, selected ? 0xffffff : colour_text);
 	}
+	if (picker.check_label != NULL) {
+		/* The box under the list: ticked with Tab or a click. */
+		int cy = list_y + (int)MAX(rows, 1) * row + 8;
+		picker.check_y = cy;
+		ui_fill(x + 12, cy - 6, width - 24, 1, colour_line);
+		ui_round(x + 16, cy + (row - 16) / 2, 16, 16, 4, picker.checked ? colour_accent : colour_field, 255);
+		ui_frame(x + 16, cy + (row - 16) / 2, 16, 16, colour_line);
+		if (picker.checked) {
+			ui_text(x + 19, cy + (row - line) / 2, "\xe2\x9c\x93", 14, 0xffffff);
+		}
+		ui_text(x + 40, cy + (row - line) / 2, picker.check_label, width - 56, colour_text);
+	}
 }
 
 /* Leaves without picking: the one that asked is told, with -1, so that it can let go of what it kept. */
 static void picker_cancel(void) {
-	void (*done)(long, void *) = picker.done;
+	void (*done)(long, bool, void *) = picker.done;
 	void *data = picker.data;
 	picker_close();
 	if (done != NULL) {
-		done(-1, data);
+		done(-1, false, data);
 	}
 }
 
 /* Picks the one selected, closing the panel first. */
 static void picker_pick(void) {
 	long index = picker.shown_count > 0 ? picker.shown[picker.selected] : -1;
-	void (*done)(long, void *) = picker.done;
+	bool checked = picker.checked;
+	void (*done)(long, bool, void *) = picker.done;
 	void *data = picker.data;
 	picker_close();
 	if (done != NULL) {
-		done(index, data);
+		done(index, checked, data);
 	}
 }
 
@@ -683,6 +709,8 @@ bool picker_key(xkb_keysym_t sym, const char *text, unsigned mods) {
 		picker_cancel();
 	} else if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) {
 		picker_pick();
+	} else if (sym == XKB_KEY_Tab && picker.check_label != NULL) {
+		picker.checked = !picker.checked;
 	} else if (sym == XKB_KEY_Down || (sym == XKB_KEY_n && (mods & WIN_CTRL) != 0)) {
 		picker.selected = picker.shown_count > 0 ? (picker.selected + 1) % picker.shown_count : 0;
 	} else if (sym == XKB_KEY_Up || (sym == XKB_KEY_p && (mods & WIN_CTRL) != 0)) {
@@ -705,6 +733,11 @@ bool picker_click(int x, int y) {
 		return false;
 	}
 	int list_y = picker.y + 14 + ui_line_height() + 8 + ui_line_height() + 12 + 8;
+	if (picker.check_label != NULL && x >= picker.x && x < picker.x + picker.width && y >= picker.check_y &&
+			y < picker.check_y + picker.row_height) {
+		picker.checked = !picker.checked;
+		return true;
+	}
 	if (x >= picker.x && x < picker.x + picker.width && y >= list_y && picker.row_height > 0) {
 		size_t at = (size_t)picker.first + (size_t)((y - list_y) / picker.row_height);
 		if (at < picker.shown_count && (y - list_y) / picker.row_height < picker_rows) {

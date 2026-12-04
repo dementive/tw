@@ -290,6 +290,110 @@ size_t apps_for(const struct apps *apps, const char *type, size_t *found, size_t
 	return used;
 }
 
+/* The user's mimeapps.list, in a new string. */
+static char *mimeapps_path(void) {
+	const char *config = getenv("XDG_CONFIG_HOME"), *home = getenv("HOME");
+	char *base = config != NULL && config[0] == '/' ? strdup(config) : home != NULL ? path_join(home, ".config") : NULL;
+	char *file = base != NULL ? path_join(base, "mimeapps.list") : NULL;
+	free(base);
+	return file;
+}
+
+bool apps_set_default(const char *file, const char *type, const char *id) {
+	char *own = file == NULL ? mimeapps_path() : NULL;
+	const char *path = file != NULL ? file : own;
+	char *text = path != NULL ? read_all(path) : NULL;
+	if (path == NULL) {
+		return false;
+	}
+	if (text == NULL) {
+		text = strdup("");
+	}
+	char *out = text != NULL ? malloc(strlen(text) + strlen(type) + strlen(id) + 64) : NULL;
+	if (out == NULL) {
+		free(text);
+		free(own);
+		return false;
+	}
+	size_t used = 0, type_length = strlen(type);
+	bool in_defaults = false, section_seen = false, written = false;
+	size_t group_end = 0;
+	/* Line by line: the line of the type in the group is replaced; if the group has none the line
+	 * goes at the end of it; if there is no group it is made at the end of the file. */
+	const char *line = text;
+	while (*line != '\0') {
+		const char *end = strchr(line, '\n');
+		size_t length = end != NULL ? (size_t)(end - line) : strlen(line);
+		bool header = line[0] == '[';
+		if (header && in_defaults && !written) {
+			/* After the last line of the group that has something in it, not after its blank ones. */
+			char added[1024];
+			size_t add = (size_t)snprintf(added, sizeof(added), "%s=%s;\n", type, id);
+			memmove(out + group_end + add, out + group_end, used - group_end);
+			memcpy(out + group_end, added, add);
+			used += add;
+			written = true;
+		}
+		if (header) {
+			in_defaults = strncmp(line, "[Default Applications]", 22) == 0;
+			section_seen = section_seen || in_defaults;
+		}
+		if (in_defaults && !header && length > type_length && strncmp(line, type, type_length) == 0 && line[type_length] == '=') {
+			if (!written) {
+				used += (size_t)sprintf(out + used, "%s=%s;\n", type, id);
+				written = true;
+			}
+		} else {
+			memcpy(out + used, line, length);
+			used += length;
+			if (end != NULL) {
+				out[used++] = '\n';
+			}
+			if (in_defaults && length > 0) {
+				group_end = used;
+			}
+		}
+		line = end != NULL ? end + 1 : line + length;
+	}
+	out[used] = '\0';
+	/* The text may be longer than room for the lines added: it was sized with some to spare. */
+	char *result = NULL;
+	if (!written) {
+		bool newline = used > 0 && out[used - 1] != '\n';
+		if (asprintf(&result, "%s%s%s%s=%s;\n", out, newline ? "\n" : "", section_seen ? "" : "[Default Applications]\n",
+				type, id) < 0) {
+			result = NULL;
+		}
+		free(out);
+	} else {
+		result = out;
+	}
+	free(text);
+	bool ok = result != NULL;
+	if (ok) {
+		char *folder = path_parent(path);
+		if (folder != NULL) {
+			mkdir(folder, 0755);
+		}
+		free(folder);
+		char *temporary = NULL;
+		ok = asprintf(&temporary, "%s.tw-new", path) >= 0;
+		FILE *out_file = ok ? fopen(temporary, "w") : NULL;
+		ok = out_file != NULL && fputs(result, out_file) >= 0;
+		if (out_file != NULL) {
+			ok = fclose(out_file) == 0 && ok;
+		}
+		ok = ok && rename(temporary, path) == 0;
+		if (!ok && temporary != NULL) {
+			unlink(temporary);
+		}
+		free(temporary);
+	}
+	free(result);
+	free(own);
+	return ok;
+}
+
 /* --- Making the command ------------------------------------------------------------------ */
 
 bool app_takes_many(const struct app *app) {

@@ -1245,7 +1245,14 @@ then the entries that name the type, then those that name a type it is a kind
 of. The `Exec` line is read as the Desktop Entry Specification says (quotes,
 `%f %F %u %U %c %k`; the rest dropped), run without a shell; one that takes a
 single file is run once for each; `Terminal=true` goes after `terminal_command`
-in `config.h`. Double click still goes to `xdg-open`.
+in `config.h`. Double click still goes to `xdg-open`. **Make it the default:** the
+panel has a box under the list (Tab or a click ticks it) that, when the
+program is picked, makes it the one for the file's type: the line
+`type=id;` of `[Default Applications]` in `~/.config/mimeapps.list` is put in
+place of the one there, the rest of the file left as it was (written whole to a
+new file and renamed over). That is the file `xdg-open`, browsers and other
+file managers read, so it holds everywhere, and the next Open With menu lists
+the program first.
 
 **Icons** (`icons.c`, `mime.c`, `look.c`). An entry's type is from
 shared-mime-info (the user's `~/.local/share/mime` and the system's, **added together**: a user's database that `update-mime-database` made empty must not hide the system's, which it once did, leaving every file `application/octet-stream` and so with no thumbnail): the name's glob patterns (the longest

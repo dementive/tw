@@ -92,9 +92,13 @@ void dialog_set_text(const char *text);
  * A panel with a line to type in and the items that match what is typed, best
  * first (fuzzy, as for folders): Up and Down move, Return picks, Escape leaves,
  * a click picks. `done` is called with the index of the label picked, or -1
- * if it was left without one. For "Open With, Other Application" and the like.
+ * if it was left without one, and whether the box under the list was ticked. For
+ * "Open With, Other Application" and the like.
  */
-void picker_open(const char *title, char *const *labels, size_t count, void (*done)(long index, void *data), void *data);
+void picker_open(const char *title, char *const *labels, size_t count,
+	void (*done)(long index, bool checked, void *data), void *data);
+/* Puts a box under the list, unticked, that Tab and a click turn on and off. */
+void picker_checkbox(const char *label);
 bool picker_is_open(void);
 void picker_close(void);
 void picker_draw(int window_width, int window_height);

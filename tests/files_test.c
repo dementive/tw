@@ -1194,6 +1194,23 @@ static void openers(void) {
 	CHECK(argv != NULL && strcmp(argv[1], "--open") == 0 && strcmp(argv[2], "/a.png") == 0 && strcmp(argv[3], "/b.png") == 0 && argv[4] == NULL);
 	argv_free(argv);
 	apps_free(&apps);
+	/* Making a program the default: mimeapps.list written, the rest of it left as it was. */
+	char list[800];
+	snprintf(list, sizeof(list), "%s/set-default.list", root);
+	CHECK(apps_set_default(list, "text/plain", "a.desktop"));          /* no file: made, with its group */
+	const char *made = slurp(list);
+	CHECK(strcmp(made, "[Default Applications]\ntext/plain=a.desktop;\n") == 0);
+	write_entry(root, "set-default.list", "[Added Associations]\nimage/png=x.desktop;\n\n[Default Applications]\nimage/png=y.desktop;\ntext/plain=old.desktop;b.desktop;\ntext/html=h.desktop;\n\n[Removed Associations]\nimage/png=z.desktop;\n");
+	CHECK(apps_set_default(list, "text/plain", "new.desktop"));         /* the line replaced, the others kept */
+	made = slurp(list);
+	CHECK(strcmp(made, "[Added Associations]\nimage/png=x.desktop;\n\n[Default Applications]\nimage/png=y.desktop;\ntext/plain=new.desktop;\ntext/html=h.desktop;\n\n[Removed Associations]\nimage/png=z.desktop;\n") == 0);
+	CHECK(apps_set_default(list, "video/mp4", "v.desktop"));            /* a new line at the end of the group */
+	made = slurp(list);
+	CHECK(strstr(made, "text/html=h.desktop;\nvideo/mp4=v.desktop;\n\n[Removed") != NULL);
+	write_entry(root, "set-default.list", "[Added Associations]\nimage/png=x.desktop;");
+	CHECK(apps_set_default(list, "text/plain", "n.desktop"));          /* no group, no final break */
+	made = slurp(list);
+	CHECK(strcmp(made, "[Added Associations]\nimage/png=x.desktop;\n[Default Applications]\ntext/plain=n.desktop;\n") == 0);
 	unsetenv("XDG_CONFIG_HOME");
 	char command[800];
 	snprintf(command, sizeof(command), "rm -rf '%s'", root);

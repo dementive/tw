@@ -1011,12 +1011,25 @@ static void with_forget(void) {
 	}
 }
 
-static void other_done(long index, void *data) {
+static char *other_type;      /* the type of the file, for "make default" */
+
+static void other_done(long index, bool checked, void *data) {
 	(void)data;
 	if (index >= 0 && (size_t)index < other_apps.count) {
-		with_launch(&other_apps, other_apps.list[index].id);
+		const struct app *app = &other_apps.list[index];
+		with_launch(&other_apps, app->id);
+		if (checked && other_type != NULL) {
+			if (apps_set_default(NULL, other_type, app->id)) {
+				say("default %s %s", other_type, app->id);
+				message_set("%s now opens %s", app->name, mime_comment(other_type));
+			} else {
+				message_set("Cannot write mimeapps.list");
+			}
+		}
 	}
 	apps_free(&other_apps);
+	free(other_type);
+	other_type = NULL;
 	win_redraw();
 }
 
@@ -1031,7 +1044,19 @@ static void other_open(void) {
 		message_set("No programs found");
 		apps_free(&other_apps);
 	} else {
+		/* The box: the program picked becomes the one for this kind of file. */
+		long first = view_selected_first(view);
+		char *path = first >= 0 ? entry_path(&view->folder, &view->folder.entries[first]) : NULL;
+		free(other_type);
+		other_type = path != NULL ? strdup(mime_of_file(path, view->folder.entries[first].name,
+			view->folder.entries[first].mode)) : NULL;
+		free(path);
 		picker_open("Open With", labels, other_apps.count, other_done, NULL);
+		if (other_type != NULL) {
+			char box[160];
+			snprintf(box, sizeof(box), "Make it the default for %s", mime_comment(other_type));
+			picker_checkbox(box);
+		}
 	}
 	free(labels);
 }
@@ -1099,6 +1124,8 @@ void actions_place_menu(int x, int y, const char *path, bool pinned) {
 
 static void menus_exit(void) {
 	apps_free(&other_apps);
+	free(other_type);
+	other_type = NULL;
 	with_forget();
 	free(place_target);
 	place_target = NULL;

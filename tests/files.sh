@@ -162,6 +162,12 @@ press F10 Down Down Return Up Return
 press s t u b
 press Return
 expect_after fm "$at" "open-with stub.desktop $tree/sub/inner.txt" "Other Application to find the program by name"
+# The box in that panel makes the program the default for the type: Tab ticks it.
+at=$(mark fm)
+press F10 Down Down Return Up Return
+press s t u b Tab Return
+expect_after fm "$at" "default text/plain stub.desktop" "the box ticked to make the program the default"
+wait_until "mimeapps.list to name it" grep -qx "text/plain=stub.desktop;" "$home/.config/mimeapps.list"
 
 # Alt+I J K L are the arrow keys, as Mod+I J K L are tw's directions; with Shift, J and L
 # are Back and Forward and I the parent folder.
