@@ -345,6 +345,21 @@ sudo pacman -Rns fuzzel
 
 Its look is in `apps/launch/config.h`.
 
+### The file manager
+
+`tw-files` (also "Files" in the launcher) is the file manager, laid out and
+keyed as Thunar is. It needs nothing else: the trash is the freedesktop one,
+as Thunar's and `gio trash`'s, so `gvfs` can stay out. To make it what opens
+folders, and Thunar can then go:
+
+```sh
+xdg-mime default tw-files.desktop inode/directory
+sudo pacman -Rns thunar
+```
+
+Its look, keys and defaults (icon view at 250%, hidden files shown, sorted by
+date) are in `apps/files/config.h`.
+
 ### Wi-Fi, Bluetooth, sound and the session: Mod+Escape
 
 Mod+Escape opens `tw-control` (also "Control" in the launcher): the time,

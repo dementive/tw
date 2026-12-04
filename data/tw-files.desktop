@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Files
+GenericName=File Manager
+Comment=Browse folders, copy, move, trash and restore files, with no gvfs
+Keywords=files;folders;directory;trash;browse;
+Exec=tw-files %U
+Icon=system-file-manager
+Terminal=false
+Categories=System;FileTools;FileManager;
+MimeType=inode/directory;
+OnlyShowIn=tw;

@@ -1,0 +1,89 @@
+/*
+ * What is drawn over the window and takes its keys and clicks while it is
+ * there: a menu (with a submenu from one of its entries) and a dialog with
+ * lines of text, a field if it asks for one, and buttons. They are part of
+ * the window's own picture, so nothing but the one surface exists, and a menu
+ * is kept inside the window.
+ */
+#ifndef TW_FILES_POPUP_H
+#define TW_FILES_POPUP_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <xkbcommon/xkbcommon.h>
+
+#include "ui.h"
+
+/* --- Menus --------------------------------------------------------------------- */
+
+struct menu;
+
+struct menu_item {
+	char *label;
+	char *hint;          /* the shortcut, shown at the right */
+	int id;              /* what the window is told when it is picked */
+	bool enabled;
+	bool separator;
+	struct menu *sub;    /* an entry that opens another menu */
+};
+
+struct menu {
+	struct menu_item *items;
+	size_t count;
+};
+
+struct menu *menu_new(void);
+void menu_add(struct menu *menu, const char *label, const char *hint, int id, bool enabled);
+void menu_separator(struct menu *menu);
+/* Adds an entry that opens `sub`, which the menu takes over. */
+void menu_submenu(struct menu *menu, const char *label, struct menu *sub);
+void menu_free(struct menu *menu);
+
+/* Shows the menu, which is taken over, with its corner at x,y or as near as
+ * the window of this size allows. */
+void menu_open(struct menu *menu, int x, int y, int window_width, int window_height);
+bool menu_is_open(void);
+void menu_close(void);
+void menu_draw(void);
+/* The pointer moved: opens a submenu it is over. True if the menu is to be
+ * drawn again. */
+bool menu_motion(int x, int y);
+/* A click. Returns the id of the entry picked, or -1: a click outside shuts
+ * the menu and is `*outside`. */
+int menu_click(int x, int y, bool *outside);
+/* A key: arrows, Return, Escape. Returns the id picked, or -1. `*used` is
+ * whether the menu took the key. */
+int menu_key(xkb_keysym_t sym, bool *used);
+
+/* --- Dialogs ------------------------------------------------------------------- */
+
+struct dialog {
+	char *title;
+	char *text;                /* wrapped to the dialog's width; "\n" breaks a line */
+	bool field;                /* asks for a line of text */
+	struct field edit;
+	char *buttons[6];          /* NULL after the last */
+	int focus;                 /* the button Return picks */
+	int cancel;                /* the button Escape picks, or -1 */
+	/* Called with the button picked and what is in the field; the dialog is
+	 * closed first. */
+	void (*done)(int button, const char *text, void *data);
+	void *data;
+	/* While it is open. */
+	int x, y, width, height;
+	int button_x[6], button_width[6], button_y, button_height;
+};
+
+/* Opens a dialog; the structure is copied and its strings taken over. */
+void dialog_open(const struct dialog *dialog);
+bool dialog_is_open(void);
+void dialog_close(void);
+/* Redraws over what is below, dimmed. */
+void dialog_draw(int window_width, int window_height);
+/* Keys and clicks; each says whether the dialog is to be drawn again. */
+bool dialog_key(xkb_keysym_t sym, const char *text, unsigned mods);
+bool dialog_click(int x, int y);
+/* Changes the text of the open dialog (progress of a long thing, say). */
+void dialog_set_text(const char *text);
+
+#endif

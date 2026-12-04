@@ -1129,6 +1129,121 @@ is configured once and never resized; each key draws one new picture. Keys
 repeat by a timer the compositor's repeat settings set, armed only while a
 key is held.
 
+## The file manager: tw-files
+
+`tw-files` (`apps/files/`) is a file manager laid out and behaving as the
+owner's Thunar did, which is the reason it exists: the owner likes Thunar's
+interface and not what it costs. Thunar here has no trash, no drives and no
+thumbnails without `gvfs` and `tumbler`, and `tumblerd` alone stays at 55 MB
+resident. `tw-files` does those itself, as plain files and programs, and has
+no daemon: it runs while a window is open and does nothing between two
+events (one `poll` with no timeout; the timers are one-shots).
+
+**The parts.** `apps/common/win.c` is an ordinary xdg-shell toplevel the
+compositor sizes, at the screen's scale (fractional scale and a viewport, as
+`box.c` does), with keys that repeat, the pointer, wheel notches told from a
+finger's distances, and the cursor set by name. `box.c` is a fixed overlay
+for one-line questions and stays as it is; the two do not share code yet,
+and the key handling is the part that is the same in both. `fs.c` reads a
+folder and sorts it as Thunar does (folders first even when descending;
+names without regard to case and with numbers as numbers; a link to nothing
+shown as the link it is), and writes sizes ("1.5 KiB"), dates ("Yesterday
+at 09:08") and paths; it knows nothing of Wayland, and
+`tests/files_test.c` runs it alone. `ui.c` draws in logical pixels over the
+picture of the moment: filled and rounded rectangles blended over what is
+there, text that is cut with "…", wrapped, or cut at its start, and the
+one-line text field the location bar and the type-ahead box use. `view.c`
+is one view of a folder: icons, the detailed list and the compact list, the
+zoom of each, the selection, the scrolling, the history for Back and
+Forward, and the maths of where each entry is. `files.c` is the window: the
+toolbar, the location bar, the side pane, the status bar, and what a key or
+a click does.
+
+**Idle.** Nothing is polled. A folder is watched with one inotify descriptor
+on the folder shown; a burst of changes is one reload 150 ms after the first
+(`reload_ms`), keeping the selection by name and the place scrolled to. The
+window draws only when something changed: the pointer moving to another
+entry, a key, a change in the folder. Only the entries in view are worked
+out, and a folder's item count (the Size column) only when its row is drawn.
+
+**Layout.** Everything is in logical pixels, from `config.h`: the toolbar
+(Back, Forward, Up, Home, the location bar), the side pane 145 px wide that a
+drag on its edge resizes, the view, the status bar. The location bar is the
+path as buttons, from the home folder when inside it; the pencil or Ctrl+L
+turns it into a text field with Tab completion of folders, and typing `/` or
+`~` in the view opens it. Typing letters in the view looks for a name
+(Thunar's type-ahead), cleared by a timer 1.5 s after the last letter. The
+detailed list drops its Type column below 620 px and its Size column below
+420, so the name keeps room. Icons are stand-ins (a folder and a page drawn
+as rounded rectangles) until the theme's are read.
+
+**The trash** (`trash.c`) is the freedesktop.org Trash specification 1.0 and
+nothing else, so that what `tw-files` trashes is found by Thunar and
+`gio trash` and the other way round, with no `gvfs`. The home trash is
+`$XDG_DATA_HOME/Trash` (`files/`, `info/`); a file on another filesystem goes
+to that filesystem's own, `$topdir/.Trash/$uid` where an administrator made
+`.Trash` right (a folder, not a link, sticky) and `$topdir/.Trash-$uid`
+otherwise, found as the highest folder on the file's device. Nothing is ever
+copied between filesystems: where no trash can be made, trashing fails with
+`EXDEV` and the window says Shift+Delete deletes it for good. The name is
+taken by creating `info/<name>.trashinfo` with `O_EXCL` before anything
+moves, so two programs trashing a "notes" at once cannot both have it
+(`name`, `name.2`, ...); the `Path=` in it is percent-encoded, absolute in
+the home trash and from the topdir in the others, and `DeletionDate=` is
+local time. Restoring makes the folders above the place again and never
+replaces. `directorysizes` is not kept (it is a cache other programs
+rebuild) and is removed when the trash is emptied. The Trash place in the
+side pane is a view of every trash there is (`TRASH_PATH`, `trash://`): the
+home one and, from `/proc/self/mountinfo`, those of the mounted
+filesystems, each thing named as it was and dated as it was trashed; Restore,
+Delete and Empty Trash (which asks, with Cancel first) are in its menu. It
+is watched through the home trash's `info/` folder. `$TW_MOUNTINFO` names
+another file to read in place of `/proc/self/mountinfo`, as tw's `$TW_SYS`
+does for `/sys`: the tests give an empty one, so emptying a trash in a test
+cannot reach a trash on the machine's own drives.
+
+**Jobs** (`ops.c`). Copying, moving, trashing, deleting, linking, making,
+restoring: a job is a list of steps run one after another in a forked child,
+so nothing a big copy does stops the window, and there are no threads. The
+child tells the window what it did on a pipe (progress at most every 100 ms,
+each step done, errors) and asks when a name is taken (Skip, Skip All, Keep
+Both, Replace, Replace All, Cancel) and waits for the answer; SIGTERM
+cancels. One job runs at a time, the others wait their turn (eight at most).
+A file is copied to a temporary name beside the target and renamed over it,
+so a copy cut short leaves nothing and a replaced file is replaced only by a
+whole one; where the filesystem can share the blocks (`FICLONE`) no bytes
+move, else `copy_file_range`. Mode and times come across; a folder merged
+into another asks about each name in it unless Replace All was chosen; a
+folder is never copied into itself. A move is a `rename`, and across
+filesystems a copy and then a delete of what was copied.
+
+**Undo** (Ctrl+Z, Ctrl+Shift+Z, ten deep). Each step the child did is told
+back as it was done, and what undoes it is made from that: a copy or a link
+by *trashing* what was made, a move by moving back, a trashing by restoring,
+a new folder by `rmdir` (which fails if something was put in it), a
+restoring by trashing again. Nothing undo does loses anything, which is why a
+copy is not undone by deleting; a replacement and a permanent delete are not
+recorded, since what they overwrote cannot be had back. Undoing makes the
+steps for redoing, the other way round.
+
+**Menus and dialogs** (`popup.c`) are drawn into the window's own picture, as
+overlays that take the keys and the mouse, and not as xdg popups or separate
+windows: one surface and nothing else to size, place or free, and a menu is
+kept inside the window. A menu has at most two levels (Arrange Items opens
+one) and keys: arrows, Return, Escape. A dialog has a title, wrapped text,
+an optional field and up to six buttons, with Escape and Return picking one.
+Rename is in the view, over the name, with the part before the extension
+selected (not for a folder); Return makes it a move, so it can be undone.
+**Clipboard**: copying offers `x-special/gnome-copied-files` (`copy` or `cut`
+and the URIs), `text/uri-list` and the plain paths, so cut and paste work
+with Thunar and browsers; a paste reads the first of those it finds. A cut
+is emptied from the clipboard once pasted, as Thunar does. Pasting in the
+folder a thing came from copies it as `name (copy 1)`.
+
+**Keys** are `bindings` in `apps/files/config.h`, the table from the owner's
+`~/.config/Thunar/accels.scm`; a key matches only with exactly its modifiers
+held. The mouse back and forward buttons go back and forward.
+
 ## Setting the screens: tw-monitors
 
 **In tw** (`output.c`, "The monitors tool"): programs may set the outputs

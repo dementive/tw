@@ -1,0 +1,957 @@
+#define _GNU_SOURCE
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <ftw.h>
+#include <limits.h>
+#include <linux/fs.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "fs.h"
+#include "ops.h"
+#include "trash.h"
+
+/* --- Steps -------------------------------------------------------------------- */
+
+struct step step_make(enum step_kind kind, const char *a, const char *b, const char *c) {
+	return (struct step){
+		.kind = kind,
+		.a = a != NULL ? strdup(a) : NULL,
+		.b = b != NULL ? strdup(b) : NULL,
+		.c = c != NULL ? strdup(c) : NULL,
+	};
+}
+
+void steps_free(struct step *steps, size_t count) {
+	if (steps == NULL) {
+		return;
+	}
+	for (size_t i = 0; i < count; i++) {
+		free(steps[i].a);
+		free(steps[i].b);
+		free(steps[i].c);
+	}
+	free(steps);
+}
+
+char *name_unique(const char *folder, const char *name, bool link) {
+	char *candidate = NULL;
+	struct stat info;
+	if (link) {
+		for (int n = 1; n < 10000; n++) {
+			char *label = NULL;
+			if (n == 1 ? asprintf(&label, "link to %s", name) < 0 :
+					asprintf(&label, "link %d to %s", n, name) < 0) {
+				return NULL;
+			}
+			char *path = path_join(folder, label);
+			bool taken = path != NULL && lstat(path, &info) == 0;
+			free(path);
+			if (!taken) {
+				return label;
+			}
+			free(label);
+		}
+		return NULL;
+	}
+	/* "photo.tar.gz" is "photo (copy 1).tar.gz": the extensions stay together. */
+	const char *dot = strchr(name + (name[0] == '.' ? 1 : 0), '.');
+	size_t stem = dot != NULL ? (size_t)(dot - name) : strlen(name);
+	for (int n = 1; n < 10000; n++) {
+		free(candidate);
+		candidate = NULL;
+		if (asprintf(&candidate, "%.*s (copy %d)%s", (int)stem, name, n, name + stem) < 0) {
+			return NULL;
+		}
+		char *path = path_join(folder, candidate);
+		bool taken = path != NULL && lstat(path, &info) == 0;
+		free(path);
+		if (!taken) {
+			return candidate;
+		}
+	}
+	free(candidate);
+	return NULL;
+}
+
+/* --- The child ------------------------------------------------------------------ */
+
+static int to_parent = -1, from_parent = -1;
+static volatile sig_atomic_t stopped;
+static bool replace_all, skip_all;
+static long long copied, total;
+static long long last_report;
+static struct step *done_steps;
+static size_t done_count;
+
+static void on_term(int signal) {
+	(void)signal;
+	stopped = 1;
+}
+
+static long long clock_ms(void) {
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return (long long)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+/* A line to the window. Fields are escaped so that no name can break it. */
+static void tell(char tag, const char *first, const char *second, const char *third) {
+	char *a = first != NULL ? trash_escape(first) : strdup("");
+	char *b = second != NULL ? trash_escape(second) : strdup("");
+	char *c = third != NULL ? trash_escape(third) : strdup("");
+	char *line = NULL;
+	int length = asprintf(&line, "%c %s %s %s\n", tag, a, b, c);
+	if (length > 0 && write(to_parent, line, (size_t)length) < 0) {
+		stopped = 1; /* the window is gone */
+	}
+	free(line);
+	free(a);
+	free(b);
+	free(c);
+}
+
+static void report(const char *what, bool force) {
+	long long now = clock_ms();
+	if (!force && now - last_report < 100) {
+		return;
+	}
+	last_report = now;
+	char numbers[64];
+	snprintf(numbers, sizeof(numbers), "%lld %lld", copied, total);
+	tell('P', numbers, what, NULL);
+}
+
+static void did(enum step_kind kind, const char *a, const char *b, const char *c) {
+	struct step *grown = realloc(done_steps, (done_count + 1) * sizeof(*grown));
+	if (grown != NULL) {
+		done_steps = grown;
+		done_steps[done_count++] = step_make(kind, a, b, c);
+	}
+	char kind_text[8];
+	snprintf(kind_text, sizeof(kind_text), "%d", (int)kind);
+	char *both = NULL;
+	if (asprintf(&both, "%s %s", kind_text, a != NULL ? a : "") >= 0) {
+		tell('S', both, b, c);
+		free(both);
+	}
+}
+
+static void failed(const char *what, int error) {
+	tell('E', what, strerror(error), NULL);
+}
+
+static bool remove_tree(const char *path);
+
+static int remove_one(const char *path, const struct stat *info, int flag, struct FTW *ftw) {
+	if (flag == FTW_DP || flag == FTW_D) {
+		chmod(path, 0700);
+		return rmdir(path);
+	}
+	return unlink(path);
+}
+
+static bool remove_tree(const char *path) {
+	struct stat info;
+	if (lstat(path, &info) != 0) {
+		return errno == ENOENT;
+	}
+	if (!S_ISDIR(info.st_mode)) {
+		return unlink(path) == 0;
+	}
+	chmod(path, 0700);
+	return nftw(path, remove_one, 32, FTW_DEPTH | FTW_PHYS | FTW_MOUNT) == 0;
+}
+
+/* How many bytes a tree holds, for the progress bar. */
+static long long tree_size(const char *path) {
+	struct stat info;
+	if (lstat(path, &info) != 0) {
+		return 0;
+	}
+	if (!S_ISDIR(info.st_mode)) {
+		return S_ISREG(info.st_mode) ? info.st_size : 0;
+	}
+	long long sum = 0;
+	DIR *dir = opendir(path);
+	for (struct dirent *item; dir != NULL && (item = readdir(dir)) != NULL;) {
+		if (strcmp(item->d_name, ".") != 0 && strcmp(item->d_name, "..") != 0) {
+			char *child = path_join(path, item->d_name);
+			sum += child != NULL ? tree_size(child) : 0;
+			free(child);
+		}
+	}
+	if (dir != NULL) {
+		closedir(dir);
+	}
+	return sum;
+}
+
+/* What to do about a name that is taken. 0: go ahead; 1: leave this one;
+ * -1: stop. *target may be changed to another name. */
+static int resolve(const char *source, char **target, bool folder, bool *replacing) {
+	*replacing = false;
+	struct stat info;
+	if (lstat(*target, &info) != 0) {
+		return 0;
+	}
+	if (skip_all) {
+		return 1;
+	}
+	if (!replace_all) {
+		tell('C', source, *target, folder ? "1" : "0");
+		char line[32] = "";
+		size_t used = 0;
+		while (used + 1 < sizeof(line)) {
+			char c;
+			ssize_t got = read(from_parent, &c, 1);
+			if (got <= 0) {
+				return -1;
+			}
+			if (c == '\n') {
+				break;
+			}
+			line[used++] = c;
+		}
+		line[used] = '\0';
+		switch ((enum answer)atoi(line)) {
+		case ANSWER_REPLACE:
+			break;
+		case ANSWER_REPLACE_ALL:
+			replace_all = true;
+			break;
+		case ANSWER_SKIP:
+			return 1;
+		case ANSWER_SKIP_ALL:
+			skip_all = true;
+			return 1;
+		case ANSWER_KEEP_BOTH: {
+			char *folder_path = path_parent(*target);
+			char *fresh = folder_path != NULL ? name_unique(folder_path, path_base(*target), false) : NULL;
+			char *full = fresh != NULL ? path_join(folder_path, fresh) : NULL;
+			free(folder_path);
+			free(fresh);
+			if (full == NULL) {
+				return -1;
+			}
+			free(*target);
+			*target = full;
+			return 0;
+		}
+		case ANSWER_CANCEL:
+			return -1;
+		}
+	}
+	*replacing = true;
+	return 0;
+}
+
+/* Copies the bytes of one file, through a temporary name beside it that is
+ * renamed over the target at the end, so that a copy that stops half way
+ * leaves nothing and a replaced file is replaced only by a whole one. */
+static bool copy_file(const char *source, const char *target, const struct stat *info) {
+	int in = open(source, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+	if (in < 0) {
+		failed(source, errno);
+		return false;
+	}
+	char *temporary = NULL;
+	if (asprintf(&temporary, "%s.tw-partial-%d", target, (int)getpid()) < 0) {
+		close(in);
+		return false;
+	}
+	int out = open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, (info->st_mode & 07777) | 0600);
+	if (out < 0) {
+		failed(target, errno);
+		close(in);
+		free(temporary);
+		return false;
+	}
+	bool ok = true;
+	/* Where the filesystem can share the blocks, it does: no bytes move. */
+	if (ioctl(out, FICLONE, in) == 0) {
+		copied += info->st_size;
+	} else {
+		static char buffer[1 << 16];
+		off_t left = info->st_size;
+		bool ranged = true;
+		while (left > 0 && ok && !stopped) {
+			ssize_t got = -1;
+			if (ranged) {
+				got = copy_file_range(in, NULL, out, NULL, (size_t)(left < (1 << 24) ? left : (1 << 24)), 0);
+				if (got < 0 && (errno == EXDEV || errno == EINVAL || errno == ENOSYS || errno == EOPNOTSUPP)) {
+					ranged = false;
+				}
+			}
+			if (!ranged) {
+				ssize_t read_count = read(in, buffer, sizeof(buffer));
+				got = read_count;
+				for (ssize_t at = 0; read_count > 0 && at < read_count;) {
+					ssize_t wrote = write(out, buffer + at, (size_t)(read_count - at));
+					if (wrote < 0) {
+						got = -1;
+						break;
+					}
+					at += wrote;
+				}
+			}
+			if (got < 0) {
+				failed(target, errno);
+				ok = false;
+			} else if (got == 0) {
+				break;
+			} else {
+				left -= got;
+				copied += got;
+				report(path_base(source), false);
+			}
+		}
+	}
+	if (ok && !stopped) {
+		/* Mode and the modification time come across, as a copy keeps them. */
+		fchmod(out, info->st_mode & 07777);
+		struct timespec times[2] = {info->st_atim, info->st_mtim};
+		futimens(out, times);
+	}
+	close(in);
+	if (close(out) != 0 && ok) {
+		failed(target, errno);
+		ok = false;
+	}
+	if (ok && !stopped) {
+		if (rename(temporary, target) != 0) {
+			failed(target, errno);
+			ok = false;
+		}
+	}
+	if (!ok || stopped) {
+		unlink(temporary);
+		ok = false;
+	}
+	free(temporary);
+	return ok;
+}
+
+/* What is at `target`, which is to be replaced by `src`, is cleared away
+ * unless it can be written over or filled in: a folder by a folder is merged,
+ * a file by a file is replaced when the new one is renamed over it. */
+static bool replace_prepare(const struct stat *src, const char *target, bool *merge) {
+	struct stat existing;
+	*merge = false;
+	if (lstat(target, &existing) != 0) {
+		return true;
+	}
+	if (S_ISDIR(src->st_mode) && S_ISDIR(existing.st_mode)) {
+		*merge = true;
+		return true;
+	}
+	if (S_ISREG(src->st_mode) && S_ISREG(existing.st_mode)) {
+		return true;
+	}
+	if (!remove_tree(target)) {
+		failed(target, errno);
+		return false;
+	}
+	return true;
+}
+
+static bool copy_tree(const char *source, const char *target, bool merging);
+
+/* Copies into a name that may be taken: asks, as for any other. */
+static bool copy_into(const char *source, const char *target) {
+	struct stat info;
+	if (lstat(source, &info) != 0) {
+		failed(source, errno);
+		return false;
+	}
+	bool replacing = false, merge = false;
+	char *to = strdup(target);
+	if (to == NULL) {
+		return false;
+	}
+	int what = resolve(source, &to, S_ISDIR(info.st_mode), &replacing);
+	bool ok = what > 0; /* skipped: not a failure */
+	if (what == 0) {
+		ok = (!replacing || replace_prepare(&info, to, &merge)) && copy_tree(source, to, merge);
+	} else if (what < 0) {
+		stopped = 1;
+	}
+	free(to);
+	return ok;
+}
+
+static bool copy_tree(const char *source, const char *target, bool merging) {
+	struct stat info;
+	if (lstat(source, &info) != 0) {
+		failed(source, errno);
+		return false;
+	}
+	if (S_ISLNK(info.st_mode)) {
+		char link[PATH_MAX];
+		ssize_t length = readlink(source, link, sizeof(link) - 1);
+		if (length < 0) {
+			failed(source, errno);
+			return false;
+		}
+		link[length] = '\0';
+		unlink(target);
+		if (symlink(link, target) != 0) {
+			failed(target, errno);
+			return false;
+		}
+		return true;
+	}
+	if (S_ISDIR(info.st_mode)) {
+		/* Not into itself. */
+		size_t length = strlen(source);
+		if (strncmp(target, source, length) == 0 && (target[length] == '/' || target[length] == '\0')) {
+			failed(source, EINVAL);
+			return false;
+		}
+		if (!merging && mkdir(target, (info.st_mode & 07777) | 0700) != 0) {
+			failed(target, errno);
+			return false;
+		}
+		bool ok = true;
+		DIR *dir = opendir(source);
+		if (dir == NULL) {
+			failed(source, errno);
+			return false;
+		}
+		for (struct dirent *item; (item = readdir(dir)) != NULL && !stopped;) {
+			if (strcmp(item->d_name, ".") == 0 || strcmp(item->d_name, "..") == 0) {
+				continue;
+			}
+			char *from = path_join(source, item->d_name), *to = path_join(target, item->d_name);
+			if (from == NULL || to == NULL || !copy_into(from, to)) {
+				ok = false;
+			}
+			free(from);
+			free(to);
+		}
+		closedir(dir);
+		if (!merging) {
+			chmod(target, info.st_mode & 07777);
+			struct timespec times[2] = {info.st_atim, info.st_mtim};
+			utimensat(AT_FDCWD, target, times, 0);
+		}
+		return ok;
+	}
+	if (S_ISREG(info.st_mode)) {
+		return copy_file(source, target, &info);
+	}
+	failed(source, ENOTSUP); /* a device or a socket is not copied */
+	return false;
+}
+
+/* --- The steps ------------------------------------------------------------------ */
+
+static void step_copy(const struct step *step) {
+	char *target = strdup(step->b);
+	bool replacing, merge = false;
+	struct stat info;
+	if (target == NULL || lstat(step->a, &info) != 0) {
+		failed(step->a, errno);
+		free(target);
+		return;
+	}
+	int what = resolve(step->a, &target, S_ISDIR(info.st_mode), &replacing);
+	if (what == 0) {
+		report(path_base(step->a), true);
+		if ((!replacing || replace_prepare(&info, target, &merge)) &&
+				copy_tree(step->a, target, merge) && !stopped && !replacing) {
+			did(STEP_COPY, step->a, target, NULL);
+		}
+	} else if (what < 0) {
+		stopped = 1;
+	}
+	free(target);
+}
+
+static void step_move(const struct step *step) {
+	if (strcmp(step->a, step->b) == 0) {
+		return;
+	}
+	char *target = strdup(step->b);
+	bool replacing, merge = false;
+	struct stat info;
+	if (target == NULL || lstat(step->a, &info) != 0) {
+		failed(step->a, errno);
+		free(target);
+		return;
+	}
+	int what = resolve(step->a, &target, S_ISDIR(info.st_mode), &replacing);
+	if (what < 0) {
+		stopped = 1;
+	} else if (what == 0 && (!replacing || replace_prepare(&info, target, &merge))) {
+		report(path_base(step->a), true);
+		bool moved = false;
+		if (!merge) {
+			if (rename(step->a, target) == 0) {
+				moved = true;
+				if (!replacing) {
+					did(STEP_MOVE, step->a, target, NULL);
+				}
+			} else if (errno != EXDEV) {
+				failed(step->a, errno);
+				moved = true; /* nothing more to try */
+			}
+		}
+		if (!moved && copy_tree(step->a, target, merge) && !stopped) {
+			/* Across filesystems, or into a folder that is there: what was
+			 * copied is deleted. */
+			if (!remove_tree(step->a)) {
+				failed(step->a, errno);
+			} else if (!replacing) {
+				did(STEP_MOVE, step->a, target, NULL);
+			}
+		}
+	}
+	free(target);
+}
+
+static void step_trash(const struct step *step) {
+	char *stored = NULL, *where = NULL;
+	report(path_base(step->a), true);
+	if (trash_put(step->a, &stored, &where, time(NULL))) {
+		did(STEP_TRASH, step->a, stored, where);
+	} else {
+		failed(step->a, errno);
+	}
+	free(stored);
+	free(where);
+}
+
+static void step_delete(const struct step *step) {
+	report(path_base(step->a), true);
+	if (!remove_tree(step->a)) {
+		failed(step->a, errno);
+	}
+}
+
+static void step_link(const struct step *step) {
+	char *folder = path_parent(step->b);
+	char *target = strdup(step->b);
+	struct stat info;
+	if (target != NULL && lstat(target, &info) == 0) {
+		char *fresh = folder != NULL ? name_unique(folder, path_base(step->b), false) : NULL;
+		free(target);
+		target = fresh != NULL ? path_join(folder, fresh) : NULL;
+		free(fresh);
+	}
+	if (target != NULL && symlink(step->a, target) == 0) {
+		did(STEP_LINK, step->a, target, NULL);
+	} else {
+		failed(step->b, errno);
+	}
+	free(target);
+	free(folder);
+}
+
+static void step_create(const struct step *step) {
+	if (step->kind == STEP_MKDIR) {
+		if (mkdir(step->a, 0755) == 0) {
+			did(STEP_MKDIR, step->a, NULL, NULL);
+		} else {
+			failed(step->a, errno);
+		}
+	} else {
+		int fd = open(step->a, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+		if (fd >= 0) {
+			close(fd);
+			did(STEP_CREATE, step->a, NULL, NULL);
+		} else {
+			failed(step->a, errno);
+		}
+	}
+}
+
+static void step_restore(const struct step *step) {
+	struct trashed entry = {
+		.original = step->a,
+		.name = step->b,
+		.trash = step->c,
+		.deleted = (char *)"",
+	};
+	if (trash_restore(&entry)) {
+		did(STEP_RESTORE, step->a, step->b, step->c);
+	} else {
+		failed(step->a, errno);
+	}
+}
+
+static void step_run(const struct step *step) {
+	switch (step->kind) {
+	case STEP_COPY:
+		step_copy(step);
+		break;
+	case STEP_MOVE:
+		step_move(step);
+		break;
+	case STEP_TRASH:
+		step_trash(step);
+		break;
+	case STEP_DELETE:
+		step_delete(step);
+		break;
+	case STEP_LINK:
+		step_link(step);
+		break;
+	case STEP_MKDIR:
+	case STEP_CREATE:
+		step_create(step);
+		break;
+	case STEP_RMDIR:
+		if (rmdir(step->a) != 0) {
+			failed(step->a, errno);
+		}
+		break;
+	case STEP_RESTORE:
+		step_restore(step);
+		break;
+	case STEP_EMPTY:
+		trash_empty();
+		break;
+	case STEP_PURGE: {
+		struct trashed entry = {.name = step->b, .trash = step->c, .original = (char *)"", .deleted = (char *)""};
+		report(step->b, true);
+		if (!trash_delete(&entry)) {
+			failed(step->b, errno);
+		}
+		break;
+	}
+	}
+}
+
+/* The child: runs the steps and tells how it went. */
+static void child_run(const struct step *steps, size_t count) {
+	struct sigaction action = {.sa_handler = on_term};
+	sigaction(SIGTERM, &action, NULL);
+	for (size_t i = 0; i < count; i++) {
+		if (steps[i].kind == STEP_COPY) {
+			total += tree_size(steps[i].a);
+		}
+	}
+	for (size_t i = 0; i < count && !stopped; i++) {
+		step_run(&steps[i]);
+	}
+	report("", true);
+	tell('F', stopped ? "1" : "0", NULL, NULL);
+}
+
+/* --- The window's side ------------------------------------------------------------ */
+
+static struct job_events events;
+static pid_t child_pid;
+static int read_fd = -1, answer_fd = -1;
+static char *pending;
+static size_t pending_length;
+static struct step *started;
+static size_t started_count;
+static struct {
+	struct step *steps;
+	size_t count;
+} queue[8];
+static size_t queued;
+
+void job_events_set(const struct job_events *with) {
+	events = *with;
+}
+
+int job_fd(void) {
+	return read_fd;
+}
+
+bool job_busy(void) {
+	return child_pid != 0 || queued > 0;
+}
+
+static bool launch(struct step *steps, size_t count) {
+	int up[2], down[2];
+	if (pipe2(up, O_CLOEXEC) != 0) {
+		return false;
+	}
+	if (pipe2(down, O_CLOEXEC) != 0) {
+		close(up[0]);
+		close(up[1]);
+		return false;
+	}
+	pid_t pid = fork();
+	if (pid < 0) {
+		close(up[0]);
+		close(up[1]);
+		close(down[0]);
+		close(down[1]);
+		return false;
+	}
+	if (pid == 0) {
+		close(up[0]);
+		close(down[1]);
+		to_parent = up[1];
+		from_parent = down[0];
+		child_run(steps, count);
+		_exit(0);
+	}
+	close(up[1]);
+	close(down[0]);
+	child_pid = pid;
+	fcntl(up[0], F_SETFL, fcntl(up[0], F_GETFL) | O_NONBLOCK);
+	read_fd = up[0];
+	answer_fd = down[1];
+	started = steps;
+	started_count = count;
+	return true;
+}
+
+bool job_start(struct step *steps, size_t count) {
+	if (child_pid == 0) {
+		if (!launch(steps, count)) {
+			steps_free(steps, count);
+			return false;
+		}
+		return true;
+	}
+	if (queued == sizeof(queue) / sizeof(queue[0])) {
+		steps_free(steps, count);
+		return false;
+	}
+	queue[queued].steps = steps;
+	queue[queued++].count = count;
+	return true;
+}
+
+/* Undo steps for what was done, in the order to run them. */
+static struct step *inverse(const struct step *done, size_t count, size_t *out_count) {
+	struct step *undo = calloc(count + 1, sizeof(*undo));
+	size_t used = 0;
+	for (size_t i = count; undo != NULL && i-- > 0;) {
+		const struct step *step = &done[i];
+		switch (step->kind) {
+		case STEP_COPY:
+		case STEP_LINK:
+			undo[used++] = step_make(STEP_TRASH, step->b, NULL, NULL);
+			break;
+		case STEP_CREATE:
+			undo[used++] = step_make(STEP_TRASH, step->a, NULL, NULL);
+			break;
+		case STEP_MOVE:
+			undo[used++] = step_make(STEP_MOVE, step->b, step->a, NULL);
+			break;
+		case STEP_TRASH:
+			undo[used++] = step_make(STEP_RESTORE, step->a, step->b, step->c);
+			break;
+		case STEP_MKDIR:
+			undo[used++] = step_make(STEP_RMDIR, step->a, NULL, NULL);
+			break;
+		case STEP_RESTORE:
+			undo[used++] = step_make(STEP_TRASH, step->a, NULL, NULL);
+			break;
+		case STEP_DELETE:
+		case STEP_RMDIR:
+		case STEP_EMPTY:
+		case STEP_PURGE:
+			break; /* nothing brings these back */
+		}
+	}
+	*out_count = used;
+	return undo;
+}
+
+static void finish(void) {
+	steps_free(started, started_count);
+	started = NULL;
+	started_count = 0;
+	if (read_fd >= 0) {
+		close(read_fd);
+	}
+	if (answer_fd >= 0) {
+		close(answer_fd);
+	}
+	read_fd = answer_fd = -1;
+	if (child_pid != 0) {
+		waitpid(child_pid, NULL, 0);
+	}
+	child_pid = 0;
+	free(pending);
+	pending = NULL;
+	pending_length = 0;
+}
+
+/* One line from the child. */
+static struct step *finished_steps;
+static size_t finished_count;
+
+static void line_handle(char *line) {
+	char tag = line[0];
+	char *fields[4] = {NULL, NULL, NULL, NULL};
+	char *at = line + 1;
+	for (int i = 0; i < 3; i++) {
+		while (*at == ' ') {
+			at++;
+		}
+		char *end = strchr(at, ' ');
+		fields[i] = at;
+		if (end != NULL) {
+			*end = '\0';
+			at = end + 1;
+		} else {
+			at += strlen(at);
+		}
+	}
+	if (tag == 'P') {
+		/* The numbers are one escaped field, "done total". */
+		long long done = 0, all = 0;
+		char *plain = trash_unescape(fields[0]);
+		if (plain != NULL) {
+			sscanf(plain, "%lld %lld", &done, &all);
+		}
+		free(plain);
+		char *what = trash_unescape(fields[1]);
+		if (events.progress != NULL && what != NULL) {
+			events.progress(done, all, what);
+		}
+		free(what);
+	} else if (tag == 'C') {
+		char *source = trash_unescape(fields[0]), *target = trash_unescape(fields[1]);
+		if (events.conflict != NULL && source != NULL && target != NULL) {
+			events.conflict(source, target, fields[2][0] == '1');
+		} else {
+			job_answer(ANSWER_SKIP);
+		}
+		free(source);
+		free(target);
+	} else if (tag == 'S') {
+		/* "<kind> <a>" is in the first field, escaped as one. */
+		char *first = trash_unescape(fields[0]);
+		int kind = first != NULL ? atoi(first) : 0;
+		const char *a = first != NULL && strchr(first, ' ') != NULL ? strchr(first, ' ') + 1 : "";
+		char *b = trash_unescape(fields[1]), *c = trash_unescape(fields[2]);
+		struct step *grown = realloc(finished_steps, (finished_count + 1) * sizeof(*grown));
+		if (grown != NULL) {
+			finished_steps = grown;
+			finished_steps[finished_count++] = step_make((enum step_kind)kind, a,
+				b != NULL && b[0] != '\0' ? b : NULL, c != NULL && c[0] != '\0' ? c : NULL);
+		}
+		free(first);
+		free(b);
+		free(c);
+	} else if (tag == 'E') {
+		char *what = trash_unescape(fields[0]), *why = trash_unescape(fields[1]);
+		if (events.error != NULL && what != NULL && why != NULL) {
+			events.error(what, why);
+		}
+		free(what);
+		free(why);
+	} else if (tag == 'F') {
+		bool cancelled = fields[0][0] == '1';
+		struct step *done = finished_steps;
+		size_t done_n = finished_count;
+		finished_steps = NULL;
+		finished_count = 0;
+		size_t undo_n = 0;
+		struct step *undo = inverse(done, done_n, &undo_n);
+		/* The job's resources are released before the window hears of it, so
+		 * that it may start another from there. */
+		finish();
+		if (events.finished != NULL) {
+			events.finished(cancelled, done, done_n, undo, undo_n);
+		} else {
+			steps_free(done, done_n);
+			steps_free(undo, undo_n);
+		}
+		/* What was waiting goes next. */
+		if (queued > 0 && child_pid == 0) {
+			struct step *next = queue[0].steps;
+			size_t next_count = queue[0].count;
+			memmove(&queue[0], &queue[1], (queued - 1) * sizeof(queue[0]));
+			queued--;
+			if (!launch(next, next_count)) {
+				steps_free(next, next_count);
+			}
+		}
+	}
+}
+
+void job_ready(void) {
+	char buffer[4096];
+	ssize_t got;
+	while (read_fd >= 0 && (got = read(read_fd, buffer, sizeof(buffer))) != 0) {
+		if (got < 0) {
+			if (errno == EINTR) {
+				continue;
+			}
+			break;
+		}
+		char *grown = realloc(pending, pending_length + (size_t)got + 1);
+		if (grown == NULL) {
+			return;
+		}
+		pending = grown;
+		memcpy(pending + pending_length, buffer, (size_t)got);
+		pending_length += (size_t)got;
+		pending[pending_length] = '\0';
+		char *newline;
+		while ((newline = strchr(pending, '\n')) != NULL) {
+			*newline = '\0';
+			char *line = strdup(pending);
+			size_t used = (size_t)(newline - pending) + 1;
+			memmove(pending, pending + used, pending_length - used + 1);
+			pending_length -= used;
+			if (line != NULL) {
+				line_handle(line);
+				free(line);
+			}
+			if (read_fd < 0) {
+				return; /* that was the last line of the job */
+			}
+		}
+	}
+	if (read_fd >= 0 && got == 0) {
+		/* The child went without saying it was done: it was killed. */
+		struct step *done = finished_steps;
+		size_t done_n = finished_count;
+		finished_steps = NULL;
+		finished_count = 0;
+		size_t undo_n = 0;
+		struct step *undo = inverse(done, done_n, &undo_n);
+		finish();
+		if (events.finished != NULL) {
+			events.finished(true, done, done_n, undo, undo_n);
+		} else {
+			steps_free(done, done_n);
+			steps_free(undo, undo_n);
+		}
+	}
+}
+
+void job_answer(enum answer answer) {
+	if (answer_fd >= 0) {
+		char line[16];
+		int length = snprintf(line, sizeof(line), "%d\n", (int)answer);
+		if (write(answer_fd, line, (size_t)length) < 0) {
+			/* the child is gone: job_ready() sees it */
+		}
+	}
+}
+
+void job_cancel(void) {
+	for (size_t i = 0; i < queued; i++) {
+		steps_free(queue[i].steps, queue[i].count);
+	}
+	queued = 0;
+	if (child_pid != 0) {
+		kill(child_pid, SIGTERM);
+		/* A child waiting for an answer is told to stop too. */
+		job_answer(ANSWER_CANCEL);
+	}
+}

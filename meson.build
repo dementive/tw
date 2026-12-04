@@ -306,6 +306,7 @@ tw_launch = disabler()
 tw_monitors = disabler()
 tw_control = disabler()
 tw_lock = disabler()
+tw_files = disabler()
 if apps_draw
 	tw_launch = executable(
 		'tw-launch',
@@ -348,8 +349,29 @@ if apps_draw
 		install: true,
 	)
 	install_data('data/tw-control.desktop', install_dir: datadir / 'applications')
+	install_data('data/tw-files.desktop', install_dir: datadir / 'applications')
 	# So that the launcher offers it, as "Monitors"; only in a tw session.
 	install_data('data/tw-monitors.desktop', install_dir: datadir / 'applications')
+	# tw-files: the file manager, laid out and behaving as Thunar does, with
+	# its own folder, thumbnail and trash handling; no daemon.
+	tw_files = executable(
+		'tw-files',
+		'apps/files/actions.c',
+		'apps/files/files.c',
+		'apps/files/fs.c',
+		'apps/files/ops.c',
+		'apps/files/popup.c',
+		'apps/files/trash.c',
+		'apps/files/ui.c',
+		'apps/files/view.c',
+		'apps/common/win.c',
+		'apps/common/draw.c',
+		app_protocols,
+		client_header['xdg-shell'],
+		include_directories: 'apps/common',
+		dependencies: [wayland_client, xkbcommon, fontconfig, freetype],
+		install: true,
+	)
 	# tw-lock: the lock screen, a client of ext-session-lock-v1. One lock
 	# surface per screen and a box for the password; PAM checks it, the
 	# machine's own stack (/etc/pam.d/login).
@@ -434,6 +456,8 @@ if not apps_draw
 		prefix / datadir / 'applications/tw-monitors.desktop',
 		prefix / bindir / 'tw-control',
 		prefix / datadir / 'applications/tw-control.desktop',
+		prefix / bindir / 'tw-files',
+		prefix / datadir / 'applications/tw-files.desktop',
 		prefix / bindir / 'tw-lock',
 	]
 endif
@@ -454,6 +478,16 @@ test('layout', executable(
 	'src/layout.c',
 	include_directories: 'src',
 	dependencies: libm,
+))
+
+# How tw-files sorts and writes names, sizes and dates, and reads a folder.
+test('files-fs', executable(
+	'files-fs-test',
+	'tests/files_test.c',
+	'apps/files/fs.c',
+	'apps/files/ops.c',
+	'apps/files/trash.c',
+	include_directories: 'apps/files',
 ))
 
 # The D-Bus messages of tw-notify: reading ones that are cut short or wrong.
@@ -568,6 +602,8 @@ headless_tests = {
 	'monitors': [tw, test_client, test_keys, tw_monitors],
 	# tw-control against stand-ins for what it runs
 	'control': [tw, test_client, test_keys, tw_control],
+	# tw-files: keys, the mouse and folders, against a made-up tree
+	'files': [tw, test_client, test_keys, tw_files],
 	# the lock screen: tw-lock against a PAM stack of the test's own
 	'lock': [tw, test_client, test_keys, tw_lock],
 }

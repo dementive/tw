@@ -1,0 +1,1008 @@
+/*
+ * What is done to files from the window: the clipboard, copying, moving,
+ * trashing, deleting, renaming, making folders, undo; the menus that offer
+ * them and the dialogs that ask about them, and the job card that shows how a
+ * long one is going.
+ */
+#define _GNU_SOURCE
+#include <errno.h>
+#include <linux/input-event-codes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "../common/win.h"
+#include "files.h"
+#include "ops.h"
+#include "popup.h"
+#include "trash.h"
+#include "ui.h"
+
+#define MAX(a, b) ((a) > (b) ? (a) : (b))
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+
+/* --- Paths of what is selected ------------------------------------------------------ */
+
+static const char gnome_type[] = "x-special/gnome-copied-files";
+static const char uri_type[] = "text/uri-list";
+
+/* The entries selected, as indexes; the one the keyboard is on if none is. */
+static size_t selected_indexes(long **indexes) {
+	size_t count = 0;
+	*indexes = calloc(view.folder.count + 1, sizeof(**indexes));
+	for (size_t i = 0; *indexes != NULL && i < view.folder.count; i++) {
+		if (view.folder.entries[i].selected) {
+			(*indexes)[count++] = (long)i;
+		}
+	}
+	return count;
+}
+
+static char *uri_of(const char *path) {
+	char *escaped = trash_escape(path), *uri = NULL;
+	if (escaped != NULL && asprintf(&uri, "file://%s", escaped) < 0) {
+		uri = NULL;
+	}
+	free(escaped);
+	return uri;
+}
+
+/* --- Undo ------------------------------------------------------------------------------ */
+
+struct history {
+	struct {
+		struct step *steps;
+		size_t count;
+	} items[undo_depth];
+	size_t count;
+};
+static struct history undoable, redoable;
+
+static void history_push(struct history *history, struct step *steps, size_t count) {
+	if (count == 0) {
+		steps_free(steps, count);
+		return;
+	}
+	if (history->count == undo_depth) {
+		steps_free(history->items[0].steps, history->items[0].count);
+		memmove(&history->items[0], &history->items[1], (undo_depth - 1) * sizeof(history->items[0]));
+		history->count--;
+	}
+	history->items[history->count].steps = steps;
+	history->items[history->count++].count = count;
+}
+
+static void history_clear(struct history *history) {
+	for (size_t i = 0; i < history->count; i++) {
+		steps_free(history->items[i].steps, history->items[i].count);
+	}
+	history->count = 0;
+}
+
+/* --- Jobs --------------------------------------------------------------------------------- */
+
+enum origin {
+	ORIGIN_ACTION,
+	ORIGIN_UNDO,
+	ORIGIN_REDO,
+};
+static enum origin origin;
+static const char *job_title = "";
+static bool card_shown;
+static long long job_bytes, job_total;
+static char job_what[256];
+static int job_errors;
+static char job_last_error[320];
+static int watched_fd = -1;
+static char **select_after;   /* names to select in this folder once it is read again */
+static size_t select_after_count;
+static struct {
+	int x, y, w, h, cancel_x, cancel_w;
+} card;
+
+static void sync_watch(void) {
+	int fd = job_fd();
+	if (fd != watched_fd) {
+		if (watched_fd >= 0) {
+			win_watch(watched_fd, NULL);
+		}
+		if (fd >= 0) {
+			win_watch(fd, actions_job_ready);
+		}
+		watched_fd = fd;
+	}
+}
+
+int actions_job_fd(void) {
+	return job_fd();
+}
+
+static void on_progress(long long done, long long all, const char *what) {
+	job_bytes = done;
+	job_total = all;
+	snprintf(job_what, sizeof(job_what), "%s", what);
+	if (card_shown) {
+		win_redraw();
+	}
+}
+
+static void conflict_done(int button, const char *text, void *data) {
+	(void)text;
+	(void)data;
+	static const enum answer answers[] = {ANSWER_SKIP, ANSWER_SKIP_ALL, ANSWER_KEEP_BOTH,
+		ANSWER_REPLACE, ANSWER_REPLACE_ALL, ANSWER_CANCEL};
+	job_answer(answers[button]);
+}
+
+static void on_conflict(const char *source, const char *target, bool folder) {
+	char *text = NULL;
+	if (asprintf(&text, folder ? "This folder already contains a folder named \"%s\".\nDo you want to merge "
+			"into it, replacing the files that have the same names?" :
+			"This folder already contains a file named \"%s\".\nDo you want to replace it with the one "
+			"you are %s?", path_base(target), job_title[0] == 'M' ? "moving" : "copying") < 0) {
+		job_answer(ANSWER_SKIP);
+		return;
+	}
+	(void)source;
+	struct dialog dialog = {
+		.title = strdup(folder ? "Folder Conflict" : "File Conflict"),
+		.text = text,
+		.buttons = {strdup("Skip"), strdup("Skip All"), strdup("Keep Both"), strdup("Replace"),
+			strdup("Replace All"), strdup("Cancel")},
+		.focus = 0,
+		.cancel = 5,
+		.done = conflict_done,
+	};
+	dialog_open(&dialog);
+	win_redraw();
+}
+
+static void on_error(const char *what, const char *why) {
+	job_errors++;
+	if (strcmp(why, strerror(EXDEV)) == 0) {
+		snprintf(job_last_error, sizeof(job_last_error), "\"%s\" cannot be moved to the trash: there is "
+			"no trash on its drive. Shift+Delete deletes it for good.", path_base(what));
+	} else {
+		snprintf(job_last_error, sizeof(job_last_error), "\"%s\": %s", path_base(what), why);
+	}
+}
+
+/* The names, in this folder, of what a job made or moved here. */
+static void select_after_collect(const struct step *done, size_t count) {
+	for (size_t i = 0; i < select_after_count; i++) {
+		free(select_after[i]);
+	}
+	free(select_after);
+	select_after = NULL;
+	select_after_count = 0;
+	if (view.folder.path == NULL || view.folder.trash) {
+		return;
+	}
+	select_after = calloc(count + 1, sizeof(*select_after));
+	for (size_t i = 0; select_after != NULL && i < count; i++) {
+		const char *made = done[i].kind == STEP_MKDIR || done[i].kind == STEP_CREATE ? done[i].a :
+			done[i].kind == STEP_COPY || done[i].kind == STEP_MOVE || done[i].kind == STEP_LINK ? done[i].b : NULL;
+		if (made == NULL) {
+			continue;
+		}
+		char *parent = path_parent(made);
+		if (parent != NULL && strcmp(parent, view.folder.path) == 0) {
+			select_after[select_after_count++] = strdup(path_base(made));
+		}
+		free(parent);
+	}
+}
+
+static void on_finished(bool cancelled, struct step *done, size_t done_count, struct step *undo,
+		size_t undo_count) {
+	card_shown = false;
+	timer_set(TIMER_PROGRESS, 0);
+	select_after_collect(done, done_count);
+	/* What undoes it goes the other way from the one it came from. */
+	if (done_count > 0) {
+		if (origin == ORIGIN_ACTION) {
+			history_clear(&redoable);
+			history_push(&undoable, undo, undo_count);
+		} else if (origin == ORIGIN_UNDO) {
+			history_push(&redoable, undo, undo_count);
+		} else {
+			history_push(&undoable, undo, undo_count);
+		}
+		undo = NULL; /* the history has it now */
+	}
+	steps_free(undo, undo_count);
+	steps_free(done, done_count);
+	origin = ORIGIN_ACTION;
+	if (cancelled) {
+		message_set("Cancelled");
+	} else if (job_errors > 0) {
+		message_set("%s%s", job_errors > 1 ? "Some things could not be done. The last: " : "", job_last_error);
+	}
+	job_errors = 0;
+	reload();
+	/* The new things are selected, and the first shown. */
+	if (select_after_count > 0) {
+		view_select_none(&view);
+		for (size_t i = 0; i < select_after_count; i++) {
+			long found = folder_find(&view.folder, select_after[i]);
+			if (found >= 0) {
+				view.folder.entries[found].selected = true;
+				if (i == 0) {
+					view.cursor = view.anchor = found;
+					view.reveal = found;
+				}
+			}
+		}
+	}
+	win_redraw();
+}
+
+static const struct job_events job_callbacks = {
+	.progress = on_progress,
+	.conflict = on_conflict,
+	.error = on_error,
+	.finished = on_finished,
+};
+
+void actions_init(void) {
+	job_events_set(&job_callbacks);
+}
+
+void actions_exit(void) {
+	job_cancel();
+	history_clear(&undoable);
+	history_clear(&redoable);
+	for (size_t i = 0; i < select_after_count; i++) {
+		free(select_after[i]);
+	}
+	free(select_after);
+	select_after = NULL;
+	menu_close();
+	dialog_close();
+}
+
+void actions_job_ready(void) {
+	job_ready();
+	sync_watch();
+}
+
+/* Starts a job; the steps are taken over. */
+static void start(struct step *steps, size_t count, const char *title, enum origin from) {
+	if (count == 0) {
+		free(steps);
+		return;
+	}
+	origin = from;
+	job_title = title;
+	job_bytes = job_total = 0;
+	job_what[0] = '\0';
+	if (job_start(steps, count)) {
+		sync_watch();
+		timer_set(TIMER_PROGRESS, progress_after_ms);
+	} else {
+		message_set("Could not start: %s", strerror(errno));
+	}
+}
+
+static struct step *steps_new(size_t count) {
+	return calloc(count + 1, sizeof(struct step));
+}
+
+/* --- The clipboard ----------------------------------------------------------------------------- */
+
+static void clipboard_put(bool cut) {
+	long *indexes;
+	size_t count = selected_indexes(&indexes);
+	if (count == 0 || view.folder.trash) {
+		free(indexes);
+		return;
+	}
+	char *gnome = strdup(cut ? "cut" : "copy"), *uris = strdup(""), *plain = strdup("");
+	for (size_t i = 0; i < count; i++) {
+		char *path = entry_path(&view.folder, &view.folder.entries[indexes[i]]);
+		char *uri = path != NULL ? uri_of(path) : NULL;
+		if (uri != NULL) {
+			char *next_gnome = NULL, *next_uris = NULL, *next_plain = NULL;
+			if (asprintf(&next_gnome, "%s\n%s", gnome, uri) >= 0 &&
+					asprintf(&next_uris, "%s%s\r\n", uris, uri) >= 0 &&
+					asprintf(&next_plain, "%s%s%s", plain, i > 0 ? "\n" : "", path) >= 0) {
+				free(gnome);
+				free(uris);
+				free(plain);
+				gnome = next_gnome;
+				uris = next_uris;
+				plain = next_plain;
+			} else {
+				free(next_gnome);
+				free(next_uris);
+				free(next_plain);
+			}
+		}
+		free(uri);
+		free(path);
+	}
+	struct win_mime types[] = {
+		{gnome_type, gnome},
+		{uri_type, uris},
+		{"text/plain;charset=utf-8", plain},
+	};
+	win_clipboard_set(types, sizeof(types) / sizeof(types[0]));
+	say("%s %zu", cut ? "cut" : "copy", count);
+	free(gnome);
+	free(uris);
+	free(plain);
+	free(indexes);
+	message_set("%zu item%s %s", count, count == 1 ? "" : "s", cut ? "cut" : "copied");
+}
+
+/* The paths on the clipboard, and whether they are to be moved. */
+static char **clipboard_paths(size_t *count, bool *cut) {
+	*count = 0;
+	*cut = false;
+	size_t length;
+	char *text = win_clipboard_get(gnome_type, &length);
+	bool gnome = text != NULL;
+	if (text == NULL) {
+		text = win_clipboard_get(uri_type, &length);
+	}
+	if (text == NULL) {
+		return NULL;
+	}
+	char **paths = calloc(length / 5 + 2, sizeof(*paths));
+	char *line = text, *next;
+	bool first = gnome;
+	for (; paths != NULL && line != NULL && *line != '\0'; line = next) {
+		next = strchr(line, '\n');
+		if (next != NULL) {
+			*next++ = '\0';
+		}
+		line[strcspn(line, "\r")] = '\0';
+		if (first) {
+			*cut = strcmp(line, "cut") == 0;
+			first = false;
+			continue;
+		}
+		if (strncmp(line, "file://", 7) != 0) {
+			continue; /* comments, and what is not a local file */
+		}
+		const char *path = line + 7;
+		if (*path != '/') {
+			path = strchr(path, '/'); /* file://localhost/path */
+		}
+		if (path != NULL) {
+			char *decoded = trash_unescape(path);
+			if (decoded != NULL) {
+				paths[(*count)++] = decoded;
+			}
+		}
+	}
+	free(text);
+	return paths;
+}
+
+static void paths_free(char **paths, size_t count) {
+	for (size_t i = 0; i < count; i++) {
+		free(paths[i]);
+	}
+	free(paths);
+}
+
+/* Pastes into a folder: copies, or moves what was cut. */
+static void paste_into(const char *folder) {
+	size_t count;
+	bool cut;
+	char **paths = clipboard_paths(&count, &cut);
+	if (paths == NULL || count == 0) {
+		paths_free(paths, count);
+		return;
+	}
+	struct step *steps = steps_new(count);
+	size_t used = 0;
+	for (size_t i = 0; steps != NULL && i < count; i++) {
+		char *parent = path_parent(paths[i]);
+		bool same_folder = parent != NULL && strcmp(parent, folder) == 0;
+		free(parent);
+		char *target = NULL;
+		if (same_folder && cut) {
+			continue; /* moved to where it is */
+		}
+		if (same_folder) {
+			char *fresh = name_unique(folder, path_base(paths[i]), false);
+			target = fresh != NULL ? path_join(folder, fresh) : NULL;
+			free(fresh);
+		} else {
+			target = path_join(folder, path_base(paths[i]));
+		}
+		if (target != NULL) {
+			steps[used++] = step_make(cut ? STEP_MOVE : STEP_COPY, paths[i], target, NULL);
+		}
+		free(target);
+	}
+	say("%s %zu", cut ? "move" : "paste", used);
+	start(steps, used, cut ? "Moving" : "Copying", ORIGIN_ACTION);
+	if (cut) {
+		win_clipboard_clear(); /* what was cut is only moved once */
+	}
+	paths_free(paths, count);
+}
+
+static bool clipboard_has_files(void) {
+	return win_clipboard_has(gnome_type) || win_clipboard_has(uri_type);
+}
+
+/* --- Rename -------------------------------------------------------------------------------------- */
+
+static struct field rename_field;
+static bool renaming;
+static char *rename_from;
+
+static void rename_end(void) {
+	renaming = false;
+	view.edit = -1;
+	view.edit_field = NULL;
+	free(rename_from);
+	rename_from = NULL;
+	win_cursor(WIN_CURSOR_DEFAULT);
+	win_redraw();
+}
+
+static void rename_start(void) {
+	long selected = view_selected_count(&view) == 1 ? view_selected_first(&view) : -1;
+	if (selected < 0 || view.folder.trash) {
+		return;
+	}
+	const char *name = view.folder.entries[selected].name;
+	field_set(&rename_field, name);
+	/* Everything but the extension, as Thunar selects it (not for a folder). */
+	const char *dot = strrchr(name, '.');
+	size_t stem = !entry_is_dir(&view.folder.entries[selected]) && dot != NULL && dot != name ?
+		(size_t)(dot - name) : strlen(name);
+	rename_field.selected = 0;
+	rename_field.cursor = stem;
+	rename_from = strdup(name);
+	renaming = true;
+	view.edit = selected;
+	view.edit_field = &rename_field;
+	relayout();
+	view_reveal(&view, selected);
+	say("rename %s", name);
+	win_redraw();
+}
+
+static void rename_commit(void) {
+	char *old = rename_from != NULL ? strdup(rename_from) : NULL;
+	char *name = strdup(rename_field.text);
+	rename_end();
+	if (old == NULL || name == NULL || name[0] == '\0' || strcmp(name, old) == 0) {
+		free(old);
+		free(name);
+		return;
+	}
+	if (strchr(name, '/') != NULL) {
+		message_set("The name cannot contain slashes");
+	} else {
+		char *from = path_join(view.folder.path, old), *to = path_join(view.folder.path, name);
+		struct stat info;
+		if (from != NULL && to != NULL && lstat(to, &info) == 0) {
+			message_set("The name \"%s\" is already used in this folder. Please use a different name.", name);
+		} else if (from != NULL && to != NULL) {
+			struct step *steps = steps_new(1);
+			steps[0] = step_make(STEP_MOVE, from, to, NULL);
+			say("renamed %s", name);
+			start(steps, 1, "Renaming", ORIGIN_ACTION);
+		}
+		free(from);
+		free(to);
+	}
+	free(old);
+	free(name);
+}
+
+/* --- Dialogs ------------------------------------------------------------------------------------- */
+
+static void new_folder_done(int button, const char *text, void *data) {
+	(void)data;
+	if (button != 1 || text[0] == '\0') {
+		return;
+	}
+	if (strchr(text, '/') != NULL) {
+		message_set("The name cannot contain slashes");
+		return;
+	}
+	char *path = path_join(view.folder.path, text);
+	struct stat info;
+	if (path != NULL && lstat(path, &info) == 0) {
+		message_set("The name \"%s\" is already used in this folder. Please use a different name.", text);
+	} else if (path != NULL) {
+		struct step *steps = steps_new(1);
+		steps[0] = step_make(STEP_MKDIR, path, NULL, NULL);
+		say("mkdir %s", text);
+		start(steps, 1, "Creating", ORIGIN_ACTION);
+	}
+	free(path);
+}
+
+static void new_folder(void) {
+	if (view.folder.trash || view.folder.path == NULL) {
+		return;
+	}
+	char *name = name_unique(view.folder.path, "New Folder", false);
+	struct dialog dialog = {
+		.title = strdup("Create New Folder"),
+		.text = strdup("Enter the name of the new folder:"),
+		.field = true,
+		.buttons = {strdup("Cancel"), strdup("Create")},
+		.focus = 1,
+		.cancel = 0,
+		.done = new_folder_done,
+	};
+	/* "New Folder" if that is free; else the numbered one. */
+	char *plain = path_join(view.folder.path, "New Folder");
+	struct stat info;
+	bool taken = plain != NULL && lstat(plain, &info) == 0;
+	free(plain);
+	field_set(&dialog.edit, taken && name != NULL ? name : "New Folder");
+	dialog.edit.selected = 0;
+	free(name);
+	dialog_open(&dialog);
+	win_redraw();
+}
+
+struct delete_data {
+	struct step *steps;
+	size_t count;
+	bool empty;
+};
+
+static void delete_done(int button, const char *text, void *data) {
+	(void)text;
+	struct delete_data *delete = data;
+	if (button == 1) {
+		start(delete->steps, delete->count, "Deleting", ORIGIN_ACTION);
+	} else {
+		steps_free(delete->steps, delete->count);
+	}
+	free(delete);
+}
+
+static void confirm(const char *title, const char *text, const char *yes, struct step *steps,
+		size_t count) {
+	struct delete_data *data = calloc(1, sizeof(*data));
+	data->steps = steps;
+	data->count = count;
+	struct dialog dialog = {
+		.title = strdup(title),
+		.text = strdup(text),
+		.buttons = {strdup("Cancel"), strdup(yes)},
+		.focus = 0,
+		.cancel = 0,
+		.done = delete_done,
+		.data = data,
+	};
+	dialog_open(&dialog);
+	win_redraw();
+}
+
+/* Trashing, or deleting for good what is in the trash or when asked. */
+static void remove_selected(bool for_good) {
+	long *indexes;
+	size_t count = selected_indexes(&indexes);
+	if (count == 0) {
+		free(indexes);
+		return;
+	}
+	struct step *steps = steps_new(count);
+	for (size_t i = 0; steps != NULL && i < count; i++) {
+		const struct entry *entry = &view.folder.entries[indexes[i]];
+		if (view.folder.trash) {
+			steps[i] = step_make(STEP_PURGE, NULL, entry->stored, entry->trash);
+		} else {
+			char *path = entry_path(&view.folder, entry);
+			steps[i] = step_make(for_good ? STEP_DELETE : STEP_TRASH, path, NULL, NULL);
+			free(path);
+		}
+	}
+	if (for_good || view.folder.trash) {
+		char *text = NULL;
+		if (count == 1) {
+			asprintf(&text, "Are you sure that you want to permanently delete \"%s\"?\nIf you delete an "
+				"item, it will be permanently lost.", view.folder.entries[indexes[0]].name);
+		} else {
+			asprintf(&text, "Are you sure that you want to permanently delete the %zu selected "
+				"items?\nIf you delete them, they will be permanently lost.", count);
+		}
+		confirm("Delete Permanently", text != NULL ? text : "", "Delete", steps, count);
+		free(text);
+	} else {
+		say("trash %zu", count);
+		start(steps, count, "Moving to the trash", ORIGIN_ACTION);
+	}
+	free(indexes);
+}
+
+static void restore_selected(void) {
+	long *indexes;
+	size_t count = selected_indexes(&indexes);
+	struct step *steps = steps_new(count);
+	for (size_t i = 0; steps != NULL && i < count; i++) {
+		const struct entry *entry = &view.folder.entries[indexes[i]];
+		steps[i] = step_make(STEP_RESTORE, entry->original, entry->stored, entry->trash);
+	}
+	say("restore %zu", count);
+	start(steps, count, "Restoring", ORIGIN_ACTION);
+	free(indexes);
+}
+
+static void empty_trash(void) {
+	struct step *steps = steps_new(1);
+	steps[0] = step_make(STEP_EMPTY, NULL, NULL, NULL);
+	confirm("Empty Trash", "Do you want to permanently delete all the items in the Trash?\nIf you "
+		"choose to empty the Trash, all items in it will be permanently lost.", "Empty Trash", steps, 1);
+}
+
+static void duplicate_or_link(bool link) {
+	long *indexes;
+	size_t count = selected_indexes(&indexes);
+	if (view.folder.trash || view.folder.path == NULL) {
+		free(indexes);
+		return;
+	}
+	struct step *steps = steps_new(count);
+	size_t used = 0;
+	for (size_t i = 0; steps != NULL && i < count; i++) {
+		const struct entry *entry = &view.folder.entries[indexes[i]];
+		char *path = entry_path(&view.folder, entry);
+		char *fresh = name_unique(view.folder.path, entry->name, link);
+		char *target = fresh != NULL ? path_join(view.folder.path, fresh) : NULL;
+		if (path != NULL && target != NULL) {
+			steps[used++] = step_make(link ? STEP_LINK : STEP_COPY, path, target, NULL);
+		}
+		free(path);
+		free(fresh);
+		free(target);
+	}
+	start(steps, used, link ? "Linking" : "Copying", ORIGIN_ACTION);
+	free(indexes);
+}
+
+static void undo_redo(bool redo) {
+	struct history *from = redo ? &redoable : &undoable;
+	if (from->count == 0) {
+		message_set(redo ? "Nothing to redo" : "Nothing to undo");
+		return;
+	}
+	if (job_busy()) {
+		message_set("Wait for the current job to end first");
+		return;
+	}
+	from->count--;
+	struct step *steps = from->items[from->count].steps;
+	size_t count = from->items[from->count].count;
+	say("%s %zu", redo ? "redo" : "undo", count);
+	start(steps, count, redo ? "Redoing" : "Undoing", redo ? ORIGIN_REDO : ORIGIN_UNDO);
+}
+
+/* --- Menus --------------------------------------------------------------------------------------- */
+
+enum {
+	MENU_OPEN = 1,
+	MENU_CUT,
+	MENU_COPY,
+	MENU_PASTE,
+	MENU_PASTE_INTO,
+	MENU_TRASH,
+	MENU_DELETE,
+	MENU_RENAME,
+	MENU_LINK,
+	MENU_DUPLICATE,
+	MENU_NEW_FOLDER,
+	MENU_SELECT_ALL,
+	MENU_SORT_NAME,
+	MENU_SORT_SIZE,
+	MENU_SORT_TYPE,
+	MENU_SORT_DATE,
+	MENU_ASCENDING,
+	MENU_DESCENDING,
+	MENU_RESTORE,
+	MENU_EMPTY_TRASH,
+};
+
+static void menu_picked(int id);
+
+static struct menu *arrange_menu(void) {
+	struct menu *sub = menu_new();
+	static const char *const names[] = {"Sort By Name", "Sort By Size", "Sort By Type", "Sort By Modification Date"};
+	for (int i = 0; i < 4; i++) {
+		char *label = NULL;
+		if (asprintf(&label, "%s%s", (int)view.sort == i ? "\xe2\x80\xa2 " : "   ", names[i]) >= 0) {
+			menu_add(sub, label, NULL, MENU_SORT_NAME + i, true);
+			free(label);
+		}
+	}
+	menu_separator(sub);
+	menu_add(sub, view.descending ? "   Ascending" : "\xe2\x80\xa2 Ascending", NULL, MENU_ASCENDING, true);
+	menu_add(sub, view.descending ? "\xe2\x80\xa2 Descending" : "   Descending", NULL, MENU_DESCENDING, true);
+	return sub;
+}
+
+void actions_menu(int x, int y) {
+	struct menu *menu = menu_new();
+	long selected = view_selected_count(&view);
+	bool folder_one = selected == 1 && entry_is_dir(&view.folder.entries[view_selected_first(&view)]);
+	if (view.folder.trash) {
+		if (selected > 0) {
+			menu_add(menu, "Restore", NULL, MENU_RESTORE, true);
+			menu_add(menu, "Delete", "Delete", MENU_DELETE, true);
+			menu_separator(menu);
+		}
+		menu_add(menu, "Empty Trash", NULL, MENU_EMPTY_TRASH, view.folder.count > 0);
+		menu_separator(menu);
+		menu_add(menu, "Select All", "Ctrl+A", MENU_SELECT_ALL, view.folder.count > 0);
+	} else if (selected > 0) {
+		menu_add(menu, "Open", "Enter", MENU_OPEN, true);
+		menu_separator(menu);
+		menu_add(menu, "Cut", "Ctrl+X", MENU_CUT, true);
+		menu_add(menu, "Copy", "Ctrl+C", MENU_COPY, true);
+		if (folder_one) {
+			menu_add(menu, "Paste Into Folder", "Ctrl+V", MENU_PASTE_INTO, clipboard_has_files());
+		}
+		menu_separator(menu);
+		menu_add(menu, "Make Link", NULL, MENU_LINK, true);
+		menu_add(menu, "Duplicate", NULL, MENU_DUPLICATE, true);
+		menu_add(menu, "Rename\xe2\x80\xa6", "F2", MENU_RENAME, selected == 1);
+		menu_separator(menu);
+		menu_add(menu, "Move to Trash", "Delete", MENU_TRASH, true);
+		menu_add(menu, "Delete", "Shift+Delete", MENU_DELETE, true);
+	} else {
+		menu_add(menu, "Create Folder\xe2\x80\xa6", "Ctrl+Shift+N", MENU_NEW_FOLDER, true);
+		menu_separator(menu);
+		menu_add(menu, "Paste", "Ctrl+V", MENU_PASTE, clipboard_has_files());
+		menu_add(menu, "Select All", "Ctrl+A", MENU_SELECT_ALL, view.folder.count > 0);
+		menu_separator(menu);
+		menu_submenu(menu, "Arrange Items", arrange_menu());
+	}
+	menu_open(menu, x, y, width, height);
+	win_redraw();
+}
+
+static void sort_by(enum sort_column column, bool descending) {
+	view_resort(&view, column, descending);
+	say("sort %d %d", (int)view.sort, view.descending ? 1 : 0);
+}
+
+static void menu_picked(int id) {
+	switch (id) {
+	case MENU_OPEN:
+		actions_run(ACTION_OPEN);
+		break;
+	case MENU_CUT:
+		clipboard_put(true);
+		break;
+	case MENU_COPY:
+		clipboard_put(false);
+		break;
+	case MENU_PASTE:
+		if (!view.folder.trash && view.folder.path != NULL) {
+			paste_into(view.folder.path);
+		}
+		break;
+	case MENU_PASTE_INTO: {
+		long entry = view_selected_first(&view);
+		char *path = entry >= 0 ? entry_path(&view.folder, &view.folder.entries[entry]) : NULL;
+		if (path != NULL) {
+			paste_into(path);
+		}
+		free(path);
+		break;
+	}
+	case MENU_TRASH:
+		remove_selected(false);
+		break;
+	case MENU_DELETE:
+		remove_selected(true);
+		break;
+	case MENU_RENAME:
+		rename_start();
+		break;
+	case MENU_LINK:
+		duplicate_or_link(true);
+		break;
+	case MENU_DUPLICATE:
+		duplicate_or_link(false);
+		break;
+	case MENU_NEW_FOLDER:
+		new_folder();
+		break;
+	case MENU_SELECT_ALL:
+		view_select_all(&view);
+		say("selected %ld", view_selected_count(&view));
+		break;
+	case MENU_SORT_NAME:
+	case MENU_SORT_SIZE:
+	case MENU_SORT_TYPE:
+	case MENU_SORT_DATE:
+		sort_by((enum sort_column)(id - MENU_SORT_NAME), view.descending);
+		break;
+	case MENU_ASCENDING:
+		sort_by(view.sort, false);
+		break;
+	case MENU_DESCENDING:
+		sort_by(view.sort, true);
+		break;
+	case MENU_RESTORE:
+		restore_selected();
+		break;
+	case MENU_EMPTY_TRASH:
+		empty_trash();
+		break;
+	}
+	win_redraw();
+}
+
+/* --- Taking part in the window ------------------------------------------------------------------ */
+
+bool actions_modal(void) {
+	return dialog_is_open() || menu_is_open() || renaming;
+}
+
+bool actions_run(enum action action) {
+	switch (action) {
+	case ACTION_COPY:
+		clipboard_put(false);
+		return true;
+	case ACTION_CUT:
+		clipboard_put(true);
+		return true;
+	case ACTION_PASTE:
+		menu_picked(MENU_PASTE);
+		return true;
+	case ACTION_TRASH:
+		remove_selected(false);
+		return true;
+	case ACTION_DELETE:
+		remove_selected(true);
+		return true;
+	case ACTION_RENAME:
+		rename_start();
+		return true;
+	case ACTION_NEW_FOLDER:
+		new_folder();
+		return true;
+	case ACTION_UNDO:
+		undo_redo(false);
+		return true;
+	case ACTION_REDO:
+		undo_redo(true);
+		return true;
+	case ACTION_MENU: {
+		int x = pointer_x >= view_area.x ? pointer_x : view_area.x + 20;
+		int y = pointer_y >= view_area.y ? pointer_y : view_area.y + 20;
+		actions_menu(x, y);
+		return true;
+	}
+	default:
+		return false;
+	}
+}
+
+bool actions_key(xkb_keysym_t sym, const char *text, unsigned mods) {
+	if (dialog_is_open()) {
+		dialog_key(sym, text, mods);
+		win_redraw();
+		return true;
+	}
+	if (menu_is_open()) {
+		bool used;
+		int id = menu_key(sym, &used);
+		if (id > 0) {
+			menu_picked(id);
+		}
+		win_redraw();
+		return true;
+	}
+	if (renaming) {
+		if (sym == XKB_KEY_Escape) {
+			rename_end();
+		} else if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) {
+			rename_commit();
+		} else if (!field_key(&rename_field, sym, mods) && text[0] != '\0' &&
+				(mods & (WIN_CTRL | WIN_ALT)) == 0) {
+			field_insert(&rename_field, text);
+		}
+		win_redraw();
+		return true;
+	}
+	if (sym == XKB_KEY_Escape && mods == 0 && card_shown) {
+		job_cancel();
+		return true;
+	}
+	return false;
+}
+
+bool actions_button(int x, int y, unsigned button, bool pressed, unsigned mods) {
+	(void)mods;
+	if (!pressed) {
+		return dialog_is_open() || menu_is_open();
+	}
+	if (dialog_is_open()) {
+		dialog_click(x, y);
+		win_redraw();
+		return true;
+	}
+	if (menu_is_open()) {
+		bool outside;
+		int id = menu_click(x, y, &outside);
+		if (id > 0) {
+			menu_picked(id);
+		}
+		win_redraw();
+		return true;
+	}
+	if (card_shown && x >= card.cancel_x && x < card.cancel_x + card.cancel_w && y >= card.y + card.h - 34 &&
+			y < card.y + card.h - 6) {
+		job_cancel();
+		return true;
+	}
+	if (renaming) {
+		rename_commit();
+		return button == BTN_LEFT ? false : true;
+	}
+	if (button == BTN_RIGHT && y >= view_area.y && y < view_area.y + view_area.height &&
+			x >= view_area.x) {
+		long hit = view_hit(&view, x - view_area.x, y - view_area.y);
+		if (hit >= 0 && !view.folder.entries[hit].selected) {
+			view_select_only(&view, hit);
+		} else if (hit < 0) {
+			view_select_none(&view);
+		}
+		actions_menu(x, y);
+		return true;
+	}
+	return false;
+}
+
+bool actions_motion(int x, int y) {
+	if (menu_is_open()) {
+		if (menu_motion(x, y)) {
+			win_redraw();
+		}
+		return true;
+	}
+	return dialog_is_open();
+}
+
+void actions_timer(enum timer which) {
+	if (which == TIMER_PROGRESS && job_busy()) {
+		card_shown = true;
+		win_redraw();
+	}
+}
+
+void actions_draw(void) {
+	if (card_shown && job_busy()) {
+		ui_font(font_size);
+		int line = ui_line_height();
+		card.w = 340;
+		card.h = line * 2 + 56;
+		card.x = 14;
+		card.y = height - status_height - card.h - 14;
+		ui_round(card.x - 1, card.y - 1, card.w + 2, card.h + 2, 9, colour_line, 255);
+		ui_round(card.x, card.y, card.w, card.h, 8, colour_toolbar, 255);
+		ui_text(card.x + 14, card.y + 10, job_title, card.w - 28, colour_text);
+		ui_text(card.x + 14, card.y + 10 + line, job_what, card.w - 28, colour_dim);
+		int bar_y = card.y + 10 + 2 * line + 8;
+		ui_round(card.x + 14, bar_y, card.w - 28 - 70, 6, 3, colour_field, 255);
+		if (job_total > 0) {
+			int filled = (int)((long long)(card.w - 28 - 70) * MIN(job_bytes, job_total) / job_total);
+			ui_round(card.x + 14, bar_y, MAX(filled, 6), 6, 3, colour_accent, 255);
+		}
+		card.cancel_w = 56;
+		card.cancel_x = card.x + card.w - 14 - 56;
+		ui_round(card.cancel_x, card.y + card.h - 34, card.cancel_w, 28, 5, colour_field, 255);
+		ui_text(card.cancel_x + 8, card.y + card.h - 34 + (28 - line) / 2, "Cancel", 48, colour_text);
+	}
+	menu_draw();
+	dialog_draw(width, height);
+}
