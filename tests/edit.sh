@@ -31,8 +31,17 @@ expect_after() {
 }
 # holds <file> <printf text>: waits until the file is exactly that.
 holds() {
-	want=$(printf "$2"; printf x)
-	wait_until "$1 to hold what was typed" sh -c "[ \"\$(cat '$1'; printf x)\" = '$want' ]"
+	want=$(printf -- "$2"; printf x)
+	tries=0
+	while [ "$(cat "$1"; printf x)" != "$want" ]; do
+		tries=$((tries + 1))
+		if [ "$tries" -gt 100 ]; then
+			echo "wanted: $2" >&2
+			echo "has:    $(cat "$1" | od -c | head -3)" >&2
+			fail "$1 to hold what was typed"
+		fi
+		sleep 0.05
+	done
 }
 # edit: `e`, and waits for the editor to say it is on.
 edit() {
@@ -163,3 +172,99 @@ press x y z
 press super+q
 wait_until "the unsaved text to be kept" sh -c "ls '$home/state/tw-view/recovered'/edit.txt.* >/dev/null 2>&1"
 grep -q xyz "$home"/state/tw-view/recovered/edit.txt.* || fail "the kept text is not what was typed"
+
+# Markdown: a list goes on when Return is pressed in it (a number one more, a box not ticked, a quote's mark),
+# and ends on Return in an empty item; Tab moves a list line in and Shift+Tab out; Ctrl+B and Ctrl+I put marks
+# round the selection and take them away; Ctrl+K makes a link with the address ready to be typed over; an address
+# pasted over words makes them a link.
+if grep -q HAVE_MD4C "$(dirname "$0")/../meson.build"; then :; fi
+m=$dir/aids.md
+view_md() {
+	name=$1
+	view "$name" "$m"
+	expect_said "$name" "show $m text" "a Markdown file to edit"
+	at=$(mark "$name")
+	press e
+	expect_after "$name" "$at" "edit on" "e to edit the Markdown"
+}
+printf -- '- one\n' >"$m"
+view_md aid1
+press End Return t w o ctrl+s
+holds "$m" '- one\n- two\n'
+press Return Return ctrl+s
+holds "$m" '- one\n- two\n\n'
+press Escape
+press q
+wait "$view_pid" 2>/dev/null || true
+
+printf -- '1. a\n' >"$m"
+view_md aid2
+press End Return b ctrl+s
+holds "$m" '1. a\n2. b\n'
+press Escape
+press q
+wait "$view_pid" 2>/dev/null || true
+
+printf -- '- [x] a\n> quote\n' >"$m"
+view_md aid3
+press End Return b ctrl+s
+holds "$m" '- [x] a\n- [ ] b\n> quote\n'
+press Down End Return c ctrl+s
+holds "$m" '- [x] a\n- [ ] b\n> quote\n> c\n'
+press Escape
+press q
+wait "$view_pid" 2>/dev/null || true
+
+printf -- '- a\n- b\n' >"$m"
+view_md aid4
+press Down Tab ctrl+s
+holds "$m" '- a\n    - b\n'
+press shift+Tab ctrl+s
+holds "$m" '- a\n- b\n'
+press Escape
+press q
+wait "$view_pid" 2>/dev/null || true
+
+printf 'hello world\n' >"$m"
+view_md aid5
+press shift+Right shift+Right shift+Right shift+Right shift+Right ctrl+b ctrl+s
+holds "$m" '**hello** world\n'
+press ctrl+b ctrl+s
+holds "$m" 'hello world\n'
+press ctrl+i ctrl+s
+holds "$m" '*hello* world\n'
+press ctrl+k x ctrl+s
+holds "$m" '*[hello](x)* world\n'
+press Escape
+press q
+wait "$view_pid" 2>/dev/null || true
+
+# An address cut and pasted over words makes them a link.
+printf 'https://e.com/x\nword\n' >"$m"
+view_md aid6
+press Home shift+End ctrl+x
+sleep 0.2
+press Down Home shift+Right shift+Right shift+Right shift+Right ctrl+v ctrl+s
+holds "$m" '\n[word](https://e.com/x)\n'
+press Escape
+press q
+wait "$view_pid" 2>/dev/null || true
+
+# In a window too narrow for two, Ctrl+P shows the page instead of the text (the text is not changed by what
+# is typed meanwhile) and Ctrl+P or Escape goes back.
+printf 'text\n' >"$m"
+view_md aid7
+at=$(mark aid7)
+press ctrl+p
+expect_after aid7 "$at" "preview page" "Ctrl+P to show the page in a narrow window"
+press x y z ctrl+s
+sleep 0.3
+holds "$m" 'text\n'
+at=$(mark aid7)
+press Escape
+expect_after aid7 "$at" "preview text" "Escape to go back to the text"
+press x ctrl+s
+holds "$m" 'xtext\n'
+press Escape
+press q
+wait "$view_pid" 2>/dev/null || true

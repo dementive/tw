@@ -38,6 +38,13 @@ void mdview_motion(struct mdview *view, int x, int y);
 bool mdview_find(struct mdview *view, const char *needle, bool backward, bool from_top);
 void mdview_find_clear(struct mdview *view);
 
+/* After a press that took: it was on the box of a task, and this is where the character in its brackets is in the
+ * source (once: asking again says false). */
+bool mdview_task_clicked(struct mdview *view, size_t *offset);
+/* Makes sure the block a source offset is in can be seen, scrolling only if it cannot (for a preview that follows
+ * the caret). */
+void mdview_reveal_source(struct mdview *view, size_t offset);
+
 /* Scrolls to where the source offset is (for a preview that follows the caret), and the way back. */
 void mdview_show_source(struct mdview *view, size_t offset);
 size_t mdview_source_at_top(const struct mdview *view);

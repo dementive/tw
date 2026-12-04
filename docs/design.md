@@ -1491,6 +1491,28 @@ double click for a word, triple for a line, Shift to extend), Ctrl+S to save and
 Esc to leave. `E` runs `editor_command` of `config.h` (a terminal editor)
 on the file instead, for what this is too small for.
 
+**Editing Markdown.** Source lines are **wrapped at a space** (the row breaks
+where a word ends, not in the middle of it; `wrap_layout()` in `text.c`, one
+place that the drawing, the caret's Up and Down, the mouse and scrolling to the
+caret all ask where the rows of a line begin), which is what prose wants and
+is no worse for code. A file with the Markdown language has the page **beside
+the text** in a window `md_split_min` (1000 px) wide or wider, **instead of it**
+(Ctrl+P, and Ctrl+P or Esc to go back) in one that is not, which a Quick Look
+beside a folder usually is. The page is made again from the buffer when the
+buffer's revision (`buffer_revision()`, a number that changes with every change,
+undo and redo) is not the one it was made from, when it is next drawn, so a
+burst of keys makes it once; it scrolls to the block the caret is in only when
+that is out of sight. A click on a task's box in the page ticks or unticks the
+box in the text (and nowhere else: a file is never changed from its page, only
+the text being edited is, and that is not saved until Ctrl+S). Help with the
+writing, in Markdown files only: Return in a list or a quote goes on with its
+mark (a number one more, a box not ticked) and on an empty item takes the mark
+away; Tab and Shift+Tab move a line of a list one level in or out, the caret
+staying in its words; Ctrl+B and Ctrl+I put `**` and `*` round the selection or take
+them away (with none, a pair, the caret between); Ctrl+K makes the selection a
+link with the address `https://` selected to be typed over; an address pasted
+over words makes them a link.
+
 **What it will not do, and what it keeps.** Only text that is valid UTF-8 with
 no NUL, in a file of up to `edit_max` (16 MB) with no line longer than
 `line_max`, that the person may write; anything else says why and stays as it

@@ -39,6 +39,8 @@ struct mdview {
 	bool matched;
 	size_t keep_source;                        /* the place to show again after a new layout */
 	bool keep;
+	bool task_hit;                             /* the last press was on a task's box */
+	size_t task_offset;
 };
 
 /* --- The fonts ------------------------------------------------------------------------------ */
@@ -666,9 +668,57 @@ static void link_follow(struct mdview *view, const char *url) {
 	free(full);
 }
 
+/* The box of a task under a point (a little round it, to be easier to hit), or false. */
+static bool task_at(struct mdview *view, int x, int y, size_t *offset) {
+	if (!view->laid_out) {
+		return false;
+	}
+	int px = ui_px(x), py = ui_px(y), slack = ui_px(4);
+	int top = view->area_y + ui_px(padding) - view->scroll;
+	for (size_t i = 0; i < view->page.item_count; i++) {
+		const struct md_item *item = &view->page.items[i];
+		if (item->kind != MI_RECT || (item->flags & MI_TASK) == 0) {
+			continue;
+		}
+		int ix = view->column_x + item->x, iy = top + item->y;
+		if (px >= ix - slack && px < ix + item->width + slack && py >= iy - slack && py < iy + item->height + slack) {
+			*offset = item->source;
+			return true;
+		}
+	}
+	return false;
+}
+
+bool mdview_task_clicked(struct mdview *view, size_t *offset) {
+	if (!view->task_hit) {
+		return false;
+	}
+	view->task_hit = false;
+	*offset = view->task_offset;
+	return true;
+}
+
+void mdview_reveal_source(struct mdview *view, size_t offset) {
+	if (!view->laid_out) {
+		view->keep_source = offset;
+		view->keep = true;
+		return;
+	}
+	int y = md_page_y_of_source(&view->page, offset);
+	if (y < view->scroll || y > view->scroll + view->area_h * 7 / 10) {
+		scroll_to(view, y - view->area_h / 4);
+	}
+}
+
 bool mdview_button(struct mdview *view, int x, int y, unsigned button, bool pressed) {
 	if (button != BTN_LEFT || !pressed) {
 		return false;
+	}
+	size_t task;
+	if (task_at(view, x, y, &task)) {
+		view->task_hit = true;
+		view->task_offset = task;
+		return true;
 	}
 	int link = link_at(view, x, y);
 	if (link < 0 || (size_t)link >= view->doc.link_count) {

@@ -123,6 +123,12 @@ struct text {
 	char *md_text;               /* the text it was read from: without the byte order mark, CR LF as LF */
 	size_t md_text_length;
 	bool show_source;            /* ... but its source is shown */
+	bool preview_off;            /* a Markdown file being edited: the page beside the text is turned off */
+	bool preview_full;           /* ... or, in a window too narrow for two, the page instead of the text */
+	unsigned long preview_rev;   /* of the buffer, when the page was last made from it */
+	size_t preview_line;         /* the line the caret was on when the page was last scrolled to it */
+	int last_width;              /* of the window as last drawn, in logical pixels */
+	int pane_px;                 /* of the text, as last drawn */
 	bool leave_pending;          /* saving, to leave when it is done */
 	size_t search_origin;        /* where a search that is being typed began */
 	int origin_x_px, area_top;   /* where the text begins, as last drawn, for the mouse */
@@ -169,10 +175,21 @@ static bool rendering(const struct text *t) {
 	return t->md != NULL && !t->show_source && t->buf == NULL;
 }
 
+#ifdef HAVE_MD4C
+/* A Markdown file being edited with the page beside the text, or instead of it. */
+static bool preview_split(const struct text *t) {
+	return t->buf != NULL && t->md != NULL && !t->preview_off && t->last_width >= md_split_min;
+}
+
+static bool preview_only(const struct text *t) {
+	return t->buf != NULL && t->md != NULL && t->preview_full && t->last_width < md_split_min;
+}
+#endif
+
 static struct text *paste_target;
 static void recover(struct text *t);
-static void edit_under(struct text *t, const char *s, size_t n, size_t line, size_t line_off, int first, int x64, int y);
-static void edit_over(struct text *t, const char *s, size_t n, size_t line, size_t line_off, int first, int x64, int y);
+static void edit_under(struct text *t, const char *s, size_t n, size_t line, size_t line_off, int first, int last, int x64, int y);
+static void edit_over(struct text *t, const char *s, size_t n, size_t line, size_t line_off, int first, int last, bool final_row, int x64, int y);
 static void edit_status(const struct text *t, char *out, size_t size);
 static void reveal(struct text *t);
 static bool edit_enter(struct text *t);
@@ -584,6 +601,76 @@ static size_t line_columns(const char *s, size_t n) {
 	return col;
 }
 
+/* Where the rows of a wrapped line begin, in columns: after a space where there is one within reach, else where
+ * the row is full. Fills wrap_starts (one row, at 0, if it does not wrap) and returns how many rows there are.
+ * What is in wrap_starts is good until the next call. */
+static int *wrap_starts;
+static size_t wrap_room;
+
+static int wrap_layout(const struct text *t, const char *s, size_t n) {
+	n = MIN(n, (size_t)line_max);
+	if (wrap_room < n + 2) {
+		int *bigger = realloc(wrap_starts, (n + 64) * sizeof(*bigger));
+		if (bigger == NULL) {
+			if (wrap_starts != NULL) {
+				wrap_starts[0] = 0;
+			}
+			return 1;
+		}
+		wrap_starts = bigger;
+		wrap_room = n + 64;
+	}
+	wrap_starts[0] = 0;
+	if (t->hex || !t->wrap || t->cols <= 0) {
+		return 1;
+	}
+	int rows = 1, row_start = 0, last_break = -1, col = 0;
+	for (size_t i = 0; i < n;) {
+		unsigned char c = (unsigned char)s[i];
+		int width = 1;
+		size_t length = 1;
+		if (c == '\t') {
+			width = tab_width - col % tab_width;
+		} else {
+			while (i + length < n && ((unsigned char)s[i + length] & 0xc0) == 0x80) {
+				length++;
+			}
+		}
+		if (col + width > row_start + t->cols) {
+			if (c == ' ') {
+				/* a space that does not fit stays at the end of its row */
+				row_start = col + width;
+				wrap_starts[rows++] = row_start;
+				last_break = -1;
+				col += width;
+				i += length;
+				continue;
+			}
+			int next = last_break > row_start ? last_break : col;
+			if (next > row_start) {
+				wrap_starts[rows++] = next;
+				row_start = next;
+			}
+			last_break = -1;
+		}
+		if (c == ' ') {
+			last_break = col + width;
+		}
+		col += width;
+		i += length;
+	}
+	return rows;
+}
+
+/* The row of a wrapped line a column is in (by wrap_starts, of `rows` rows). */
+static int wrap_row_of(int rows, size_t col) {
+	int part = rows - 1;
+	while (part > 0 && (size_t)wrap_starts[part] > col) {
+		part--;
+	}
+	return part;
+}
+
 /* The rows a line takes: one, unless it wraps. */
 static int line_rows(struct text *t, size_t line) {
 	if (t->hex || !t->wrap || t->cols <= 0) {
@@ -594,8 +681,7 @@ static int line_rows(struct text *t, size_t line) {
 	if (!line_get(t, line, &s, &n)) {
 		return 1;
 	}
-	size_t columns = line_columns(s, MIN(n, (size_t)line_max));
-	return columns == 0 ? 1 : (int)((columns + (size_t)t->cols - 1) / (size_t)t->cols);
+	return wrap_layout(t, s, n);
 }
 
 static size_t total_rows(struct text *t) {
@@ -688,9 +774,10 @@ static void mark_matches(const struct text *t, const char *s, size_t n, size_t l
 }
 
 static void draw_text_row(struct text *t, struct cell *cells, size_t cell_count, const uint8_t *marks, const char *s,
-		int first_col, int x64, int y) {
+		int first_col, int last_col, int x64, int y) {
+	(void)t;
 	int cell64 = ui_cell64();
-	int end_col = MIN((int)cell_count, first_col + t->cols);
+	int end_col = MIN((int)cell_count, last_col);
 	/* The backgrounds of matches first. */
 	for (int c = first_col; marks != NULL && c < end_col;) {
 		if (cells[c].byte != NO_BYTE && marks[cells[c].byte] != 0) {
@@ -802,6 +889,11 @@ static void status_line(struct text *t, int width, int height, size_t top_byte) 
 		ui_text(padding, height - status_height + (status_height - ui_line_height()) / 2, label, 200, colour_accent);
 		field_draw(&t->field, padding + label_width, height - status_height, width - 2 * padding - label_width,
 			status_height, colour_panel, colour_text, colour_accent);
+#ifdef HAVE_MD4C
+	} else if (preview_only(t)) {
+		ui_text(padding, height - status_height + (status_height - ui_line_height()) / 2,
+			"Page   Ctrl+P or Esc: back to the text   Ctrl+S: save", width - 2 * padding, colour_dim);
+#endif
 	} else if (t->buf != NULL) {
 		char text[200];
 		edit_status(t, text, sizeof(text));
@@ -844,9 +936,24 @@ static void status_line(struct text *t, int width, int height, size_t top_byte) 
 	}
 }
 
+static void preview_sync(struct text *t);
+
 static void text_paint(void *state, int width, int height) {
 	struct text *t = state;
+	int status_width = width;
+	t->last_width = width;
 #ifdef HAVE_MD4C
+	bool split = preview_split(t);
+	if (preview_only(t)) {
+		preview_sync(t);
+		mdview_paint(t->md, 0, 0, width, height - status_height, text_font() * 100 / code_size);
+		status_line(t, width, height, 0);
+		return;
+	}
+	if (split) {
+		preview_sync(t);
+		width = width / 2;
+	}
 	if (rendering(t)) {
 		ui_font(text_font());
 		t->area_top = 0;
@@ -860,6 +967,7 @@ static void text_paint(void *state, int width, int height) {
 	static uint8_t *classes, *marks;
 	static size_t class_room;
 	ui_font(text_font());
+	t->pane_px = ui_px(width);
 	int line_h = ui_line_height();
 	int cell64 = ui_cell64();
 	int area_top = padding / 2, area_height = height - status_height - area_top;
@@ -923,7 +1031,7 @@ static void text_paint(void *state, int width, int height) {
 		if (has_marks) {
 			mark_matches(t, s, shown, line_offset(t, line), marks);
 		}
-		int rows_here = t->wrap ? (cell_count == 0 ? 1 : (int)((cell_count + (size_t)t->cols - 1) / (size_t)t->cols)) : 1;
+		int rows_here = wrap_layout(t, s, shown);
 		for (int part = line == t->top ? sub : 0; part < rows_here && row < t->rows; part++, row++) {
 			y = y0 + ui_px(row * line_h);
 			if (t->numbers && part == 0) {
@@ -931,13 +1039,15 @@ static void text_paint(void *state, int width, int height) {
 				int used = snprintf(number, sizeof(number), "%*zu", number_digits, line + 1);
 				ui_run_px(ui_px(padding), y, number, (size_t)used, colour_dim);
 			}
-			int first = t->wrap ? part * t->cols : t->left;
+			int first = t->wrap ? wrap_starts[part] : t->left;
+			int last = t->wrap ? (part + 1 < rows_here ? wrap_starts[part + 1] : (int)cell_count + 1) : first + t->cols;
+			bool final_row = part + 1 >= rows_here;
 			if (t->buf != NULL) {
-				edit_under(t, s, shown, line, line_offset(t, line), first, left_px * 64, y);
+				edit_under(t, s, shown, line, line_offset(t, line), first, last, left_px * 64, y);
 			}
-			draw_text_row(t, cells, cell_count, has_marks ? marks : NULL, s, first, left_px * 64, y);
+			draw_text_row(t, cells, cell_count, has_marks ? marks : NULL, s, first, last, left_px * 64, y);
 			if (t->buf != NULL) {
-				edit_over(t, s, shown, line, line_offset(t, line), first, left_px * 64, y);
+				edit_over(t, s, shown, line, line_offset(t, line), first, last, final_row || !t->wrap, left_px * 64, y);
 			}
 		}
 		line++;
@@ -951,7 +1061,14 @@ static void text_paint(void *state, int width, int height) {
 		int at = (int)((double)(bar_height - thumb) * (double)top_byte / (double)data_size(t));
 		ui_fill_px(ui_px(width - scrollbar_width - 2), y0 + at, ui_px(scrollbar_width), thumb, colour_line);
 	}
-	status_line(t, width, height, top_byte);
+#ifdef HAVE_MD4C
+	if (split) {
+		ui_fill(width, 0, 1, height - status_height, colour_line);
+		mdview_paint(t->md, width + 1, 0, status_width - width - 1, height - status_height, text_font() * 100 / code_size);
+		font_use(0);
+	}
+#endif
+	status_line(t, status_width, height, top_byte);
 }
 
 /* --- Search ------------------------------------------------------------------------------------------------------ */
@@ -1052,6 +1169,13 @@ static bool file_find(const struct text *t, size_t from, size_t to, bool backwar
 }
 
 /* Goes to the next (or previous) match from where the last one was. */
+static bool markdown_file(const struct text *t);
+static bool continue_list(struct text *t);
+static bool indent_list_line(struct text *t, bool back);
+static void make_link(struct text *t, const char *url, bool select_url);
+#ifdef HAVE_MD4C
+static void task_toggle(struct text *t, size_t offset);
+#endif
 static void edit_search(struct text *t, bool backward);
 
 static void search_next(struct text *t, bool backward) {
@@ -1187,7 +1311,7 @@ static void reveal(struct text *t) {
 		return;
 	}
 	size_t col = col_of(s, n, t->caret - start);
-	size_t part = t->wrap ? col / (size_t)t->cols : 0;
+	size_t part = (size_t)wrap_row_of(wrap_layout(t, s, n), col);
 	if (line < t->top || (line == t->top && (int)part < t->sub)) {
 		t->top = line;
 		t->sub = (int)part;
@@ -1228,41 +1352,49 @@ static void caret_to(struct text *t, size_t position, bool extend) {
 	core_redraw();
 }
 
-/* Up and Down by a row on the screen (a wrapped line is several). */
+/* Up and Down by a row on the screen (a wrapped line is several), keeping to the column it began in. */
 static void caret_vertical(struct text *t, int rows, bool extend) {
-	size_t cols = t->wrap && t->cols > 0 ? (size_t)t->cols : SIZE_MAX / 4;
 	for (; rows != 0; rows += rows < 0 ? 1 : -1) {
 		size_t start, length, line = caret_line(t, t->caret, &start, &length);
 		const char *s;
 		size_t n;
 		line_get(t, line, &s, &n);
-		size_t col = col_of(s, n, t->caret - start), total = line_columns(s, n);
+		size_t col = col_of(s, n, t->caret - start), total = line_columns(s, MIN(n, (size_t)line_max));
+		int count = wrap_layout(t, s, n);
+		int part = wrap_row_of(count, col);
 		if (t->want_col < 0) {
-			t->want_col = (int)(col % cols);
+			t->want_col = (int)(col - (size_t)wrap_starts[part]);
 		}
-		size_t part = col / cols;
-		size_t target_col;
+		size_t want = (size_t)t->want_col, target_col;
 		if (rows > 0) {
-			if ((part + 1) * cols <= total && cols != SIZE_MAX / 4) {
-				target_col = MIN((part + 1) * cols + (size_t)t->want_col, total);
+			if (part + 1 < count) {
+				size_t from = (size_t)wrap_starts[part + 1], to = part + 2 < count ? (size_t)wrap_starts[part + 2] : total;
+				size_t room = part + 2 < count ? (to > from ? to - from - 1 : 0) : to - from;
+				target_col = from + MIN(want, room);
 			} else if (line + 1 < buffer_lines(t->buf)) {
 				line++;
 				line_get(t, line, &s, &n);
 				start = buffer_line_start(t->buf, line);
-				target_col = MIN((size_t)t->want_col, line_columns(s, n));
+				size_t whole = line_columns(s, MIN(n, (size_t)line_max));
+				int below = wrap_layout(t, s, n);
+				size_t to = below > 1 ? (size_t)wrap_starts[1] : whole;
+				target_col = MIN(want, below > 1 ? (to > 0 ? to - 1 : 0) : to);
 			} else {
 				t->caret = buffer_length(t->buf);
 				break;
 			}
 		} else {
 			if (part > 0) {
-				target_col = (part - 1) * cols + (size_t)t->want_col;
+				size_t from = (size_t)wrap_starts[part - 1], to = (size_t)wrap_starts[part];
+				target_col = from + MIN(want, to > from ? to - from - 1 : 0);
 			} else if (line > 0) {
 				line--;
 				line_get(t, line, &s, &n);
 				start = buffer_line_start(t->buf, line);
-				size_t above = line_columns(s, n);
-				target_col = MIN((above / cols) * cols + (size_t)t->want_col, above);
+				size_t whole = line_columns(s, MIN(n, (size_t)line_max));
+				int above = wrap_layout(t, s, n);
+				size_t from = (size_t)wrap_starts[above - 1];
+				target_col = from + MIN(want, whole > from ? whole - from : 0);
 			} else {
 				t->caret = 0;
 				break;
@@ -1372,6 +1504,9 @@ static size_t indent_unit(const struct text *t, char *out, size_t column) {
 
 /* Return: a new line that begins as the one before does, one level further in after an opening bracket or colon. */
 static void newline(struct text *t) {
+	if (markdown_file(t) && continue_list(t)) {
+		return;
+	}
 	size_t from, to;
 	selection(t, &from, &to);
 	size_t start, length;
@@ -1399,6 +1534,9 @@ static void newline(struct text *t) {
 
 /* Tab and Shift+Tab: a level of indentation in, or the lines selected moved in or out. */
 static void tab_key(struct text *t, bool back) {
+	if (markdown_file(t) && indent_list_line(t, back)) {
+		return;
+	}
 	size_t from, to;
 	selection(t, &from, &to);
 	size_t first = buffer_line_of(t->buf, from), last = buffer_line_of(t->buf, to);
@@ -1502,7 +1640,17 @@ static void paste_done(const char *text, size_t length) {
 		}
 	}
 	buffer_break(t->buf);
-	insert_text(t, plain, used);
+	size_t from, to;
+	selection(t, &from, &to);
+	bool address = used > 7 && (memcmp(plain, "http://", 7) == 0 || memcmp(plain, "https://", 8) == 0) &&
+		memchr(plain, '\n', used) == NULL && memchr(plain, ' ', used) == NULL;
+	if (markdown_file(t) && from != to && address) {
+		/* An address pasted over words makes them a link. */
+		plain[used] = '\0';
+		make_link(t, plain, false);
+	} else {
+		insert_text(t, plain, used);
+	}
 	buffer_break(t->buf);
 	free(plain);
 }
@@ -1525,6 +1673,290 @@ static void undo_redo(struct text *t, bool redo) {
 	} else {
 		notice(t, redo ? "Nothing to redo" : "Nothing to undo");
 	}
+}
+
+/* --- Markdown: the page beside the text, and help with the writing --- */
+
+static bool markdown_file(const struct text *t) {
+	return t->lang != NULL && strcmp(lang_name(t->lang), "Markdown") == 0;
+}
+
+#ifdef HAVE_MD4C
+/* Makes the page from what is in the buffer now, and shows the block the caret is in. */
+static void preview_sync(struct text *t) {
+	if (t->buf == NULL || t->md == NULL) {
+		return;
+	}
+	if (t->preview_rev != buffer_revision(t->buf)) {
+		size_t length = buffer_length(t->buf);
+		char *text = length <= (size_t)md_max ? buffer_text(t->buf, 0, length) : NULL;
+		if (text != NULL) {
+			mdview_reload(t->md, text, length);
+			free(text);
+			t->preview_line = (size_t)-1;
+		}
+		t->preview_rev = buffer_revision(t->buf);
+	}
+	size_t line = buffer_line_of(t->buf, t->caret);
+	if (line != t->preview_line) {
+		t->preview_line = line;
+		mdview_reveal_source(t->md, t->caret);
+	}
+}
+
+/* A click on the box of a task in the page: the box in the text is ticked or not. */
+static void task_toggle(struct text *t, size_t offset) {
+	char now = buffer_at(t->buf, offset);
+	if (now != ' ' && now != 'x' && now != 'X') {
+		return;
+	}
+	size_t caret;
+	buffer_break(t->buf);
+	if (buffer_replace(t->buf, offset, 1, now == ' ' ? "x" : " ", 1, &caret)) {
+		edited(t, offset);
+	}
+	buffer_break(t->buf);
+	core_redraw();
+}
+#else
+static void preview_sync(struct text *t) {
+	(void)t;
+}
+#endif
+
+/* What begins a line of a list or a quote: how far in, how long it is, what it is. */
+struct marker {
+	size_t indent;       /* blanks before it */
+	size_t length;       /* from the start of the line to where the words begin */
+	bool ordered, task, quote, empty;
+	long number;
+	char bullet;         /* - * + or the ) . of a number */
+};
+
+static bool line_marker(struct text *t, size_t line, struct marker *m) {
+	size_t start = buffer_line_start(t->buf, line), end = buffer_line_end(t->buf, line), at = start;
+	*m = (struct marker){0};
+	while (at < end && (buffer_at(t->buf, at) == ' ' || buffer_at(t->buf, at) == '\t')) {
+		at++;
+	}
+	m->indent = at - start;
+	size_t after_indent = at;
+	while (at < end && buffer_at(t->buf, at) == '>') {
+		m->quote = true;
+		at++;
+		if (at < end && buffer_at(t->buf, at) == ' ') {
+			at++;
+		}
+	}
+	size_t quote_end = at;
+	char c = at < end ? buffer_at(t->buf, at) : 0;
+	if ((c == '-' || c == '*' || c == '+') && at + 1 < end + 1 && (at + 1 == end || buffer_at(t->buf, at + 1) == ' ')) {
+		m->bullet = c;
+		at++;
+		if (at < end) {
+			at++;
+		}
+	} else if (isdigit((unsigned char)c)) {
+		size_t digits = at;
+		long number = 0;
+		while (digits < end && isdigit((unsigned char)buffer_at(t->buf, digits)) && digits - at < 9) {
+			number = number * 10 + (buffer_at(t->buf, digits) - '0');
+			digits++;
+		}
+		char d = digits < end ? buffer_at(t->buf, digits) : 0;
+		if ((d == '.' || d == ')') && (digits + 1 == end || buffer_at(t->buf, digits + 1) == ' ')) {
+			m->ordered = true;
+			m->number = number;
+			m->bullet = d;
+			at = digits + 1;
+			if (at < end) {
+				at++;
+			}
+		}
+	}
+	if (m->bullet == 0 && !m->quote) {
+		return false;
+	}
+	if (m->bullet == 0) {
+		at = quote_end; /* only a quote */
+	} else if (at + 2 < end + 1 && buffer_at(t->buf, at) == '[' && at + 2 < end && buffer_at(t->buf, at + 2) == ']' &&
+			(buffer_at(t->buf, at + 1) == ' ' || buffer_at(t->buf, at + 1) == 'x' || buffer_at(t->buf, at + 1) == 'X') &&
+			(at + 3 == end || buffer_at(t->buf, at + 3) == ' ')) {
+		m->task = true;
+		at += 3;
+		if (at < end) {
+			at++;
+		}
+	}
+	(void)after_indent;
+	m->length = at - start;
+	m->empty = at >= end;
+	return true;
+}
+
+/* Return in a list or a quote: the next line has its marker (a number one more, a box not ticked); Return on a marker
+ * with nothing after it takes the marker away. False if the line is not one, or the caret is not after its marker. */
+static bool continue_list(struct text *t) {
+	size_t from, to;
+	selection(t, &from, &to);
+	if (from != to) {
+		return false;
+	}
+	size_t line = buffer_line_of(t->buf, from), start = buffer_line_start(t->buf, line);
+	struct marker m;
+	if (!line_marker(t, line, &m) || from < start + m.length) {
+		return false;
+	}
+	if (m.empty && from == buffer_line_end(t->buf, line)) {
+		buffer_break(t->buf);
+		delete_range(t, start, from);
+		buffer_break(t->buf);
+		return true;
+	}
+	char text[400];
+	size_t used = 0;
+	text[used++] = '\n';
+	for (size_t i = 0; i < m.indent && used < 120; i++) {
+		text[used++] = buffer_at(t->buf, start + i);
+	}
+	size_t at = start + m.indent;
+	while (at < start + m.length && buffer_at(t->buf, at) == '>' && used < 200) {
+		text[used++] = '>';
+		at++;
+		if (buffer_at(t->buf, at) == ' ') {
+			text[used++] = ' ';
+			at++;
+		}
+	}
+	if (m.bullet != 0) {
+		if (m.ordered) {
+			used += (size_t)snprintf(text + used, sizeof(text) - used, "%ld%c ", m.number + 1, m.bullet);
+		} else {
+			used += (size_t)snprintf(text + used, sizeof(text) - used, "%c ", m.bullet);
+		}
+		if (m.task) {
+			used += (size_t)snprintf(text + used, sizeof(text) - used, "[ ] ");
+		}
+	}
+	buffer_break(t->buf);
+	insert_text(t, text, used);
+	buffer_break(t->buf);
+	return true;
+}
+
+/* Tab and Shift+Tab on a line of a list: the whole line one level in or out, the caret staying where it is in its words. */
+static bool indent_list_line(struct text *t, bool back) {
+	size_t from, to;
+	selection(t, &from, &to);
+	if (from != to) {
+		return false;
+	}
+	size_t line = buffer_line_of(t->buf, from), start = buffer_line_start(t->buf, line);
+	struct marker m;
+	if (!line_marker(t, line, &m) || m.bullet == 0) {
+		return false;
+	}
+	size_t caret;
+	char unit[16];
+	size_t used = indent_unit(t, unit, 0);
+	if (!back) {
+		if (buffer_replace(t->buf, start, 0, unit, used, &caret)) {
+			t->caret = t->anchor = from + used;
+		}
+	} else {
+		size_t take = 0;
+		if (buffer_at(t->buf, start) == '\t') {
+			take = 1;
+		} else {
+			while (take < (size_t)t->indent_width && buffer_at(t->buf, start + take) == ' ') {
+				take++;
+			}
+		}
+		if (take == 0 || !buffer_replace(t->buf, start, take, "", 0, &caret)) {
+			return true;
+		}
+		t->caret = t->anchor = from - take;
+	}
+	buffer_break(t->buf);
+	edited(t, start);
+	reveal(t);
+	core_redraw();
+	return true;
+}
+
+/* Ctrl+B, Ctrl+I: the selection between marks (or taken out of them); with none, a pair of marks and the caret between. */
+static void wrap_selection(struct text *t, const char *mark) {
+	size_t from, to, caret, n = strlen(mark);
+	selection(t, &from, &to);
+	if (from == to) {
+		char pair[16];
+		snprintf(pair, sizeof(pair), "%s%s", mark, mark);
+		buffer_break(t->buf);
+		if (buffer_replace(t->buf, from, 0, pair, 2 * n, &caret)) {
+			t->caret = t->anchor = from + n;
+			edited(t, from);
+		}
+		buffer_break(t->buf);
+		return;
+	}
+	bool wrapped = from >= n && to + n <= buffer_length(t->buf);
+	for (size_t i = 0; wrapped && i < n; i++) {
+		wrapped = buffer_at(t->buf, from - n + i) == mark[i] && buffer_at(t->buf, to + i) == mark[i];
+	}
+	char *chosen = buffer_text(t->buf, from, to - from);
+	if (chosen == NULL) {
+		return;
+	}
+	buffer_break(t->buf);
+	buffer_group_begin(t->buf);
+	if (wrapped) {
+		buffer_replace(t->buf, to, n, "", 0, &caret);
+		buffer_replace(t->buf, from - n, n, "", 0, &caret);
+		t->anchor = from - n;
+		t->caret = to - n;
+	} else {
+		char *joined = NULL;
+		if (asprintf(&joined, "%s%s%s", mark, chosen, mark) >= 0) {
+			buffer_replace(t->buf, from, to - from, joined, strlen(joined), &caret);
+			free(joined);
+			t->anchor = from + n;
+			t->caret = to + n;
+		}
+	}
+	buffer_group_end(t->buf);
+	free(chosen);
+	edited(t, from);
+	buffer_break(t->buf);
+	reveal(t);
+	core_redraw();
+}
+
+/* Ctrl+K: the selection (or nothing) as the words of a link, the address ready to be typed over. */
+static void make_link(struct text *t, const char *url, bool select_url) {
+	size_t from, to, caret;
+	selection(t, &from, &to);
+	char *chosen = buffer_text(t->buf, from, to - from);
+	char *joined = NULL;
+	if (chosen == NULL || asprintf(&joined, "[%s](%s)", chosen, url) < 0) {
+		free(chosen);
+		return;
+	}
+	buffer_break(t->buf);
+	if (buffer_replace(t->buf, from, to - from, joined, strlen(joined), &caret)) {
+		size_t words = to - from, address = from + 1 + words + 2;
+		if (select_url) {
+			t->anchor = address;
+			t->caret = address + strlen(url);
+		} else {
+			t->anchor = t->caret = from + 1 + words;
+		}
+		edited(t, from);
+	}
+	buffer_break(t->buf);
+	free(chosen);
+	free(joined);
+	reveal(t);
+	core_redraw();
 }
 
 /* --- Search and replace in the text --- */
@@ -1668,7 +2100,11 @@ static bool edit_enter_checked(struct text *t) {
 	indent_detect(t);
 	t->text_cursor = true;
 	core_cursor(WIN_CURSOR_TEXT);
-	notice(t, "Editing: Ctrl+S saves, Esc closes");
+	t->preview_off = false;
+	t->preview_full = false;
+	t->preview_rev = (unsigned long)-1;
+	t->preview_line = (size_t)-1;
+	notice(t, markdown_file(t) ? "Editing: Ctrl+S saves, Esc closes, Ctrl+P shows the page" : "Editing: Ctrl+S saves, Esc closes");
 	return true;
 }
 
@@ -1941,16 +2377,16 @@ static bool selection_columns(const struct text *t, const char *s, size_t n, siz
 }
 
 /* Under the text of one row of the screen: the line the caret is on, and the selection. */
-static void edit_under(struct text *t, const char *s, size_t n, size_t line, size_t line_off, int first, int x64, int y) {
+static void edit_under(struct text *t, const char *s, size_t n, size_t line, size_t line_off, int first, int last, int x64, int y) {
 	int cell64 = ui_cell64(), h = ui_px(ui_line_height());
 	size_t from, to;
 	selection(t, &from, &to);
 	if (from == to && buffer_line_of(t->buf, t->caret) == line) {
-		ui_fill_px(0, y, ui_width_px(), h, colour_current_line);
+		ui_fill_px(0, y, t->pane_px, h, colour_current_line);
 	}
 	size_t c0, c1;
 	if (selection_columns(t, s, n, line_off, &c0, &c1)) {
-		size_t lo = MAX(c0, (size_t)first), hi = MIN(c1, (size_t)(first + t->cols));
+		size_t lo = MAX(c0, (size_t)first), hi = MIN(c1, (size_t)last);
 		if (lo < hi) {
 			int left = x64 + ((int)lo - first) * cell64, right = x64 + ((int)hi - first) * cell64;
 			ui_fill_px((left + 32) >> 6, y, ((right + 32) >> 6) - ((left + 32) >> 6), h, colour_selection);
@@ -1959,12 +2395,13 @@ static void edit_under(struct text *t, const char *s, size_t n, size_t line, siz
 }
 
 /* Over the text: the caret, a thin bar before the character it is on. */
-static void edit_over(struct text *t, const char *s, size_t n, size_t line, size_t line_off, int first, int x64, int y) {
+static void edit_over(struct text *t, const char *s, size_t n, size_t line, size_t line_off, int first, int last, bool final_row, int x64, int y) {
 	if (buffer_line_of(t->buf, t->caret) != line) {
 		return;
 	}
 	size_t col = col_of(s, n, t->caret - line_off);
-	if ((int)col < first || (int)col > first + t->cols) {
+	/* In the row it is in: at its end only if that is the end of the line. */
+	if ((int)col < first || (int)col > last || ((int)col == last && !final_row)) {
 		return;
 	}
 	int x = (x64 + ((int)col - first) * ui_cell64() + 32) >> 6;
@@ -2002,7 +2439,11 @@ static size_t offset_at(struct text *t, int x, int y) {
 	line_get(t, line, &s, &n);
 	int px = ui_px(x);
 	long across = px <= t->origin_x_px ? 0 : ((long)(px - t->origin_x_px) * 64 + t->cell64 / 2) / MAX(1, t->cell64);
-	size_t col = (t->wrap ? (size_t)part * (size_t)t->cols : (size_t)t->left) + (size_t)across;
+	int rows_of_line = wrap_layout(t, s, n);
+	size_t col = (t->wrap ? (size_t)wrap_starts[MIN(part, rows_of_line - 1)] : (size_t)t->left) + (size_t)across;
+	if (t->wrap && part + 1 < rows_of_line) {
+		col = MIN(col, (size_t)wrap_starts[part + 1]); /* past the end of a row: at its end */
+	}
 	return buffer_line_start(t->buf, line) + byte_of(s, n, col);
 }
 
@@ -2020,7 +2461,18 @@ static bool text_button(void *state, int x, int y, unsigned button, bool pressed
 	struct text *t = state;
 #ifdef HAVE_MD4C
 	if (rendering(t)) {
-		return t->prompt == PROMPT_NONE && mdview_button(t->md, x, y, button, pressed);
+		bool took = t->prompt == PROMPT_NONE && mdview_button(t->md, x, y, button, pressed);
+		size_t ignored;
+		mdview_task_clicked(t->md, &ignored); /* a file is not changed from its page: only the text being edited is */
+		return took;
+	}
+	if (preview_only(t) || (preview_split(t) && x > t->last_width / 2)) {
+		bool took = mdview_button(t->md, x, y, button, pressed);
+		size_t task;
+		if (mdview_task_clicked(t->md, &task)) {
+			task_toggle(t, task);
+		}
+		return took;
 	}
 #endif
 	if (button != BTN_LEFT) {
@@ -2069,7 +2521,7 @@ static void text_motion(void *state, int x, int y, unsigned mods) {
 	struct text *t = state;
 	(void)mods;
 #ifdef HAVE_MD4C
-	if (rendering(t)) {
+	if (rendering(t) || preview_only(t) || (preview_split(t) && x > t->last_width / 2)) {
 		mdview_motion(t->md, x, y);
 		return;
 	}
@@ -2104,6 +2556,24 @@ static void edit_run_editor(struct text *t) {
 
 static bool edit_key(struct text *t, xkb_keysym_t sym, const char *text, unsigned mods) {
 	t->notice[0] = '\0';
+#ifdef HAVE_MD4C
+	if (preview_only(t)) {
+		/* The page is shown instead of the text: Ctrl+P or Escape goes back; it saves; the arrows move it. */
+		bool ctrl_now = (mods & WIN_CTRL) != 0;
+		if (sym == XKB_KEY_Escape || (ctrl_now && (sym == XKB_KEY_p || sym == XKB_KEY_P))) {
+			t->preview_full = false;
+			core_say("preview text");
+		} else if (ctrl_now && (sym == XKB_KEY_s || sym == XKB_KEY_S)) {
+			edit_save(t, false);
+		} else if (ctrl_now && (sym == XKB_KEY_q || sym == XKB_KEY_w)) {
+			edit_leave(t, true);
+		} else if (!ctrl_now) {
+			mdview_key(t->md, sym, mods);
+		}
+		core_redraw();
+		return true;
+	}
+#endif
 	bool ctrl = (mods & WIN_CTRL) != 0, shift = (mods & WIN_SHIFT) != 0, alt = (mods & WIN_ALT) != 0;
 	if (sym >= XKB_KEY_A && sym <= XKB_KEY_Z) {
 		sym += XKB_KEY_a - XKB_KEY_A;
@@ -2149,6 +2619,35 @@ static bool edit_key(struct text *t, xkb_keysym_t sym, const char *text, unsigne
 		case XKB_KEY_q:
 		case XKB_KEY_w:
 			edit_leave(t, true);
+			break;
+		case XKB_KEY_b:
+			if (markdown_file(t)) {
+				wrap_selection(t, "**");
+			}
+			break;
+		case XKB_KEY_i:
+			if (markdown_file(t)) {
+				wrap_selection(t, "*");
+			}
+			break;
+		case XKB_KEY_k:
+			if (markdown_file(t)) {
+				size_t a, b;
+				selection(t, &a, &b);
+				make_link(t, "https://", a != b);
+			}
+			break;
+		case XKB_KEY_p:
+			if (t->md != NULL) {
+				/* The page: beside the text in a window wide enough, else instead of it. */
+				if (t->last_width >= md_split_min) {
+					t->preview_off = !t->preview_off;
+					core_say(t->preview_off ? "preview off" : "preview beside");
+				} else {
+					t->preview_full = !t->preview_full;
+					core_say(t->preview_full ? "preview page" : "preview text");
+				}
+			}
 			break;
 		case XKB_KEY_Left:
 			caret_to(t, buffer_prev_word(t->buf, t->caret), shift);
@@ -2474,7 +2973,6 @@ static bool text_key(void *state, xkb_keysym_t sym, const char *text, unsigned m
 
 static bool text_scroll(void *state, int x, int y, int delta, bool wheel, unsigned mods) {
 	struct text *t = state;
-	(void)x;
 	(void)y;
 	refresh(t);
 	if ((mods & WIN_CTRL) != 0) {
@@ -2491,7 +2989,7 @@ static bool text_scroll(void *state, int x, int y, int delta, bool wheel, unsign
 		return true;
 	}
 #ifdef HAVE_MD4C
-	if (rendering(t)) {
+	if (rendering(t) || preview_only(t) || (preview_split(t) && x > t->last_width / 2)) {
 		return mdview_scroll(t->md, delta, wheel);
 	}
 #endif

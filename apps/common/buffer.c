@@ -34,6 +34,7 @@ struct buffer {
 	unsigned group, next_group;
 	int group_depth;
 	bool crlf;
+	unsigned long revision;
 };
 
 struct buffer *buffer_new(void) {
@@ -271,6 +272,7 @@ static bool utf8_valid(const unsigned char *text, size_t length) {
 
 bool buffer_load(struct buffer *buffer, const char *data, size_t length) {
 	history_clear(buffer);
+	buffer->revision++;
 	buffer->saved = 0;
 	buffer->no_merge = true;
 	buffer->crlf = false;
@@ -479,6 +481,7 @@ bool buffer_replace(struct buffer *buffer, size_t position, size_t remove, const
 		buffer->history_bytes += length + remove;
 	}
 	buffer->no_merge = false;
+	buffer->revision++;
 	history_trim(buffer);
 	*caret = position + length;
 	return true;
@@ -545,6 +548,7 @@ static bool step(struct buffer *buffer, bool undo, size_t *caret) {
 		}
 	} while (group != 0 && *from_count > 0 && (*from)[*from_count - 1].group == group);
 	buffer->no_merge = true;
+	buffer->revision++;
 	return true;
 }
 
@@ -554,6 +558,10 @@ bool buffer_undo(struct buffer *buffer, size_t *caret) {
 
 bool buffer_redo(struct buffer *buffer, size_t *caret) {
 	return step(buffer, false, caret);
+}
+
+unsigned long buffer_revision(const struct buffer *buffer) {
+	return buffer->revision;
 }
 
 bool buffer_modified(const struct buffer *buffer) {

@@ -130,6 +130,7 @@ enum md_item_flags {
 	MI_STRIKE = 2,
 	MI_ROUND = 4,       /* a rectangle with rounded corners */
 	MI_MARK = 8,
+	MI_TASK = 16,       /* the box of a task: `source` is where the character in its brackets is */
 };
 
 struct md_item {

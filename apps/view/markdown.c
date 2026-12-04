@@ -1260,7 +1260,9 @@ static void list_block(struct lay *l, int index, int x0, int x1, struct ctx ctx)
 		if (node->task != 0) {
 			int box = percent(l->em, 100);
 			int bx = x0 + marker_room - box - percent(l->em, 40), by = y0 + (line_h - box) / 2;
-			rect_push(l, bx, by, box, box, node->task == 2 ? md_colour_link : md_colour_rule, MI_ROUND);
+			item_push(l, &(struct md_item){.kind = MI_RECT, .x = bx, .y = by, .width = box, .height = box,
+				.colour = node->task == 2 ? md_colour_link : md_colour_rule, .flags = MI_ROUND | MI_TASK, .link = -1,
+				.source = node->task_offset});
 			if (node->task == 1) {
 				rect_push(l, bx + 2, by + 2, box - 4, box - 4, md_colour_code_back, MI_ROUND);
 			} else {

@@ -64,6 +64,9 @@ bool buffer_can_redo(const struct buffer *buffer);
 bool buffer_undo(struct buffer *buffer, size_t *caret);
 bool buffer_redo(struct buffer *buffer, size_t *caret);
 
+/* A number that is different after every change to the text (a change, an undo, a redo), for knowing that
+ * something kept from it is out of date. */
+unsigned long buffer_revision(const struct buffer *buffer);
 /* Is the text other than when it was loaded or last saved? */
 bool buffer_modified(const struct buffer *buffer);
 void buffer_saved(struct buffer *buffer);

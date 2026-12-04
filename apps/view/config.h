@@ -77,6 +77,7 @@ enum {
 	prose_size = 15,
 	md_column = 820,
 	md_max = 2 << 20,    /* the biggest file shown set out as a page */
+	md_split_min = 1000, /* a window this wide (logical pixels) or wider shows the page beside the text being edited */
 };
 
 /* Colours, 0xRRGGBB: VS Code's Monokai (its editor and token colours). */

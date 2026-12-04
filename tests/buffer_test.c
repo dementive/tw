@@ -159,6 +159,17 @@ static void history(void) {
 	CHECK(buffer_lines(buffer) == 4 && buffer_line_start(buffer, 3) == 4);
 	buffer_undo(buffer, &caret);
 	CHECK(buffer_lines(buffer) == 2 && buffer_line_start(buffer, 1) == 2);
+	/* The revision is different after any change, undo or redo. */
+	buffer_load(buffer, "abc", 3);
+	unsigned long before = buffer_revision(buffer);
+	buffer_replace(buffer, 1, 0, "x", 1, &caret);
+	CHECK(buffer_revision(buffer) != before);
+	before = buffer_revision(buffer);
+	buffer_undo(buffer, &caret);
+	CHECK(buffer_revision(buffer) != before);
+	before = buffer_revision(buffer);
+	buffer_redo(buffer, &caret);
+	CHECK(buffer_revision(buffer) != before);
 	buffer_free(buffer);
 }
 
