@@ -117,6 +117,52 @@ at=$(mark fm)
 press Return
 expect_after fm "$at" "go $tree/sub" "~/tree/sub to be entered"
 
+# Typed fuzzily: a few letters of a folder's name find it below the home folder, and a
+# path is completed a part at a time.
+at=$(mark fm)
+press ctrl+l
+press d p r
+press Return
+expect_after fm "$at" "go $tree/sub/deeper" "dpr to find the folder deeper, below the home folder"
+at=$(mark fm)
+press ctrl+l
+press shift+grave slash t r e e slash s b
+press Return
+expect_after fm "$at" "go $tree/sub" "~/tree/sb to find sub in the folder typed"
+
+# Ctrl+D pins the folder shown to the side pane, in the file Thunar shares, and
+# again lets it go.
+at=$(mark fm)
+press ctrl+d
+expect_after fm "$at" "pin $tree/sub" "Ctrl+D to pin the folder"
+grep -qx "file://$tree/sub" "$home/.config/gtk-3.0/bookmarks" || fail "the pinned folder is not in the bookmarks file"
+at=$(mark fm)
+press ctrl+d
+expect_after fm "$at" "unpin $tree/sub" "Ctrl+D again to let it go"
+if grep -q "tree" "$home/.config/gtk-3.0/bookmarks"; then fail "the folder is still in the bookmarks file"; fi
+
+# Open With: the programs for the file's type in the menu, and "Other Application"
+# asking by name. The stand-in program writes what it was given.
+mkdir -p "$home/.local/share/applications"
+fake_program openwith-stub "for a in \"\$@\"; do echo \"\$a\" >>'$run_dir/openwith.out'; done"
+cat >"$home/.local/share/applications/stub.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=0 Stub
+Exec=$bin_dir/openwith-stub %f
+MimeType=text/plain;
+DESKTOP
+press i n n
+at=$(mark fm)
+press F10 Down Down Return Down Return
+expect_after fm "$at" "open-with stub.desktop $tree/sub/inner.txt" "Open With to run the program for text"
+wait_until "the program to have its file" grep -qx "$tree/sub/inner.txt" "$run_dir/openwith.out"
+at=$(mark fm)
+press F10 Down Down Return Up Return
+press s t u b
+press Return
+expect_after fm "$at" "open-with stub.desktop $tree/sub/inner.txt" "Other Application to find the program by name"
+
 # Clicking: the side pane's first place is the home folder.
 at=$(mark fm)
 pointer_to 60 85

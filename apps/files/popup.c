@@ -1,6 +1,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../common/fuzzy.h"
 #include "config.h"
 #include "popup.h"
 
@@ -525,6 +526,195 @@ bool dialog_click(int x, int y) {
 			dialog_finish(i);
 			return true;
 		}
+	}
+	return true;
+}
+
+/* --- A list to pick from ----------------------------------------------------------------- */
+
+static struct {
+	bool open;
+	char *title;
+	char **labels;
+	size_t count;
+	struct field field;
+	long *shown;           /* the items that match, best first */
+	size_t shown_count;
+	size_t selected;       /* a place in `shown` */
+	void (*done)(long index, void *data);
+	void *data;
+	int x, y, width, row_height, first;
+} picker;
+
+enum {
+	picker_rows = 10,
+	picker_width = 460,
+};
+
+static void picker_filter(void) {
+	int *scores = malloc(picker.count * sizeof(*scores) + 1);
+	long *order = malloc(picker.count * sizeof(*order) + 1);
+	size_t used = 0;
+	for (size_t i = 0; scores != NULL && order != NULL && i < picker.count; i++) {
+		int score = fuzzy_score(picker.field.text, picker.labels[i]);
+		if (score > FUZZY_NO_MATCH) {
+			/* Insertion by score: the list is short. */
+			size_t at = used++;
+			while (at > 0 && scores[at - 1] < score) {
+				scores[at] = scores[at - 1];
+				order[at] = order[at - 1];
+				at--;
+			}
+			scores[at] = score;
+			order[at] = (long)i;
+		}
+	}
+	free(scores);
+	free(picker.shown);
+	picker.shown = order;
+	picker.shown_count = order != NULL ? used : 0;
+	picker.selected = 0;
+	picker.first = 0;
+}
+
+void picker_open(const char *title, char *const *labels, size_t count, void (*done)(long index, void *data), void *data) {
+	picker_close();
+	picker.title = strdup(title);
+	picker.labels = calloc(count + 1, sizeof(char *));
+	for (size_t i = 0; picker.labels != NULL && i < count; i++) {
+		picker.labels[i] = strdup(labels[i]);
+	}
+	picker.count = count;
+	field_set(&picker.field, "");
+	picker.done = done;
+	picker.data = data;
+	picker.open = true;
+	picker_filter();
+}
+
+bool picker_is_open(void) {
+	return picker.open;
+}
+
+void picker_close(void) {
+	if (!picker.open) {
+		return;
+	}
+	free(picker.title);
+	for (size_t i = 0; i < picker.count; i++) {
+		free(picker.labels[i]);
+	}
+	free(picker.labels);
+	free(picker.shown);
+	memset(&picker, 0, sizeof(picker));
+}
+
+void picker_draw(int window_width, int window_height) {
+	if (!picker.open) {
+		return;
+	}
+	ui_blend(0, 0, window_width, window_height, 0x000000, 130);
+	ui_font(font_size);
+	int line = ui_line_height(), row = line + 10;
+	int width = MIN(picker_width, window_width - 40);
+	size_t rows = MIN(picker.shown_count, (size_t)picker_rows);
+	int height = 16 + line + 10 + line + 12 + 8 + (int)MAX(rows, 1) * row + 12;
+	int x = (window_width - width) / 2, y = MAX(20, (window_height - height) / 4);
+	picker.x = x;
+	picker.y = y;
+	picker.width = width;
+	picker.row_height = row;
+	ui_round(x - 1, y - 1, width + 2, height + 2, 9, colour_line, 255);
+	ui_round(x, y, width, height, 8, colour_toolbar, 255);
+	ui_text(x + 16, y + 14, picker.title, width - 32, colour_dim);
+	int field_y = y + 14 + line + 8;
+	field_draw(&picker.field, x + 12, field_y, width - 24, line + 12, colour_field, colour_text, colour_accent);
+	ui_frame(x + 12, field_y, width - 24, line + 12, colour_line);
+	int list_y = field_y + line + 12 + 8;
+	/* The window of the list follows the selection. */
+	if (picker.selected < (size_t)picker.first) {
+		picker.first = (int)picker.selected;
+	} else if (picker.selected >= (size_t)picker.first + picker_rows) {
+		picker.first = (int)picker.selected - picker_rows + 1;
+	}
+	if (picker.shown_count == 0) {
+		ui_text(x + 16, list_y + 5, "Nothing matches", width - 32, colour_dim);
+	}
+	for (size_t i = 0; i < rows; i++) {
+		size_t at = (size_t)picker.first + i;
+		if (at >= picker.shown_count) {
+			break;
+		}
+		int ry = list_y + (int)i * row;
+		bool selected = at == picker.selected;
+		if (selected) {
+			ui_round(x + 8, ry, width - 16, row, 5, colour_accent, 255);
+		}
+		ui_text(x + 18, ry + 5, picker.labels[picker.shown[at]], width - 36, selected ? 0xffffff : colour_text);
+	}
+}
+
+/* Leaves without picking: the one that asked is told, with -1, so that it can let go of what it kept. */
+static void picker_cancel(void) {
+	void (*done)(long, void *) = picker.done;
+	void *data = picker.data;
+	picker_close();
+	if (done != NULL) {
+		done(-1, data);
+	}
+}
+
+/* Picks the one selected, closing the panel first. */
+static void picker_pick(void) {
+	long index = picker.shown_count > 0 ? picker.shown[picker.selected] : -1;
+	void (*done)(long, void *) = picker.done;
+	void *data = picker.data;
+	picker_close();
+	if (done != NULL) {
+		done(index, data);
+	}
+}
+
+bool picker_key(xkb_keysym_t sym, const char *text, unsigned mods) {
+	if (!picker.open) {
+		return false;
+	}
+	if (sym == XKB_KEY_Escape) {
+		picker_cancel();
+	} else if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) {
+		picker_pick();
+	} else if (sym == XKB_KEY_Down || (sym == XKB_KEY_n && (mods & WIN_CTRL) != 0)) {
+		picker.selected = picker.shown_count > 0 ? (picker.selected + 1) % picker.shown_count : 0;
+	} else if (sym == XKB_KEY_Up || (sym == XKB_KEY_p && (mods & WIN_CTRL) != 0)) {
+		picker.selected = picker.shown_count > 0 ? (picker.selected + picker.shown_count - 1) % picker.shown_count : 0;
+	} else if (sym == XKB_KEY_Page_Down) {
+		picker.selected = MIN(picker.selected + picker_rows, picker.shown_count > 0 ? picker.shown_count - 1 : 0);
+	} else if (sym == XKB_KEY_Page_Up) {
+		picker.selected = picker.selected > picker_rows ? picker.selected - picker_rows : 0;
+	} else if (field_key(&picker.field, sym, mods)) {
+		picker_filter();
+	} else if (text[0] != '\0' && (mods & (WIN_CTRL | WIN_ALT)) == 0) {
+		field_insert(&picker.field, text);
+		picker_filter();
+	}
+	return true;
+}
+
+bool picker_click(int x, int y) {
+	if (!picker.open) {
+		return false;
+	}
+	int list_y = picker.y + 14 + ui_line_height() + 8 + ui_line_height() + 12 + 8;
+	if (x >= picker.x && x < picker.x + picker.width && y >= list_y && picker.row_height > 0) {
+		size_t at = (size_t)picker.first + (size_t)((y - list_y) / picker.row_height);
+		if (at < picker.shown_count && (y - list_y) / picker.row_height < picker_rows) {
+			picker.selected = at;
+			picker_pick();
+			return true;
+		}
+	}
+	if (x < picker.x || x >= picker.x + picker.width || y < picker.y) {
+		picker_cancel(); /* a click away from it leaves it */
 	}
 	return true;
 }

@@ -92,6 +92,10 @@ static const struct custom_action {
 		true, false, true, WIN_ALT, XKB_KEY_t},
 };
 
+/* What runs a program that wants a terminal ("Terminal=true" in its desktop
+ * entry) for Open With: the program and its arguments go after these. */
+static const char *const terminal_command[] = {"foot", "-e", NULL};
+
 /* Colours, as 0xRRGGBB. Dark, near the owner's GTK theme. */
 static const uint32_t colour_background = 0x1e1e1e;
 static const uint32_t colour_toolbar = 0x252525;
@@ -156,6 +160,7 @@ enum action {
 	ACTION_UNDO,
 	ACTION_REDO,
 	ACTION_MENU,       /* the menu of what is selected, at the pointer */
+	ACTION_BOOKMARK,   /* pins the folder shown to the side pane, or lets it go */
 };
 
 static const struct {
@@ -192,6 +197,7 @@ static const struct {
 	{WIN_CTRL, XKB_KEY_o, ACTION_OPEN},
 	{WIN_CTRL, XKB_KEY_l, ACTION_LOCATION},
 	{WIN_ALT, XKB_KEY_d, ACTION_LOCATION},
+	{WIN_CTRL, XKB_KEY_d, ACTION_BOOKMARK},
 	{0, XKB_KEY_F9, ACTION_SIDE_PANE},
 	{WIN_CTRL, XKB_KEY_w, ACTION_CLOSE_TAB},
 	{WIN_CTRL | WIN_SHIFT, XKB_KEY_w, ACTION_CLOSE},

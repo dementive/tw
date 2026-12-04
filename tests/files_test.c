@@ -17,7 +17,11 @@
 #include <unistd.h>
 
 #include "fs.h"
+#include "apps.h"
+#include "bookmarks.h"
+#include "fuzzy.h"
 #include "icons.h"
+#include "jump.h"
 #include "image.h"
 #include "mime.h"
 #include "ops.h"
@@ -682,6 +686,17 @@ static void names_and_types(void) {
 	write_text(root, "text/plain.xml",
 		"<?xml version=\"1.0\"?>\n<mime-type>\n  <comment>Plain text &amp; more</comment>\n"
 		"  <comment xml:lang=\"de\">Klartext</comment>\n</mime-type>\n");
+	/* A user's database that is empty beside the system's: the system's still counts. */
+	char own[700], both[1400];
+	snprintf(own, sizeof(own), "%s/own", root);
+	mkdir(own, 0755);
+	write_text(own, "globs2", "# nothing of the user's own\n");
+	write_text(own, "subclasses", "");
+	snprintf(both, sizeof(both), "%s:%s", own, root);
+	mime_test_root(both);
+	CHECK(strcmp(mime_of_name("photo.png"), "image/png") == 0);
+	CHECK(mime_is_a("text/x-csrc", "text/plain"));
+	mime_close();
 	mime_test_root(root);
 	CHECK(strcmp(mime_of_name("photo.PNG"), "image/png") == 0); /* case does not matter */
 	CHECK(strcmp(mime_of_name("backup.tar.gz"), "application/x-compressed-tar") == 0); /* the longer */
@@ -1001,11 +1016,241 @@ static void thumbnails_and_icons(void) {
 	}
 }
 
+static void write_entry(const char *dir, const char *name, const char *text) {
+	char path[800];
+	snprintf(path, sizeof(path), "%s/%s", dir, name);
+	FILE *out = fopen(path, "w");
+	if (out == NULL) {
+		failures++;
+		return;
+	}
+	fputs(text, out);
+	fclose(out);
+}
+
+static void mkpath(const char *root, const char *relative) {
+	char path[900];
+	snprintf(path, sizeof(path), "%s/%s", root, relative);
+	char command[1000];
+	snprintf(command, sizeof(command), "mkdir -p '%s'", path);
+	if (system(command) != 0) {
+		failures++;
+	}
+}
+
+static void jumping(void) {
+	char root[] = "/tmp/tw-files-jump.XXXXXX";
+	if (mkdtemp(root) == NULL) {
+		failures++;
+		return;
+	}
+	mkpath(root, "dev/tw/apps");
+	mkpath(root, "dev/tw/.git/objects");
+	mkpath(root, "dev/other-thing");
+	mkpath(root, "Documents/taxes 2024");
+	mkpath(root, "Downloads");
+	mkpath(root, "Pictures/Wallpapers");
+	mkpath(root, "dev/node_modules/pkg");
+	struct jump jump = {0};
+	jump_build(&jump, root, root);
+	char *found[8];
+	size_t n = jump_suggest(&jump, "tw", root, root, found, 8);
+	CHECK(n >= 1 && strcmp(path_base(found[0]), "tw") == 0);   /* the folder named so, first */
+	for (size_t i = 0; i < n; i++) {
+		free(found[i]);
+	}
+	n = jump_suggest(&jump, "wall", root, root, found, 8);
+	CHECK(n == 1 && strcmp(path_base(found[0]), "Wallpapers") == 0);
+	free(found[0]);
+	n = jump_suggest(&jump, "devtw", root, root, found, 8);   /* across parts of a path */
+	CHECK(n >= 1 && strcmp(path_base(found[0]), "tw") == 0);
+	for (size_t i = 0; i < n; i++) {
+		free(found[i]);
+	}
+	n = jump_suggest(&jump, "tax 24", root, root, found, 8);  /* spaces mean nothing */
+	CHECK(n == 1 && strcmp(path_base(found[0]), "taxes 2024") == 0);
+	free(found[0]);
+	n = jump_suggest(&jump, "objects", root, root, found, 8);  /* hidden folders are not indexed */
+	CHECK(n == 0);
+	n = jump_suggest(&jump, "pkg", root, root, found, 8);      /* nor node_modules */
+	CHECK(n == 0);
+	n = jump_suggest(&jump, "zzz", root, root, found, 8);
+	CHECK(n == 0);
+	/* A folder the person knows beats one that is only found. */
+	jump_add(&jump, "/tmp/elsewhere/Downloads-old", 60);
+	n = jump_suggest(&jump, "down", root, root, found, 8);
+	CHECK(n == 2 && strcmp(path_base(found[0]), "Downloads-old") == 0 );
+	for (size_t i = 0; i < n; i++) {
+		free(found[i]);
+	}
+	jump_free(&jump);
+	/* A path being typed, a part at a time: the real folders, fuzzily. */
+	struct jump none = {0};
+	char typed[900];
+	snprintf(typed, sizeof(typed), "%s/dev/t", root);
+	n = jump_suggest(&none, typed, root, root, found, 8);
+	CHECK(n == 2 && strcmp(path_base(found[0]), "tw") == 0);  /* tw and other-thing: the one it starts with first */
+	for (size_t i = 0; i < n; i++) {
+		free(found[i]);
+	}
+	n = jump_suggest(&none, "~/dl", root, root, found, 8);
+	CHECK(n == 0 || strcmp(path_base(found[0]), "Downloads") == 0);
+	for (size_t i = 0; i < n; i++) {
+		free(found[i]);
+	}
+	n = jump_suggest(&none, "~/dwn", root, root, found, 8);
+	CHECK(n == 1 && strcmp(path_base(found[0]), "Downloads") == 0);
+	free(found[0]);
+	n = jump_suggest(&none, "dev/", root, root, found, 8);      /* relative to the folder shown; hidden not offered */
+	CHECK(n == 3);
+	for (size_t i = 0; i < n; i++) {
+		free(found[i]);
+	}
+	n = jump_suggest(&none, "~/dev/tw/.g", root, root, found, 8);  /* a dot asks for hidden ones */
+	CHECK(n == 1 && strcmp(path_base(found[0]), ".git") == 0);
+	free(found[0]);
+	bool marks[16];
+	jump_marks("dwn", "Downloads", marks);
+	CHECK(marks[0] && marks[2] && marks[3] && !marks[1] && !marks[8]);
+	char command[800];
+	snprintf(command, sizeof(command), "rm -rf '%s'", root);
+	if (system(command) != 0) {
+		failures++;
+	}
+}
+
+static void openers(void) {
+	char root[] = "/tmp/tw-files-apps.XXXXXX", dir[700], config[700];
+	if (mkdtemp(root) == NULL) {
+		failures++;
+		return;
+	}
+	snprintf(dir, sizeof(dir), "%s/applications", root);
+	mkdir(dir, 0755);
+	write_entry(dir, "viewer.desktop", "[Desktop Entry]\nType=Application\nName=Zed Viewer\nExec=/bin/true --open %F\nMimeType=image/png;image/jpeg;\n");
+	write_entry(dir, "editor.desktop", "[Desktop Entry]\nType=Application\nName=Alpha Editor\nExec=\"/bin/true\" \"--name=a b\" %u\nMimeType=text/plain;\nTerminal=true\n");
+	write_entry(dir, "hidden.desktop", "[Desktop Entry]\nType=Application\nName=Hidden\nExec=/bin/true\nNoDisplay=true\nMimeType=image/png;\n");
+	write_entry(dir, "missing.desktop", "[Desktop Entry]\nType=Application\nName=Missing\nExec=nothing-here\nTryExec=nothing-here-at-all\nMimeType=image/png;\n");
+	write_entry(dir, "other.desktop", "[Desktop Entry]\nType=Application\nName=Other Desktop\nExec=/bin/true\nOnlyShowIn=NotThisOne;\nMimeType=image/png;\n");
+	write_entry(dir, "plain.desktop", "[Desktop Entry]\nType=Application\nName=Pager\nExec=/bin/true %f\nMimeType=text/plain;\n[Desktop Action x]\nName=Not me\nExec=/bin/false\n");
+	snprintf(config, sizeof(config), "%s/config", root);
+	mkdir(config, 0755);
+	write_entry(config, "mimeapps.list", "[Default Applications]\nimage/png=viewer.desktop;\ntext/plain=plain.desktop;\n");
+	setenv("XDG_CONFIG_HOME", config, 1);
+	unsetenv("XDG_CURRENT_DESKTOP");
+	struct apps apps;
+	char data[800];
+	snprintf(data, sizeof(data), "%s", root);
+	apps_load(&apps, data);
+	CHECK(apps.count == 3);                       /* hidden, missing and the other desktop's are not there */
+	CHECK(strcmp(apps.list[0].name, "Alpha Editor") == 0 && strcmp(apps.list[2].name, "Zed Viewer") == 0); /* by name */
+	size_t found[8];
+	size_t n = apps_for(&apps, "image/png", found, 8);
+	CHECK(n == 1 && strcmp(apps.list[found[0]].id, "viewer.desktop") == 0);
+	n = apps_for(&apps, "text/plain", found, 8);
+	CHECK(n == 2 && strcmp(apps.list[found[0]].id, "plain.desktop") == 0 && strcmp(apps.list[found[1]].id, "editor.desktop") == 0); /* the default first */
+	n = apps_for(&apps, "text/x-csrc", found, 8);     /* a kind of text */
+	CHECK(n == 2);
+	n = apps_for(&apps, "video/mp4", found, 8);
+	CHECK(n == 0);
+	/* The command: quotes, %u as a URI, %F as every file. */
+	const struct app *editor = &apps.list[0], *viewer = &apps.list[2];
+	char *one[] = {"/home/x/a b.txt"}, *two[] = {"/a.png", "/b.png"};
+	char **argv = app_argv(editor, one, 1);
+	CHECK(argv != NULL && strcmp(argv[0], "/bin/true") == 0 && strcmp(argv[1], "--name=a b") == 0 &&
+		strcmp(argv[2], "file:///home/x/a%20b.txt") == 0 && argv[3] == NULL);
+	argv_free(argv);
+	CHECK(editor->terminal && !app_takes_many(editor) && app_takes_many(viewer));
+	argv = app_argv(viewer, two, 2);
+	CHECK(argv != NULL && strcmp(argv[1], "--open") == 0 && strcmp(argv[2], "/a.png") == 0 && strcmp(argv[3], "/b.png") == 0 && argv[4] == NULL);
+	argv_free(argv);
+	apps_free(&apps);
+	unsetenv("XDG_CONFIG_HOME");
+	char command[800];
+	snprintf(command, sizeof(command), "rm -rf '%s'", root);
+	if (system(command) != 0) {
+		failures++;
+	}
+}
+
+static void pinned(void) {
+	char root[] = "/tmp/tw-files-bookmarks.XXXXXX", file[700];
+	if (mkdtemp(root) == NULL) {
+		failures++;
+		return;
+	}
+	snprintf(file, sizeof(file), "%s/gtk-3.0/bookmarks", root);
+	struct bookmark *list;
+	CHECK(bookmarks_read(file, &list) == 0);          /* no file is no bookmarks */
+	bookmarks_free(list, 0);
+	/* The folder is made, the file written, a name with spaces escaped. */
+	CHECK(bookmarks_add(file, "/home/dm/my files"));
+	CHECK(bookmarks_add(file, "/home/dm/dev"));
+	CHECK(bookmarks_add(file, "/home/dm/dev"));      /* not twice */
+	size_t count = bookmarks_read(file, &list);
+	CHECK(count == 2 && strcmp(list[0].path, "/home/dm/my files") == 0 && list[0].label == NULL && strcmp(list[1].path, "/home/dm/dev") == 0);
+	bookmarks_free(list, count);
+	char *text = slurp(file);
+	CHECK(strstr(text, "file:///home/dm/my%20files\n") != NULL);
+	/* A label, and back; a line of another kind and a comment survive the writing. */
+	FILE *out = fopen(file, "a");
+	fputs("smb://server/share Share\n", out);
+	fclose(out);
+	CHECK(bookmarks_rename(file, "/home/dm/dev", "Code"));
+	count = bookmarks_read(file, &list);
+	CHECK(count == 2 && strcmp(list[1].label, "Code") == 0);
+	bookmarks_free(list, count);
+	CHECK(strstr(slurp(file), "file:///home/dm/dev Code\n") != NULL);
+	CHECK(bookmarks_rename(file, "/home/dm/dev", ""));
+	CHECK(strstr(slurp(file), "file:///home/dm/dev\n") != NULL);
+	CHECK(bookmarks_remove(file, "/home/dm/my files"));
+	CHECK(!bookmarks_remove(file, "/home/dm/my files")); /* not there: said so */
+	count = bookmarks_read(file, &list);
+	CHECK(count == 1 && strcmp(list[0].path, "/home/dm/dev") == 0);
+	bookmarks_free(list, count);
+	CHECK(strstr(slurp(file), "smb://server/share Share\n") != NULL);
+	char command[800];
+	snprintf(command, sizeof(command), "rm -rf '%s'", root);
+	if (system(command) != 0) {
+		failures++;
+	}
+}
+
+static void fuzzy(void) {
+	CHECK(fuzzy_score("", "anything") == 0);
+	CHECK(fuzzy_score("abc", "xaxbxc") > FUZZY_NO_MATCH);
+	CHECK(fuzzy_score("abc", "acb") == FUZZY_NO_MATCH);        /* in order */
+	CHECK(fuzzy_score("abc", "ab") == FUZZY_NO_MATCH);
+	CHECK(fuzzy_score("DEV", "/home/dm/dev/tw") > FUZZY_NO_MATCH); /* case does not matter */
+	CHECK(fuzzy_matches("tw", "/home/dm/dev/tw") && !fuzzy_matches("tx", "/home/dm/dev/tw"));
+	/* A run beats scattered letters; a start of a word beats the middle of one. */
+	CHECK(fuzzy_score("doc", "docs") > fuzzy_score("doc", "d_o_c_s"));
+	CHECK(fuzzy_score("doc", "Documents") > fuzzy_score("doc", "undocumented"));
+	CHECK(fuzzy_score("dl", "Downloads") > fuzzy_score("dl", "bundle"));
+	/* The whole name beats a longer one that contains it. */
+	CHECK(fuzzy_score("tw", "tw") > fuzzy_score("tw", "tw-files-extra"));
+	CHECK(fuzzy_score("pics", "/home/dm/Pictures/pics") > fuzzy_score("pics", "/home/dm/pictures-from-cameras"));
+	/* Very long text and pattern are cut, not run past. */
+	char long_text[2000];
+	memset(long_text, 'a', sizeof(long_text) - 1);
+	long_text[sizeof(long_text) - 1] = '\0';
+	CHECK(fuzzy_score("aaa", long_text) > FUZZY_NO_MATCH);
+	CHECK(fuzzy_score("zzz", long_text) == FUZZY_NO_MATCH);
+	char long_pattern[200];
+	memset(long_pattern, 'a', sizeof(long_pattern) - 1);
+	long_pattern[sizeof(long_pattern) - 1] = '\0';
+	CHECK(fuzzy_score(long_pattern, long_text) == FUZZY_NO_MATCH);
+}
+
 int main(void) {
 	names();
 	texts();
 	folders();
 	trash();
+	fuzzy();
+	pinned();
+	openers();
+	jumping();
 	jobs();
 	images();
 	names_and_types();

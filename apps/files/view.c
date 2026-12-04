@@ -269,6 +269,9 @@ void view_layout(struct view *view, int width, int height) {
 		m->cell_width = MAX(m->icon + icon_cell_pad, icon_cell_min);
 		m->cell_height = m->icon + 14 + icon_caption_lines * line + 10;
 		m->columns = MAX(1, (width - 2 * padding) / m->cell_width);
+		/* The room left over is shared out between the cells, so that the grid
+		 * fills the window evenly and is not bare on one side. */
+		m->cell_width = MAX(m->cell_width, (width - 2 * padding) / m->columns);
 		long rows = (count + m->columns - 1) / m->columns;
 		m->extent = (int)rows * m->cell_height + 2 * padding;
 		break;

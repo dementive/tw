@@ -86,4 +86,19 @@ bool dialog_click(int x, int y);
 /* Changes the text of the open dialog (progress of a long thing, say). */
 void dialog_set_text(const char *text);
 
+/* --- A list to pick from ------------------------------------------------------- */
+
+/*
+ * A panel with a line to type in and the items that match what is typed, best
+ * first (fuzzy, as for folders): Up and Down move, Return picks, Escape leaves,
+ * a click picks. `done` is called with the index of the label picked, or -1
+ * if it was left without one. For "Open With, Other Application" and the like.
+ */
+void picker_open(const char *title, char *const *labels, size_t count, void (*done)(long index, void *data), void *data);
+bool picker_is_open(void);
+void picker_close(void);
+void picker_draw(int window_width, int window_height);
+bool picker_key(xkb_keysym_t sym, const char *text, unsigned mods);
+bool picker_click(int x, int y);
+
 #endif

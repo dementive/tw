@@ -1167,17 +1167,65 @@ entry, a key, a change in the folder. Only the entries in view are worked
 out, and a folder's item count (the Size column) only when its row is drawn.
 
 **Layout.** Everything is in logical pixels, from `config.h`: the toolbar
-(Back, Forward, Up, Home, the location bar), the side pane 145 px wide that a
-drag on its edge resizes, the view, the status bar. The location bar is the
-path as buttons, from the home folder when inside it; the pencil or Ctrl+L
-turns it into a text field with Tab completion of folders, and typing `/` or
-`~` in the view opens it. Typing letters in the view looks for a name
-(Thunar's type-ahead), cleared by a timer 1.5 s after the last letter. The
-detailed list drops its Type column below 620 px and its Size column below
-420, so the name keeps room.
+(Back, Forward, the location bar; Up and Home are Alt+Up and Alt+Home and the
+side pane's home folder), the side pane 145 px wide that a drag on its edge
+resizes, the view, the status bar. Icons are laid out in as many columns as
+fit, and the room left over is shared out between the cells, so the grid
+fills the window evenly instead of leaving a bare strip on its right. The
+location bar is the path as buttons, from the home folder when inside it; the
+pencil (large, lit under the pointer) or Ctrl+L turns it into a text field,
+and typing `/` or `~` in the view opens it. Typing letters in the view looks
+for a name (Thunar's type-ahead), cleared by a timer 1.5 s after the last
+letter. The detailed list drops its Type column below 620 px and its Size
+column below 420, so the name keeps room.
+
+**Finding a folder** (`jump.c`, `common/fuzzy.c`). While the location bar is
+a text field it offers up to eight folders for what is typed, in a list under
+it, best first, with the letters that matched in the accent colour. A name
+with no slash (`dpr`, `tax 24`) is looked for in an index of the folders
+below the home folder (four levels, no hidden ones, no links, no
+`node_modules`, at most 20 000 and at most 40 ms of looking, nearest first)
+and below the folder shown if that is elsewhere; the folders pinned or been to
+count for more, a name matched in its last part counts for more than one
+matched across the path (`devtw` finds `dev/tw`), and shallow beats deep. A
+path being typed (`~/dev/t`, `/etc/sy`, `../b`) is taken as far as its last
+slash and the last part is matched against the folders in it, fuzzily, with
+the ones it begins like first, hidden ones only when it begins with a dot.
+Up, Down and the pointer choose, Tab takes the choice (or the best) into the
+field with a slash to go on from, and Return goes to the choice; with none, to
+what is typed if it is a folder, else to the best offered. The fuzzy score
+(`fuzzy_score`: letters in order, a run, the start of a name or of a word
+after a separator or a capital score; a long gap and a long name cost a
+little) is also what the Open With panel filters by. **The index is made when
+the bar opens and let go of when it shuts**: nothing is kept, polled or
+watched while the bar is not there.
+
+**Pinned folders** (`bookmarks.c`). The side pane's own entries are the home
+folder, the folders of `places` in `config.h`, Trash and the file system. The
+rest are `~/.config/gtk-3.0/bookmarks`, the file Thunar and every GTK file
+chooser share, so what is pinned in one is pinned in all. Ctrl+D pins the
+folder shown or lets it go; the menu of a folder (or of the empty space) has
+Add to Sidebar and Remove from Sidebar; a right click on a pinned entry offers
+Open, Open in New Tab and Window, Rename (a label after the path, as GTK
+writes it) and Remove, a middle click opens it in a tab. The file is written
+whole to a new file and renamed over the old; lines that are not local folders
+(a network address) are kept as they were. A pinned folder that is gone is
+not shown and not forgotten.
+
+**Open With** (`apps.c`). The menu of what is selected has Open With: the
+programs for the type of the first file, then Other Application, which opens
+a panel with a line to type in and every program, filtered fuzzily (`picker_*`
+in `popup.c`). The programs are the desktop entries under `XDG_DATA_HOME` and
+`XDG_DATA_DIRS` (not hidden, for this desktop, `TryExec` there), read when the
+menu is opened and let go of at once. The default of `mimeapps.list` is first,
+then the entries that name the type, then those that name a type it is a kind
+of. The `Exec` line is read as the Desktop Entry Specification says (quotes,
+`%f %F %u %U %c %k`; the rest dropped), run without a shell; one that takes a
+single file is run once for each; `Terminal=true` goes after `terminal_command`
+in `config.h`. Double click still goes to `xdg-open`.
 
 **Icons** (`icons.c`, `mime.c`, `look.c`). An entry's type is from
-shared-mime-info (`/usr/share/mime`): the name's glob patterns (the longest
+shared-mime-info (the user's `~/.local/share/mime` and the system's, **added together**: a user's database that `update-mime-database` made empty must not hide the system's, which it once did, leaving every file `application/octet-stream` and so with no thumbnail): the name's glob patterns (the longest
 that matches, then the heavier; `*.tar.gz` before `*.gz`), and for a name no
 pattern knows the first 4 KiB (ELF, `#!`, the common picture formats, text).
 The icon is the first name the theme has of: a particular one for the user's
@@ -1364,6 +1412,11 @@ coloured. A file with a NUL or mostly not UTF-8 is a hex dump. Keys: arrows,
 j/k, PageUp/Down, Home/End, g/G, `w` wraps (Markdown does by default), `l`
 line numbers, `/` searches as it is typed (smart case; `n` and `N` go on),
 Ctrl+G goes to a line, Shift with the arrows or the wheel scrolls sideways.
+The colours are VS Code's Monokai (`config.h`: the background `#272822`,
+keywords, operators and preprocessor lines pink, types and built-ins cyan,
+strings yellow, numbers and constants purple, called names green, comments
+`#88846f`); an operator is its own class, drawn in pink where a language has
+them as symbols.
 The code is set on a grid of columns in the picture's own pixels (a column is
 a fraction of a pixel wide), so a long comment does not drift.
 

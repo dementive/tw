@@ -25,7 +25,16 @@ void mime_test_root(const char *root) {
 static size_t mime_dirs(char **dirs, size_t max) {
 	size_t count = 0;
 	if (test_root != NULL) {
-		dirs[count++] = strdup(test_root);
+		/* Directories separated by colons, as XDG_DATA_DIRS has them. */
+		char *copy = strdup(test_root);
+		for (char *at = copy, *next; copy != NULL && at != NULL && count < max; at = next) {
+			next = strchr(at, ':');
+			if (next != NULL) {
+				*next++ = '\0';
+			}
+			dirs[count++] = strdup(at);
+		}
+		free(copy);
 		return count;
 	}
 	const char *data = getenv("XDG_DATA_HOME"), *home = getenv("HOME");
@@ -90,6 +99,51 @@ static char *database_file(const char *name, const char *dir_for_one) {
 	return text;
 }
 
+/* The same file of every database, the user's first, run together: a user's
+ * own (often empty) one adds to the system's and does not replace it. */
+static char *database_all(const char *name) {
+	char *dirs[8] = {0};
+	size_t count = mime_dirs(dirs, LENGTH(dirs));
+	char *all = strdup("");
+	for (size_t i = 0; i < count; i++) {
+		char *path = dirs[i] != NULL ? path_join(dirs[i], name) : NULL;
+		FILE *file = path != NULL ? fopen(path, "r") : NULL;
+		free(path);
+		free(dirs[i]);
+		while (file != NULL && all != NULL) {
+			char chunk[8192];
+			size_t got = fread(chunk, 1, sizeof(chunk), file);
+			if (got == 0) {
+				break;
+			}
+			size_t used = strlen(all);
+			char *grown = realloc(all, used + got + 2);
+			if (grown == NULL) {
+				free(all);
+				all = NULL;
+				break;
+			}
+			all = grown;
+			memcpy(all + used, chunk, got);
+			all[used + got] = '\0';
+		}
+		if (file != NULL) {
+			fclose(file);
+			/* A file that does not end in a line break does not run into the next. */
+			size_t used = all != NULL ? strlen(all) : 0;
+			if (used > 0 && all[used - 1] != '\n') {
+				char *grown = realloc(all, used + 2);
+				if (grown != NULL) {
+					all = grown;
+					all[used] = '\n';
+					all[used + 1] = '\0';
+				}
+			}
+		}
+	}
+	return all;
+}
+
 /* --- Types, interned ------------------------------------------------------------- */
 
 static char **types;
@@ -132,7 +186,7 @@ static bool globs_read;
 
 static void globs_load(void) {
 	globs_read = true;
-	char *text = database_file("globs2", NULL);
+	char *text = database_all("globs2");
 	size_t room = 0;
 	for (char *line = text, *next; line != NULL && *line != '\0'; line = next) {
 		next = strchr(line, '\n');
@@ -306,7 +360,7 @@ static bool relations_read;
 
 /* "a b" or "a:b" lines of a database file. */
 static struct pair *pairs_load(const char *file, char separator, size_t *count) {
-	char *text = database_file(file, NULL);
+	char *text = database_all(file);
 	struct pair *list = NULL;
 	size_t room = 0;
 	*count = 0;

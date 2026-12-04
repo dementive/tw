@@ -46,6 +46,16 @@ bool is_directory(const char *path);
 void act(enum action action);
 /* Starts a program that outlives this one and is not waited for. */
 void spawn(char *const argv[]);
+/* The folders pinned to the side pane (~/.config/gtk-3.0/bookmarks). */
+bool place_pinned(const char *path);
+void place_pin(const char *path);
+void place_unpin(const char *path);
+/* "" goes back to the folder's name. */
+void place_label_set(const char *path, const char *label);
+/* What a pinned folder is called in the side pane, or its name; in a new string. */
+char *place_label_get(const char *path);
+/* Opens a folder in a new tab. */
+void open_in_new_tab(const char *path);
 /* The pointer's place, as last told. */
 extern int pointer_x, pointer_y;
 
@@ -67,6 +77,9 @@ bool actions_run(enum action action);
 /* The menu of what is selected (or of the folder, if nothing is), with its
  * corner at x,y. */
 void actions_menu(int x, int y);
+/* The menu of a folder of the side pane, with its corner at x,y; `pinned` if it
+ * is one the person pinned (and can rename or let go of). */
+void actions_place_menu(int x, int y, const char *path, bool pinned);
 /* The pipe of the job running, to watch, and what to do when it can be read. */
 int actions_job_fd(void);
 void actions_job_ready(void);

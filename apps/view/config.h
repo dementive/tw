@@ -65,32 +65,33 @@ enum {
  * (the program draws with one font). */
 static const char font[] = "monospace";
 
-/* Colours, 0xRRGGBB. Dark, close to One Dark. */
-static const uint32_t colour_background = 0x1e2127;
-static const uint32_t colour_panel = 0x282c34;
-static const uint32_t colour_line = 0x3a3f4b;
-static const uint32_t colour_text = 0xabb2bf;
-static const uint32_t colour_dim = 0x636d83;
-static const uint32_t colour_accent = 0x3d7bd6;
-static const uint32_t colour_match = 0x5c4a1c;     /* behind a search match */
-static const uint32_t colour_match_now = 0x8a6a1c; /* the one n goes to */
-static const uint32_t colour_current_line = 0x252a32;
+/* Colours, 0xRRGGBB: VS Code's Monokai (its editor and token colours). */
+static const uint32_t colour_background = 0x272822;
+static const uint32_t colour_panel = 0x1e1f1c;
+static const uint32_t colour_line = 0x3e3d32;
+static const uint32_t colour_text = 0xf8f8f2;
+static const uint32_t colour_dim = 0x90908a;       /* line numbers, the status line */
+static const uint32_t colour_accent = 0x66d9ef;
+static const uint32_t colour_match = 0x5a5230;     /* behind a search match */
+static const uint32_t colour_match_now = 0x8f7f2a; /* the one n goes to */
+static const uint32_t colour_current_line = 0x3e3d32;
 
 static const uint32_t token_colour[C_CLASS_COUNT] = {
-	[C_NORMAL] = 0xabb2bf,
-	[C_KEYWORD] = 0xc678dd,
-	[C_TYPE] = 0xe5c07b,
-	[C_STRING] = 0x98c379,
-	[C_COMMENT] = 0x7f848e,
-	[C_NUMBER] = 0xd19a66,
-	[C_PREPROC] = 0xe06c75,
-	[C_FUNCTION] = 0x61afef,
-	[C_CONSTANT] = 0xd19a66,
-	[C_KEY] = 0xe06c75,
-	[C_HEADING] = 0x61afef,
-	[C_ADDED] = 0x98c379,
-	[C_REMOVED] = 0xe06c75,
-	[C_EMPHASIS] = 0xe5c07b,
+	[C_NORMAL] = 0xf8f8f2,
+	[C_KEYWORD] = 0xf92672,    /* control flow and storage: pink */
+	[C_TYPE] = 0x66d9ef,       /* types and built-ins: cyan */
+	[C_STRING] = 0xe6db74,
+	[C_COMMENT] = 0x88846f,
+	[C_NUMBER] = 0xae81ff,
+	[C_PREPROC] = 0xf92672,
+	[C_FUNCTION] = 0xa6e22e,   /* names that are called: green */
+	[C_CONSTANT] = 0xae81ff,
+	[C_KEY] = 0xf92672,        /* JSON and settings keys, CSS properties */
+	[C_HEADING] = 0xa6e22e,
+	[C_ADDED] = 0xa6e22e,
+	[C_REMOVED] = 0xf92672,
+	[C_EMPHASIS] = 0x66d9ef,
+	[C_OPERATOR] = 0xf92672,
 };
 
 #endif

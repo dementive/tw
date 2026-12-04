@@ -28,6 +28,7 @@ enum token_class {
 	C_ADDED,
 	C_REMOVED,
 	C_EMPHASIS,
+	C_OPERATOR,
 	C_CLASS_COUNT,
 };
 

@@ -76,6 +76,9 @@ static void code(void) {
 	CHECK(out[17] == '5');                                 /* 12: number */
 	CHECK(out[21] == '3' && out[24] == '3');               /* "ab": string */
 	CHECK(state == 0);
+	/* Operators are their own class, and a name is not made of them. */
+	classes_of(c, 0, "x = y + 1;", &state, out);
+	CHECK(out[2] == (char)('0' + C_OPERATOR) && out[6] == (char)('0' + C_OPERATOR) && out[0] == '0');
 	/* A comment to the end of the line. */
 	classes_of(c, 0, "x = 1; // not 2", &state, out);
 	CHECK(out[4] == '5' && out[7] == '4' && out[14] == '4');

@@ -12,8 +12,8 @@
 #include <stddef.h>
 #include <sys/stat.h>
 
-/* Where the MIME database is, for tests; NULL for /usr/share/mime (and
- * $XDG_DATA_DIRS' mime directories). */
+/* Where the MIME databases are, for tests, as directories separated by colons;
+ * NULL for the user's and $XDG_DATA_DIRS' mime directories. */
 void mime_test_root(const char *root);
 
 /* The type of a name by its extension or whole name: "image/png", or

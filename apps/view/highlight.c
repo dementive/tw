@@ -491,6 +491,10 @@ static uint8_t code_line(const struct lang *lang, uint8_t state, const char *s, 
 			i = end;
 			continue;
 		}
+		/* Operators: Monokai has them pink. A "<" of an include and a "-" in a name are not reached. */
+		if (strchr("+-*/%=<>!&|^~?:", c) != NULL && !lang->dash_idents && !lang->string_key) {
+			paint(cls, i, i + 1, C_OPERATOR);
+		}
 		i++;
 	}
 	return S_NONE;

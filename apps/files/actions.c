@@ -17,7 +17,9 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "../common/path.h"
 #include "../common/win.h"
+#include "apps.h"
 #include "files.h"
 #include "mime.h"
 #include "ops.h"
@@ -255,6 +257,8 @@ void actions_init(void) {
 	job_events_set(&job_callbacks);
 }
 
+static void menus_exit(void);
+
 void actions_exit(void) {
 	job_cancel();
 	history_clear(&undoable);
@@ -266,6 +270,8 @@ void actions_exit(void) {
 	select_after = NULL;
 	menu_close();
 	dialog_close();
+	picker_close();
+	menus_exit();
 }
 
 void actions_job_ready(void) {
@@ -713,7 +719,17 @@ enum {
 	MENU_OPEN_IN_TAB,
 	MENU_OPEN_IN_WINDOW,
 	MENU_PROPERTIES,
+	MENU_PIN,
+	MENU_UNPIN,
+	MENU_OTHER_APP,
+	MENU_PLACE_OPEN,
+	MENU_PLACE_TAB,
+	MENU_PLACE_WINDOW,
+	MENU_PLACE_RENAME,
+	MENU_PLACE_UNPIN,
+	MENU_PLACE_PIN,
 	MENU_CUSTOM,       /* and the ones after it, one for each custom action */
+	MENU_WITH = 1000,  /* and the ones after it, one for each program in Open With */
 };
 
 /* --- Custom actions and Properties ------------------------------------------------------------- */
@@ -934,6 +950,169 @@ static void properties(void) {
 
 static void menu_picked(int id);
 
+/* --- Open With ---------------------------------------------------------------------------- */
+
+enum {
+	with_max = 8,        /* programs listed in the menu; the rest are under "Other Application" */
+};
+static char *with_ids[with_max];
+static struct apps other_apps; /* the programs of the panel, while it is open */
+
+/* Runs a program, by its desktop id, on the files selected (the folder shown
+ * if none is): once for them all if it takes many, else once for each. */
+static void with_launch(const struct apps *apps, const char *id) {
+	const struct app *app = NULL;
+	for (size_t i = 0; i < apps->count; i++) {
+		if (strcmp(apps->list[i].id, id) == 0) {
+			app = &apps->list[i];
+		}
+	}
+	long *indexes;
+	size_t count = selected_indexes(&indexes);
+	char **paths = calloc(count + 2, sizeof(*paths));
+	size_t used = 0;
+	for (size_t i = 0; app != NULL && paths != NULL && i < count; i++) {
+		paths[used] = entry_path(&view->folder, &view->folder.entries[indexes[i]]);
+		used += paths[used] != NULL;
+	}
+	free(indexes);
+	for (size_t at = 0; app != NULL && at < used; at += app_takes_many(app) ? used : 1) {
+		size_t n = app_takes_many(app) ? used : 1;
+		char **argv = app_argv(app, &paths[at], n);
+		size_t words = 0;
+		while (argv != NULL && argv[words] != NULL) {
+			words++;
+		}
+		size_t prefix = app->terminal ? sizeof(terminal_command) / sizeof(terminal_command[0]) - 1 : 0;
+		char **run = argv != NULL ? calloc(prefix + words + 1, sizeof(*run)) : NULL;
+		for (size_t i = 0; run != NULL && i < prefix; i++) {
+			run[i] = (char *)terminal_command[i];
+		}
+		for (size_t i = 0; run != NULL && i < words; i++) {
+			run[prefix + i] = argv[i];
+		}
+		if (run != NULL) {
+			say("open-with %s %s", app->id, paths[at]);
+			spawn(run);
+		}
+		free(run);
+		argv_free(argv);
+	}
+	for (size_t i = 0; paths != NULL && i < used; i++) {
+		free(paths[i]);
+	}
+	free(paths);
+}
+
+static void with_forget(void) {
+	for (int i = 0; i < with_max; i++) {
+		free(with_ids[i]);
+		with_ids[i] = NULL;
+	}
+}
+
+static void other_done(long index, void *data) {
+	(void)data;
+	if (index >= 0 && (size_t)index < other_apps.count) {
+		with_launch(&other_apps, other_apps.list[index].id);
+	}
+	apps_free(&other_apps);
+	win_redraw();
+}
+
+static void other_open(void) {
+	apps_free(&other_apps);
+	apps_load(&other_apps, NULL);
+	char **labels = calloc(other_apps.count + 1, sizeof(*labels));
+	for (size_t i = 0; labels != NULL && i < other_apps.count; i++) {
+		labels[i] = other_apps.list[i].name;
+	}
+	if (labels == NULL || other_apps.count == 0) {
+		message_set("No programs found");
+		apps_free(&other_apps);
+	} else {
+		picker_open("Open With", labels, other_apps.count, other_done, NULL);
+	}
+	free(labels);
+}
+
+/* The submenu: the programs for the type of the first file selected, then
+ * "Other Application". */
+static struct menu *with_menu(void) {
+	with_forget();
+	struct menu *sub = menu_new();
+	long first = view_selected_first(view);
+	if (first >= 0) {
+		const struct entry *entry = &view->folder.entries[first];
+		char *path = entry_path(&view->folder, entry);
+		const char *type = path != NULL ? mime_of_file(path, entry->name, entry->mode) : "application/octet-stream";
+		struct apps apps;
+		apps_load(&apps, NULL);
+		size_t found[with_max];
+		size_t n = apps_for(&apps, type, found, with_max);
+		for (size_t i = 0; i < n; i++) {
+			with_ids[i] = strdup(apps.list[found[i]].id);
+			menu_add(sub, apps.list[found[i]].name, NULL, MENU_WITH + (int)i, true);
+		}
+		apps_free(&apps);
+		free(path);
+		if (n > 0) {
+			menu_separator(sub);
+		}
+	}
+	menu_add(sub, "Other Application\xe2\x80\xa6", NULL, MENU_OTHER_APP, true);
+	return sub;
+}
+
+/* --- Pinning to the side pane ------------------------------------------------------------- */
+
+static char *place_target;    /* the folder a menu of the side pane was opened on */
+static bool place_is_pin;
+
+static void place_rename_done(int button, const char *text, void *data) {
+	(void)data;
+	if (button == 1 && place_target != NULL) {
+		place_label_set(place_target, text);
+	}
+}
+
+void actions_place_menu(int x, int y, const char *path, bool pinned) {
+	free(place_target);
+	place_target = strdup(path);
+	place_is_pin = pinned;
+	struct menu *menu = menu_new();
+	bool trash = strcmp(path, TRASH_PATH) == 0;
+	menu_add(menu, "Open", NULL, MENU_PLACE_OPEN, true);
+	menu_add(menu, "Open in New Tab", NULL, MENU_PLACE_TAB, true);
+	menu_add(menu, "Open in New Window", NULL, MENU_PLACE_WINDOW, !trash);
+	if (pinned) {
+		menu_separator(menu);
+		menu_add(menu, "Rename\xe2\x80\xa6", NULL, MENU_PLACE_RENAME, true);
+		menu_add(menu, "Remove from Sidebar", NULL, MENU_PLACE_UNPIN, true);
+	} else if (!trash && !place_pinned(path)) {
+		menu_separator(menu);
+		menu_add(menu, "Add to Sidebar", NULL, MENU_PLACE_PIN, true);
+	}
+	menu_open(menu, x, y, width, height);
+	win_redraw();
+}
+
+static void menus_exit(void) {
+	apps_free(&other_apps);
+	with_forget();
+	free(place_target);
+	place_target = NULL;
+}
+
+/* What a menu entry for the folder selected (or shown) pins or lets go. */
+static char *pin_target(void) {
+	long first = view_selected_count(view) == 1 ? view_selected_first(view) : -1;
+	if (first >= 0 && entry_is_dir(&view->folder.entries[first])) {
+		return entry_path(&view->folder, &view->folder.entries[first]);
+	}
+	return view->folder.path != NULL && !view->folder.trash ? strdup(view->folder.path) : NULL;
+}
+
 static struct menu *arrange_menu(void) {
 	struct menu *sub = menu_new();
 	static const char *const names[] = {"Sort By Name", "Sort By Size", "Sort By Type", "Sort By Modification Date"};
@@ -969,6 +1148,13 @@ void actions_menu(int x, int y) {
 			menu_add(menu, "Open in New Tab", "Ctrl+Shift+P", MENU_OPEN_IN_TAB, true);
 			menu_add(menu, "Open in New Window", "Ctrl+Shift+O", MENU_OPEN_IN_WINDOW, true);
 		}
+		menu_submenu(menu, "Open With", with_menu());
+		if (folder_one) {
+			char *target = pin_target();
+			bool pinned = target != NULL && place_pinned(target);
+			menu_add(menu, pinned ? "Remove from Sidebar" : "Add to Sidebar", "Ctrl+D", pinned ? MENU_UNPIN : MENU_PIN, target != NULL);
+			free(target);
+		}
 		menu_separator(menu);
 		menu_add(menu, "Cut", "Ctrl+X", MENU_CUT, true);
 		menu_add(menu, "Copy", "Ctrl+C", MENU_COPY, true);
@@ -987,6 +1173,10 @@ void actions_menu(int x, int y) {
 		menu_add(menu, "Properties\xe2\x80\xa6", "Alt+Enter", MENU_PROPERTIES, true);
 	} else {
 		menu_add(menu, "Create Folder\xe2\x80\xa6", "Ctrl+Shift+N", MENU_NEW_FOLDER, true);
+		{
+			bool pinned = view->folder.path != NULL && place_pinned(view->folder.path);
+			menu_add(menu, pinned ? "Remove Folder from Sidebar" : "Add Folder to Sidebar", "Ctrl+D", pinned ? MENU_UNPIN : MENU_PIN, true);
+		}
 		menu_separator(menu);
 		menu_add(menu, "Paste", "Ctrl+V", MENU_PASTE, clipboard_has_files());
 		menu_add(menu, "Select All", "Ctrl+A", MENU_SELECT_ALL, view->folder.count > 0);
@@ -1079,8 +1269,75 @@ static void menu_picked(int id) {
 	case MENU_PROPERTIES:
 		properties();
 		break;
+	case MENU_PIN:
+	case MENU_UNPIN: {
+		/* The folder selected if there is one, else the folder shown. */
+		char *target = pin_target();
+		if (target != NULL) {
+			if (id == MENU_PIN) {
+				place_pin(target);
+			} else {
+				place_unpin(target);
+			}
+		}
+		free(target);
+		break;
+	}
+	case MENU_OTHER_APP:
+		other_open();
+		break;
+	case MENU_PLACE_OPEN:
+		if (place_target != NULL) {
+			go(place_target, NULL);
+		}
+		break;
+	case MENU_PLACE_TAB:
+	case MENU_PLACE_WINDOW:
+		if (place_target != NULL) {
+			if (id == MENU_PLACE_WINDOW) {
+				spawn((char *[]){"tw-files", place_target, NULL});
+			} else {
+				open_in_new_tab(place_target);
+			}
+		}
+		break;
+	case MENU_PLACE_PIN:
+		if (place_target != NULL) {
+			place_pin(place_target);
+		}
+		break;
+	case MENU_PLACE_UNPIN:
+		if (place_target != NULL) {
+			place_unpin(place_target);
+		}
+		break;
+	case MENU_PLACE_RENAME:
+		if (place_target != NULL) {
+			char *label = place_label_get(place_target);
+			struct dialog dialog = {
+				.title = strdup("Rename Bookmark"),
+				.text = strdup("Enter the name it has in the side pane (empty for the folder's own):"),
+				.field = true,
+				.buttons = {strdup("Cancel"), strdup("Rename")},
+				.focus = 1,
+				.cancel = 0,
+				.done = place_rename_done,
+			};
+			field_set(&dialog.edit, label != NULL ? label : "");
+			dialog.edit.selected = 0;
+			free(label);
+			dialog_open(&dialog);
+		}
+		break;
 	default:
-		if (id >= MENU_CUSTOM) {
+		if (id >= MENU_WITH && id < MENU_WITH + with_max) {
+			if (with_ids[id - MENU_WITH] != NULL) {
+				struct apps apps;
+				apps_load(&apps, NULL);
+				with_launch(&apps, with_ids[id - MENU_WITH]);
+				apps_free(&apps);
+			}
+		} else if (id >= MENU_CUSTOM) {
 			custom_run((size_t)(id - MENU_CUSTOM), false);
 		}
 		break;
@@ -1091,7 +1348,7 @@ static void menu_picked(int id) {
 /* --- Taking part in the window ------------------------------------------------------------------ */
 
 bool actions_modal(void) {
-	return dialog_is_open() || menu_is_open() || renaming;
+	return dialog_is_open() || menu_is_open() || picker_is_open() || renaming;
 }
 
 bool actions_run(enum action action) {
@@ -1138,6 +1395,11 @@ bool actions_run(enum action action) {
 }
 
 bool actions_key(xkb_keysym_t sym, const char *text, unsigned mods) {
+	if (picker_is_open()) {
+		picker_key(sym, text, mods);
+		win_redraw();
+		return true;
+	}
 	if (dialog_is_open()) {
 		dialog_key(sym, text, mods);
 		win_redraw();
@@ -1182,7 +1444,12 @@ bool actions_key(xkb_keysym_t sym, const char *text, unsigned mods) {
 bool actions_button(int x, int y, unsigned button, bool pressed, unsigned mods) {
 	(void)mods;
 	if (!pressed) {
-		return dialog_is_open() || menu_is_open();
+		return dialog_is_open() || menu_is_open() || picker_is_open();
+	}
+	if (picker_is_open()) {
+		picker_click(x, y);
+		win_redraw();
+		return true;
 	}
 	if (dialog_is_open()) {
 		dialog_click(x, y);
@@ -1228,7 +1495,7 @@ bool actions_motion(int x, int y) {
 		}
 		return true;
 	}
-	return dialog_is_open();
+	return dialog_is_open() || picker_is_open();
 }
 
 void actions_timer(enum timer which) {
@@ -1263,4 +1530,5 @@ void actions_draw(void) {
 	}
 	menu_draw();
 	dialog_draw(width, height);
+	picker_draw(width, height);
 }

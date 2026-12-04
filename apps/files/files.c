@@ -21,8 +21,10 @@
 #include <unistd.h>
 
 #include "../common/win.h"
+#include "bookmarks.h"
 #include "files.h"
 #include "fs.h"
+#include "jump.h"
 #include "look.h"
 #include "quick.h"
 #include "trash.h"
@@ -67,6 +69,11 @@ static int side_size = side_width;
 
 static bool editing;           /* the location bar is a text field */
 static struct field location;
+/* While it is: the folders it offers for what is typed. */
+static struct jump location_index;
+static char *location_found[8];
+static size_t location_found_count;
+static int location_sel = -1;  /* the one chosen with the arrows or the pointer, or -1 */
 static bool typing;            /* letters typed in the view are being looked for */
 static struct field typeahead;
 static char message[256];      /* what went wrong, in the status bar, for a few seconds */
@@ -77,6 +84,7 @@ struct place {
 	char *label;
 	char *path;     /* NULL for a heading */
 	const char *icon;
+	bool pinned;    /* from the bookmarks file: can be renamed and let go of */
 };
 static struct place *places_list;
 static size_t places_count;
@@ -193,11 +201,13 @@ void title_restore(void) {
 	title_update();
 }
 
+static void location_close(void);
+
 /* After a folder was shown. */
 static void shown(void) {
 	trash_full = trash_has_entries();
 	typing = false;
-	editing = false;
+	location_close();
 	timer_set(TIMER_TYPEAHEAD, 0);
 	timer_set(TIMER_RELOAD, 0);
 	watch_folder();
@@ -312,13 +322,13 @@ static void open_selected(void) {
 
 /* --- The side pane ----------------------------------------------------------- */
 
-static void place_add(const char *label, const char *path, const char *icon) {
+static void place_add(const char *label, const char *path, const char *icon, bool pinned) {
 	struct place *grown = realloc(places_list, (places_count + 1) * sizeof(*grown));
 	if (grown == NULL) {
 		return;
 	}
 	places_list = grown;
-	places_list[places_count++] = (struct place){strdup(label), path != NULL ? strdup(path) : NULL, icon};
+	places_list[places_count++] = (struct place){strdup(label), path != NULL ? strdup(path) : NULL, icon, pinned};
 }
 
 bool is_directory(const char *path) {
@@ -326,69 +336,104 @@ bool is_directory(const char *path) {
 	return stat(path, &info) == 0 && S_ISDIR(info.st_mode);
 }
 
-/* The bookmarks file's "file:///path label" lines, the percent signs undone. */
-static void bookmarks_read(void) {
-	const char *config = getenv("XDG_CONFIG_HOME");
-	char path[4096];
-	snprintf(path, sizeof(path), "%s/gtk-3.0/bookmarks", config != NULL && config[0] != '\0' ?
-		config : "");
-	char *fallback = NULL;
-	if (config == NULL || config[0] == '\0') {
-		if (asprintf(&fallback, "%s/.config/gtk-3.0/bookmarks", home) < 0) {
-			return;
+/* The folders pinned by the person (and by Thunar and the GTK file choosers,
+ * which share the file). A folder that is gone is not shown, and not forgotten. */
+static void pinned_read(void) {
+	char *file = bookmarks_file();
+	struct bookmark *list;
+	size_t count = file != NULL ? bookmarks_read(file, &list) : 0;
+	for (size_t i = 0; file != NULL && i < count; i++) {
+		if (is_directory(list[i].path)) {
+			place_add(list[i].label != NULL ? list[i].label : path_base(list[i].path), list[i].path,
+				"folder-bookmark", true);
 		}
 	}
-	FILE *file = fopen(fallback != NULL ? fallback : path, "r");
-	free(fallback);
-	if (file == NULL) {
-		return;
+	if (file != NULL) {
+		bookmarks_free(list, count);
 	}
-	char *line = NULL;
-	size_t room = 0;
-	while (getline(&line, &room, file) > 0) {
-		line[strcspn(line, "\n")] = '\0';
-		if (strncmp(line, "file://", 7) != 0) {
-			continue;
-		}
-		char *label = strchr(line + 7, ' ');
-		if (label != NULL) {
-			*label++ = '\0';
-		}
-		/* Percent-escapes. */
-		char decoded[4096];
-		size_t out = 0;
-		for (const char *at = line + 7; *at != '\0' && out + 1 < sizeof(decoded); at++) {
-			if (at[0] == '%' && at[1] != '\0' && at[2] != '\0') {
-				char hex[3] = {at[1], at[2], '\0'};
-				decoded[out++] = (char)strtol(hex, NULL, 16);
-				at += 2;
-			} else {
-				decoded[out++] = *at;
-			}
-		}
-		decoded[out] = '\0';
-		if (is_directory(decoded)) {
-			place_add(label != NULL && label[0] != '\0' ? label : path_base(decoded), decoded, "folder-bookmark");
-		}
-	}
-	free(line);
-	fclose(file);
+	free(file);
 }
 
 static void places_build(void) {
-	place_add("Places", NULL, NULL);
-	place_add(path_base(home), home, "user-home");
+	place_add("Places", NULL, NULL, false);
+	place_add(path_base(home), home, "user-home", false);
 	for (size_t i = 0; i < LENGTH(places); i++) {
 		char *path = path_join(home, places[i][1]);
 		if (path != NULL && is_directory(path)) {
-			place_add(places[i][0], path, "user-desktop");
+			place_add(places[i][0], path, "user-desktop", false);
 		}
 		free(path);
 	}
-	place_add("Trash", TRASH_PATH, "user-trash");
-	bookmarks_read();
-	place_add("Devices", NULL, NULL);
-	place_add("File System", "/", "drive-harddisk");
+	place_add("Trash", TRASH_PATH, "user-trash", false);
+	pinned_read();
+	place_add("Devices", NULL, NULL, false);
+	place_add("File System", "/", "drive-harddisk", false);
+}
+
+static void places_clear(void) {
+	for (size_t i = 0; i < places_count; i++) {
+		free(places_list[i].label);
+		free(places_list[i].path);
+	}
+	free(places_list);
+	places_list = NULL;
+	places_count = 0;
+}
+
+static void places_rebuild(void) {
+	places_clear();
+	places_build();
+	win_redraw();
+}
+
+bool place_pinned(const char *path) {
+	for (size_t i = 0; i < places_count; i++) {
+		if (places_list[i].pinned && strcmp(places_list[i].path, path) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+void place_pin(const char *path) {
+	char *file = bookmarks_file();
+	if (file != NULL && bookmarks_add(file, path)) {
+		say("pin %s", path);
+		message_set("Added \"%s\" to the side pane", path_base(path));
+		places_rebuild();
+	} else {
+		message_set("Cannot write the bookmarks file");
+	}
+	free(file);
+}
+
+void place_unpin(const char *path) {
+	char *file = bookmarks_file();
+	if (file != NULL && bookmarks_remove(file, path)) {
+		say("unpin %s", path);
+		places_rebuild();
+	} else {
+		message_set("\"%s\" is not pinned", path_base(path));
+	}
+	free(file);
+}
+
+void place_label_set(const char *path, const char *label) {
+	char *file = bookmarks_file();
+	if (file != NULL && bookmarks_rename(file, path, label)) {
+		say("pin-rename %s %s", path, label);
+		places_rebuild();
+	}
+	free(file);
+}
+
+char *place_label_get(const char *path) {
+	for (size_t i = 0; i < places_count; i++) {
+		if (places_list[i].pinned && strcmp(places_list[i].path, path) == 0) {
+			return strdup(places_list[i].label);
+		}
+	}
+	return NULL;
 }
 
 /* --- Drawing ----------------------------------------------------------------- */
@@ -412,18 +457,18 @@ void relayout(void) {
 	view_layout(view, view_area.width, view_area.height);
 }
 
-static const char *const nav_glyphs[] = {"\xe2\x86\x90", "\xe2\x86\x92", "\xe2\x86\x91", "\xe2\x8c\x82"};
+static const char *const nav_glyphs[] = {"\xe2\x86\x90", "\xe2\x86\x92"};
+enum {
+	nav_count = 2, /* back and forward: Up and Home are keys (Alt+Up, Alt+Home) and the side pane */
+	pencil_size = 34,
+};
 
 static bool nav_enabled(int button) {
 	switch (button) {
 	case 0:
 		return view->back_count > 0;
-	case 1:
-		return view->forward_count > 0;
-	case 2:
-		return view->folder.path != NULL && strcmp(view->folder.path, "/") != 0;
 	default:
-		return true;
+		return view->forward_count > 0;
 	}
 }
 
@@ -432,7 +477,7 @@ static int nav_x(int button) {
 }
 
 static int location_left(void) {
-	return nav_x(4) + 4;
+	return nav_x(nav_count) + 4;
 }
 
 static void crumbs_clear(void) {
@@ -447,7 +492,7 @@ static void location_draw(void) {
 	int bar_height = button_size, top = (toolbar_height - bar_height) / 2;
 	ui_round(left, top, right - left, bar_height, 6, colour_field, 255);
 	crumbs_clear();
-	pencil_x = right - 28;
+	pencil_x = right - pencil_size - 2;
 	ui_font(font_size);
 	int line = ui_line_height();
 	if (editing) {
@@ -455,7 +500,22 @@ static void location_draw(void) {
 			colour_text, colour_accent);
 		return;
 	}
-	ui_text(pencil_x + 6, top + (bar_height - line) / 2, "\xe2\x9c\x8e", 24, colour_dim);
+	{
+		/* The pencil that turns the path into text: large, and lit when the pointer is on it. */
+		bool over = pointer_x >= pencil_x && pointer_x < pencil_x + pencil_size && pointer_y >= top && pointer_y < top + bar_height;
+		if (over) {
+			ui_round(pencil_x, top + 2, pencil_size, bar_height - 4, 5, colour_hover, 255);
+		}
+		const struct image *pencil = look_named("document-edit", ui_px(22));
+		if (pencil != NULL) {
+			ui_image(pencil_x, top, pencil_size, bar_height, pencil, over ? 255 : 200);
+		} else {
+			ui_font(font_size + 7);
+			int w = ui_text_width("\xe2\x9c\x8e", 3);
+			ui_text(pencil_x + (pencil_size - w) / 2, top + (bar_height - ui_line_height()) / 2, "\xe2\x9c\x8e", 30, over ? colour_text : colour_dim);
+			ui_font(font_size);
+		}
+	}
 	/* The path as buttons: from the home folder if it is in it, else from
 	 * the root; the trash is one button. */
 	const char *path = view->folder.path != NULL ? view->folder.path : "/";
@@ -535,14 +595,14 @@ static void toolbar_draw(void) {
 	ui_fill(0, toolbar_height - 1, width, 1, colour_line);
 	ui_font(font_size + 4);
 	int line = ui_line_height();
-	for (int i = 0; i < 4; i++) {
+	for (int i = 0; i < nav_count; i++) {
 		int x = nav_x(i), y = (toolbar_height - button_size) / 2;
 		bool hover = pointer_x >= x && pointer_x < x + button_size && pointer_y >= y &&
 			pointer_y < y + button_size && nav_enabled(i);
 		if (hover) {
 			ui_round(x, y, button_size, button_size, 6, colour_hover, 255);
 		}
-		static const char *const nav_icons[] = {"go-previous", "go-next", "go-up", "go-home"};
+		static const char *const nav_icons[] = {"go-previous", "go-next"};
 		const struct image *icon = look_named(nav_icons[i], ui_px(22));
 		if (icon != NULL) {
 			ui_image(x, y, button_size, button_size, icon, nav_enabled(i) ? 255 : 70);
@@ -553,6 +613,108 @@ static void toolbar_draw(void) {
 		}
 	}
 	location_draw();
+}
+
+/* A folder as shown in the field: the home folder as ~. */
+static void location_text_of(const char *path, char *out, size_t size) {
+	size_t length = strlen(home);
+	if (strncmp(path, home, length) == 0 && (path[length] == '/' || path[length] == '\0') && length > 1) {
+		snprintf(out, size, "~%s", path + length);
+	} else {
+		snprintf(out, size, "%s", path);
+	}
+}
+
+/* The list of folders under the location bar while it is being typed in. */
+static int dropdown_row_height(void) {
+	ui_font(font_size);
+	return ui_line_height() + 12;
+}
+
+static void dropdown_box(int *x, int *y, int *w, int *h) {
+	*x = location_left();
+	*w = width - padding - *x;
+	*y = (toolbar_height + button_size) / 2 + 2;
+	*h = (int)location_found_count * dropdown_row_height() + 8;
+}
+
+static bool dropdown_row_at(int px, int py, int *row) {
+	if (!editing || location_found_count == 0) {
+		return false;
+	}
+	int x, y, w, h;
+	dropdown_box(&x, &y, &w, &h);
+	if (px < x || px >= x + w || py < y + 4 || py >= y + h - 4) {
+		return false;
+	}
+	*row = (py - y - 4) / dropdown_row_height();
+	return *row >= 0 && (size_t)*row < location_found_count;
+}
+
+/* Which letters of a path shown are those typed: in its last part, which is
+ * where a path being typed is matched; for a name looked for, the whole. */
+static void dropdown_marks(const char *shown, bool *marks) {
+	const char *slash = strrchr(location.text, '/');
+	const char *pattern = slash != NULL ? slash + 1 : location.text;
+	const char *base = path_base(shown);
+	size_t offset = (size_t)(base - shown), length = strlen(base);
+	bool part[4096] = {false};
+	jump_marks(pattern, base, part);
+	bool any = false;
+	for (size_t i = 0; i < length; i++) {
+		any = any || part[i];
+	}
+	if (any) {
+		memcpy(marks + offset, part, length);
+	} else if (slash == NULL) {
+		jump_marks(pattern, shown, marks);
+	}
+}
+
+static void dropdown_draw(void) {
+	if (!editing || location_found_count == 0) {
+		return;
+	}
+	int x, y, w, h;
+	dropdown_box(&x, &y, &w, &h);
+	ui_round(x - 1, y - 1, w + 2, h + 2, 8, colour_line, 255);
+	ui_round(x, y, w, h, 7, colour_toolbar, 255);
+	ui_font(font_size);
+	int row_h = dropdown_row_height(), line = ui_line_height();
+	for (size_t i = 0; i < location_found_count; i++) {
+		int ry = y + 4 + (int)i * row_h;
+		bool chosen = (int)i == location_sel;
+		if (chosen) {
+			ui_round(x + 4, ry, w - 8, row_h, 5, colour_accent, 255);
+		}
+		const struct image *icon = look_named("folder", ui_px(16));
+		if (icon != NULL) {
+			ui_image(x + 12, ry + (row_h - 16) / 2, 16, 16, icon, 255);
+		}
+		/* The path with ~ for home, and the letters that matched in the accent colour. */
+		char shown[4096];
+		location_text_of(location_found[i], shown, sizeof(shown));
+		bool marks[4096] = {false};
+		dropdown_marks(shown, marks);
+		int tx = x + 36, room = w - 48;
+		size_t length = strlen(shown), start = 0;
+		while (start < length && room > 0) {
+			size_t end = start + 1;
+			while (end < length && marks[end] == marks[start]) {
+				end++;
+			}
+			while (end < length && ((unsigned char)shown[end] & 0xc0) == 0x80) {
+				end++;
+			}
+			char segment[512];
+			snprintf(segment, sizeof(segment), "%.*s", (int)MIN(end - start, sizeof(segment) - 1), shown + start);
+			int drawn = ui_text(tx, ry + (row_h - line) / 2, segment, room,
+				chosen ? 0xffffff : marks[start] ? colour_accent : colour_text);
+			tx += drawn;
+			room -= drawn;
+			start = end;
+		}
+	}
 }
 
 static bool place_current(const struct place *place) {
@@ -707,6 +869,7 @@ static void draw(struct picture *picture, int new_width, int new_height) {
 	if (!quick_is_open()) {
 		typeahead_draw();
 	}
+	dropdown_draw();
 	actions_draw();
 }
 
@@ -831,10 +994,55 @@ static int tabbar_hit(int x, int y, bool *close_mark) {
 
 /* --- Actions ----------------------------------------------------------------- */
 
+static char *location_path(const char *text);
+
+/* The folders offered for what is typed. */
+static void location_refresh(void) {
+	for (size_t i = 0; i < location_found_count; i++) {
+		free(location_found[i]);
+	}
+	location_found_count = jump_suggest(&location_index, location.text, home,
+		view->folder.path != NULL ? view->folder.path : home, location_found, LENGTH(location_found));
+	location_sel = -1;
+}
+
+static void location_close(void) {
+	if (!editing) {
+		return;
+	}
+	editing = false;
+	for (size_t i = 0; i < location_found_count; i++) {
+		free(location_found[i]);
+	}
+	location_found_count = 0;
+	jump_free(&location_index);
+	win_cursor(WIN_CURSOR_DEFAULT);
+}
+
 static void location_open(const char *text) {
+	location_close();
 	editing = true;
 	field_set(&location, text);
 	location.selected = 0;
+	/* The index of folders: made now, let go of when the bar is shut. The ones the
+	 * person has pinned or been to count for more than those only found. */
+	jump_build(&location_index, home, view->folder.path);
+	for (size_t i = 0; i < places_count; i++) {
+		if (places_list[i].path != NULL && places_list[i].path[0] == '/') {
+			jump_add(&location_index, places_list[i].path, places_list[i].pinned ? 50 : 30);
+		}
+	}
+	for (int t = 0; t < tab_count; t++) {
+		for (size_t i = 0; i < tabs[t].back_count; i++) {
+			if (tabs[t].back[i] != NULL && tabs[t].back[i][0] == '/') {
+				jump_add(&location_index, tabs[t].back[i], 35);
+			}
+		}
+		if (tabs[t].folder.path != NULL && tabs[t].folder.path[0] == '/') {
+			jump_add(&location_index, tabs[t].folder.path, 40);
+		}
+	}
+	location_refresh();
 	win_cursor(WIN_CURSOR_TEXT);
 	win_redraw();
 }
@@ -963,6 +1171,15 @@ void act(enum action action) {
 	case ACTION_TAB_PREVIOUS:
 		tab_activate((tab_current + tab_count - 1) % tab_count);
 		break;
+	case ACTION_BOOKMARK:
+		if (!view->folder.trash && view->folder.path != NULL) {
+			if (place_pinned(view->folder.path)) {
+				place_unpin(view->folder.path);
+			} else {
+				place_pin(view->folder.path);
+			}
+		}
+		break;
 	case ACTION_OPEN_IN_TAB:
 	case ACTION_OPEN_IN_WINDOW:
 		for (size_t i = 0; !view->folder.trash && i < view->folder.count; i++) {
@@ -997,72 +1214,59 @@ static char *location_path(const char *text) {
 	return path_join(view->folder.path, text);
 }
 
-/* Completes the last part of the path typed to the folders that begin with
- * it: all of one, or what they share. */
-static void location_complete(void) {
-	char *full = location_path(location.text);
-	if (full == NULL) {
-		return;
+/* Where Return goes: the one chosen; else what is typed if it is a folder; else
+ * the best the bar offers; else what is typed, to be told it is not there. */
+static char *location_target(void) {
+	if (location_sel >= 0 && (size_t)location_sel < location_found_count) {
+		return strdup(location_found[location_sel]);
 	}
-	char *slash = strrchr(full, '/');
-	const char *prefix = slash != NULL ? slash + 1 : full;
-	char *folder = slash != NULL ? strndup(full, slash == full ? 1 : (size_t)(slash - full)) : NULL;
-	DIR *dir = folder != NULL ? opendir(folder) : NULL;
-	char common[256] = "";
-	int matches = 0;
-	for (struct dirent *item; dir != NULL && (item = readdir(dir)) != NULL;) {
-		if (strncmp(item->d_name, prefix, strlen(prefix)) != 0 || strcmp(item->d_name, ".") == 0 ||
-				strcmp(item->d_name, "..") == 0 || (item->d_name[0] == '.' && prefix[0] != '.')) {
-			continue;
-		}
-		char *path = path_join(folder, item->d_name);
-		bool directory = path != NULL && is_directory(path);
-		free(path);
-		if (!directory) {
-			continue;
-		}
-		if (matches++ == 0) {
-			snprintf(common, sizeof(common), "%s", item->d_name);
-		} else {
-			size_t same = 0;
-			while (common[same] != '\0' && common[same] == item->d_name[same]) {
-				same++;
-			}
-			common[same] = '\0';
-		}
+	char *typed = location_path(location.text);
+	if (typed != NULL && is_directory(typed)) {
+		return typed;
 	}
-	if (dir != NULL) {
-		closedir(dir);
+	if (location_found_count > 0) {
+		free(typed);
+		return strdup(location_found[0]);
 	}
-	if (matches > 0 && strlen(common) >= strlen(prefix)) {
-		/* What the person typed up to the last slash stays as it was typed. */
-		const char *typed_slash = strrchr(location.text, '/');
-		size_t keep = typed_slash != NULL ? (size_t)(typed_slash - location.text) + 1 : 0;
-		char text[4096];
-		snprintf(text, sizeof(text), "%.*s%s%s", (int)keep, location.text, common,
-			matches == 1 ? "/" : "");
-		field_set(&location, text);
-	}
-	free(folder);
-	free(full);
+	return typed;
 }
 
 static void location_key(xkb_keysym_t sym, const char *text, unsigned mods) {
 	if (sym == XKB_KEY_Escape) {
-		editing = false;
-		win_cursor(WIN_CURSOR_DEFAULT);
+		location_close();
 	} else if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) {
-		char *path = location_path(location.text);
-		editing = false;
-		win_cursor(WIN_CURSOR_DEFAULT);
+		char *path = location_target();
+		location_close();
 		if (path != NULL && path[0] != '\0') {
 			go(path, NULL);
 		}
 		free(path);
-	} else if (sym == XKB_KEY_Tab) {
-		location_complete();
-	} else if (!field_key(&location, sym, mods) && text[0] != '\0' && (mods & (WIN_CTRL | WIN_ALT)) == 0) {
-		field_insert(&location, text);
+	} else if (sym == XKB_KEY_Down || (sym == XKB_KEY_n && (mods & WIN_CTRL) != 0)) {
+		if (location_found_count > 0) {
+			location_sel = (location_sel + 1) % (int)location_found_count;
+		}
+	} else if (sym == XKB_KEY_Up || (sym == XKB_KEY_p && (mods & WIN_CTRL) != 0)) {
+		if (location_found_count > 0) {
+			location_sel = location_sel <= 0 ? (int)location_found_count - 1 : location_sel - 1;
+		}
+	} else if (sym == XKB_KEY_Tab || sym == XKB_KEY_ISO_Left_Tab) {
+		/* Takes what is chosen (or the best) into the field, with a slash, to go on from. */
+		if (location_found_count > 0) {
+			char full[4096];
+			location_text_of(location_found[location_sel >= 0 ? location_sel : 0], full, sizeof(full) - 2);
+			strcat(full, "/");
+			field_set(&location, full);
+			location_refresh();
+		}
+	} else {
+		char before[sizeof(location.text)];
+		snprintf(before, sizeof(before), "%s", location.text);
+		if (!field_key(&location, sym, mods) && text[0] != '\0' && (mods & (WIN_CTRL | WIN_ALT)) == 0) {
+			field_insert(&location, text);
+		}
+		if (strcmp(before, location.text) != 0) {
+			location_refresh();
+		}
 	}
 	win_redraw();
 }
@@ -1241,7 +1445,12 @@ static void click_view(int x, int y, unsigned mods) {
 	selection_changed();
 }
 
-static void click_side(int y) {
+void open_in_new_tab(const char *path) {
+	tab_open(path, false);
+}
+
+/* The place of the side pane at height y, or NULL. */
+static const struct place *side_hit(int y) {
 	int at = toolbar_height + 6;
 	for (size_t i = 0; i < places_count; i++) {
 		if (places_list[i].path == NULL) {
@@ -1250,10 +1459,19 @@ static void click_side(int y) {
 			continue;
 		}
 		if (y >= at && y < at + side_row) {
-			go(places_list[i].path, NULL);
-			return;
+			return &places_list[i];
 		}
 		at += side_row;
+	}
+	return NULL;
+}
+
+static void click_side(int y) {
+	const struct place *place = side_hit(y);
+	if (place != NULL) {
+		char *path = strdup(place->path); /* going rebuilds nothing, but a path in the list is not ours to hold */
+		go(path, NULL);
+		free(path);
 	}
 }
 
@@ -1291,6 +1509,11 @@ static void button(int x, int y, uint32_t which, bool pressed, unsigned mods) {
 		int tab = tabbar_hit(x, y, &close_mark);
 		if (tab >= 0 && tab < tab_count) {
 			tab_close(tab);
+		} else if (side_visible && x < side_size && y >= toolbar_height && y < height - status_height) {
+			const struct place *place = side_hit(y);
+			if (place != NULL && place->path[0] == '/') {
+				tab_open(place->path, false);
+			}
 		} else if (x >= view_area.x && y >= view_area.y && !view->folder.trash) {
 			long hit = view_hit(view, x - view_area.x, y - view_area.y);
 			if (hit >= 0 && entry_is_dir(&view->folder.entries[hit])) {
@@ -1303,22 +1526,38 @@ static void button(int x, int y, uint32_t which, bool pressed, unsigned mods) {
 		}
 		return;
 	}
+	if (which == BTN_RIGHT && side_visible && x < side_size && y >= toolbar_height && y < height - status_height) {
+		const struct place *place = side_hit(y);
+		if (place != NULL) {
+			actions_place_menu(x, y, place->path, place->pinned);
+		}
+		return;
+	}
 	if (which != BTN_LEFT) {
 		return;
 	}
 	if (editing) {
-		editing = false;
-		win_cursor(WIN_CURSOR_DEFAULT);
+		int row;
+		if (dropdown_row_at(x, y, &row)) {
+			char *path = strdup(location_found[row]);
+			location_close();
+			if (path != NULL) {
+				go(path, NULL);
+			}
+			free(path);
+			return;
+		}
+		location_close();
 		win_redraw();
 	}
 	if (y < toolbar_height) {
-		for (int i = 0; i < 4; i++) {
+		for (int i = 0; i < nav_count; i++) {
 			if (x >= nav_x(i) && x < nav_x(i) + button_size && nav_enabled(i)) {
-				act(i == 0 ? ACTION_BACK : i == 1 ? ACTION_FORWARD : i == 2 ? ACTION_UP : ACTION_HOME);
+				act(i == 0 ? ACTION_BACK : ACTION_FORWARD);
 				return;
 			}
 		}
-		if (x >= pencil_x && x < pencil_x + 24) {
+		if (x >= pencil_x && x < pencil_x + pencil_size) {
 			location_open(view->folder.path != NULL ? view->folder.path : "/");
 			return;
 		}
@@ -1367,6 +1606,15 @@ static void motion(int x, int y, unsigned mods) {
 		return;
 	}
 	if (actions_motion(x, y)) {
+		return;
+	}
+	int row;
+	if (dropdown_row_at(x, y, &row)) {
+		if (row != location_sel) {
+			location_sel = row;
+			win_redraw();
+		}
+		win_cursor(WIN_CURSOR_DEFAULT);
 		return;
 	}
 	if (quick_is_open() && x >= view_area.x && y >= view_area.y && y < view_area.y + view_area.height) {
@@ -1514,11 +1762,11 @@ int main(int argc, char **argv) {
 		view_close(&tabs[i]);
 	}
 	crumbs_clear();
-	for (size_t i = 0; i < places_count; i++) {
-		free(places_list[i].label);
-		free(places_list[i].path);
+	places_clear();
+	for (size_t i = 0; i < location_found_count; i++) {
+		free(location_found[i]);
 	}
-	free(places_list);
+	jump_free(&location_index);
 	free(band_base);
 	free(title_shown);
 	free(start_decoded);
