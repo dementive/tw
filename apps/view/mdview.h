@@ -45,6 +45,31 @@ bool mdview_task_clicked(struct mdview *view, size_t *offset);
  * the caret). */
 void mdview_reveal_source(struct mdview *view, size_t offset);
 
+/* --- The page as the place to write --------------------------------------------------------------------- */
+
+/*
+ * Live editing: the text is the caller's (a buffer), and the page is made from it with the block the caret is in
+ * shown as it is written, marks and all, in its place on the page. The caller does the editing; this lays the page
+ * out, draws it with the caret and the selection, and answers where things are on it.
+ */
+/* Gives the text (NULL if it is the same as the last time, `length` too), the caret and the other end of the
+ * selection. Cheap when nothing but the caret inside its block moved. */
+void mdview_live_set(struct mdview *view, const char *text, size_t length, size_t caret, size_t anchor);
+void mdview_live_off(struct mdview *view);
+/* The place in the text that a point in the window (logical pixels) is at. */
+size_t mdview_live_offset_at(struct mdview *view, int x, int y);
+/* The caret one row up (-1) or down (1) on the page, or `distance` pixels of the page that way if that is more
+ * than 0, keeping to the column it began in until mdview_live_column_reset(); false if there is no row that way. */
+bool mdview_live_vertical(struct mdview *view, int direction, int distance, size_t *to);
+void mdview_live_column_reset(struct mdview *view);
+/* The start and the end of the row of the page the caret is on, for Home and End. */
+bool mdview_live_row_bounds(struct mdview *view, size_t *start, size_t *end);
+/* Scrolls so that the caret is on the screen. */
+void mdview_live_reveal(struct mdview *view);
+/* The box of a task under a point, for a click that ticks it; a link under a point followed (for Ctrl and a click). */
+bool mdview_task_at(struct mdview *view, int x, int y, size_t *offset);
+bool mdview_follow_link_at(struct mdview *view, int x, int y);
+
 /* Scrolls to where the source offset is (for a preview that follows the caret), and the way back. */
 void mdview_show_source(struct mdview *view, size_t offset);
 size_t mdview_source_at_top(const struct mdview *view);

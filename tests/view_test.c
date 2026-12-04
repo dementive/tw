@@ -988,7 +988,7 @@ static bool page_of(const char *text, int width, struct md_doc *doc, struct md_p
 	if (!md_doc_read(doc, text, strlen(text))) {
 		return false;
 	}
-	return md_layout(doc, &metrics, page);
+	return md_layout(doc, &metrics, NULL, page);
 }
 
 static int count_kind(const struct md_doc *doc, enum md_kind kind) {
@@ -1007,18 +1007,19 @@ static void markdown(void) {
 	CHECK(md_doc_read(&doc, text, strlen(text)));
 	CHECK(count_kind(&doc, MK_HEADING) == 1 && count_kind(&doc, MK_PARA) >= 2 && count_kind(&doc, MK_UL) == 1 &&
 		count_kind(&doc, MK_ITEM) == 2 && count_kind(&doc, MK_CODE) == 1);
-	bool bold = false, italic = false, code = false, linked = false, entities = false;
+	bool bold = false, italic = false, code = false, linked = false, amp = false, upper_a = false;
 	for (size_t i = 0; i < doc.run_count; i++) {
 		const struct md_run *run = &doc.runs[i];
 		bold = bold || ((run->flags & MR_BOLD) != 0 && strncmp(run->text, "bold", run->length) == 0);
 		italic = italic || ((run->flags & MR_ITALIC) != 0 && strncmp(run->text, "world", run->length) == 0);
 		code = code || ((run->flags & MR_CODE) != 0 && strncmp(run->text, "code", run->length) == 0);
 		linked = linked || ((run->flags & MR_LINK) != 0 && run->link >= 0 && strcmp(doc.links[run->link], "http://x.y/z") == 0);
-		entities = entities || (run->length >= 4 && memmem(run->text, run->length, "& A", 3) != NULL);
+		amp = amp || (run->length == 1 && run->text[0] == '&');
+		upper_a = upper_a || (run->length == 1 && run->text[0] == 'A');
 		CHECK(memmem(run->text, run->length, "&amp;", 5) == NULL);
 	}
 	CHECK(bold && italic && code && linked);
-	CHECK(entities);
+	CHECK(amp && upper_a);
 	for (size_t i = 0; i < doc.node_count; i++) {
 		if (doc.nodes[i].kind == MK_CODE) {
 			CHECK(doc.nodes[i].info != NULL && strcmp(doc.nodes[i].info, "c") == 0);
@@ -1168,6 +1169,180 @@ static void markdown(void) {
 		md_doc_free(&doc);
 	}
 }
+/* The block being edited, as it is written. */
+static bool region_is(const char *text, size_t caret, const char *expected, enum md_live_kind kind) {
+	size_t start, end;
+	enum md_live_kind got;
+	if (!md_region(text, strlen(text), caret, &start, &end, &got) || got != kind) {
+		return false;
+	}
+	size_t n = strlen(expected);
+	bool same = end - start == n && memcmp(text + start, expected, n) == 0;
+	if (!same) {
+		fprintf(stderr, "  region of %zu in \"%s\" is \"%.*s\", wanted \"%s\"\n", caret, text, (int)(end - start), text + start, expected);
+	}
+	return same;
+}
+
+static uint16_t style_at(const char *text, size_t at) {
+	uint16_t styles[256];
+	md_styles(text, strlen(text), styles);
+	return styles[at];
+}
+
+static void live_blocks(void) {
+	/* Which lines: a paragraph (lines joined), a heading alone, a blank line alone, a fence whole, a quote, a table. */
+	const char *doc = "para one\nstill one\n\n# Head\ntext after\n\n- a\n- b\n  more b\n- c\n\n> q1\n> q2\n\n```c\nint x;\n\nint y;\n```\n\n| h | i |\n| - | - |\n| 1 | 2 |\n\nend";
+	CHECK(region_is(doc, 3, "para one\nstill one", ML_PROSE));
+	CHECK(region_is(doc, 12, "para one\nstill one", ML_PROSE));
+	CHECK(region_is(doc, strstr(doc, "\n\n# Head") - doc + 1, "", ML_PROSE));            /* the blank line */
+	CHECK(region_is(doc, strstr(doc, "# Head") - doc + 3, "# Head", ML_PROSE));
+	CHECK(region_is(doc, strstr(doc, "text after") - doc + 2, "text after", ML_PROSE));
+	CHECK(region_is(doc, strstr(doc, "- a") - doc, "- a", ML_PROSE));                   /* one item */
+	CHECK(region_is(doc, strstr(doc, "more b") - doc, "- b\n  more b", ML_PROSE));      /* with its second line */
+	CHECK(region_is(doc, strstr(doc, "- c") - doc + 2, "- c", ML_PROSE));
+	CHECK(region_is(doc, strstr(doc, "> q2") - doc, "> q1\n> q2", ML_PROSE));
+	CHECK(region_is(doc, strstr(doc, "int x") - doc, "```c\nint x;\n\nint y;\n```", ML_MONO));
+	CHECK(region_is(doc, strstr(doc, "\nint y") - doc, "```c\nint x;\n\nint y;\n```", ML_MONO)); /* a blank line in it */
+	CHECK(region_is(doc, strstr(doc, "```\n\n| h") - doc + 1, "```c\nint x;\n\nint y;\n```", ML_MONO)); /* on the last fence */
+	CHECK(region_is(doc, strstr(doc, "| 1") - doc + 2, "| h | i |\n| - | - |\n| 1 | 2 |", ML_MONO));
+	CHECK(region_is(doc, strlen(doc), "end", ML_PROSE));                                   /* at the end of the text */
+	CHECK(region_is("", 0, "", ML_PROSE));
+	CHECK(region_is("a\n", 2, "", ML_PROSE));                                              /* the empty line after a final break */
+	CHECK(region_is("```\nopen", 6, "```\nopen", ML_MONO));                                /* a fence never closed */
+	CHECK(region_is("text\n- item\nmore text\n", 1, "text", ML_PROSE));                    /* a list ends a paragraph */
+
+	/* Marks and words. */
+	const char *line = "## Head **bold** *it* `co*de*` [l](u) ~~s~~ \\* x";
+	CHECK((style_at(line, 0) & MS_MARK) != 0 && ((style_at(line, 4) >> 8) & 7) == 2);   /* the # is a mark, the line a heading of level 2 */
+	size_t bold = strstr(line, "bold") - line;
+	CHECK((style_at(line, bold) & MS_BOLD) != 0 && (style_at(line, bold - 1) & MS_MARK) != 0 && (style_at(line, bold + 4) & MS_MARK) != 0);
+	size_t it = strstr(line, "it*") - line;
+	CHECK((style_at(line, it) & MS_ITALIC) != 0 && (style_at(line, it + 2) & MS_MARK) != 0);
+	size_t code = strstr(line, "co*de") - line;
+	CHECK((style_at(line, code) & MS_CODE) != 0 && (style_at(line, code + 2) & MS_CODE) != 0 && (style_at(line, code + 2) & MS_ITALIC) == 0);
+	size_t link = strstr(line, "[l]") - line;
+	CHECK((style_at(line, link) & MS_MARK) != 0 && (style_at(line, link + 1) & MS_LINK) != 0 && (style_at(line, link + 4) & MS_URL) != 0);
+	size_t strike = strstr(line, "~~s") - line;
+	CHECK((style_at(line, strike) & MS_MARK) != 0 && (style_at(line, strike + 2) & MS_STRIKE) != 0);
+	CHECK((style_at(line, strstr(line, "\\*") - line) & MS_MARK) != 0);                  /* an escape's backslash */
+	CHECK((style_at("- [x] task", 0) & MS_MARK) != 0 && (style_at("- [x] task", 3) & MS_MARK) != 0 && (style_at("- [x] task", 7) & MS_MARK) == 0);
+	CHECK((style_at("> quote *q*", 0) & MS_MARK) != 0 && (style_at("> quote *q*", 4) & MS_QUOTE) != 0);
+	CHECK((style_at("snake_case_name", 6) & MS_ITALIC) == 0);                          /* no emphasis inside a word */
+	CHECK((style_at("a * b * c", 2) & MS_MARK) == 0);                                  /* nor between blanks */
+	CHECK((style_at("***both***", 4) & (MS_BOLD | MS_ITALIC)) == (MS_BOLD | MS_ITALIC));
+
+	/* The block set out: every item exact (its bytes are the source's), in order, and the wrapped rows no wider. */
+	struct md_metrics metrics = {.width64 = fake_width, .ascent = fake_ascent, .line_height = fake_height,
+		.text_size = 14, .code_size = 13, .width = 200};
+	const char *source = "intro\n\nthe **quick** brown fox jumps over the lazy dog again and again\n\nout";
+	struct md_live live = {.source = source, .length = strlen(source)};
+	CHECK(md_region(source, live.length, 20, &live.start, &live.end, &live.kind));
+	struct md_box box;
+	CHECK(md_live_box(&live, &metrics, 200, 0xffffff, &box));
+	size_t covered = live.start, rows = 0;
+	int last_y = -1, widest = 0;
+	for (size_t i = 0; i < box.item_count; i++) {
+		const struct md_item *item = &box.items[i];
+		if (item->kind != MI_TEXT) {
+			continue;
+		}
+		CHECK((item->flags & MI_EXACT) != 0 && (item->flags & MI_EDIT) != 0);
+		CHECK(item->source == covered && memcmp(item->text, source + item->source, item->length) == 0);
+		covered += item->length;
+		if (item->y != last_y) {
+			rows++;
+			last_y = item->y;
+		}
+		widest = widest > item->x + item->width ? widest : item->x + item->width;
+	}
+	CHECK(covered == live.end);          /* every byte of the block is in an item, none twice */
+	CHECK(rows >= 3 && box.height > 0);
+	CHECK(widest <= 200 + 16);           /* a blank at the end of a row may hang past the column by its own width */
+	md_box_free(&box);
+
+	/* The page with the block in its place: the other blocks as the page, this one as written, once. */
+	struct md_doc doc2;
+	struct md_page page;
+	CHECK(md_doc_read(&doc2, source, strlen(source)));
+	CHECK(md_layout(&doc2, &metrics, &live, &page));
+	CHECK(page.live_placed && page.live_bottom > page.live_top);
+	int edit_items = 0, rendered_words = 0;
+	for (size_t i = 0; i < page.item_count; i++) {
+		if (page.items[i].kind == MI_TEXT) {
+			if ((page.items[i].flags & MI_EDIT) != 0) {
+				edit_items++;
+				CHECK(page.items[i].y >= page.live_top && page.items[i].y < page.live_bottom);
+			} else {
+				rendered_words++;
+			}
+		}
+	}
+	CHECK(edit_items > 0 && rendered_words == 2);        /* "intro" and "out" are the page's */
+	CHECK(strstr(page.plain, "quick") == NULL);          /* the block is not in the page's words as well */
+	md_page_free(&page);
+	md_doc_free(&doc2);
+
+	/* A blank line between blocks, a list item, a quote and a fence, each placed once and in order. */
+	const char *docs[] = {"one\n\n\ntwo\n", "- a\n- b\n  - c\n- d\n", "> quoted\n> more\n\nafter\n", "x\n\n```\ncode\n```\n\ny\n"};
+	size_t carets[] = {4, 9, 3, 8};
+	for (size_t k = 0; k < 4; k++) {
+		struct md_live l2 = {.source = docs[k], .length = strlen(docs[k])};
+		CHECK(md_region(docs[k], l2.length, carets[k], &l2.start, &l2.end, &l2.kind));
+		CHECK(md_doc_read(&doc2, docs[k], l2.length) && md_layout(&doc2, &metrics, &l2, &page));
+		CHECK(page.live_placed);
+		int sources_seen = 0;
+		size_t at = l2.start;
+		for (size_t i = 0; i < page.item_count; i++) {
+			if ((page.items[i].flags & MI_EDIT) != 0 && page.items[i].kind == MI_TEXT && page.items[i].length > 0) {
+				CHECK(page.items[i].source >= at);
+				at = page.items[i].source + page.items[i].length;
+				sources_seen++;
+			}
+		}
+		CHECK(sources_seen > 0 || l2.start == l2.end);
+		md_page_free(&page);
+		md_doc_free(&doc2);
+	}
+
+	/* Rendered words know where they are in the source. */
+	const char *src = "alpha *beta* gamma\n";
+	CHECK(md_doc_read(&doc2, src, strlen(src)) && md_layout(&doc2, &metrics, NULL, &page));
+	bool beta_exact = false;
+	for (size_t i = 0; i < page.item_count; i++) {
+		if (page.items[i].kind == MI_TEXT && page.items[i].length == 4 && memcmp(page.items[i].text, "beta", 4) == 0) {
+			beta_exact = (page.items[i].flags & MI_EXACT) != 0 && page.items[i].source == (size_t)(strstr(src, "beta") - src);
+		}
+	}
+	CHECK(beta_exact);
+	md_page_free(&page);
+	md_doc_free(&doc2);
+
+	/* Random text: the region is always whole lines with the caret in it, and the page lays out. */
+	srand(11);
+	const char marks[] = "*_`#>-+[]()!|\\n \\t~=&<:abc123.\\n\\n```";
+	for (int round = 0; round < 300; round++) {
+		char junk[160];
+		size_t n = (size_t)(rand() % 150) + 1;
+		for (size_t i = 0; i < n; i++) {
+			junk[i] = marks[rand() % (int)(sizeof(marks) - 1)];
+		}
+		junk[n] = '\0';
+		struct md_live lj = {.source = junk, .length = n};
+		size_t caret = (size_t)rand() % (n + 1);
+		CHECK(md_region(junk, n, caret, &lj.start, &lj.end, &lj.kind));
+		CHECK(lj.start <= caret && caret <= lj.end && lj.end <= n);
+		CHECK(lj.start == 0 || junk[lj.start - 1] == '\n');
+		CHECK(lj.end == n || junk[lj.end] == '\n');
+		if (md_doc_read(&doc2, junk, n)) {
+			if (md_layout(&doc2, &metrics, &lj, &page)) {
+				md_page_free(&page);
+			}
+			md_doc_free(&doc2);
+		}
+	}
+}
+
 #endif
 
 int main(void) {
@@ -1184,6 +1359,7 @@ int main(void) {
 	drawings();
 #ifdef HAVE_MD4C
 	markdown();
+	live_blocks();
 #endif
 	if (failures == 0) {
 		puts("ok");

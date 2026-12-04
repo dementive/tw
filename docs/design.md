@@ -1491,27 +1491,56 @@ double click for a word, triple for a line, Shift to extend), Ctrl+S to save and
 Esc to leave. `E` runs `editor_command` of `config.h` (a terminal editor)
 on the file instead, for what this is too small for.
 
-**Editing Markdown.** Source lines are **wrapped at a space** (the row breaks
-where a word ends, not in the middle of it; `wrap_layout()` in `text.c`, one
-place that the drawing, the caret's Up and Down, the mouse and scrolling to the
-caret all ask where the rows of a line begin), which is what prose wants and
-is no worse for code. A file with the Markdown language has the page **beside
-the text** in a window `md_split_min` (1000 px) wide or wider, **instead of it**
-(Ctrl+P, and Ctrl+P or Esc to go back) in one that is not, which a Quick Look
-beside a folder usually is. The page is made again from the buffer when the
-buffer's revision (`buffer_revision()`, a number that changes with every change,
-undo and redo) is not the one it was made from, when it is next drawn, so a
-burst of keys makes it once; it scrolls to the block the caret is in only when
-that is out of sight. A click on a task's box in the page ticks or unticks the
-box in the text (and nowhere else: a file is never changed from its page, only
-the text being edited is, and that is not saved until Ctrl+S). Help with the
-writing, in Markdown files only: Return in a list or a quote goes on with its
-mark (a number one more, a box not ticked) and on an empty item takes the mark
-away; Tab and Shift+Tab move a line of a list one level in or out, the caret
-staying in its words; Ctrl+B and Ctrl+I put `**` and `*` round the selection or take
-them away (with none, a pair, the caret between); Ctrl+K makes the selection a
-link with the address `https://` selected to be typed over; an address pasted
-over words makes them a link.
+**Editing Markdown, on the page** (`mdlive.c`, `markdown.c`, `mdview.c`; Obsidian's
+and Typora's "live preview"). A Markdown file is edited in the one view that
+shows it: every block is the page except **the block the caret is in, which is
+its text, as written**, in its place, with the marks (`#`, `**`, `[ ](  )`, the
+list mark, `>`) dim and the words still bold, italic, linked or code, so that
+the page does not jump into a different kind of picture and back. **Which
+block** is a run of whole lines found from the text alone (`md_region()`: a
+paragraph, a heading, one list item with its continuation lines, a quote's
+lines, a fenced code block from fence to fence, a table, or a blank line,
+which is a place to write between blocks); the page's own blocks whose first
+words are in those lines are left out and the text put where the first of them
+was, so a heading, an item (its bullet is the text's own mark then), a quote
+(its bar likewise) and a blank line each come out right, and a block the
+reading and the lines do not agree on is put before the next one rather than
+lost. Prose is set in the prose font by `md_live_box()`: `md_styles()` tells
+marks from words by a small scanner of the line (heading level, quote, list
+and task marks, code spans, links and images, emphasis in the CommonMark way
+with runs and flanking, escapes), the row breaks at a space and **every blank
+is kept**, and each piece is an item with its place in the text (`MI_EXACT`),
+as the page's own words are now too (a run knows where it is in the source),
+which is what lets the caret, the selection and a click be found on the page
+by measuring the item. Code and tables are in the code font, cut at the width,
+a fence's lines dim, code coloured. The editing is the buffer's (the same keys,
+undo, clipboard and saving); this only draws and answers where things are:
+`mdview_live_set()` (the text, the caret, the other end of the selection),
+`mdview_live_offset_at()` (a click), `mdview_live_vertical()` (Up, Down, Page
+Up and Down by rows of the page, keeping to a column in pixels, into the next
+block, which then becomes the text), `mdview_live_row_bounds()` (Home, End),
+`mdview_live_reveal()`. A click on a task's box ticks it (in the text, until
+saved), Ctrl and a click follows a link, a double click selects a word and
+three a line; the selection is a range of the text and is drawn over the page's
+words and the block's alike. The page is laid out again when the text changes
+or the caret goes to another block, not when it moves inside one, and is
+made from the buffer when the buffer's revision (`buffer_revision()`) is not
+the one it was made from. Nothing is drawn while nothing happens: the call
+that gives the page the caret does not ask for a drawing (it did once, in
+every drawing, and the viewer drew forever; the test now watches for it).
+**Ctrl+P** goes between this and the source (the file's text on a grid,
+word-wrapped, with the page beside it in a window `md_split_min` wide or
+more) and back. In the source the row breaks at a space too (`wrap_layout()`),
+which is what prose wants and is no worse for code. A tab in a fenced block
+being edited takes one column where the page gives it four.
+
+Help with the writing, in Markdown files only: Return in a list or a quote
+goes on with its mark (a number one more, a box not ticked) and on an empty
+item takes the mark away; Tab and Shift+Tab move a line of a list one level in
+or out, the caret staying in its words; Ctrl+B and Ctrl+I put `**` and `*`
+round the selection or take them away (with none, a pair, the caret between);
+Ctrl+K makes the selection a link with the address `https://` selected to be
+typed over; an address pasted over words makes them a link.
 
 **What it will not do, and what it keeps.** Only text that is valid UTF-8 with
 no NUL, in a file of up to `edit_max` (16 MB) with no line longer than

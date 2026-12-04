@@ -337,8 +337,8 @@ foreach macro, packages : view_formats
 	endif
 endforeach
 if view_args.contains('-DHAVE_MD4C')
-	view_markdown = ['apps/view/markdown.c', 'apps/view/mdview.c']
-	view_markdown_pure = ['apps/view/markdown.c']
+	view_markdown = ['apps/view/markdown.c', 'apps/view/mdlive.c', 'apps/view/mdview.c']
+	view_markdown_pure = ['apps/view/markdown.c', 'apps/view/mdlive.c']
 endif
 giflib = cc.find_library('gif', required: false)
 if giflib.found() and cc.has_header('gif_lib.h')

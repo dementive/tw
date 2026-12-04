@@ -513,6 +513,21 @@ press Escape
 expect_after ops "$at" "quick closed" "Escape twice to leave the editor and Quick Look"
 wait_until "the viewer to be gone" no_viewers
 
+# A Markdown file in Quick Look is a page, and `e` edits it on the page, the block the caret is in as its text.
+printf '# Note\n\nsome words here\n' >"$work/zz-note.md"
+press ctrl+r
+select_file zz-note.md z z minus n
+at=$(mark ops)
+press space
+expect_after ops "$at" "quick frame" "Space to open a Markdown file in Quick Look"
+at=$(mark ops)
+press e
+expect_after ops "$at" "edit on" "e to edit the page"
+press x ctrl+s
+wait_until "the edit of the page to be in the file" sh -c "head -1 '$work/zz-note.md' | grep -q '^x# Note'"
+press Escape Escape
+wait_until "Quick Look to be gone" no_viewers
+
 # A video inside the window: libmpv draws into the viewer's picture, frames come
 # over, and ending Quick Look ends the player too.
 if command -v ffmpeg >/dev/null 2>&1; then

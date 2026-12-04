@@ -250,21 +250,58 @@ press Escape
 press q
 wait "$view_pid" 2>/dev/null || true
 
-# In a window too narrow for two, Ctrl+P shows the page instead of the text (the text is not changed by what
-# is typed meanwhile) and Ctrl+P or Escape goes back.
-printf 'text\n' >"$m"
-view_md aid7
-at=$(mark aid7)
-press ctrl+p
-expect_after aid7 "$at" "preview page" "Ctrl+P to show the page in a narrow window"
-press x y z ctrl+s
+# Markdown is edited on its page: every block as the page but the one the caret is in, which is its text. Up and
+# Down go by rows of the page, into the next block; a click puts the caret where it was clicked; Ctrl+P goes to the
+# source and back.
+printf 'one\n\ntwo\n' >"$m"
+view_md live1
+press Down x
+# Nothing is drawn again while nothing happens, the page being edited included.
 sleep 0.3
-holds "$m" 'text\n'
-at=$(mark aid7)
+drawn=$(lines live1)
+sleep 1
+[ "$(lines live1)" -eq "$drawn" ] || fail "tw-view drew again with nothing to do while editing a page"
+press ctrl+s
+holds "$m" 'one\n\nxtwo\n'
 press Escape
-expect_after aid7 "$at" "preview text" "Escape to go back to the text"
+press q
+wait "$view_pid" 2>/dev/null || true
+
+printf 'hello world\n' >"$m"
+view_md live2
+press "move:600,20:1280,720" click
+press shift+z ctrl+s
+holds "$m" 'hello worldZ\n'
+press "move:24,20:1280,720" click
+press shift+y ctrl+s
+holds "$m" 'Yhello worldZ\n'
+press Escape
+press q
+wait "$view_pid" 2>/dev/null || true
+
+printf 'text\n' >"$m"
+view_md live3
+at=$(mark live3)
+press ctrl+p
+expect_after live3 "$at" "edit source" "Ctrl+P to show the source"
 press x ctrl+s
 holds "$m" 'xtext\n'
+at=$(mark live3)
+press ctrl+p
+expect_after live3 "$at" "edit page" "Ctrl+P to show the page again"
+press y ctrl+s
+holds "$m" 'xytext\n'
+press Escape
+press q
+wait "$view_pid" 2>/dev/null || true
+
+# A blank line between two blocks is a place to write: it is the block being edited when the caret is on it.
+printf 'one\n\ntwo\n' >"$m"
+view_md live4
+press End Right x ctrl+s
+holds "$m" 'one\nx\ntwo\n'
+press Return Return y ctrl+s
+holds "$m" 'one\nx\n\ny\ntwo\n'
 press Escape
 press q
 wait "$view_pid" 2>/dev/null || true

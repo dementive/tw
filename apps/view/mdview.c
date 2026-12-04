@@ -45,6 +45,13 @@ struct mdview {
 	bool matched;
 	size_t keep_source;                        /* the place to show again after a new layout */
 	bool keep;
+	bool live;                                 /* the caret's block is shown as it is written */
+	char *live_text;                           /* the text, which the page's items point into */
+	size_t live_length;
+	size_t live_start, live_end;
+	enum md_live_kind live_kind;
+	size_t live_caret, live_anchor;
+	int want_x;                                /* the column Up and Down keep to, in pixels from the page's left; -1 for none */
 	bool task_hit;                             /* the last press was on a task's box */
 	size_t task_offset;
 };
@@ -92,6 +99,8 @@ static int measure_height(void *context, enum md_face face, int size) {
 }
 
 static void selection_draw(const struct mdview *view, const struct md_item *item, const struct md_item *next, int ix, int iy);
+static void live_selection_draw(const struct mdview *view, const struct md_item *item, const struct md_item *next, int ix, int iy);
+static void live_caret_draw(struct mdview *view);
 static bool selected(const struct mdview *view);
 static char *selection_text(const struct mdview *view, size_t *length);
 static size_t plain_at(struct mdview *view, int px, int py);
@@ -400,6 +409,7 @@ struct mdview *mdview_open(const char *path, const char *text, size_t length) {
 	}
 	view->path = strdup(path);
 	view->hover = -1;
+	view->want_x = -1;
 	if (view->path == NULL || !md_doc_read(&view->doc, text, length)) {
 		mdview_close(view);
 		return NULL;
@@ -417,6 +427,7 @@ void mdview_close(struct mdview *view) {
 	}
 	md_page_free(&view->page);
 	md_doc_free(&view->doc);
+	free(view->live_text);
 	free(view->path);
 	free(view);
 }
@@ -455,7 +466,9 @@ static void layout_if_needed(struct mdview *view, int width, int text_px, int co
 	md_page_free(&view->page);
 	struct md_metrics metrics = {.context = view, .width64 = measure_width, .ascent = measure_ascent, .line_height = measure_height,
 		.image = measure_image, .text_size = text_px, .code_size = code_px, .width = width};
-	view->laid_out = md_layout(&view->doc, &metrics, &view->page);
+	struct md_live live = {.source = view->live_text, .length = view->live_length, .start = view->live_start,
+		.end = view->live_end, .kind = view->live_kind};
+	view->laid_out = md_layout(&view->doc, &metrics, view->live ? &live : NULL, &view->page);
 	view->built_width = width;
 	view->built_text = text_px;
 	view->built_code = code_px;
@@ -464,6 +477,13 @@ static void layout_if_needed(struct mdview *view, int width, int text_px, int co
 		view->keep = false;
 	}
 	view->hover = -1;
+}
+
+/* The page laid out now, if a change made it wait for the next drawing: for what is asked of it between two. */
+static void relayout_now(struct mdview *view) {
+	if (!view->laid_out && view->built_width > 0) {
+		layout_if_needed(view, view->built_width, view->built_text, view->built_code);
+	}
 }
 
 static int max_scroll(const struct mdview *view) {
@@ -540,7 +560,11 @@ void mdview_paint(struct mdview *view, int x, int y, int width, int height, int 
 				}
 			}
 		} else if (item->kind == MI_TEXT) {
-			selection_draw(view, item, i + 1 < page->item_count ? &page->items[i + 1] : NULL, ix, iy);
+			if (view->live) {
+				live_selection_draw(view, item, i + 1 < page->item_count ? &page->items[i + 1] : NULL, ix, iy);
+			} else {
+				selection_draw(view, item, i + 1 < page->item_count ? &page->items[i + 1] : NULL, ix, iy);
+			}
 			if (view->matched && md_item_in(page, i, view->match_from, view->match_to)) {
 				ui_fill_px(ix - 1, iy, item->width + 2, item->height, colour_match_now);
 			}
@@ -554,6 +578,9 @@ void mdview_paint(struct mdview *view, int x, int y, int width, int height, int 
 				ui_fill_px(ix, baseline - font_ascent() * 3 / 10, item->width, MAX(1, item->size / 16), item->colour);
 			}
 		}
+	}
+	if (view->live) {
+		live_caret_draw(view);
 	}
 	font_use(0); /* the viewer's own font again for what the caller draws */
 	/* A scrollbar, as the text's. */
@@ -912,6 +939,349 @@ void mdview_motion(struct mdview *view, int x, int y) {
 		view->shape = shape;
 		core_cursor(shape == 1 ? WIN_CURSOR_POINTER : shape == 2 ? WIN_CURSOR_TEXT : WIN_CURSOR_DEFAULT);
 	}
+}
+
+/* --- The page as the place to write ------------------------------------------------------------------- */
+
+void mdview_live_set(struct mdview *view, const char *text, size_t length, size_t caret, size_t anchor) {
+	if (text == NULL && view->live_text == NULL) {
+		return; /* nothing to go on from */
+	}
+	bool text_changed = text != NULL;
+	if (text == NULL) {
+		length = view->live_length;
+	}
+	size_t start, end;
+	enum md_live_kind kind;
+	const char *use = text;
+	char *copy = NULL;
+	if (text_changed) {
+		copy = malloc(length + 1);
+		if (copy == NULL) {
+			return;
+		}
+		memcpy(copy, text, length);
+		copy[length] = '\0';
+		use = copy;
+	} else {
+		use = view->live_text;
+	}
+	if (!md_region(use, length, caret, &start, &end, &kind)) {
+		free(copy);
+		return;
+	}
+	bool region_changed = text_changed || start != view->live_start || end != view->live_end || kind != view->live_kind;
+	if (region_changed) {
+		if (text_changed) {
+			struct md_doc doc;
+			if (!md_doc_read(&doc, use, length)) {
+				free(copy);
+				return;
+			}
+			if (view->laid_out && !view->keep) {
+				view->keep_source = md_page_source_at(&view->page, view->scroll);
+				view->keep = true;
+			}
+			md_page_free(&view->page);
+			md_doc_free(&view->doc);
+			view->doc = doc;
+			free(view->live_text);
+			view->live_text = copy;
+			view->live_length = length;
+			view->matched = false;
+		} else if (view->laid_out && !view->keep) {
+			view->keep_source = md_page_source_at(&view->page, view->scroll);
+			view->keep = true;
+		}
+		view->live_start = start;
+		view->live_end = end;
+		view->live_kind = kind;
+		view->laid_out = false;
+	}
+	view->live = true;
+	if (caret != view->live_caret) {
+		view->live_caret = caret;
+	}
+	view->live_anchor = anchor;
+}
+
+void mdview_live_off(struct mdview *view) {
+	if (view->live) {
+		view->live = false;
+		md_page_free(&view->page);   /* its items point into the text */
+		free(view->live_text);
+		view->live_text = NULL;
+		view->laid_out = false;
+		core_redraw();
+	}
+}
+
+static int baseline_of(const struct md_item *item) {
+	face_use(item->face, item->size);
+	int ascent = font_ascent();
+	font_use(0);
+	return item->y + ascent;
+}
+
+/* How wide the first `count` bytes of a text item are, in pixels. */
+static int prefix_width(const struct md_item *item, size_t count) {
+	face_use(item->face, item->size);
+	int w = ui_run_width64(item->text, MIN(count, item->length));
+	font_use(0);
+	return (w + 32) >> 6;
+}
+
+/* The item the caret is in, and how many bytes into it. */
+static const struct md_item *caret_item(const struct mdview *view, size_t caret, size_t *into) {
+	const struct md_item *fallback = NULL;
+	for (size_t i = 0; i < view->page.item_count; i++) {
+		const struct md_item *item = &view->page.items[i];
+		if (item->kind != MI_TEXT || (item->flags & MI_EDIT) == 0) {
+			continue;
+		}
+		if (caret >= item->source && caret < item->source + item->length) {
+			*into = caret - item->source;
+			return item;
+		}
+		if (caret == item->source + item->length) {
+			fallback = item;
+		}
+	}
+	if (fallback != NULL) {
+		*into = fallback->length;
+	}
+	return fallback;
+}
+
+static void live_caret_draw(struct mdview *view) {
+	size_t into;
+	const struct md_item *item = view->laid_out ? caret_item(view, view->live_caret, &into) : NULL;
+	if (item == NULL) {
+		return;
+	}
+	int top = view->area_y + ui_px(padding) - view->scroll;
+	int x = view->column_x + item->x + prefix_width(item, into), y = top + item->y;
+	ui_fill_px(x, y, MAX(1, ui_px(2)), item->height, colour_caret);
+}
+
+/* The selection over an item of the page, from the places in the source it covers. */
+static void live_selection_draw(const struct mdview *view, const struct md_item *item, const struct md_item *next, int ix, int iy) {
+	size_t from = MIN(view->live_anchor, view->live_caret), to = MAX(view->live_anchor, view->live_caret);
+	if (from == to) {
+		return;
+	}
+	size_t a, b;
+	if ((item->flags & MI_EXACT) != 0) {
+		if (item->source >= to || item->source + item->length <= from) {
+			return;
+		}
+		a = from > item->source ? from - item->source : 0;
+		b = MIN(to - item->source, item->length);
+	} else {
+		if (item->source < from || item->source >= to) {
+			return;
+		}
+		a = 0;
+		b = item->length;
+	}
+	int left = prefix_width(item, a), right = prefix_width(item, b);
+	int width = right - left;
+	size_t item_end = (item->flags & MI_EXACT) != 0 ? item->source + item->length : item->source + 1;
+	if (to > item_end && b == item->length) {
+		if (next != NULL && next->kind == MI_TEXT && next->y == item->y && next->x >= item->x + item->width) {
+			width = view->column_x + next->x - (ix + left);
+		} else if (item->length > 0) {
+			width += ui_px(4);
+		}
+	}
+	if (width > 0) {
+		ui_fill_px(ix + left, iy, width, item->height, colour_selection);
+	}
+}
+
+/* Where a point is: the item nearest it, and the byte of it. */
+size_t mdview_live_offset_at(struct mdview *view, int x, int y) {
+	relayout_now(view);
+	int px = ui_px(x), py = ui_px(y), top = view->area_y + ui_px(padding) - view->scroll;
+	const struct md_item *best = NULL;
+	long best_cost = -1;
+	for (size_t i = 0; i < view->page.item_count; i++) {
+		const struct md_item *item = &view->page.items[i];
+		if (item->kind != MI_TEXT || (item->length == 0 && (item->flags & MI_EDIT) == 0)) {
+			continue;
+		}
+		int ix = view->column_x + item->x, iy = top + item->y;
+		long dy = py < iy ? iy - py : py >= iy + item->height ? py - (iy + item->height) + 1 : 0;
+		long dx = px < ix ? ix - px : px >= ix + item->width ? px - (ix + item->width) + 1 : 0;
+		long cost = dy * 100000 + dx;
+		if (best == NULL || cost < best_cost) {
+			best = item;
+			best_cost = cost;
+		}
+	}
+	if (best == NULL) {
+		return view->live_caret;
+	}
+	if ((best->flags & MI_EXACT) == 0) {
+		return best->source;
+	}
+	int rel = px - (view->column_x + best->x);
+	size_t at = 0;
+	if (rel > 0) {
+		face_use(best->face, best->size);
+		while (at < best->length) {
+			size_t next = at + 1;
+			while (next < best->length && ((unsigned char)best->text[next] & 0xc0) == 0x80) {
+				next++;
+			}
+			int before = ui_run_width64(best->text, at), after = ui_run_width64(best->text, next);
+			if (rel * 64 < (before + after) / 2) {
+				break;
+			}
+			at = next;
+		}
+		font_use(0);
+	}
+	return best->source + at;
+}
+
+void mdview_live_column_reset(struct mdview *view) {
+	view->want_x = -1;
+}
+
+bool mdview_live_vertical(struct mdview *view, int direction, int distance, size_t *to) {
+	relayout_now(view);
+	size_t into;
+	const struct md_item *here = view->laid_out ? caret_item(view, view->live_caret, &into) : NULL;
+	if (here == NULL) {
+		return false;
+	}
+	int base = baseline_of(here);
+	if (view->want_x < 0) {
+		view->want_x = here->x + prefix_width(here, into);
+	}
+	/* The row that way: the nearest baseline beyond this one, or the one nearest `distance` away. */
+	int target = 0;
+	long best_gap = -1;
+	bool found = false;
+	int wanted = base + direction * ui_px(distance);
+	for (size_t i = 0; i < view->page.item_count; i++) {
+		const struct md_item *item = &view->page.items[i];
+		if (item->kind != MI_TEXT || (item->length == 0 && (item->flags & MI_EDIT) == 0)) {
+			continue;
+		}
+		int b = baseline_of(item);
+		if ((direction > 0 && b <= base + 2) || (direction < 0 && b >= base - 2)) {
+			continue;
+		}
+		long gap = distance > 0 ? labs((long)b - wanted) : labs((long)b - base);
+		if (!found || gap < best_gap) {
+			found = true;
+			best_gap = gap;
+			target = b;
+		}
+	}
+	if (!found) {
+		return false;
+	}
+	/* On that row, the item the column is in, or the nearest to it. */
+	const struct md_item *best = NULL;
+	long best_cost = -1;
+	for (size_t i = 0; i < view->page.item_count; i++) {
+		const struct md_item *item = &view->page.items[i];
+		if (item->kind != MI_TEXT || (item->length == 0 && (item->flags & MI_EDIT) == 0) || abs(baseline_of(item) - target) > 2) {
+			continue;
+		}
+		long dx = view->want_x < item->x ? item->x - view->want_x : view->want_x >= item->x + item->width ?
+			view->want_x - (item->x + item->width) + 1 : 0;
+		if (best == NULL || dx < best_cost) {
+			best = item;
+			best_cost = dx;
+		}
+	}
+	if (best == NULL) {
+		return false;
+	}
+	size_t at = 0;
+	if ((best->flags & MI_EXACT) != 0) {
+		int rel = view->want_x - best->x;
+		face_use(best->face, best->size);
+		while (rel > 0 && at < best->length) {
+			size_t next = at + 1;
+			while (next < best->length && ((unsigned char)best->text[next] & 0xc0) == 0x80) {
+				next++;
+			}
+			int before = ui_run_width64(best->text, at), after = ui_run_width64(best->text, next);
+			if (rel * 64 < (before + after) / 2) {
+				break;
+			}
+			at = next;
+		}
+		font_use(0);
+	}
+	*to = best->source + at;
+	return true;
+}
+
+bool mdview_live_row_bounds(struct mdview *view, size_t *start, size_t *end) {
+	relayout_now(view);
+	size_t into;
+	const struct md_item *here = view->laid_out ? caret_item(view, view->live_caret, &into) : NULL;
+	if (here == NULL) {
+		return false;
+	}
+	int base = baseline_of(here);
+	size_t first = SIZE_MAX, last = 0;
+	for (size_t i = 0; i < view->page.item_count; i++) {
+		const struct md_item *item = &view->page.items[i];
+		if (item->kind != MI_TEXT || (item->flags & MI_EDIT) == 0 || abs(baseline_of(item) - base) > 2) {
+			continue;
+		}
+		first = MIN(first, item->source);
+		/* Blanks that end a wrapped row hang past it: the end is the last word's. */
+		size_t n = item->length;
+		while (n > 0 && (item->text[n - 1] == ' ' || item->text[n - 1] == '\t') && item->source + n < view->live_end) {
+			n--;
+		}
+		if (n > 0 || item->length == 0) {
+			last = MAX(last, item->source + n);
+		}
+	}
+	if (first == SIZE_MAX) {
+		return false;
+	}
+	*start = first;
+	*end = MAX(last, first);
+	return true;
+}
+
+void mdview_live_reveal(struct mdview *view) {
+	relayout_now(view);
+	size_t into;
+	const struct md_item *item = view->laid_out ? caret_item(view, view->live_caret, &into) : NULL;
+	if (item == NULL) {
+		return;
+	}
+	int top = ui_px(padding), margin = ui_px(padding) * 2;
+	int y0 = item->y + top, y1 = item->y + item->height + top;
+	if (y0 - margin < view->scroll) {
+		scroll_to(view, y0 - margin);
+	} else if (y1 + margin > view->scroll + view->area_h) {
+		scroll_to(view, y1 + margin - view->area_h);
+	}
+}
+
+bool mdview_task_at(struct mdview *view, int x, int y, size_t *offset) {
+	return task_at(view, x, y, offset);
+}
+
+bool mdview_follow_link_at(struct mdview *view, int x, int y) {
+	int link = link_at(view, x, y);
+	if (link < 0 || (size_t)link >= view->doc.link_count) {
+		return false;
+	}
+	link_follow(view, view->doc.links[link]);
+	return true;
 }
 
 /* --- Finding and following the source -------------------------------------------------------------- */

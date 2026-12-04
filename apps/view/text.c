@@ -123,11 +123,10 @@ struct text {
 	char *md_text;               /* the text it was read from: without the byte order mark, CR LF as LF */
 	size_t md_text_length;
 	bool show_source;            /* ... but its source is shown */
-	bool preview_off;            /* a Markdown file being edited: the page beside the text is turned off */
-	bool preview_full;           /* ... or, in a window too narrow for two, the page instead of the text */
+	bool source_mode;            /* a Markdown file being edited as source (with the page beside it if there is room), not live */
 	unsigned long preview_rev;   /* of the buffer, when the page was last made from it */
 	size_t preview_line;         /* the line the caret was on when the page was last scrolled to it */
-	int last_width;              /* of the window as last drawn, in logical pixels */
+	int last_width, last_height; /* of the window as last drawn, in logical pixels */
 	int pane_px;                 /* of the text, as last drawn */
 	bool leave_pending;          /* saving, to leave when it is done */
 	size_t search_origin;        /* where a search that is being typed began */
@@ -178,11 +177,14 @@ static bool rendering(const struct text *t) {
 #ifdef HAVE_MD4C
 /* A Markdown file being edited with the page beside the text, or instead of it. */
 static bool preview_split(const struct text *t) {
-	return t->buf != NULL && t->md != NULL && !t->preview_off && t->last_width >= md_split_min;
+	return t->buf != NULL && t->md != NULL && t->source_mode && t->last_width >= md_split_min;
 }
 
-static bool preview_only(const struct text *t) {
-	return t->buf != NULL && t->md != NULL && t->preview_full && t->last_width < md_split_min;
+static bool markdown_file(const struct text *t);
+
+/* A Markdown file being edited on its page: every block as the page but the one the caret is in, which is its text. */
+static bool live(const struct text *t) {
+	return t->buf != NULL && t->md != NULL && !t->source_mode && markdown_file(t);
 }
 #endif
 
@@ -889,11 +891,6 @@ static void status_line(struct text *t, int width, int height, size_t top_byte) 
 		ui_text(padding, height - status_height + (status_height - ui_line_height()) / 2, label, 200, colour_accent);
 		field_draw(&t->field, padding + label_width, height - status_height, width - 2 * padding - label_width,
 			status_height, colour_panel, colour_text, colour_accent);
-#ifdef HAVE_MD4C
-	} else if (preview_only(t)) {
-		ui_text(padding, height - status_height + (status_height - ui_line_height()) / 2,
-			"Page   Ctrl+P or Esc: back to the text   Ctrl+S: save", width - 2 * padding, colour_dim);
-#endif
 	} else if (t->buf != NULL) {
 		char text[200];
 		edit_status(t, text, sizeof(text));
@@ -937,16 +934,29 @@ static void status_line(struct text *t, int width, int height, size_t top_byte) 
 }
 
 static void preview_sync(struct text *t);
+static void live_sync(struct text *t);
+static long long now_ms(void);
+static void select_word(struct text *t, size_t offset);
+static void select_line(struct text *t, size_t offset);
+static bool live_button(struct text *t, int x, int y, unsigned button, bool pressed, unsigned mods);
+static void live_motion(struct text *t, int x, int y);
+static void live_vertical(struct text *t, int direction, int distance, bool extend);
+static void live_row_edge(struct text *t, bool end, bool extend);
 
 static void text_paint(void *state, int width, int height) {
 	struct text *t = state;
 	int status_width = width;
 	t->last_width = width;
+	t->last_height = height;
 #ifdef HAVE_MD4C
 	bool split = preview_split(t);
-	if (preview_only(t)) {
-		preview_sync(t);
+	if (live(t)) {
+		live_sync(t);
 		mdview_paint(t->md, 0, 0, width, height - status_height, text_font() * 100 / code_size);
+		if (t->reveal_pending) {
+			t->reveal_pending = false;
+			mdview_live_reveal(t->md);
+		}
 		status_line(t, width, height, 0);
 		return;
 	}
@@ -1301,6 +1311,10 @@ static void edited(struct text *t, size_t position) {
 
 /* Scrolls so that the caret is on the screen. */
 static void reveal(struct text *t) {
+	if (live(t)) {
+		t->reveal_pending = true; /* the page does it when it is drawn: that is where it knows what is where */
+		return;
+	}
 	if (t->rows <= 0 || t->cols <= 0) {
 		return;
 	}
@@ -1718,6 +1732,115 @@ static void task_toggle(struct text *t, size_t offset) {
 	buffer_break(t->buf);
 	core_redraw();
 }
+
+/* The page made from the buffer, with the block the caret is in as it is written. */
+static void live_sync(struct text *t) {
+	if (t->buf == NULL || t->md == NULL) {
+		return;
+	}
+	if (t->preview_rev != buffer_revision(t->buf)) {
+		size_t length = buffer_length(t->buf);
+		char *text = length <= (size_t)md_max * 2 ? buffer_text(t->buf, 0, length) : NULL;
+		if (text != NULL) {
+			mdview_live_set(t->md, text, length, t->caret, t->anchor);
+			free(text);
+		}
+		t->preview_rev = buffer_revision(t->buf);
+	} else {
+		mdview_live_set(t->md, NULL, 0, t->caret, t->anchor);
+	}
+}
+
+/* Up and Down by a row of the page, or by a screenful. */
+static void live_vertical(struct text *t, int direction, int distance, bool extend) {
+	live_sync(t);
+	size_t to;
+	if (mdview_live_vertical(t->md, direction, distance, &to)) {
+		t->caret = to;
+	} else {
+		t->caret = direction < 0 ? 0 : buffer_length(t->buf);
+		mdview_live_column_reset(t->md);
+	}
+	if (!extend) {
+		t->anchor = t->caret;
+	}
+	buffer_break(t->buf);
+	reveal(t);
+	core_redraw();
+}
+
+/* Home and End: the start and the end of the row of the page the caret is on. */
+static void live_row_edge(struct text *t, bool end, bool extend) {
+	live_sync(t);
+	size_t start, stop;
+	if (mdview_live_row_bounds(t->md, &start, &stop)) {
+		t->caret = end ? stop : start;
+		if (!extend) {
+			t->anchor = t->caret;
+		}
+	}
+	buffer_break(t->buf);
+	reveal(t);
+	core_redraw();
+}
+
+static bool live_button(struct text *t, int x, int y, unsigned button, bool pressed, unsigned mods) {
+	if (button != BTN_LEFT) {
+		return false;
+	}
+	if (!pressed) {
+		t->selecting = false;
+		return true;
+	}
+	live_sync(t);
+	if ((mods & WIN_CTRL) != 0 && mdview_follow_link_at(t->md, x, y)) {
+		return true;
+	}
+	size_t task;
+	if (mdview_task_at(t->md, x, y, &task)) {
+		task_toggle(t, task);
+		return true;
+	}
+	size_t at = mdview_live_offset_at(t->md, x, y);
+	long long now = now_ms();
+	bool again = t->click_time != 0 && now - t->click_time < 450;
+	t->clicks = again && at == t->click_at ? MIN(t->clicks + 1, 3) : 1;
+	t->click_time = now;
+	t->click_at = at;
+	if (t->clicks == 2) {
+		select_word(t, at);
+	} else if (t->clicks == 3) {
+		select_line(t, at);
+	} else if ((mods & WIN_SHIFT) != 0) {
+		t->caret = at;
+	} else {
+		t->caret = t->anchor = at;
+	}
+	t->selecting = true;
+	t->want_col = -1;
+	mdview_live_column_reset(t->md);
+	buffer_break(t->buf);
+	reveal(t);
+	core_redraw();
+	return true;
+}
+
+static void live_motion(struct text *t, int x, int y) {
+	if (!t->text_cursor) {
+		t->text_cursor = true;
+		core_cursor(WIN_CURSOR_TEXT);
+	}
+	if (t->selecting) {
+		live_sync(t);
+		if (y < 0) {
+			mdview_scroll(t->md, -40, false);
+		} else if (y > t->last_height - status_height) {
+			mdview_scroll(t->md, 40, false);
+		}
+		t->caret = mdview_live_offset_at(t->md, x, y);
+		core_redraw();
+	}
+}
 #else
 static void preview_sync(struct text *t) {
 	(void)t;
@@ -2100,11 +2223,10 @@ static bool edit_enter_checked(struct text *t) {
 	indent_detect(t);
 	t->text_cursor = true;
 	core_cursor(WIN_CURSOR_TEXT);
-	t->preview_off = false;
-	t->preview_full = false;
+	t->source_mode = false;
 	t->preview_rev = (unsigned long)-1;
 	t->preview_line = (size_t)-1;
-	notice(t, markdown_file(t) ? "Editing: Ctrl+S saves, Esc closes, Ctrl+P shows the page" : "Editing: Ctrl+S saves, Esc closes");
+	notice(t, markdown_file(t) && t->md != NULL ? "Editing: Ctrl+S saves, Esc closes, Ctrl+P shows the source" : "Editing: Ctrl+S saves, Esc closes");
 	return true;
 }
 
@@ -2263,6 +2385,11 @@ static bool edit_save(struct text *t, bool force) {
 /* Ends editing: the file is shown as it is on disk, or the viewer ends. */
 static void edit_finish(struct text *t, bool quit) {
 	size_t caret_line_now = t->buf != NULL ? buffer_line_of(t->buf, t->caret) : 0;
+#ifdef HAVE_MD4C
+	if (t->md != NULL) {
+		mdview_live_off(t->md);
+	}
+#endif
 	buffer_free(t->buf);
 	t->buf = NULL;
 	t->confirm = CONFIRM_NONE;
@@ -2466,7 +2593,10 @@ static bool text_button(void *state, int x, int y, unsigned button, bool pressed
 		mdview_task_clicked(t->md, &ignored); /* a file is not changed from its page: only the text being edited is */
 		return took;
 	}
-	if (preview_only(t) || (preview_split(t) && x > t->last_width / 2)) {
+	if (live(t) && t->prompt == PROMPT_NONE && t->confirm == CONFIRM_NONE) {
+		return live_button(t, x, y, button, pressed, mods);
+	}
+	if (preview_split(t) && x > t->last_width / 2) {
 		bool took = mdview_button(t->md, x, y, button, pressed);
 		size_t task;
 		if (mdview_task_clicked(t->md, &task)) {
@@ -2521,7 +2651,11 @@ static void text_motion(void *state, int x, int y, unsigned mods) {
 	struct text *t = state;
 	(void)mods;
 #ifdef HAVE_MD4C
-	if (rendering(t) || preview_only(t) || (preview_split(t) && x > t->last_width / 2)) {
+	if (live(t)) {
+		live_motion(t, x, y);
+		return;
+	}
+	if (rendering(t) || (preview_split(t) && x > t->last_width / 2)) {
 		mdview_motion(t->md, x, y);
 		return;
 	}
@@ -2556,28 +2690,15 @@ static void edit_run_editor(struct text *t) {
 
 static bool edit_key(struct text *t, xkb_keysym_t sym, const char *text, unsigned mods) {
 	t->notice[0] = '\0';
-#ifdef HAVE_MD4C
-	if (preview_only(t)) {
-		/* The page is shown instead of the text: Ctrl+P or Escape goes back; it saves; the arrows move it. */
-		bool ctrl_now = (mods & WIN_CTRL) != 0;
-		if (sym == XKB_KEY_Escape || (ctrl_now && (sym == XKB_KEY_p || sym == XKB_KEY_P))) {
-			t->preview_full = false;
-			core_say("preview text");
-		} else if (ctrl_now && (sym == XKB_KEY_s || sym == XKB_KEY_S)) {
-			edit_save(t, false);
-		} else if (ctrl_now && (sym == XKB_KEY_q || sym == XKB_KEY_w)) {
-			edit_leave(t, true);
-		} else if (!ctrl_now) {
-			mdview_key(t->md, sym, mods);
-		}
-		core_redraw();
-		return true;
-	}
-#endif
 	bool ctrl = (mods & WIN_CTRL) != 0, shift = (mods & WIN_SHIFT) != 0, alt = (mods & WIN_ALT) != 0;
 	if (sym >= XKB_KEY_A && sym <= XKB_KEY_Z) {
 		sym += XKB_KEY_a - XKB_KEY_A;
 	}
+#ifdef HAVE_MD4C
+	if (live(t) && sym != XKB_KEY_Up && sym != XKB_KEY_Down && sym != XKB_KEY_Page_Up && sym != XKB_KEY_Page_Down) {
+		mdview_live_column_reset(t->md);
+	}
+#endif
 	if (alt) {
 		return true;
 	}
@@ -2638,15 +2759,16 @@ static bool edit_key(struct text *t, xkb_keysym_t sym, const char *text, unsigne
 			}
 			break;
 		case XKB_KEY_p:
-			if (t->md != NULL) {
-				/* The page: beside the text in a window wide enough, else instead of it. */
-				if (t->last_width >= md_split_min) {
-					t->preview_off = !t->preview_off;
-					core_say(t->preview_off ? "preview off" : "preview beside");
-				} else {
-					t->preview_full = !t->preview_full;
-					core_say(t->preview_full ? "preview page" : "preview text");
+			if (t->md != NULL && markdown_file(t)) {
+				/* The page with the block being edited as it is written, or the source (with the page beside it if
+				 * there is room). */
+				t->source_mode = !t->source_mode;
+				t->preview_rev = (unsigned long)-1; /* the page is made again, the other way */
+				if (t->source_mode) {
+					mdview_live_off(t->md);
 				}
+				t->reveal_pending = true;
+				core_say(t->source_mode ? "edit source" : "edit page");
 			}
 			break;
 		case XKB_KEY_Left:
@@ -2711,21 +2833,57 @@ static bool edit_key(struct text *t, xkb_keysym_t sym, const char *text, unsigne
 		break;
 	}
 	case XKB_KEY_Up:
+#ifdef HAVE_MD4C
+		if (live(t)) {
+			live_vertical(t, -1, 0, shift);
+			break;
+		}
+#endif
 		caret_vertical(t, -1, shift);
 		break;
 	case XKB_KEY_Down:
+#ifdef HAVE_MD4C
+		if (live(t)) {
+			live_vertical(t, 1, 0, shift);
+			break;
+		}
+#endif
 		caret_vertical(t, 1, shift);
 		break;
 	case XKB_KEY_Page_Up:
+#ifdef HAVE_MD4C
+		if (live(t)) {
+			live_vertical(t, -1, MAX(40, (t->last_height - status_height) * 9 / 10), shift);
+			break;
+		}
+#endif
 		caret_vertical(t, -MAX(1, t->rows - 1), shift);
 		break;
 	case XKB_KEY_Page_Down:
+#ifdef HAVE_MD4C
+		if (live(t)) {
+			live_vertical(t, 1, MAX(40, (t->last_height - status_height) * 9 / 10), shift);
+			break;
+		}
+#endif
 		caret_vertical(t, MAX(1, t->rows - 1), shift);
 		break;
 	case XKB_KEY_Home:
+#ifdef HAVE_MD4C
+		if (live(t)) {
+			live_row_edge(t, false, shift);
+			break;
+		}
+#endif
 		caret_to(t, line_home(t, true), shift);
 		break;
 	case XKB_KEY_End: {
+#ifdef HAVE_MD4C
+		if (live(t)) {
+			live_row_edge(t, true, shift);
+			break;
+		}
+#endif
 		size_t start, length;
 		caret_line(t, t->caret, &start, &length);
 		caret_to(t, start + length, shift);
@@ -2994,7 +3152,7 @@ static bool text_scroll(void *state, int x, int y, int delta, bool wheel, unsign
 		return true;
 	}
 #ifdef HAVE_MD4C
-	if (rendering(t) || preview_only(t) || (preview_split(t) && x > t->last_width / 2)) {
+	if (rendering(t) || live(t) || (preview_split(t) && x > t->last_width / 2)) {
 		return mdview_scroll(t->md, delta, wheel);
 	}
 #endif

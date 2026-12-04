@@ -53,6 +53,8 @@ struct md_run {
 	size_t length;
 	unsigned flags;
 	int link;           /* an index into md_doc.links, or -1 */
+	size_t source;      /* where the text is in the source, if it is there as it is (exact), else where it comes from */
+	bool exact;         /* the bytes of `text` are the bytes of the source from `source` on */
 };
 
 struct md_node {
@@ -131,6 +133,8 @@ enum md_item_flags {
 	MI_ROUND = 4,       /* a rectangle with rounded corners */
 	MI_MARK = 8,
 	MI_TASK = 16,       /* the box of a task: `source` is where the character in its brackets is */
+	MI_EXACT = 32,      /* a text: its bytes are those of the source from `source` on */
+	MI_EDIT = 64,       /* part of the block being edited, shown as it is written */
 };
 
 struct md_item {
@@ -165,10 +169,63 @@ struct md_page {
 	char **owned;              /* strings the items point to that the document does not have */
 	size_t owned_count, owned_room;
 	int height;                /* of the whole page */
+	bool live_placed;          /* the block being edited is on the page */
+	int live_top, live_bottom; /* where, if it is */
 };
 
-/* Sets the document out. */
-bool md_layout(const struct md_doc *doc, const struct md_metrics *metrics, struct md_page *page);
+/* --- The block being edited, shown as it is written ---------------------------------------------- */
+
+enum md_live_kind {
+	ML_PROSE,   /* a paragraph, heading, list item or quote: in the prose font, its marks dim */
+	ML_MONO,    /* a fenced code block or a table: as it is, in the code font */
+};
+
+/*
+ * A page in which one block, the one the caret is in, is not set out as the page but as the source text it is,
+ * between `start` and `end` (a range of whole lines, the caret in it, `end` before the line break).
+ */
+struct md_live {
+	const char *source;      /* the whole text */
+	size_t length;
+	size_t start, end;
+	enum md_live_kind kind;
+};
+
+struct lang;
+/* The language a code fence's first word names (c, python, sh...), or NULL. */
+const struct lang *md_lang_for_info(const char *info);
+
+/* Finds the block the caret is in: a run of whole lines (a blank line is one). False for no text. */
+bool md_region(const char *text, size_t length, size_t caret, size_t *start, size_t *end, enum md_live_kind *kind);
+
+/* The text of the block, set out in a column of `width` pixels, as items placed from its top left (every item is
+ * exact, with `source` the place in the whole text) and its height. For the page's layout; separate for tests. */
+struct md_box {
+	struct md_item *items;
+	size_t item_count, item_room;
+	int height;
+};
+bool md_live_box(const struct md_live *live, const struct md_metrics *metrics, int width, uint32_t colour,
+	struct md_box *box);
+void md_box_free(struct md_box *box);
+
+/* How the marks in a block's text are told from its words, for showing it: a style for each byte of `text`
+ * (flags, the heading level in bits 8 to 10), as md_live_box() uses. */
+enum md_style_flags {
+	MS_BOLD = 1,
+	MS_ITALIC = 2,
+	MS_CODE = 4,
+	MS_STRIKE = 8,
+	MS_LINK = 16,
+	MS_MARK = 32,       /* a mark: the # or * or [ ] ( ) that is not part of the words */
+	MS_URL = 64,
+	MS_QUOTE = 128,
+};
+void md_styles(const char *text, size_t length, uint16_t *styles);
+
+/* Sets the document out, with the block being edited, if there is one, in its place. */
+bool md_layout(const struct md_doc *doc, const struct md_metrics *metrics, const struct md_live *live,
+	struct md_page *page);
 void md_page_free(struct md_page *page);
 /* The y of the block a place in the source is in (the last that begins at or before it). */
 int md_page_y_of_source(const struct md_page *page, size_t source);

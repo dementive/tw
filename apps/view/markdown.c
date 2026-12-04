@@ -129,12 +129,14 @@ static unsigned style_flags(const struct reader *r) {
 
 /* Adds a piece of text to a leaf, joined to the one before it if it goes with it. */
 static void run_add(struct reader *r, int node_index, const char *text, size_t length, unsigned flags, int link,
-		const char *at) {
+		const char *at, bool exact) {
 	struct md_doc *doc = r->doc;
 	struct md_node *node = &doc->nodes[node_index];
-	if (at != NULL && at >= r->source && at < r->source + r->length && node->source == NO_SOURCE) {
-		node->source = (size_t)(at - r->source);
+	size_t where = at != NULL && at >= r->source && at < r->source + r->length ? (size_t)(at - r->source) : NO_SOURCE;
+	if (where != NO_SOURCE && node->source == NO_SOURCE) {
+		node->source = where;
 	}
+	exact = exact && where != NO_SOURCE;
 	size_t offset = 0;
 	if (length > 0 && !arena_put(doc, text, length, &offset)) {
 		r->failed = true;
@@ -143,8 +145,16 @@ static void run_add(struct reader *r, int node_index, const char *text, size_t l
 	if (node->run_count > 0 && length > 0) {
 		struct md_run *last = &doc->runs[node->run_first + node->run_count - 1];
 		/* The last run ends where this one begins in the memory, and is the same kind of text. */
-		if (flags == last->flags && last->link == link &&
-				(size_t)(uintptr_t)last->text + last->length == offset && node->run_first + node->run_count == doc->run_count) {
+		bool verbatim_block = node->kind == MK_CODE || node->kind == MK_HTML;
+		/* A line break in a code block is not a place in the source (md4c has its own): it goes where it was. */
+		bool newline_piece = verbatim_block && where == NO_SOURCE && length == 1 && text[0] == '\n' && last->exact &&
+			last->source + last->length < r->length && r->source[last->source + last->length] == '\n';
+		bool contiguous = (exact && last->exact && last->source + last->length == where) || newline_piece;
+		if (flags == last->flags && last->link == link && (size_t)(uintptr_t)last->text + last->length == offset &&
+				node->run_first + node->run_count == doc->run_count &&
+				(verbatim_block || (exact == last->exact && (!exact || contiguous)))) {
+			/* Code is one run, exact as long as every piece followed the one before in the source. */
+			last->exact = last->exact && (contiguous || !verbatim_block ? true : false);
 			last->length += length;
 			return;
 		}
@@ -160,7 +170,7 @@ static void run_add(struct reader *r, int node_index, const char *text, size_t l
 		r->failed = true;
 		return;
 	}
-	doc->runs[doc->run_count++] = (struct md_run){(const char *)(uintptr_t)offset, length, flags, link};
+	doc->runs[doc->run_count++] = (struct md_run){(const char *)(uintptr_t)offset, length, flags, link, where, exact};
 	node->run_count++;
 }
 
@@ -395,7 +405,7 @@ static int on_leave_span(MD_SPANTYPE type, void *detail, void *user) {
 		r->in_image = false;
 		int leaf = leaf_get(r);
 		if (leaf >= 0) {
-			run_add(r, leaf, r->alt != NULL ? r->alt : "", r->alt_length, MR_IMAGE, r->image_link, NULL);
+			run_add(r, leaf, r->alt != NULL ? r->alt : "", r->alt_length, MR_IMAGE, r->image_link, NULL, false);
 		}
 		break;
 	}
@@ -428,32 +438,32 @@ static int on_text(MD_TEXTTYPE type, const MD_CHAR *text, MD_SIZE size, void *us
 	unsigned flags = style_flags(r);
 	switch (type) {
 	case MD_TEXT_BR:
-		run_add(r, leaf, "", 0, flags | MR_HARDBREAK, -1, NULL);
+		run_add(r, leaf, "", 0, flags | MR_HARDBREAK, -1, NULL, false);
 		break;
 	case MD_TEXT_SOFTBR:
-		run_add(r, leaf, "", 0, flags | MR_SOFTBREAK, -1, NULL);
+		run_add(r, leaf, "", 0, flags | MR_SOFTBREAK, -1, NULL, false);
 		break;
 	case MD_TEXT_NULLCHAR:
-		run_add(r, leaf, "\xef\xbf\xbd", 3, flags, r->link, NULL);
+		run_add(r, leaf, "\xef\xbf\xbd", 3, flags, r->link, NULL, false);
 		break;
 	case MD_TEXT_ENTITY: {
 		char decoded[8];
 		size_t n = entity_decode(text, size, decoded);
 		if (n > 0) {
-			run_add(r, leaf, decoded, n, flags, r->link, text);
+			run_add(r, leaf, decoded, n, flags, r->link, text, false);
 		} else {
-			run_add(r, leaf, text, size, flags, r->link, text);
+			run_add(r, leaf, text, size, flags, r->link, text, true);
 		}
 		break;
 	}
 	case MD_TEXT_CODE:
-		run_add(r, leaf, text, size, r->doc->nodes[leaf].kind == MK_CODE ? 0 : (flags | MR_CODE), r->link, text);
+		run_add(r, leaf, text, size, r->doc->nodes[leaf].kind == MK_CODE ? 0 : (flags | MR_CODE), r->link, text, true);
 		break;
 	case MD_TEXT_HTML:
-		run_add(r, leaf, text, size, r->doc->nodes[leaf].kind == MK_HTML ? 0 : (flags | MR_HTML), r->link, text);
+		run_add(r, leaf, text, size, r->doc->nodes[leaf].kind == MK_HTML ? 0 : (flags | MR_HTML), r->link, text, true);
 		break;
 	default:
-		run_add(r, leaf, text, size, flags, r->link, text);
+		run_add(r, leaf, text, size, flags, r->link, text, true);
 		break;
 	}
 	return r->failed ? 1 : 0;
@@ -535,7 +545,7 @@ struct atom {
 	unsigned flags;     /* md_item_flags */
 	int link;
 	int width64;
-	bool space, hard, glue, code;
+	bool space, hard, glue, code, exact;
 	size_t source;
 };
 
@@ -567,6 +577,7 @@ struct lay {
 	struct placed *line;
 	size_t line_count, line_room;
 	int em;
+	const struct md_live *live;   /* the block being edited, if there is one */
 	int natural;        /* the width the last inline layout wanted, in pixels */
 	int longest;        /* the longest word in it */
 };
@@ -669,6 +680,7 @@ static void atoms_build(struct lay *l, const struct md_node *node, struct style 
 	for (size_t i = 0; i < node->run_count; i++) {
 		const struct md_run *run = &l->doc->runs[node->run_first + i];
 		struct atom style = {.face = base.face, .size = base.size, .colour = base.colour, .link = -1, .source = node->source};
+		bool verbatim = run->exact && (run->flags & (MR_IMAGE | MR_HTML)) != MR_IMAGE;
 		if ((run->flags & MR_SOFTBREAK) != 0) {
 			style.space = true;
 			style.text = " ";
@@ -723,6 +735,10 @@ static void atoms_build(struct lay *l, const struct md_node *node, struct style 
 				end++;
 			}
 			struct atom atom = style;
+			if (verbatim && text == run->text && !blank) {
+				atom.source = run->source + at;
+				atom.exact = true;
+			}
 			atom.text = blank ? " " : text + at;
 			atom.length = blank ? 1 : end - at;
 			atom.space = blank;
@@ -787,8 +803,8 @@ static void line_flush(struct lay *l, int x0, int width, int align, bool emit, s
 			}
 			struct md_item item = {.kind = MI_TEXT, .x = x, .y = baseline - ascent_of(l, a->face, a->size),
 				.width = width_px, .height = height_of(l, a->face, a->size), .text = a->text, .length = a->length,
-				.face = a->face, .size = a->size, .colour = a->colour, .flags = a->flags, .link = a->link,
-				.source = a->source};
+				.face = a->face, .size = a->size, .colour = a->colour, .flags = a->flags | (a->exact ? MI_EXACT : 0),
+				.link = a->link, .source = a->source};
 			item.plain = plain_word(l, a->text, a->length, a->glue);
 			item_push(l, &item);
 		}
@@ -868,6 +884,9 @@ static void inline_layout(struct lay *l, const struct md_node *node, int x0, int
 			pen64 = 0;
 			atom.text += cut;
 			atom.length -= cut;
+			if (atom.exact) {
+				atom.source += cut;
+			}
 			atom.width64 = width_of(l, atom.face, atom.size, atom.text, atom.length);
 			atom.glue = true;
 		}
@@ -944,7 +963,7 @@ static char *slug_make(const struct lay *l, const struct md_node *node) {
 	return slug;
 }
 
-static const struct lang *lang_for_info(const char *info) {
+const struct lang *md_lang_for_info(const char *info) {
 	static const struct {
 		const char *name, *file;
 	} known[] = {{"c", "x.c"}, {"h", "x.h"}, {"cpp", "x.cpp"}, {"c++", "x.cpp"}, {"cc", "x.cc"}, {"python", "x.py"},
@@ -973,6 +992,42 @@ static const struct lang *lang_for_info(const char *info) {
 }
 
 static void block_one(struct lay *l, int index, int x0, int x1, struct ctx ctx);
+
+/* Is this block the one being edited (its first words are in the lines of it)? */
+static bool live_owns(const struct lay *l, const struct md_node *node) {
+	return l->live != NULL && node->source != NO_SOURCE && node->source >= l->live->start &&
+		node->source <= l->live->end;
+}
+
+/* The block being edited, as it is written, here: from the left x0 in a column of the width to x1. */
+static void live_place(struct lay *l, int x0, int x1, uint32_t colour) {
+	struct md_page *page = l->page;
+	if (l->live == NULL || page->live_placed) {
+		return;
+	}
+	struct md_box box;
+	if (!md_live_box(l->live, l->m, x1 - x0, colour, &box)) {
+		l->failed = true;
+		return;
+	}
+	page->live_placed = true;
+	page->live_top = l->y;
+	if (l->live->kind == ML_PROSE) {
+		/* A thin bar in the margin says which block it is. */
+		rect_push(l, x0 - 10, l->y, 3, MAX(box.height, 1), md_colour_rule, MI_ROUND | MI_EDIT);
+	}
+	for (size_t i = 0; i < box.item_count && !l->failed; i++) {
+		struct md_item item = box.items[i];
+		item.x += x0;
+		item.y += l->y;
+		item_push(l, &item);
+	}
+	block_record(l, l->live->start, l->y, l->y + box.height, NULL);
+	l->y += box.height;
+	page->live_bottom = l->y;
+	l->y += percent(l->em, l->live->kind == ML_MONO ? 80 : 50);
+	md_box_free(&box);
+}
 
 /* A paragraph of nothing but pictures (and the breaks between them), whose pictures can be shown. */
 static bool images_only(const struct lay *l, const struct md_node *node) {
@@ -1039,7 +1094,7 @@ static void code_block(struct lay *l, const struct md_node *node, int x0, int x1
 		.colour = md_colour_code_back, .flags = MI_ROUND, .link = -1});
 	int y0 = l->y;
 	l->y += pad;
-	const struct lang *lang = node->kind == MK_CODE ? lang_for_info(node->info) : NULL;
+	const struct lang *lang = node->kind == MK_CODE ? md_lang_for_info(node->info) : NULL;
 	enum md_face face = MF_CODE;
 	int size = l->m->code_size;
 	int cell64 = MAX(1, width_of(l, face, size, "0", 1));
@@ -1048,6 +1103,8 @@ static void code_block(struct lay *l, const struct md_node *node, int x0, int x1
 	line_h += percent(line_h, 12);
 	const char *text = node->run_count > 0 ? l->doc->runs[node->run_first].text : "";
 	size_t length = node->run_count > 0 ? l->doc->runs[node->run_first].length : 0;
+	bool run_exact = node->run_count > 0 && l->doc->runs[node->run_first].exact;
+	size_t run_source = node->run_count > 0 ? l->doc->runs[node->run_first].source : 0;
 	/* A last line break does not begin another line. */
 	if (length > 0 && text[length - 1] == '\n') {
 		length--;
@@ -1061,7 +1118,9 @@ static void code_block(struct lay *l, const struct md_node *node, int x0, int x1
 		const char *line = text + at;
 		/* Tabs as spaces to the next stop of four. */
 		char *expanded = NULL;
+		bool verbatim = run_exact;
 		if (memchr(line, '\t', line_length) != NULL) {
+			verbatim = false;
 			expanded = malloc(line_length * 4 + 1);
 			size_t used = 0;
 			for (size_t i = 0; expanded != NULL && i < line_length; i++) {
@@ -1108,7 +1167,9 @@ static void code_block(struct lay *l, const struct md_node *node, int x0, int x1
 				struct md_item item = {.kind = MI_TEXT, .x = (x64 + 32) >> 6, .y = l->y + (line_h - height_of(l, face, size)) / 2 +
 					0, .width = (int)(chars * (size_t)cell64 + 32) >> 6, .height = height_of(l, face, size), .text = line + i,
 					.length = j - i, .face = face, .size = size,
-					.colour = plain_dim ? md_colour_dim : token_colour[class], .link = -1, .source = node->source};
+					.colour = plain_dim ? md_colour_dim : token_colour[class], .link = -1,
+					.source = verbatim ? run_source + (size_t)(line - text) + i : node->source,
+					.flags = verbatim ? MI_EXACT : 0};
 				(void)ascent;
 				item.plain = plain_word(l, line + i, j - i, true);
 				item_push(l, &item);
@@ -1257,6 +1318,16 @@ static void list_block(struct lay *l, int index, int x0, int x1, struct ctx ctx)
 		int text_h = height_of(l, MF_TEXT, l->m->text_size);
 		int line_h = text_h + percent(text_h, 18);
 		int marker_y = y0 + (line_h - text_h) / 2;
+		if (node->first >= 0 && live_owns(l, &l->doc->nodes[node->first])) {
+			/* The item being edited: its line as it is written, mark and all, where the bullet would be; what is
+			 * under it (a list inside it) as usual. */
+			live_place(l, x0, x1, ctx.colour);
+			struct ctx rest = inner;
+			for (int child = l->doc->nodes[node->first].next; child >= 0 && !l->failed; child = l->doc->nodes[child].next) {
+				block_one(l, child, x0 + marker_room, x1, rest);
+			}
+			continue;
+		}
 		if (node->task != 0) {
 			int box = percent(l->em, 100);
 			int bx = x0 + marker_room - box - percent(l->em, 40), by = y0 + (line_h - box) / 2;
@@ -1299,9 +1370,25 @@ static void list_block(struct lay *l, int index, int x0, int x1, struct ctx ctx)
 static void block_one(struct lay *l, int index, int x0, int x1, struct ctx ctx) {
 	const struct md_node *node = &l->doc->nodes[index];
 	int em = l->em;
+	if ((node->kind == MK_PARA || node->kind == MK_HEADING || node->kind == MK_CODE || node->kind == MK_HTML ||
+			node->kind == MK_TABLE) && live_owns(l, node)) {
+		live_place(l, x0, x1, ctx.colour);
+		return;
+	}
 	switch (node->kind) {
 	case MK_DOC:
-		block_children(l, index, x0, x1, ctx);
+		for (int child = node->first; child >= 0 && !l->failed; child = l->doc->nodes[child].next) {
+			/* A blank line being edited between two blocks, or a block the reading did not agree with: before the
+			 * first block that begins after it. */
+			if (l->live != NULL && !l->page->live_placed && l->doc->nodes[child].source != NO_SOURCE &&
+					l->doc->nodes[child].source > l->live->end) {
+				live_place(l, x0, x1, ctx.colour);
+			}
+			block_one(l, child, x0, x1, ctx);
+		}
+		if (l->live != NULL && !l->page->live_placed) {
+			live_place(l, x0, x1, ctx.colour);
+		}
 		break;
 	case MK_PARA: {
 		int y0 = l->y;
@@ -1336,6 +1423,16 @@ static void block_one(struct lay *l, int index, int x0, int x1, struct ctx ctx) 
 		break;
 	}
 	case MK_QUOTE: {
+		if (live_owns(l, node)) {
+			size_t at = l->live->start;
+			while (at < l->live->end && l->live->source[at] == ' ') {
+				at++;
+			}
+			if (at < l->live->end && l->live->source[at] == '>') {
+				live_place(l, x0, x1, ctx.colour); /* the whole quote, marks and all */
+				break;
+			}
+		}
 		int slot = item_push(l, &(struct md_item){.kind = MI_RECT, .x = x0, .y = l->y, .width = 4, .height = 0,
 			.colour = md_colour_quote_bar, .flags = MI_ROUND, .link = -1});
 		int y0 = l->y;
@@ -1381,9 +1478,9 @@ static void block_one(struct lay *l, int index, int x0, int x1, struct ctx ctx) 
 	}
 }
 
-bool md_layout(const struct md_doc *doc, const struct md_metrics *metrics, struct md_page *page) {
+bool md_layout(const struct md_doc *doc, const struct md_metrics *metrics, const struct md_live *live, struct md_page *page) {
 	memset(page, 0, sizeof(*page));
-	struct lay lay = {.doc = doc, .m = metrics, .page = page, .em = metrics->text_size};
+	struct lay lay = {.doc = doc, .m = metrics, .page = page, .em = metrics->text_size, .live = live};
 	if (doc->node_count > 0) {
 		block_one(&lay, 0, 0, metrics->width, (struct ctx){.colour = colour_text});
 	}
