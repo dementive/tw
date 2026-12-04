@@ -1447,6 +1447,11 @@ coloured. A file with a NUL or mostly not UTF-8 is a hex dump. Keys: arrows,
 j/k, PageUp/Down, Home/End, g/G, `w` wraps (Markdown does by default), `l`
 line numbers, `/` searches as it is typed (smart case; `n` and `N` go on),
 Ctrl+G goes to a line, Shift with the arrows or the wheel scrolls sideways.
+Ctrl+plus, Ctrl+minus and Ctrl with the wheel (a touchpad's scroll gathers into
+steps) make the text bigger or smaller through 22 sizes from 6 to 64, Ctrl+0
+sets it back (the plain +, - and 0 too when not editing); the size is the
+lines', the numbers' and the caret's, stays for the next file, and is in the
+status line when it is not the first.
 The colours are VS Code's Monokai (`config.h`: the background `#272822`,
 keywords, operators and preprocessor lines pink, types and built-ins cyan,
 strings yellow, numbers and constants purple, called names green, comments

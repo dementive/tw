@@ -249,6 +249,28 @@ fi
 "$view_bin" --thumbnail -s 64 "$cad/plan.dxf" "$run_dir/thumb-dxf.png" || fail "no thumbnail of a drawing"
 png_signature "$run_dir/thumb-dxf.png" || fail "the thumbnail of a drawing is not a PNG"
 
+# The size of the text: Ctrl+plus and Ctrl+minus (and the plain keys, as for a picture),
+# Ctrl+0 for the first size, and the wheel with Ctrl; the size stays for the next file.
+view zoom "$dir/a.txt"
+expect_said zoom "show $dir/a.txt text" "a text to be shown for zooming"
+at=$(mark zoom)
+press ctrl+equal
+expect_after zoom "$at" "text zoom 14" "Ctrl+= to make the text bigger"
+at=$(mark zoom)
+press ctrl+minus ctrl+minus
+expect_after zoom "$at" "text zoom 12" "Ctrl+minus to make it smaller"
+at=$(mark zoom)
+press ctrl+0
+expect_after zoom "$at" "text zoom 13" "Ctrl+0 for the first size"
+at=$(mark zoom)
+press "hold:ctrl" "wheel:-1" "hold:"
+expect_after zoom "$at" "text zoom 14" "Ctrl and the wheel up to make the text bigger"
+at=$(mark zoom)
+press minus
+expect_after zoom "$at" "text zoom 13" "the plain minus key too"
+press q
+wait "$view_pid" 2>/dev/null || true
+
 # A file that changes while it is shown: made shorter in place (a mapped file would end
 # the viewer with SIGBUS at the next byte past its new end), made longer, and replaced
 # by another of the same name. It is read again at the next key.

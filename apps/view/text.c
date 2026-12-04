@@ -114,6 +114,8 @@ struct text {
 	bool leave_quits;            /* after the question, the viewer ends rather than shows the file again */
 	char replacement[256];
 	bool text_cursor;            /* the pointer is an I-beam */
+	bool reveal_pending;         /* the size changed: the caret is brought into view when drawn next */
+	int zoom_pixels;             /* a touchpad's Ctrl scroll not yet a step */
 	bool leave_pending;          /* saving, to leave when it is done */
 	size_t search_origin;        /* where a search that is being typed began */
 	int origin_x_px, area_top;   /* where the text begins, as last drawn, for the mouse */
@@ -138,11 +140,29 @@ static size_t line_offset(const struct text *t, size_t line) {
 	return line < t->line_count ? t->lines[line] : t->size;
 }
 
+/* The size of the text: the sizes Ctrl+plus and Ctrl+minus go through, or the wheel with Ctrl; kept
+ * from one file to the next, so that flipping through a folder does not set it back. */
+static const int font_steps[] = {6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 28, 32, 36, 40, 48, 56, 64};
+static int font_step = -1;
+
+static int text_font(void) {
+	if (font_step < 0) {
+		font_step = 0;
+		for (size_t i = 0; i < sizeof(font_steps) / sizeof(font_steps[0]); i++) {
+			if (font_steps[i] <= code_size) {
+				font_step = (int)i;
+			}
+		}
+	}
+	return font_steps[font_step];
+}
+
 static struct text *paste_target;
 static void recover(struct text *t);
 static void edit_under(struct text *t, const char *s, size_t n, size_t line, size_t line_off, int first, int x64, int y);
 static void edit_over(struct text *t, const char *s, size_t n, size_t line, size_t line_off, int first, int x64, int y);
 static void edit_status(const struct text *t, char *out, size_t size);
+static void reveal(struct text *t);
 static bool edit_enter(struct text *t);
 
 /* --- Lines ---------------------------------------------------------------------------------------- */
@@ -685,7 +705,7 @@ static void text_paint(void *state, int width, int height) {
 	static size_t cell_room;
 	static uint8_t *classes, *marks;
 	static size_t class_room;
-	ui_font(code_size);
+	ui_font(text_font());
 	int line_h = ui_line_height();
 	int cell64 = ui_cell64();
 	int area_top = padding / 2, area_height = height - status_height - area_top;
@@ -704,6 +724,10 @@ static void text_paint(void *state, int width, int height) {
 	t->line_h = line_h;
 	t->cell64 = cell64;
 	t->origin_x_px = left_px;
+	if (t->reveal_pending && t->buf != NULL) {
+		t->reveal_pending = false;
+		reveal(t);
+	}
 	/* The line the cursor is on is not tracked: only the lines are drawn. */
 	size_t line = t->top;
 	int sub = t->sub;
@@ -806,8 +830,12 @@ static void text_paint(void *state, int width, int height) {
 		} else {
 			char total[32];
 			snprintf(total, sizeof(total), t->complete ? "%zu" : "%zu+", line_total(t));
-			snprintf(text, sizeof(text), "%s   line %zu of %s   %d%%%s%s", lang_name(t->lang), row_now, total, percent,
-				t->wrap ? "   wrap" : "", t->needle[0] != '\0' ? "   n/N: next/previous match" : "");
+			char zoom[24] = "";
+			if (text_font() != code_size) {
+				snprintf(zoom, sizeof(zoom), "   zoom %d%%", text_font() * 100 / code_size);
+			}
+			snprintf(text, sizeof(text), "%s   line %zu of %s   %d%%%s%s%s", lang_name(t->lang), row_now, total, percent,
+				t->wrap ? "   wrap" : "", zoom, t->needle[0] != '\0' ? "   n/N: next/previous match" : "");
 		}
 		ui_text(padding, height - status_height + (status_height - ui_line_height()) / 2, text, width - 2 * padding,
 			colour_dim);
@@ -1755,8 +1783,12 @@ static void edit_status(const struct text *t, char *out, size_t size) {
 	if (to > from) {
 		snprintf(selected, sizeof(selected), "   %zu selected", to - from);
 	}
-	snprintf(out, size, "EDIT   %s   line %zu, column %zu%s   %s%s", lang_name(t->lang), line + 1, col, selected,
-		buffer_crlf(t->buf) ? "CRLF" : "LF", buffer_modified(t->buf) ? "   modified" : "");
+	char zoom[24] = "";
+	if (text_font() != code_size) {
+		snprintf(zoom, sizeof(zoom), "   zoom %d%%", text_font() * 100 / code_size);
+	}
+	snprintf(out, size, "EDIT   %s   line %zu, column %zu%s   %s%s%s", lang_name(t->lang), line + 1, col, selected,
+		buffer_crlf(t->buf) ? "CRLF" : "LF", zoom, buffer_modified(t->buf) ? "   modified" : "");
 }
 
 /* --- What the editor draws over and under the text --- */
@@ -2070,6 +2102,48 @@ static bool edit_key(struct text *t, xkb_keysym_t sym, const char *text, unsigne
 
 /* --- Input -------------------------------------------------------------------------------------------------------- */
 
+static void zoom_text(struct text *t, int by) {
+	int before = font_step;
+	text_font();
+	if (by == 0) {
+		font_step = 0;
+		for (size_t i = 0; i < sizeof(font_steps) / sizeof(font_steps[0]); i++) {
+			if (font_steps[i] <= code_size) {
+				font_step = (int)i;
+			}
+		}
+	} else {
+		font_step = MIN(MAX(font_step + by, 0), (int)(sizeof(font_steps) / sizeof(font_steps[0])) - 1);
+	}
+	if (font_step != before) {
+		core_say("text zoom %d", font_steps[font_step]);
+		t->reveal_pending = true;
+		t->sub = 0;
+	}
+	core_redraw();
+}
+
+/* Ctrl+plus, Ctrl+minus, Ctrl+0: false for any other key. */
+static bool zoom_key(struct text *t, xkb_keysym_t sym) {
+	switch (sym) {
+	case XKB_KEY_plus:
+	case XKB_KEY_equal:
+	case XKB_KEY_KP_Add:
+		zoom_text(t, 1);
+		return true;
+	case XKB_KEY_minus:
+	case XKB_KEY_KP_Subtract:
+		zoom_text(t, -1);
+		return true;
+	case XKB_KEY_0:
+	case XKB_KEY_KP_0:
+		zoom_text(t, 0);
+		return true;
+	default:
+		return false;
+	}
+}
+
 static bool confirm_key(struct text *t, xkb_keysym_t sym);
 static bool edit_key(struct text *t, xkb_keysym_t sym, const char *text, unsigned mods);
 static void replace_all(struct text *t);
@@ -2129,11 +2203,17 @@ static bool text_key(void *state, xkb_keysym_t sym, const char *text, unsigned m
 		core_redraw();
 		return true;
 	}
+	if ((mods & WIN_CTRL) != 0 && (mods & WIN_ALT) == 0 && zoom_key(t, sym)) {
+		return true;
+	}
 	if (t->buf != NULL) {
 		return edit_key(t, sym, text, mods);
 	}
 	if (mods != 0 && mods != WIN_SHIFT) {
 		return false;
+	}
+	if (zoom_key(t, sym)) {
+		return true; /* the plain keys too, as for a picture */
 	}
 	switch (sym) {
 	case XKB_KEY_e:
@@ -2219,6 +2299,19 @@ static bool text_scroll(void *state, int x, int y, int delta, bool wheel, unsign
 	(void)x;
 	(void)y;
 	refresh(t);
+	if ((mods & WIN_CTRL) != 0) {
+		/* Ctrl and the wheel: the size of the text (up is bigger). A touchpad's pixels gather into steps. */
+		if (wheel) {
+			zoom_text(t, delta < 0 ? 1 : -1);
+		} else {
+			t->zoom_pixels += delta;
+			while (t->zoom_pixels <= -40 || t->zoom_pixels >= 40) {
+				zoom_text(t, t->zoom_pixels < 0 ? 1 : -1);
+				t->zoom_pixels += t->zoom_pixels < 0 ? 40 : -40;
+			}
+		}
+		return true;
+	}
 	if ((mods & WIN_SHIFT) != 0 && !t->wrap) {
 		t->left = MAX(0, t->left + delta * (wheel ? 8 : 1));
 		core_redraw();
