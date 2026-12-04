@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -34,7 +35,12 @@ struct mdview {
 	int column_x;                              /* the page's left in the window, in pixels */
 	int pending;                               /* a touchpad's scroll not yet a line, in pixels */
 	int hover;                                 /* the item the pointer is over that is a link, or -1 */
-	bool hand;
+	int shape;                                 /* the pointer's: 0 the arrow, 1 a hand over a link, 2 a bar over text */
+	size_t sel_anchor, sel_caret;              /* the words selected, in the page's plain text */
+	bool selecting;                            /* the button is down and dragging */
+	long long click_time;
+	size_t click_at;
+	int clicks;
 	size_t match_from, match_to;
 	bool matched;
 	size_t keep_source;                        /* the place to show again after a new layout */
@@ -84,6 +90,12 @@ static int measure_height(void *context, enum md_face face, int size) {
 	face_use(face, size);
 	return font_line_height();
 }
+
+static void selection_draw(const struct mdview *view, const struct md_item *item, const struct md_item *next, int ix, int iy);
+static bool selected(const struct mdview *view);
+static char *selection_text(const struct mdview *view, size_t *length);
+static size_t plain_at(struct mdview *view, int px, int py);
+static int line_step(const struct mdview *view);
 
 /* --- Pictures --------------------------------------------------------------------------------- */
 
@@ -423,6 +435,7 @@ bool mdview_reload(struct mdview *view, const char *text, size_t length) {
 	view->doc = doc;
 	view->laid_out = false;
 	view->matched = false;
+	view->sel_anchor = view->sel_caret = 0;
 	view->hover = -1;
 	core_redraw();
 	return true;
@@ -527,6 +540,7 @@ void mdview_paint(struct mdview *view, int x, int y, int width, int height, int 
 				}
 			}
 		} else if (item->kind == MI_TEXT) {
+			selection_draw(view, item, i + 1 < page->item_count ? &page->items[i + 1] : NULL, ix, iy);
 			if (view->matched && md_item_in(page, i, view->match_from, view->match_to)) {
 				ui_fill_px(ix - 1, iy, item->width + 2, item->height, colour_match_now);
 			}
@@ -563,6 +577,22 @@ static int line_step(const struct mdview *view) {
 }
 
 bool mdview_key(struct mdview *view, xkb_keysym_t sym, unsigned mods) {
+	if (mods == WIN_CTRL && (sym == XKB_KEY_a || sym == XKB_KEY_A)) {
+		view->sel_anchor = 0;
+		view->sel_caret = view->page.plain_length;
+		core_redraw();
+		return true;
+	}
+	if (mods == WIN_CTRL && (sym == XKB_KEY_c || sym == XKB_KEY_C || sym == XKB_KEY_Insert)) {
+		size_t length;
+		char *text = selected(view) ? selection_text(view, &length) : NULL;
+		if (text != NULL) {
+			core_clipboard_set(text, length);
+			core_say("copied page text");
+			free(text);
+		}
+		return true;
+	}
 	if (mods != 0 && mods != WIN_SHIFT) {
 		return false;
 	}
@@ -606,6 +636,92 @@ bool mdview_scroll(struct mdview *view, int delta, bool wheel) {
 		view->pending = 0;
 	}
 	return true;
+}
+
+/* --- Selecting the words of the page ------------------------------------------------------------------ */
+
+/* Where in the page's plain text a point is: in the word under it, or on the line nearest it. */
+static size_t plain_at(struct mdview *view, int px, int py) {
+	int top = view->area_y + ui_px(padding) - view->scroll;
+	const struct md_item *best = NULL;
+	long best_cost = -1;
+	for (size_t i = 0; i < view->page.item_count; i++) {
+		const struct md_item *item = &view->page.items[i];
+		if (item->kind != MI_TEXT || item->length == 0) {
+			continue;
+		}
+		int ix = view->column_x + item->x, iy = top + item->y;
+		long dy = py < iy ? iy - py : py >= iy + item->height ? py - (iy + item->height) + 1 : 0;
+		long dx = px < ix ? ix - px : px >= ix + item->width ? px - (ix + item->width) + 1 : 0;
+		long cost = dy * 100000 + dx;
+		if (best == NULL || cost < best_cost) {
+			best = item;
+			best_cost = cost;
+		}
+	}
+	if (best == NULL) {
+		return 0;
+	}
+	int rel = px - (view->column_x + best->x);
+	if (rel <= 0) {
+		return best->plain;
+	}
+	face_use(best->face, best->size);
+	size_t at = 0;
+	while (at < best->length) {
+		size_t next = at + 1;
+		while (next < best->length && ((unsigned char)best->text[next] & 0xc0) == 0x80) {
+			next++;
+		}
+		int before = ui_run_width64(best->text, at), after = ui_run_width64(best->text, next);
+		if (rel * 64 < (before + after) / 2) {
+			break;
+		}
+		at = next;
+	}
+	font_use(0);
+	return best->plain + at;
+}
+
+static bool selected(const struct mdview *view) {
+	return view->sel_anchor != view->sel_caret;
+}
+
+static void selection_range(const struct mdview *view, size_t *from, size_t *to) {
+	*from = MIN(view->sel_anchor, view->sel_caret);
+	*to = MAX(view->sel_anchor, view->sel_caret);
+}
+
+/* The words selected, in a new string. */
+static char *selection_text(const struct mdview *view, size_t *length) {
+	size_t from, to;
+	selection_range(view, &from, &to);
+	to = MIN(to, view->page.plain_length);
+	from = MIN(from, to);
+	*length = to - from;
+	return view->page.plain != NULL ? strndup(view->page.plain + from, to - from) : NULL;
+}
+
+/* The selection's colour behind the part of an item it covers, and the space after it up to the next if the
+ * selection goes on into that. */
+static void selection_draw(const struct mdview *view, const struct md_item *item, const struct md_item *next, int ix, int iy) {
+	size_t from, to;
+	selection_range(view, &from, &to);
+	if (from == to || item->plain >= to || item->plain + item->length <= from) {
+		return;
+	}
+	size_t a = from > item->plain ? from - item->plain : 0, b = MIN(to - item->plain, item->length);
+	face_use(item->face, item->size);
+	int left = ui_run_width64(item->text, a), right = ui_run_width64(item->text, b);
+	int width = ((right + 32) >> 6) - ((left + 32) >> 6);
+	if (to > item->plain + item->length) {
+		if (next != NULL && next->kind == MI_TEXT && next->y == item->y && next->x >= item->x + item->width) {
+			width = view->column_x + next->x - (ix + ((left + 32) >> 6)); /* the gap to the next word */
+		} else {
+			width += ui_px(4); /* a line break inside the selection: a little more on the right */
+		}
+	}
+	ui_fill_px(ix + ((left + 32) >> 6), iy, width, item->height, colour_selection);
 }
 
 /* The link under a point in the window, or -1. */
@@ -710,9 +826,20 @@ void mdview_reveal_source(struct mdview *view, size_t offset) {
 	}
 }
 
+static long long now_ms(void) {
+	struct timespec time;
+	clock_gettime(CLOCK_MONOTONIC, &time);
+	return (long long)time.tv_sec * 1000 + time.tv_nsec / 1000000;
+}
+
 bool mdview_button(struct mdview *view, int x, int y, unsigned button, bool pressed) {
-	if (button != BTN_LEFT || !pressed) {
+	if (button != BTN_LEFT) {
 		return false;
+	}
+	if (!pressed) {
+		bool was = view->selecting;
+		view->selecting = false;
+		return was;
 	}
 	size_t task;
 	if (task_at(view, x, y, &task)) {
@@ -721,18 +848,69 @@ bool mdview_button(struct mdview *view, int x, int y, unsigned button, bool pres
 		return true;
 	}
 	int link = link_at(view, x, y);
-	if (link < 0 || (size_t)link >= view->doc.link_count) {
+	if (link >= 0 && (size_t)link < view->doc.link_count) {
+		link_follow(view, view->doc.links[link]);
+		return true;
+	}
+	/* Words: a press puts the caret; two make a word selected and three the line. */
+	if (!view->laid_out || view->page.plain == NULL) {
 		return false;
 	}
-	link_follow(view, view->doc.links[link]);
+	size_t at = plain_at(view, ui_px(x), ui_px(y));
+	long long now = now_ms();
+	view->clicks = view->click_time != 0 && now - view->click_time < 450 && at >= view->click_at - MIN(view->click_at, 3) &&
+		at <= view->click_at + 3 ? MIN(view->clicks + 1, 3) : 1;
+	view->click_time = now;
+	view->click_at = at;
+	const char *plain = view->page.plain;
+	size_t total = view->page.plain_length;
+	if (view->clicks == 2) {
+		size_t from = at, to = at;
+		while (from > 0 && (isalnum((unsigned char)plain[from - 1]) || plain[from - 1] == '_' || (unsigned char)plain[from - 1] >= 0x80)) {
+			from--;
+		}
+		while (to < total && (isalnum((unsigned char)plain[to]) || plain[to] == '_' || (unsigned char)plain[to] >= 0x80)) {
+			to++;
+		}
+		view->sel_anchor = from;
+		view->sel_caret = to;
+	} else if (view->clicks == 3) {
+		size_t from = at, to = at;
+		while (from > 0 && plain[from - 1] != '\n') {
+			from--;
+		}
+		while (to < total && plain[to] != '\n') {
+			to++;
+		}
+		view->sel_anchor = from;
+		view->sel_caret = MIN(to + 1, total);
+	} else {
+		view->sel_anchor = view->sel_caret = at;
+	}
+	view->selecting = true;
+	view->matched = false;
+	core_redraw();
 	return true;
 }
 
 void mdview_motion(struct mdview *view, int x, int y) {
-	bool over = link_at(view, x, y) >= 0;
-	if (over != view->hand) {
-		view->hand = over;
-		core_cursor(over ? WIN_CURSOR_POINTER : WIN_CURSOR_DEFAULT);
+	if (view->selecting) {
+		/* Dragging past the top or the bottom takes the page along. */
+		if (ui_px(y) < view->area_y) {
+			scroll_to(view, view->scroll - line_step(view) / 2);
+		} else if (ui_px(y) > view->area_y + view->area_h) {
+			scroll_to(view, view->scroll + line_step(view) / 2);
+		}
+		view->sel_caret = plain_at(view, ui_px(x), ui_px(y));
+		core_redraw();
+	}
+	int shape = link_at(view, x, y) >= 0 ? 1 : 2;
+	if (view->laid_out && shape == 2 && ui_px(x) < view->column_x - ui_px(padding)) {
+		shape = 0;
+	}
+	if (shape != view->shape) {
+		view->shape = shape;
+		core_cursor(shape == 1 ? WIN_CURSOR_POINTER : shape == 2 ? WIN_CURSOR_TEXT : WIN_CURSOR_DEFAULT);
 	}
 }
 

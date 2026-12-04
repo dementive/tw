@@ -1559,7 +1559,12 @@ centred and at most `md_column` wide), follows a link (`#anchor` scrolls to
 the heading with that name, as GitHub names them; a file beside this one opens
 in a viewer; anything with `://` or `mailto:` goes to `xdg-open`, as the
 pointer, a hand over a link, shows), and finds text in the words of the page
-(`/`, `n` and `N`, as for source). The layout is done again only when the width, the
+(`/`, `n` and `N`, as for source). **The words can be selected** with the mouse (a
+double click for a word, three for a line), Ctrl+A, and copied with Ctrl+C: the
+selection is a range of the page's plain text, which the layout writes in
+reading order as it sets the words out (so a link is its words and a wrapped
+line is one line), and the item under the pointer says where in it a point
+is. The layout is done again only when the width, the
 text size or the file changes, and keeps the place by the source line at the top.
 No part of it runs while nothing happens.
 

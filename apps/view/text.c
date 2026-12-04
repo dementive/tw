@@ -2869,6 +2869,11 @@ static bool text_key(void *state, xkb_keysym_t sym, const char *text, unsigned m
 	if ((mods & WIN_CTRL) != 0 && (mods & WIN_ALT) == 0 && zoom_key(t, sym)) {
 		return true;
 	}
+#ifdef HAVE_MD4C
+	if (rendering(t) && (mods & WIN_CTRL) != 0 && mdview_key(t->md, sym, mods)) {
+		return true; /* copy and select all, on the words of the page */
+	}
+#endif
 	if (t->buf != NULL) {
 		return edit_key(t, sym, text, mods);
 	}

@@ -296,6 +296,22 @@ if grep -q HAVE_MD4C "$(dirname "$0")/../meson.build" && [ "$(ldd "$view_bin" | 
 	press Escape
 	press q
 	wait "$view_pid" 2>/dev/null || true
+	# The words of the page are selected and copied: all of them, as they read (a link as its words, code as it
+	# is), and put in the text being edited.
+	printf '# Head\n\nSome *words* and a [link](http://x.y) here.\n\n```c\nint x;\n```\n' >"$dir/copy.md"
+	view copypage "$dir/copy.md"
+	expect_said copypage "show $dir/copy.md text" "a page to copy from"
+	at=$(mark copypage)
+	press ctrl+a ctrl+c
+	expect_after copypage "$at" "copied page text" "Ctrl+A and Ctrl+C to copy the words of the page"
+	at=$(mark copypage)
+	press e
+	expect_after copypage "$at" "edit on" "e to edit after copying"
+	press ctrl+End ctrl+v ctrl+s
+	wait_until "the words of the page to have been pasted" sh -c "grep -q '^Some words and a link here\.' '$dir/copy.md' && grep -c '^int x;' '$dir/copy.md' | grep -q 2"
+	press Escape
+	press q
+	wait "$view_pid" 2>/dev/null || true
 	# A picture in a page is decoded in a child and drawn when it is ready.
 	pic=$dir/page-with-picture.md
 	printf "$png" >"$dir/pic.png"
