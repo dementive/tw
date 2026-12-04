@@ -191,6 +191,22 @@ const struct image *look_named(const char *name, int px) {
 	return icon_get(&name, 1, px);
 }
 
+void look_prefetch(const struct folder *folder, struct entry *entry, int px) {
+	if (!S_ISREG(entry->mode) || folder->trash || entry->thumb != NULL || entry->prefetch_px == px) {
+		return;
+	}
+	entry->prefetch_px = px;
+	if (entry->mime == NULL) {
+		type_work_out(folder, entry);
+	}
+	char *path = entry_path(folder, entry);
+	if (path != NULL) {
+		thumb_prefetch(path, entry->mime, entry->mtime, entry->size, px);
+		timer_arm();
+	}
+	free(path);
+}
+
 void look_retry(struct folder *folder) {
 	for (size_t i = 0; i < folder->count; i++) {
 		if (folder->entries[i].thumb_state == THUMB_PENDING) {

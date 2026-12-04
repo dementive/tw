@@ -34,6 +34,7 @@ struct entry {
 	struct image *thumb;
 	unsigned char thumb_state;
 	int thumb_px;
+	int prefetch_px;   /* the size a thumbnail was asked for ahead of being shown, or 0 */
 };
 
 enum sort_column {

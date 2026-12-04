@@ -383,6 +383,10 @@ xdg-mime default tw-view.desktop image/png image/jpeg image/webp image/gif \
     image/avif image/heic image/jxl image/svg+xml image/bmp image/tiff
 ```
 
+`meson install` also puts `tw-view.thumbnailer` in `thumbnailers/`, so that
+`tw-files` (and Thunar, through tumbler) show a picture of a 3D model and the
+first lines of source in the cache's thumbnails.
+
 Its colours, sizes and the memory it may hold are in `apps/view/config.h`.
 
 ### Wi-Fi, Bluetooth, sound and the session: Mod+Escape

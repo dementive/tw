@@ -27,6 +27,7 @@
 #include "config.h"
 #include "core.h"
 #include "proto.h"
+#include "thumb.h"
 
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 
@@ -414,7 +415,34 @@ void core_selected(size_t index) {
 
 /* --- Starting ------------------------------------------------------------------------------------------------ */
 
+/* `--thumbnail -s SIZE file out.png`, as a .thumbnailer runs it. */
+static int thumbnail_main(int argc, char **argv) {
+	int size = 256;
+	const char *paths[2] = {NULL, NULL};
+	int given = 0;
+	for (int i = 1; i < argc; i++) {
+		if (strcmp(argv[i], "--thumbnail") == 0) {
+			continue;
+		}
+		if (strcmp(argv[i], "-s") == 0 && i + 1 < argc) {
+			size = atoi(argv[++i]);
+		} else if (given < 2) {
+			paths[given++] = argv[i];
+		}
+	}
+	if (given != 2) {
+		fprintf(stderr, "usage: tw-view --thumbnail -s SIZE file out.png\n");
+		return 2;
+	}
+	return thumbnail_make(paths[0], size, paths[1]) ? 0 : 1;
+}
+
 int main(int argc, char **argv) {
+	for (int i = 1; i < argc; i++) {
+		if (strcmp(argv[i], "--thumbnail") == 0) {
+			return thumbnail_main(argc, argv);
+		}
+	}
 	char **paths = NULL;
 	size_t count = 0;
 	for (int i = 1; i < argc; i++) {

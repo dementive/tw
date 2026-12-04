@@ -218,6 +218,22 @@ if grep -q 'Sanitizer\|runtime error' "$run_dir/model.log"; then
 	fail "sanitizer report in tw-view on models"
 fi
 
+# As a thumbnailer: `--thumbnail -s SIZE file out.png`, with no window, a
+# picture of a model or of the first lines of a text, and no thumbnail of a
+# file that is neither.
+png_signature() { [ "$(head -c 8 "$1" | od -An -tx1 | tr -d ' \n')" = 89504e470d0a1a0a ]; }
+"$view_bin" --thumbnail -s 64 "$models/tetra.stl" "$run_dir/thumb-model.png" || fail "no thumbnail of a model"
+png_signature "$run_dir/thumb-model.png" || fail "the thumbnail of a model is not a PNG"
+"$view_bin" --thumbnail -s 64 "$dir/b.sh" "$run_dir/thumb-text.png" || fail "no thumbnail of a text"
+png_signature "$run_dir/thumb-text.png" || fail "the thumbnail of a text is not a PNG"
+if "$view_bin" --thumbnail -s 64 "$dir/c.bin" "$run_dir/thumb-none.png" 2>/dev/null; then
+	fail "a thumbnail was made of a binary file"
+fi
+[ ! -e "$run_dir/thumb-none.png" ] || fail "a failed thumbnail left a file"
+if "$view_bin" --thumbnail -s 64 "$models/bad.stl" "$run_dir/thumb-bad.png" 2>/dev/null; then
+	fail "a thumbnail was made of a damaged model"
+fi
+
 # A file that is not there says so, and a folder is not shown as text.
 view missing "$dir/nowhere.txt"
 expect_said missing "show $dir/nowhere.txt error" "an error page for a file that is not there"

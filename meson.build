@@ -389,6 +389,8 @@ if apps_draw
 	install_data('data/tw-control.desktop', install_dir: datadir / 'applications')
 	install_data('data/tw-files.desktop', install_dir: datadir / 'applications')
 	install_data('data/tw-view.desktop', install_dir: datadir / 'applications')
+	# Thumbnails of models and source for the shared cache (tw-files, Thunar).
+	install_data('data/tw-view.thumbnailer', install_dir: datadir / 'thumbnailers')
 	# So that the launcher offers it, as "Monitors"; only in a tw session.
 	install_data('data/tw-monitors.desktop', install_dir: datadir / 'applications')
 	# tw-files: the file manager, laid out and behaving as Thunar does, with
@@ -431,6 +433,7 @@ if apps_draw
 		'apps/view/text.c',
 		'apps/view/pic.c',
 		'apps/view/video.c',
+		'apps/view/thumb.c',
 		'apps/view/model.c',
 		'apps/view/mesh.c',
 		'apps/view/raster.c',
@@ -541,6 +544,7 @@ if not apps_draw
 		prefix / datadir / 'applications/tw-files.desktop',
 		prefix / bindir / 'tw-view',
 		prefix / datadir / 'applications/tw-view.desktop',
+		prefix / datadir / 'thumbnailers/tw-view.thumbnailer',
 		prefix / bindir / 'tw-lock',
 	]
 endif

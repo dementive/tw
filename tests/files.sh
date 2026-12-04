@@ -450,6 +450,28 @@ grep -q "pics/one.png" "$run_dir/thumb-ran" || fail "the thumbnailer was not giv
 kill "$thumbs_pid" 2>/dev/null || true
 wait "$thumbs_pid" 2>/dev/null || true
 
+# A folder longer than the window: the thumbnails just off the screen are made
+# too, so that they are there when scrolled to; not those of the whole folder.
+mkdir -p "$home/pics2"
+n=0
+while [ "$n" -lt 60 ]; do
+	printf 'not really a picture %s' "$n" >"$home/pics2/p$(printf %02d "$n").png"
+	n=$((n + 1))
+done
+: >"$run_dir/thumb-ran"
+env XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 PATH="$bin_dir" \
+	HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_DATA_HOME="$home/.local/share" \
+	XDG_DATA_DIRS="$data" XDG_CACHE_HOME="$run_dir/cache2" TW_MOUNTINFO="$run_dir/mountinfo" \
+	"$files_bin" -d "$home/pics2" >"$run_dir/ahead.log" 2>&1 &
+ahead_pid=$!
+client_pids="$client_pids $ahead_pid"
+made_count() { [ "$(wc -l <"$run_dir/thumb-ran")" -ge 12 ]; }
+wait_until "thumbnails to be made for more than the visible ones" made_count
+sleep 1
+[ "$(wc -l <"$run_dir/thumb-ran")" -lt 60 ] || fail "the thumbnails of the whole folder were made ahead, not a screenful"
+kill "$ahead_pid" 2>/dev/null || true
+wait "$ahead_pid" 2>/dev/null || true
+
 kill "$files_pid" 2>/dev/null || true
 wait "$files_pid" 2>/dev/null || true
 if grep -q 'Sanitizer\|runtime error' "$run_dir/fm.log" "$run_dir/ops.log" "$run_dir/thumbs.log"; then

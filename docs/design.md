@@ -1217,7 +1217,10 @@ time (`runner.c`: a process each, ended by a pidfd the window waits on, with
 its timeout looked at by a one-shot timer only while one runs), only for the
 entries drawn, and are given up on when the folder changes. An entry holds
 its thumbnail, scaled to the box, until it is more than a screen from
-view. Nothing runs when nothing is being made.
+view. A screenful either side of the window is asked for ahead too
+(`look_prefetch()`: only the missing ones are started, the cached are not
+read), so that thumbnails are there by the time they are scrolled to; not
+the whole folder. Nothing runs when nothing is being made.
 
 **Tabs.** A tab is a `struct view` of its own (its folder, history, zoom,
 sort, selection, scroll), so each is a whole view and the one shown is
@@ -1469,6 +1472,15 @@ perspective and orthographic, Shift with the arrows turns by 15 degrees. The
 information panel has the triangles, the size of the box, the surface and, if
 it closes, the volume. STEP and IGES (OpenCASCADE) are not done: that needs
 the 157 MB package, which is not on this machine.
+
+**Thumbnails by the viewer** (`thumb.c`). `tw-view --thumbnail -s SIZE file out.png`
+is a thumbnailer in the freedesktop.org sense, with no window and no
+compositor, and `data/tw-view.thumbnailer` (installed to `thumbnailers/`)
+names the types: a model (STL, OBJ, glTF) is drawn from a corner, smoothed,
+and the first lines of source or text are set in their colours. tw-files
+makes them through its own `thumbs.c`, Thunar through tumbler, both into the
+shared cache. Pictures and videos stay with `glycin` and `ffmpegthumbnailer`.
+PLY has no entry in shared-mime-info and so no thumbnail.
 
 **In tw-files** (`quick.c`): Space on a selected file opens it (a space goes
 into the type-ahead instead when some name has one there), Escape or Space

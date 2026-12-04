@@ -468,8 +468,8 @@ void thumbs_init(void (*changed)(void)) {
 	changed_callback = changed;
 }
 
-struct image *thumb_get(const char *path, const char *mime, time_t mtime, off_t size, int box,
-		enum thumb_state *state) {
+static struct image *lookup(const char *path, const char *mime, time_t mtime, off_t size, int box,
+		enum thumb_state *state, bool load) {
 	*state = THUMB_NONE;
 	char *root = cache_root();
 	char *uri = thumb_uri(path);
@@ -487,6 +487,10 @@ struct image *thumb_get(const char *path, const char *mime, time_t mtime, off_t 
 	char *final = class_dir != NULL ? path_join(class_dir, name) : NULL;
 	struct image *result = NULL;
 	if (final != NULL && access(final, R_OK) == 0 && valid(final, mtime, size)) {
+		if (!load) {
+			*state = THUMB_NONE; /* there is one: nothing to ask for */
+			goto out;
+		}
 		struct image *whole = image_load(final);
 		result = whole != NULL ? image_fit(whole, box, box) : NULL;
 		image_free(whole);
@@ -565,6 +569,16 @@ out:
 	free(class_dir);
 	free(final);
 	return result;
+}
+
+struct image *thumb_get(const char *path, const char *mime, time_t mtime, off_t size, int box,
+		enum thumb_state *state) {
+	return lookup(path, mime, mtime, size, box, state, true);
+}
+
+void thumb_prefetch(const char *path, const char *mime, time_t mtime, off_t size, int box) {
+	enum thumb_state state;
+	lookup(path, mime, mtime, size, box, &state, false);
 }
 
 void thumbs_cancel(void) {

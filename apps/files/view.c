@@ -722,6 +722,15 @@ void view_draw(struct view *view, int ox, int oy) {
 		}
 		}
 	}
+	/* A screenful either side is read ahead, so that thumbnails are made before they are scrolled to. */
+	if (count > 0 && !view->folder.trash) {
+		long span = last - first + 1;
+		for (long i = MAX(0, first - span); i <= MIN(count - 1, last + span); i++) {
+			if (i < first || i > last) {
+				look_prefetch(&view->folder, &view->folder.entries[i], ui_px(m->icon));
+			}
+		}
+	}
 	look_trim(&view->folder, first, last);
 	if (view->mode == VIEW_DETAILS) {
 		/* The header covers what scrolled under it. */
