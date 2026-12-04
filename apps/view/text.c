@@ -1,6 +1,10 @@
 /*
- * Text and, for what is not text, bytes: a file mapped into memory and shown
- * a screenful at a time. A line is found only when it is scrolled to (the
+ * Text and, for what is not text, bytes: a file read as it is wanted and
+ * shown a screenful at a time. It is read with pread, never mapped: a mapped
+ * file that another program makes shorter ends the viewer (SIGBUS) at the
+ * next byte read past its new end, and with pread that is only a short read.
+ * A change in the file (its size, its time, a new file of the same name) is
+ * looked for at each key and each scroll, and the file is read again. A line is found only when it is scrolled to (the
  * first 64 MB at once), so a log of a gigabyte opens as fast as a small file;
  * colours come from highlight.c, and are not worked out for the lines that
  * are not on the screen. Pressing `e` turns it into an editor for what fits
@@ -60,7 +64,12 @@ enum confirm {
 
 struct text {
 	char *path;
-	const char *data;
+	int fd;                      /* the file, open for reading */
+	ino_t ino;
+	char *ring[3];               /* copies of the lines last asked for */
+	size_t ring_cap[3];
+	unsigned ring_next;
+	bool shrunk;                 /* a read came up short: the file is shorter than it was */
 	size_t size;
 	bool hex;
 	const struct lang *lang;
@@ -138,24 +147,50 @@ static bool edit_enter(struct text *t);
 
 /* --- Lines ---------------------------------------------------------------------------------------- */
 
+/* Reads up to `length` bytes at `offset`; fewer at the end of the file. */
+static size_t file_read(const struct text *t, size_t offset, void *out, size_t length) {
+	size_t done = 0;
+	while (t->fd >= 0 && done < length) {
+		ssize_t got = pread(t->fd, (char *)out + done, length - done, (off_t)(offset + done));
+		if (got < 0 && errno == EINTR) {
+			continue;
+		}
+		if (got <= 0) {
+			break;
+		}
+		done += (size_t)got;
+	}
+	return done;
+}
+
 /* Splits more of the file into lines: up to `target` lines known, and the end
  * of the last of them. */
 static void scan_to(struct text *t, size_t target_lines, size_t target_bytes) {
+	char *chunk = NULL;
 	while (!t->complete && (t->line_count < target_lines + 2 || t->scanned < target_bytes)) {
-		size_t until = MIN(t->size, t->scanned + ((size_t)1 << 20));
-		const char *at = t->data + t->scanned;
-		while (at < t->data + until) {
-			const char *newline = memchr(at, '\n', (size_t)(t->data + until - at));
+		size_t want = MIN(t->size - MIN(t->scanned, t->size), (size_t)1 << 20);
+		if (chunk == NULL) {
+			chunk = malloc((size_t)1 << 20);
+			if (chunk == NULL) {
+				t->complete = true;
+				break;
+			}
+		}
+		size_t got = file_read(t, t->scanned, chunk, want);
+		const char *at = chunk, *end = chunk + got;
+		while (at < end) {
+			const char *newline = memchr(at, '\n', (size_t)(end - at));
 			if (newline == NULL) {
 				break;
 			}
-			size_t start = (size_t)(newline - t->data) + 1;
+			size_t start = t->scanned + (size_t)(newline - chunk) + 1;
 			if (start < t->size) {
 				if (t->line_count == t->line_room) {
 					size_t room = t->line_room == 0 ? 1024 : t->line_room * 2;
 					size_t *grown = realloc(t->lines, room * sizeof(*grown));
 					if (grown == NULL) {
 						t->complete = true;
+						free(chunk);
 						return;
 					}
 					t->lines = grown;
@@ -165,11 +200,16 @@ static void scan_to(struct text *t, size_t target_lines, size_t target_bytes) {
 			}
 			at = newline + 1;
 		}
-		t->scanned = until;
-		if (until == t->size) {
+		t->scanned += got;
+		if (got < want) {
+			t->shrunk = true; /* the file is shorter than it was: what is known is all there is */
+			t->size = t->scanned;
+		}
+		if (got < want || t->scanned >= t->size) {
 			t->complete = true;
 		}
 	}
+	free(chunk);
 }
 
 static void need_line(struct text *t, size_t line) {
@@ -193,14 +233,32 @@ static bool line_get(struct text *t, size_t line, const char **at, size_t *lengt
 	}
 	size_t start = t->lines[line];
 	size_t end = line + 1 < t->line_count ? t->lines[line + 1] : t->size;
-	if (end > start && t->data[end - 1] == '\n') {
-		end--;
+	size_t take = MIN(end > start ? end - start : 0, (size_t)line_max + 2);
+	/* A copy, in one of a few places taken in turn: what is returned is good until
+	 * the line after the next but one is asked for. */
+	unsigned slot = t->ring_next++ % 3;
+	if (t->ring_cap[slot] < take + 1) {
+		size_t cap = MAX(take + 1, (size_t)256);
+		char *grown = realloc(t->ring[slot], cap);
+		if (grown == NULL) {
+			return false;
+		}
+		t->ring[slot] = grown;
+		t->ring_cap[slot] = cap;
 	}
-	if (end > start && t->data[end - 1] == '\r') {
-		end--;
+	char *copy = t->ring[slot];
+	size_t got = file_read(t, start, copy, take);
+	if (got < take) {
+		t->shrunk = true;
 	}
-	*at = t->data + start;
-	*length = end - start;
+	if (got > 0 && copy[got - 1] == '\n') {
+		got--;
+	}
+	if (got > 0 && copy[got - 1] == '\r') {
+		got--;
+	}
+	*at = copy;
+	*length = MIN(got, (size_t)line_max);
 	return true;
 }
 
@@ -291,21 +349,20 @@ static bool text_load(struct text *t, char *error, size_t error_length) {
 		close(fd);
 		return false;
 	}
+	t->fd = fd;
 	t->size = (size_t)info.st_size;
+	t->ino = info.st_ino;
 	t->disk_time = info.st_mtim;
 	t->disk_size = info.st_size;
-	if (t->size > 0) {
-		void *map = mmap(NULL, t->size, PROT_READ, MAP_PRIVATE, fd, 0);
-		if (map == MAP_FAILED) {
-			snprintf(error, error_length, "Cannot map it: %s", strerror(errno));
-			close(fd);
-			return false;
-		}
-		t->data = map;
-	}
-	close(fd);
+	t->shrunk = false;
 	size_t head = MIN(t->size, (size_t)65536);
-	const unsigned char *bytes = (const unsigned char *)t->data;
+	unsigned char *head_bytes = malloc(head + 1);
+	if (head_bytes == NULL) {
+		snprintf(error, error_length, "Out of memory");
+		return false;
+	}
+	head = file_read(t, 0, head_bytes, head);
+	const unsigned char *bytes = head_bytes;
 	if (head >= 3 && memcmp(bytes, "\xef\xbb\xbf", 3) == 0) {
 		t->bom = 3;
 	}
@@ -335,7 +392,7 @@ static bool text_load(struct text *t, char *error, size_t error_length) {
 	t->wrap = false;
 	t->numbers = true;
 	if (!t->hex) {
-		t->lang = lang_find(path, t->data, head);
+		t->lang = lang_find(path, (const char *)head_bytes, head);
 		t->highlight = t->lang != NULL && t->size <= highlight_max;
 		t->wrap = t->lang != NULL && strcmp(lang_name(t->lang), "Markdown") == 0;
 		t->lines = malloc(1024 * sizeof(*t->lines));
@@ -344,6 +401,7 @@ static bool text_load(struct text *t, char *error, size_t error_length) {
 		t->states_cap = 1024;
 		if (t->lines == NULL || t->states == NULL) {
 			snprintf(error, error_length, "Out of memory");
+			free(head_bytes);
 			return false;
 		}
 		if (t->size > 0) {
@@ -355,6 +413,7 @@ static bool text_load(struct text *t, char *error, size_t error_length) {
 		t->states_done = 1;
 		scan_to(t, 0, MIN(t->size, (size_t)index_eager));
 	}
+	free(head_bytes);
 	t->match = 0;
 	return true;
 }
@@ -366,6 +425,7 @@ static void *text_open(const char *path, char *error, size_t error_length) {
 	}
 	t->path = strdup(path);
 	t->want_col = -1;
+	t->fd = -1;
 	if (t->path == NULL || !text_load(t, error, error_length)) {
 		text_close(t);
 		return NULL;
@@ -375,8 +435,11 @@ static void *text_open(const char *path, char *error, size_t error_length) {
 
 static void text_close(void *state) {
 	struct text *t = state;
-	if (t->data != NULL) {
-		munmap((void *)t->data, t->size);
+	if (t->fd >= 0) {
+		close(t->fd);
+	}
+	for (int i = 0; i < 3; i++) {
+		free(t->ring[i]);
 	}
 	if (t->buf != NULL) {
 		if (buffer_modified(t->buf)) {
@@ -596,9 +659,11 @@ static void draw_hex_row(struct text *t, size_t row, int x64, int y) {
 	int cell64 = ui_cell64();
 	ui_run_px((x64 + 32) >> 6, y, hex, (size_t)used, colour_dim);
 	used = 0;
+	unsigned char row_bytes[hex_per_row];
+	size_t have = file_read(t, offset, row_bytes, hex_per_row);
 	for (int i = 0; i < (int)hex_per_row; i++) {
-		if (offset + (size_t)i < t->size) {
-			unsigned char c = (unsigned char)t->data[offset + (size_t)i];
+		if ((size_t)i < have) {
+			unsigned char c = row_bytes[i];
 			used += snprintf(hex + used, sizeof(hex) - (size_t)used, "%02x ", c);
 			ascii[i] = c >= 0x20 && c < 0x7f ? (char)c : '.';
 		} else {
@@ -656,6 +721,8 @@ static void text_paint(void *state, int width, int height) {
 		}
 		const char *s;
 		size_t n;
+		/* The colours' state first: working it out reads other lines, and the copy of this one is made after. */
+		uint8_t line_state = t->highlight ? state_at(t, line) : 0;
 		if (!line_get(t, line, &s, &n)) {
 			break;
 		}
@@ -669,7 +736,7 @@ static void text_paint(void *state, int width, int height) {
 			}
 		}
 		if (t->highlight) {
-			lang_line(t->lang, state_at(t, line), s, shown, classes);
+			lang_line(t->lang, line_state, s, shown, classes);
 		} else {
 			memset(classes, 0, shown);
 		}
@@ -727,6 +794,9 @@ static void text_paint(void *state, int width, int height) {
 		edit_status(t, text, sizeof(text));
 		ui_text(padding, height - status_height + (status_height - ui_line_height()) / 2, text, width - 2 * padding,
 			t->notice[0] != '\0' ? colour_accent : colour_dim);
+	} else if (t->notice[0] != '\0') {
+		ui_text(padding, height - status_height + (status_height - ui_line_height()) / 2, t->notice,
+			width - 2 * padding, colour_accent);
 	} else {
 		char text[200];
 		size_t row_now = t->top + 1;
@@ -798,6 +868,49 @@ static const char *find_bytes(const struct text *t, const char *from, const char
 	return NULL;
 }
 
+/* The first (or last) place the needle is within [from, to) of the file, read a megabyte at a time. */
+static bool file_find(const struct text *t, size_t from, size_t to, bool backward, size_t *at) {
+	size_t length = strlen(t->needle), block = (size_t)1 << 20;
+	if (length == 0 || to <= from || to - from < length) {
+		return false;
+	}
+	char *chunk = malloc(block + length);
+	if (chunk == NULL) {
+		return false;
+	}
+	bool found = false;
+	if (!backward) {
+		for (size_t begin = from; begin < to && !found;) {
+			size_t want = MIN(block + length - 1, to - begin), got = file_read(t, begin, chunk, want);
+			const char *hit = find_bytes(t, chunk, chunk + got, false);
+			if (hit != NULL) {
+				*at = begin + (size_t)(hit - chunk);
+				found = true;
+			}
+			if (got < want || begin + want >= to) {
+				break;
+			}
+			begin += block; /* the next block starts a needle's length less one back: a match across is found */
+		}
+	} else {
+		for (size_t end = to; end > from && !found;) {
+			size_t begin = end - from > block + length - 1 ? end - (block + length - 1) : from;
+			size_t want = end - begin, got = file_read(t, begin, chunk, want);
+			const char *hit = find_bytes(t, chunk, chunk + got, true);
+			if (hit != NULL) {
+				*at = begin + (size_t)(hit - chunk);
+				found = true;
+			}
+			if (begin == from || got < want) {
+				break;
+			}
+			end = begin + length - 1;
+		}
+	}
+	free(chunk);
+	return found;
+}
+
 /* Goes to the next (or previous) match from where the last one was. */
 static void edit_search(struct text *t, bool backward);
 
@@ -806,31 +919,26 @@ static void search_next(struct text *t, bool backward) {
 		edit_search(t, backward);
 		return;
 	}
-	if (t->needle[0] == '\0' || t->data == NULL) {
+	if (t->needle[0] == '\0' || t->size == 0) {
 		return;
 	}
 	size_t from = t->matched ? t->match : (t->hex ? t->top * hex_per_row : (t->top < t->line_count ? t->lines[t->top] : 0));
-	const char *start = t->data, *found;
-	size_t length = strlen(t->needle);
+	size_t length = strlen(t->needle), at = 0;
+	bool found;
 	if (!backward) {
 		size_t begin = MIN(t->matched ? from + 1 : from, t->size);
-		found = find_bytes(t, start + begin, start + t->size, false);
-		if (found == NULL) {
-			found = find_bytes(t, start, start + t->size, false); /* round to the top */
-		}
+		found = file_find(t, begin, t->size, false, &at) || file_find(t, 0, t->size, false, &at); /* round to the top */
 	} else {
 		size_t end = MIN(from + length - 1 > t->size ? t->size : from + length - 1, t->size);
-		found = from > 0 ? find_bytes(t, start, start + end, true) : NULL;
-		if (found == NULL) {
-			found = find_bytes(t, start, start + t->size, true);
-		}
+		found = (from > 0 && file_find(t, 0, end, true, &at)) || file_find(t, 0, t->size, true, &at);
 	}
-	if (found == NULL) {
+	if (!found) {
 		t->matched = false;
 		return;
 	}
 	t->matched = true;
-	t->match = (size_t)(found - start);
+	t->match = at;
+	core_say("found %zu", at);
 	if (t->hex) {
 		t->top = t->match / hex_per_row;
 		scroll_rows(t, -(long)(t->rows / 3));
@@ -1412,12 +1520,15 @@ static bool edit_enter_checked(struct text *t) {
 static void remap(struct text *t) {
 	bool wrap = t->wrap, numbers = t->numbers;
 	size_t top = t->top;
-	if (t->data != NULL) {
-		munmap((void *)t->data, t->size);
+	if (t->fd >= 0) {
+		close(t->fd);
 	}
 	free(t->lines);
 	free(t->states);
-	t->data = NULL;
+	t->fd = -1;
+	t->hex = false;
+	t->matched = false;
+	t->shrunk = false;
 	t->lines = NULL;
 	t->states = NULL;
 	t->size = t->line_count = t->line_room = t->scanned = t->states_done = t->states_cap = t->bom = 0;
@@ -1432,6 +1543,26 @@ static void remap(struct text *t) {
 	need_line(t, top);
 	t->top = MIN(top, t->line_count > 0 ? t->line_count - 1 : 0);
 	t->sub = 0;
+}
+
+/* The file has been changed, made shorter or put in place of by another since it was read? Then it
+ * is read again, here and where the person was. Asked at each key and scroll, never on a timer. */
+static void refresh(struct text *t) {
+	if (t->buf != NULL || t->fd < 0) {
+		return;
+	}
+	struct stat now;
+	bool gone = stat(t->path, &now) != 0;
+	if (!t->shrunk && !gone && now.st_ino == t->ino && now.st_size == t->disk_size &&
+			now.st_mtim.tv_sec == t->disk_time.tv_sec && now.st_mtim.tv_nsec == t->disk_time.tv_nsec) {
+		return;
+	}
+	remap(t);
+	core_say("reloaded");
+	if (t->notice[0] == '\0') {
+		snprintf(t->notice, sizeof(t->notice), "The file changed: shown again");
+	}
+	core_redraw();
 }
 
 /* Where text that was not saved goes when the viewer ends: not lost. */
@@ -1946,6 +2077,10 @@ static void edit_run_editor(struct text *t);
 
 static bool text_key(void *state, xkb_keysym_t sym, const char *text, unsigned mods) {
 	struct text *t = state;
+	if (t->buf == NULL) {
+		t->notice[0] = '\0';
+		refresh(t);
+	}
 	if (t->confirm != CONFIRM_NONE) {
 		return confirm_key(t, sym);
 	}
@@ -2083,6 +2218,7 @@ static bool text_scroll(void *state, int x, int y, int delta, bool wheel, unsign
 	struct text *t = state;
 	(void)x;
 	(void)y;
+	refresh(t);
 	if ((mods & WIN_SHIFT) != 0 && !t->wrap) {
 		t->left = MAX(0, t->left + delta * (wheel ? 8 : 1));
 		core_redraw();

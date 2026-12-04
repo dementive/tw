@@ -1423,7 +1423,17 @@ show is the viewer's again when the next arrives, so there are two, no frame
 is torn and none is copied twice. With nothing to do both processes are in
 `poll` with no timeout.
 
-**Text** (`text.c`, `highlight.c`). The file is mapped, not read. A line is
+**Text** (`text.c`, `highlight.c`). The file is read as it is wanted, with
+`pread`, **never mapped**: a mapped file that another program makes shorter
+ends the viewer with SIGBUS at the next byte past its new end (a log being
+rotated), and with `pread` that is a short read. A line is copied out when
+it is drawn, and the index of where lines start is built a megabyte at a
+time; searching reads in blocks that overlap by a needle's length so that a
+match across two is found. At each key and each scroll (never on a timer, so
+idle stays zero) the file's size, time and inode are compared with what was
+read, and if they differ, or a read came up short, it is read again, in
+the place the person was, with "The file changed: shown again" in the status
+line. A line is
 found only when it is scrolled to (the first 64 MB are split at once), so a
 log of a gigabyte opens at once and Home, End and the scrollbar still work;
 the colours of a line need what is open from the lines before it (a block

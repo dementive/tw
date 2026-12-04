@@ -249,6 +249,51 @@ fi
 "$view_bin" --thumbnail -s 64 "$cad/plan.dxf" "$run_dir/thumb-dxf.png" || fail "no thumbnail of a drawing"
 png_signature "$run_dir/thumb-dxf.png" || fail "the thumbnail of a drawing is not a PNG"
 
+# A file that changes while it is shown: made shorter in place (a mapped file would end
+# the viewer with SIGBUS at the next byte past its new end), made longer, and replaced
+# by another of the same name. It is read again at the next key.
+big=$dir/changing.log
+i=0
+while [ "$i" -lt 200000 ]; do
+	echo "row $i of a long file that will shrink"
+	i=$((i + 1))
+done >"$big"
+view changing "$big"
+expect_said changing "show $big text" "a long file to be shown"
+press End
+at=$(mark changing)
+printf 'short\n' >"$big"
+press Home
+expect_after changing "$at" "reloaded" "a file made shorter to be read again"
+sleep 0.3
+kill -0 "$view_pid" 2>/dev/null || fail "tw-view ended when its file was made shorter"
+sleep 1.1
+at=$(mark changing)
+printf 'more\nlines\n' >>"$big"
+press Down
+expect_after changing "$at" "reloaded" "a file made longer to be read again"
+at=$(mark changing)
+printf 'a new file\n' >"$big.new"
+mv "$big.new" "$big"
+press Down
+expect_after changing "$at" "reloaded" "a file put in place of by another to be read again"
+kill -0 "$view_pid" 2>/dev/null || fail "tw-view ended when its file was replaced"
+press q
+wait "$view_pid" 2>/dev/null || true
+
+# Finding text reads the file in blocks: a match across the end of one is found.
+wide=$dir/wide.txt
+head -c 1048573 /dev/zero | tr '\000' x >"$wide"
+printf 'needle' >>"$wide"
+head -c 50000 /dev/zero | tr '\000' y >>"$wide"
+printf '\n' >>"$wide"
+view wide "$wide"
+expect_said wide "show $wide text" "a file with one very long line"
+press slash n e e d l e Return
+expect_said wide "found 1048573" "a match across a block to be found"
+press Escape Escape
+wait "$view_pid" 2>/dev/null || true
+
 # As a thumbnailer: `--thumbnail -s SIZE file out.png`, with no window, a
 # picture of a model or of the first lines of a text, and no thumbnail of a
 # file that is neither.
