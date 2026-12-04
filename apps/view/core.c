@@ -120,6 +120,8 @@ const char *core_current_path(void) {
 	return file_index < file_count ? files[file_index] : NULL;
 }
 
+static bool unsaved;
+
 static void title_update(void) {
 	const char *path = core_current_path();
 	char title[600];
@@ -128,11 +130,19 @@ static void title_update(void) {
 		return;
 	}
 	if (file_count > 1) {
-		snprintf(title, sizeof(title), "%s (%zu of %zu)", path_base(path), file_index + 1, file_count);
+		snprintf(title, sizeof(title), "%s%s (%zu of %zu)", unsaved ? "\xe2\x80\xa2 " : "", path_base(path), file_index + 1, file_count);
 	} else {
-		snprintf(title, sizeof(title), "%s", path_base(path));
+		snprintf(title, sizeof(title), "%s%s", unsaved ? "\xe2\x80\xa2 " : "", path_base(path));
 	}
 	core_title(title);
+}
+
+void core_modified(bool on) {
+	if (on != unsaved) {
+		unsaved = on;
+		title_update();
+		core_unsaved(on);
+	}
 }
 
 static void close_current(void) {
@@ -141,6 +151,7 @@ static void close_current(void) {
 	}
 	renderer = NULL;
 	state = NULL;
+	core_modified(false);
 	core_timer(0);
 	error[0] = '\0';
 	info_open = false;

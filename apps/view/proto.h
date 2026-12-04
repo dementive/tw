@@ -23,6 +23,7 @@ enum vp_type {
 	VP_SCROLL,      /* a, b = x, y; c = amount; d = wheel notches (else pixels); e = modifiers */
 	VP_RELEASE,     /* a = the picture that has been copied and may be drawn on again */
 	VP_CLOSE,       /* end */
+	VP_CLIP_DATA,   /* the clipboard asked for: fd: a memfd of its text, or none if it has none; a = its length */
 	/* From the viewer. */
 	VP_BUFFERS,     /* fds: the two pictures; a, b = their width and height in pixels */
 	VP_FRAME,       /* a = the picture that is ready */
@@ -31,6 +32,9 @@ enum vp_type {
 	VP_INHIBIT,     /* a = 1 while the screen is to be kept on (a video plays), 0 after */
 	VP_SELECT,      /* a = the file now shown, as an index into the list */
 	VP_QUIT,        /* the viewer is done: Escape, Space */
+	VP_CLIP_SET,    /* fd: a memfd of text for the clipboard; a = its length */
+	VP_CLIP_GET,    /* wants what the clipboard has: answered with VP_CLIP_DATA */
+	VP_MODIFIED,    /* a = 1 while there are changes not saved, 0 after: the file manager keeps the viewer open */
 };
 
 enum {

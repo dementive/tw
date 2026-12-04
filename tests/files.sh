@@ -476,6 +476,37 @@ press Escape
 expect_after ops "$at" "quick closed" "Escape to close Quick Look"
 no_viewers() { [ -z "$(viewers)" ]; }
 wait_until "the viewer to be gone" no_viewers
+# Editing inside Quick Look: `e` makes the text editable, the keys and the clipboard go
+# through the window, Ctrl+S saves, and while there are changes not saved a click away
+# does not close the viewer.
+at=$(mark ops)
+press space
+expect_after ops "$at" "quick frame" "Space to open Quick Look again"
+at=$(mark ops)
+press e x y
+expect_after ops "$at" "edit on" "e to edit inside Quick Look"
+at=$(mark ops)
+press ctrl+s
+expect_after ops "$at" "saved $work/zz-first.txt" "Ctrl+S to save inside Quick Look"
+wait_until "the edit to be in the file" sh -c "[ \"\$(head -1 '$work/zz-first.txt')\" = xyline\\ one ]"
+# Copy and paste go through the file manager's window.
+press ctrl+a ctrl+c ctrl+End ctrl+v
+sleep 0.4 # the text comes back from this window to the viewer
+press ctrl+s
+wait_until "the pasted text to be in the file" sh -c "[ \"\$(grep -c 'line two' '$work/zz-first.txt')\" = 2 ]"
+# Unsaved changes: a click on the side pane does not close the viewer.
+press z
+at=$(mark ops)
+pointer_to 60 85
+click
+sleep 0.4
+! tail -n +"$(($at + 1))" "$run_dir/ops.log" | grep -qx "quick closed" || fail "a click closed the viewer that has changes not saved"
+press ctrl+s Escape
+at=$(mark ops)
+press Escape
+expect_after ops "$at" "quick closed" "Escape twice to leave the editor and Quick Look"
+wait_until "the viewer to be gone" no_viewers
+
 # A video inside the window: libmpv draws into the viewer's picture, frames come
 # over, and ending Quick Look ends the player too.
 if command -v ffmpeg >/dev/null 2>&1; then

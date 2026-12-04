@@ -68,6 +68,17 @@ void core_watch(int fd, void (*ready)(void));
 void core_inhibit(bool on);
 /* The viewer is done. */
 void core_quit(void);
+/* The clipboard, for editing. Setting it takes `length` bytes of text; asking calls
+ * `done` with what it has (NULL and 0 if nothing), at once or when it is told. */
+void core_clipboard_set(const char *text, size_t length);
+void core_clipboard_get(void (*done)(const char *text, size_t length));
+/* Changes not saved are there, or are not: the title says so, and the file
+ * manager does not close the viewer from under them. */
+void core_modified(bool on);
+/* The front end is told (the file manager keeps the viewer open). */
+void core_unsaved(bool on);
+/* Runs a program that outlives the viewer. */
+void core_spawn(char *const argv[]);
 /* Another file is shown: the file manager follows (embedded). */
 void core_selected(size_t index);
 /* Opens the file in a window of its own (the viewer then quits if embedded). */

@@ -110,6 +110,10 @@ static void spawn(char *const argv[]) {
 	}
 }
 
+void core_spawn(char *const argv[]) {
+	spawn(argv);
+}
+
 void core_open_window(const char *path) {
 	spawn((char *[]){"tw-view", (char *)path, NULL});
 	core_quit();
@@ -223,8 +227,37 @@ static void files_received(const struct vp_msg *message, int fd) {
 	}
 }
 
+/* The text of a memfd, in a new string. */
+static char *memfd_text(int fd, size_t length) {
+	struct stat info;
+	if (fstat(fd, &info) != 0 || (size_t)info.st_size < length) {
+		return NULL;
+	}
+	char *text = malloc(length + 1);
+	if (text != NULL && pread(fd, text, length, 0) != (ssize_t)length) {
+		free(text);
+		return NULL;
+	}
+	if (text != NULL) {
+		text[length] = '\0';
+	}
+	return text;
+}
+
+static void (*clipboard_done)(const char *text, size_t length);
+
 static void embedded_message(const struct vp_msg *message, int *fds, int fd_count) {
 	switch ((enum vp_type)message->type) {
+	case VP_CLIP_DATA: {
+		void (*done)(const char *, size_t) = clipboard_done;
+		clipboard_done = NULL;
+		char *text = fd_count == 1 && message->a > 0 ? memfd_text(fds[0], (size_t)message->a) : NULL;
+		if (done != NULL) {
+			done(text, text != NULL ? (size_t)message->a : 0);
+		}
+		free(text);
+		break;
+	}
 	case VP_FILES:
 		if (fd_count == 1) {
 			files_received(message, fds[0]);
@@ -404,6 +437,49 @@ void core_quit(void) {
 		running = false;
 	} else {
 		win_quit();
+	}
+}
+
+/* --- The clipboard and the file not being saved ----------------------------------------------------------- */
+
+static const char clipboard_types[2][32] = {"text/plain;charset=utf-8", "text/plain"};
+
+void core_clipboard_set(const char *text, size_t length) {
+	if (!embedded) {
+		const struct win_mime types[] = {{clipboard_types[0], text}, {clipboard_types[1], text}};
+		win_clipboard_set(types, 2);
+		return;
+	}
+	int fd = memfd_create("tw-view-clip", MFD_CLOEXEC);
+	if (fd >= 0 && (ftruncate(fd, (off_t)length) != 0 || write(fd, text, length) != (ssize_t)length)) {
+		close(fd);
+		fd = -1;
+	}
+	if (fd >= 0) {
+		struct vp_msg message = vp_make(VP_CLIP_SET, (int)length, 0, 0, 0, 0);
+		vp_send(socket_fd, &message, &fd, 1);
+		close(fd);
+	}
+}
+
+void core_clipboard_get(void (*done)(const char *text, size_t length)) {
+	if (!embedded) {
+		size_t length = 0;
+		char *text = win_clipboard_get(clipboard_types[0], &length);
+		if (text == NULL) {
+			text = win_clipboard_get(clipboard_types[1], &length);
+		}
+		done(text, text != NULL ? length : 0);
+		free(text);
+		return;
+	}
+	clipboard_done = done;
+	send_simple(VP_CLIP_GET, 0);
+}
+
+void core_unsaved(bool on) {
+	if (embedded) {
+		send_simple(VP_MODIFIED, on ? 1 : 0);
 	}
 }
 

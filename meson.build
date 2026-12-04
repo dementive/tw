@@ -448,6 +448,7 @@ if apps_draw
 		'apps/view/exif.c',
 		'apps/view/highlight.c',
 		'apps/view/proto.c',
+		'apps/common/buffer.c',
 		'apps/common/win.c',
 		'apps/common/draw.c',
 		'apps/common/ui.c',
@@ -614,6 +615,14 @@ test('view-parts', executable(
 	dependencies: [libpng, libm] + view_codecs,
 ))
 
+# The text buffer of the viewer's editor: edits, undo, lines, line endings.
+test('buffer', executable(
+	'buffer-test',
+	'tests/buffer_test.c',
+	'apps/common/buffer.c',
+	include_directories: 'apps/common',
+))
+
 # The D-Bus messages of tw-notify: reading ones that are cut short or wrong.
 test('bus', executable(
 	'bus-test',
@@ -730,6 +739,8 @@ headless_tests = {
 	'files': [tw, test_client, test_keys, tw_files, tw_view],
 	# tw-view in a window of its own: files, arrows, search, information
 	'view': [tw, test_client, test_keys, tw_view],
+	# tw-view as an editor: typing, undo, clipboard, saving, what it must not touch
+	'edit': [tw, test_client, test_keys, tw_view],
 	# the lock screen: tw-lock against a PAM stack of the test's own
 	'lock': [tw, test_client, test_keys, tw_lock],
 }

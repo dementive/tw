@@ -29,9 +29,15 @@ static int shown = -1;                 /* the buffer on show, which the viewer m
 static int sent_width, sent_height, sent_scale;
 static size_t *map;                    /* the entry of each file in the list */
 static size_t map_count;
+static enum win_cursor viewer_cursor;   /* what the viewer asked the pointer to look like over it */
+static bool modified;                  /* the viewer is editing and has changes not saved */
 
 bool quick_is_open(void) {
 	return child != 0;
+}
+
+bool quick_modified(void) {
+	return child != 0 && modified;
 }
 
 static void buffers_drop(void) {
@@ -73,6 +79,8 @@ void quick_close(void) {
 	map = NULL;
 	map_count = 0;
 	sent_width = sent_height = 0;
+	modified = false;
+	viewer_cursor = WIN_CURSOR_DEFAULT;
 	title_restore();
 	win_inhibit(false);
 	win_content_video(false);
@@ -127,13 +135,50 @@ static void ready(void) {
 			win_title(message.text);
 			break;
 		case VP_CURSOR:
-			win_cursor((enum win_cursor)message.a);
+			viewer_cursor = (enum win_cursor)message.a;
+			win_cursor(viewer_cursor);
 			break;
 		case VP_INHIBIT:
 			/* A video is playing: the screen stays on, and tw does not slow the window. */
 			win_inhibit(message.a != 0);
 			win_content_video(message.a != 0);
 			break;
+		case VP_MODIFIED:
+			modified = message.a != 0;
+			break;
+		case VP_CLIP_SET:
+			if (fd_count == 1 && message.a > 0) {
+				char *text = malloc((size_t)message.a + 1);
+				if (text != NULL && pread(fds[0], text, (size_t)message.a, 0) == (ssize_t)message.a) {
+					text[message.a] = '\0';
+					const struct win_mime types[] = {{"text/plain;charset=utf-8", text}, {"text/plain", text}};
+					win_clipboard_set(types, 2);
+				}
+				free(text);
+			}
+			break;
+		case VP_CLIP_GET: {
+			size_t length = 0;
+			char *text = win_clipboard_get("text/plain;charset=utf-8", &length);
+			if (text == NULL) {
+				text = win_clipboard_get("text/plain", &length);
+			}
+			int fd = -1;
+			if (text != NULL && length > 0 && length < (size_t)1 << 30) {
+				fd = memfd_create("tw-files-clip", MFD_CLOEXEC);
+				if (fd >= 0 && (ftruncate(fd, (off_t)length) != 0 || write(fd, text, length) != (ssize_t)length)) {
+					close(fd);
+					fd = -1;
+				}
+			}
+			struct vp_msg answer = vp_make(VP_CLIP_DATA, fd >= 0 ? (int)length : 0, 0, 0, 0, 0);
+			vp_send(socket_fd, &answer, fd >= 0 ? &fd : NULL, fd >= 0 ? 1 : 0);
+			if (fd >= 0) {
+				close(fd);
+			}
+			free(text);
+			break;
+		}
 		case VP_SELECT:
 			select_entry(message.a);
 			win_redraw();
@@ -316,6 +361,7 @@ void quick_button(int x, int y, unsigned button, bool pressed, unsigned mods) {
 
 void quick_motion(int x, int y, unsigned mods) {
 	if (socket_fd >= 0 && inside(x, y)) {
+		win_cursor(viewer_cursor); /* over the viewer again: its pointer, not the one the pane had */
 		struct vp_msg message = vp_make(VP_MOTION, x - view_area.x, y - view_area.y, 0, 0, (int)mods);
 		vp_send(socket_fd, &message, NULL, 0);
 	}

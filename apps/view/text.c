@@ -3,19 +3,27 @@
  * a screenful at a time. A line is found only when it is scrolled to (the
  * first 64 MB at once), so a log of a gigabyte opens as fast as a small file;
  * colours come from highlight.c, and are not worked out for the lines that
- * are not on the screen.
+ * are not on the screen. Pressing `e` turns it into an editor for what fits
+ * in memory (apps/common/buffer.c holds the text): the same drawing, with a
+ * caret, a selection, and the changes made to the text, not to the file, until
+ * they are saved.
  */
 #define _GNU_SOURCE
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/input-event-codes.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
+#include "../common/buffer.h"
+#include "../common/path.h"
 #include "../common/ui.h"
 #include "config.h"
 #include "core.h"
@@ -39,6 +47,15 @@ enum prompt {
 	PROMPT_NONE,
 	PROMPT_SEARCH,
 	PROMPT_GOTO,
+	PROMPT_REPLACE,      /* the text to be replaced... */
+	PROMPT_REPLACE_WITH, /* ...and what it is replaced with */
+};
+
+/* A question answered with one key. */
+enum confirm {
+	CONFIRM_NONE,
+	CONFIRM_LEAVE,       /* changes not saved: save, discard, or go on editing */
+	CONFIRM_OVERWRITE,   /* the file has changed on disk since it was read */
 };
 
 struct text {
@@ -70,7 +87,54 @@ struct text {
 	char needle[256];
 	size_t match;                /* where the match last gone to is, in bytes */
 	bool matched;
+
+	/* Editing, while `buf` is there: the text is in it and `data` and `lines` are not looked at. */
+	struct buffer *buf;
+	size_t caret, anchor;        /* the selection is between them; the caret is the one that moves */
+	int want_col;                /* the column Up and Down keep to, or -1 */
+	bool selecting;              /* the left button is down and dragging */
+	int clicks;
+	long long click_time;
+	size_t click_at;
+	bool indent_tabs;
+	int indent_width;
+	struct timespec disk_time;   /* the file as it was when read or last saved */
+	off_t disk_size;
+	char notice[160];            /* what went wrong or right, in the status line until the next key */
+	enum confirm confirm;
+	bool leave_quits;            /* after the question, the viewer ends rather than shows the file again */
+	char replacement[256];
+	bool text_cursor;            /* the pointer is an I-beam */
+	bool leave_pending;          /* saving, to leave when it is done */
+	size_t search_origin;        /* where a search that is being typed began */
+	int origin_x_px, area_top;   /* where the text begins, as last drawn, for the mouse */
+	int line_h, cell64;
 };
+
+/* --- What is there, from the file or from the editor ---------------------------------------------------- */
+
+static size_t line_total(const struct text *t) {
+	return t->buf != NULL ? buffer_lines(t->buf) : t->line_count;
+}
+
+static size_t data_size(const struct text *t) {
+	return t->buf != NULL ? buffer_length(t->buf) : t->size;
+}
+
+/* Where a line begins, in bytes. */
+static size_t line_offset(const struct text *t, size_t line) {
+	if (t->buf != NULL) {
+		return buffer_line_start(t->buf, line);
+	}
+	return line < t->line_count ? t->lines[line] : t->size;
+}
+
+static struct text *paste_target;
+static void recover(struct text *t);
+static void edit_under(struct text *t, const char *s, size_t n, size_t line, size_t line_off, int first, int x64, int y);
+static void edit_over(struct text *t, const char *s, size_t n, size_t line, size_t line_off, int first, int x64, int y);
+static void edit_status(const struct text *t, char *out, size_t size);
+static bool edit_enter(struct text *t);
 
 /* --- Lines ---------------------------------------------------------------------------------------- */
 
@@ -109,11 +173,20 @@ static void scan_to(struct text *t, size_t target_lines, size_t target_bytes) {
 }
 
 static void need_line(struct text *t, size_t line) {
-	scan_to(t, line, 0);
+	if (t->buf == NULL) {
+		scan_to(t, line, 0);
+	}
 }
 
 /* The bytes of a line, without its line break. False beyond the last. */
 static bool line_get(struct text *t, size_t line, const char **at, size_t *length) {
+	if (t->buf != NULL) {
+		if (line >= buffer_lines(t->buf)) {
+			return false;
+		}
+		*at = buffer_line(t->buf, line, length);
+		return true;
+	}
 	need_line(t, line);
 	if (line >= t->line_count) {
 		return false;
@@ -137,7 +210,7 @@ static uint8_t state_at(struct text *t, size_t line) {
 		return 0;
 	}
 	need_line(t, line);
-	if (line >= t->line_count) {
+	if (line >= line_total(t)) {
 		return 0;
 	}
 	while (t->states_done <= line) {
@@ -196,7 +269,9 @@ static bool utf8_valid(const unsigned char *s, size_t n) {
 
 static void text_close(void *state);
 
-static void *text_open(const char *path, char *error, size_t error_length) {
+/* Reads the file named in `t->path`: maps it, looks at what it is, splits the first of it into lines. */
+static bool text_load(struct text *t, char *error, size_t error_length) {
+	const char *path = t->path;
 	struct stat info;
 	int fd = open(path, O_RDONLY | O_CLOEXEC);
 	if (fd < 0 || fstat(fd, &info) != 0) {
@@ -204,32 +279,27 @@ static void *text_open(const char *path, char *error, size_t error_length) {
 		if (fd >= 0) {
 			close(fd);
 		}
-		return NULL;
+		return false;
 	}
 	if (S_ISDIR(info.st_mode)) {
 		snprintf(error, error_length, "This is a folder");
 		close(fd);
-		return NULL;
+		return false;
 	}
 	if (!S_ISREG(info.st_mode)) {
 		snprintf(error, error_length, "This is not a regular file");
 		close(fd);
-		return NULL;
+		return false;
 	}
-	struct text *t = calloc(1, sizeof(*t));
-	if (t == NULL) {
-		close(fd);
-		return NULL;
-	}
-	t->path = strdup(path);
 	t->size = (size_t)info.st_size;
+	t->disk_time = info.st_mtim;
+	t->disk_size = info.st_size;
 	if (t->size > 0) {
 		void *map = mmap(NULL, t->size, PROT_READ, MAP_PRIVATE, fd, 0);
 		if (map == MAP_FAILED) {
 			snprintf(error, error_length, "Cannot map it: %s", strerror(errno));
 			close(fd);
-			text_close(t);
-			return NULL;
+			return false;
 		}
 		t->data = map;
 	}
@@ -273,8 +343,8 @@ static void *text_open(const char *path, char *error, size_t error_length) {
 		t->states = calloc(1024, 1);
 		t->states_cap = 1024;
 		if (t->lines == NULL || t->states == NULL) {
-			text_close(t);
-			return NULL;
+			snprintf(error, error_length, "Out of memory");
+			return false;
 		}
 		if (t->size > 0) {
 			t->lines[0] = t->bom;
@@ -286,6 +356,20 @@ static void *text_open(const char *path, char *error, size_t error_length) {
 		scan_to(t, 0, MIN(t->size, (size_t)index_eager));
 	}
 	t->match = 0;
+	return true;
+}
+
+static void *text_open(const char *path, char *error, size_t error_length) {
+	struct text *t = calloc(1, sizeof(*t));
+	if (t == NULL) {
+		return NULL;
+	}
+	t->path = strdup(path);
+	t->want_col = -1;
+	if (t->path == NULL || !text_load(t, error, error_length)) {
+		text_close(t);
+		return NULL;
+	}
 	return t;
 }
 
@@ -293,6 +377,15 @@ static void text_close(void *state) {
 	struct text *t = state;
 	if (t->data != NULL) {
 		munmap((void *)t->data, t->size);
+	}
+	if (t->buf != NULL) {
+		if (buffer_modified(t->buf)) {
+			recover(t);
+		}
+		buffer_free(t->buf);
+	}
+	if (paste_target == t) {
+		paste_target = NULL;
 	}
 	free(t->lines);
 	free(t->states);
@@ -339,7 +432,7 @@ static size_t total_rows(struct text *t) {
 	if (t->hex) {
 		return (t->size + hex_per_row - 1) / hex_per_row;
 	}
-	return t->line_count;
+	return line_total(t);
 }
 
 static bool more_rows(struct text *t, size_t line) {
@@ -347,7 +440,7 @@ static bool more_rows(struct text *t, size_t line) {
 		return line < total_rows(t);
 	}
 	need_line(t, line);
-	return line < t->line_count;
+	return line < line_total(t);
 }
 
 /* Scrolls by rows, down for positive. */
@@ -375,7 +468,7 @@ static void scroll_rows(struct text *t, long rows) {
 }
 
 static void go_end(struct text *t) {
-	if (!t->hex) {
+	if (!t->hex && t->buf == NULL) {
 		scan_to(t, SIZE_MAX / 4, t->size);
 	}
 	size_t last = total_rows(t);
@@ -405,7 +498,8 @@ static bool needle_fold(const struct text *t) {
 	return true;
 }
 
-static void mark_matches(const struct text *t, const char *s, size_t n, uint8_t *marks) {
+/* `line_off` is where the line is in the text, to tell which match is the current one. */
+static void mark_matches(const struct text *t, const char *s, size_t n, size_t line_off, uint8_t *marks) {
 	size_t length = strlen(t->needle);
 	bool fold = needle_fold(t);
 	memset(marks, 0, n);
@@ -416,7 +510,7 @@ static void mark_matches(const struct text *t, const char *s, size_t n, uint8_t 
 			k++;
 		}
 		if (k == length) {
-			bool current = t->matched && (size_t)(s - t->data) + i == t->match;
+			bool current = t->matched && line_off + i == t->match;
 			memset(marks + i, current ? 2 : 1, length);
 			i += length - 1;
 		}
@@ -532,7 +626,7 @@ static void text_paint(void *state, int width, int height) {
 	int area_top = padding / 2, area_height = height - status_height - area_top;
 	t->rows = MAX(1, area_height / line_h);
 	/* The gutter of line numbers: as wide as the last line known needs. */
-	int number_digits = t->hex ? 0 : MAX(3, digits_of(t->line_count));
+	int number_digits = t->hex ? 0 : MAX(3, digits_of(line_total(t)));
 	int gutter_px = t->numbers && !t->hex ? (number_digits * cell64 + 32) / 64 + ui_px(gutter_gap) : 0;
 	int left_px = ui_px(padding) + gutter_px;
 	int right_px = ui_px(width) - ui_px(padding) - ui_px(scrollbar_width);
@@ -541,6 +635,10 @@ static void text_paint(void *state, int width, int height) {
 		t->cols = hex_per_row;
 	}
 	int y0 = ui_px(area_top);
+	t->area_top = area_top;
+	t->line_h = line_h;
+	t->cell64 = cell64;
+	t->origin_x_px = left_px;
 	/* The line the cursor is on is not tracked: only the lines are drawn. */
 	size_t line = t->top;
 	int sub = t->sub;
@@ -578,7 +676,7 @@ static void text_paint(void *state, int width, int height) {
 		size_t cell_count = cells_make(t, s, shown, classes, &cells, &cell_room);
 		bool has_marks = t->needle[0] != '\0';
 		if (has_marks) {
-			mark_matches(t, s, shown, marks);
+			mark_matches(t, s, shown, line_offset(t, line), marks);
 		}
 		int rows_here = t->wrap ? (cell_count == 0 ? 1 : (int)((cell_count + (size_t)t->cols - 1) / (size_t)t->cols)) : 1;
 		for (int part = line == t->top ? sub : 0; part < rows_here && row < t->rows; part++, row++) {
@@ -589,38 +687,55 @@ static void text_paint(void *state, int width, int height) {
 				ui_run_px(ui_px(padding), y, number, (size_t)used, colour_dim);
 			}
 			int first = t->wrap ? part * t->cols : t->left;
+			if (t->buf != NULL) {
+				edit_under(t, s, shown, line, line_offset(t, line), first, left_px * 64, y);
+			}
 			draw_text_row(t, cells, cell_count, has_marks ? marks : NULL, s, first, left_px * 64, y);
+			if (t->buf != NULL) {
+				edit_over(t, s, shown, line, line_offset(t, line), first, left_px * 64, y);
+			}
 		}
 		line++;
 	}
 	/* The scrollbar: where the top of the file shown is in the whole of it. */
-	size_t top_byte = t->hex ? t->top * hex_per_row : (t->top < t->line_count ? t->lines[t->top] : 0);
-	if (t->size > 0 && (t->hex ? total_rows(t) : t->line_count) > (size_t)t->rows) {
+	size_t top_byte = t->hex ? t->top * hex_per_row : (t->top < line_total(t) ? line_offset(t, t->top) : 0);
+	if (data_size(t) > 0 && (t->hex ? total_rows(t) : line_total(t)) > (size_t)t->rows) {
 		int bar_height = ui_px(area_height);
 		int thumb = MAX(ui_px(24), (int)((double)bar_height * t->rows /
-			(double)(t->hex ? total_rows(t) : (t->complete ? t->line_count : t->line_count + t->rows))));
-		int at = (int)((double)(bar_height - thumb) * (double)top_byte / (double)t->size);
+			(double)(t->hex ? total_rows(t) : (t->complete || t->buf != NULL ? line_total(t) : line_total(t) + t->rows))));
+		int at = (int)((double)(bar_height - thumb) * (double)top_byte / (double)data_size(t));
 		ui_fill_px(ui_px(width - scrollbar_width - 2), y0 + at, ui_px(scrollbar_width), thumb, colour_line);
 	}
 	/* The status line. */
 	int status_y = ui_px(height - status_height);
 	ui_fill_px(0, status_y, ui_width_px(), ui_px(status_height), colour_panel);
 	ui_font(font_size);
-	if (t->prompt != PROMPT_NONE) {
-		const char *label = t->prompt == PROMPT_SEARCH ? "/" : "Go to line: ";
+	if (t->confirm != CONFIRM_NONE) {
+		char text[200];
+		edit_status(t, text, sizeof(text));
+		ui_text(padding, height - status_height + (status_height - ui_line_height()) / 2, text, width - 2 * padding,
+			colour_accent);
+	} else if (t->prompt != PROMPT_NONE) {
+		const char *label = t->prompt == PROMPT_SEARCH ? (t->buf != NULL ? "Find: " : "/") :
+			t->prompt == PROMPT_REPLACE ? "Replace: " : t->prompt == PROMPT_REPLACE_WITH ? "With: " : "Go to line: ";
 		int label_width = ui_text_width(label, strlen(label));
 		ui_text(padding, height - status_height + (status_height - ui_line_height()) / 2, label, 200, colour_accent);
 		field_draw(&t->field, padding + label_width, height - status_height, width - 2 * padding - label_width,
 			status_height, colour_panel, colour_text, colour_accent);
+	} else if (t->buf != NULL) {
+		char text[200];
+		edit_status(t, text, sizeof(text));
+		ui_text(padding, height - status_height + (status_height - ui_line_height()) / 2, text, width - 2 * padding,
+			t->notice[0] != '\0' ? colour_accent : colour_dim);
 	} else {
 		char text[200];
 		size_t row_now = t->top + 1;
-		int percent = t->size > 0 ? (int)((double)top_byte * 100 / (double)t->size) : 0;
+		int percent = data_size(t) > 0 ? (int)((double)top_byte * 100 / (double)data_size(t)) : 0;
 		if (t->hex) {
 			snprintf(text, sizeof(text), "Bytes   offset %zx of %zx   %d%%", top_byte, t->size, percent);
 		} else {
 			char total[32];
-			snprintf(total, sizeof(total), t->complete ? "%zu" : "%zu+", t->line_count);
+			snprintf(total, sizeof(total), t->complete ? "%zu" : "%zu+", line_total(t));
 			snprintf(text, sizeof(text), "%s   line %zu of %s   %d%%%s%s", lang_name(t->lang), row_now, total, percent,
 				t->wrap ? "   wrap" : "", t->needle[0] != '\0' ? "   n/N: next/previous match" : "");
 		}
@@ -633,6 +748,9 @@ static void text_paint(void *state, int width, int height) {
 
 /* The line a byte offset is in. */
 static size_t line_of(struct text *t, size_t offset) {
+	if (t->buf != NULL) {
+		return buffer_line_of(t->buf, offset);
+	}
 	while (!t->complete && t->scanned <= offset) {
 		scan_to(t, t->line_count + 1024, 0);
 	}
@@ -681,7 +799,13 @@ static const char *find_bytes(const struct text *t, const char *from, const char
 }
 
 /* Goes to the next (or previous) match from where the last one was. */
+static void edit_search(struct text *t, bool backward);
+
 static void search_next(struct text *t, bool backward) {
+	if (t->buf != NULL) {
+		edit_search(t, backward);
+		return;
+	}
 	if (t->needle[0] == '\0' || t->data == NULL) {
 		return;
 	}
@@ -728,20 +852,1119 @@ static void goto_line(struct text *t, size_t number) {
 		return;
 	}
 	need_line(t, number);
-	t->top = MIN(number - 1, t->line_count > 0 ? t->line_count - 1 : 0);
+	t->top = MIN(number - 1, line_total(t) > 0 ? line_total(t) - 1 : 0);
 	t->sub = 0;
+	if (t->buf != NULL) {
+		t->caret = t->anchor = buffer_line_start(t->buf, t->top);
+	}
+}
+
+/* --- Editing ------------------------------------------------------------------------------------------------ */
+
+static void notice(struct text *t, const char *format, ...) __attribute__((format(printf, 2, 3)));
+
+static void notice(struct text *t, const char *format, ...) {
+	va_list args;
+	va_start(args, format);
+	vsnprintf(t->notice, sizeof(t->notice), format, args);
+	va_end(args);
+	core_redraw();
+}
+
+/* The column a byte of a line is at, and the byte that is at (or nearest to) a column. */
+static size_t col_of(const char *s, size_t n, size_t byte) {
+	return line_columns(s, MIN(byte, n));
+}
+
+static size_t byte_of(const char *s, size_t n, size_t col) {
+	size_t column = 0;
+	for (size_t i = 0; i < n;) {
+		size_t width = 1, length = 1;
+		if (s[i] == '\t') {
+			width = tab_width - column % tab_width;
+		} else {
+			while (i + length < n && ((unsigned char)s[i + length] & 0xc0) == 0x80) {
+				length++;
+			}
+		}
+		if (col < column + width) {
+			return (col - column) * 2 >= width ? i + length : i;
+		}
+		column += width;
+		i += length;
+	}
+	return n;
+}
+
+static void selection(const struct text *t, size_t *from, size_t *to) {
+	*from = MIN(t->caret, t->anchor);
+	*to = MAX(t->caret, t->anchor);
+}
+
+/* The line an offset is in, where it begins, and how long it is. */
+static size_t caret_line(struct text *t, size_t offset, size_t *start, size_t *length) {
+	size_t line = buffer_line_of(t->buf, offset);
+	*start = buffer_line_start(t->buf, line);
+	*length = buffer_line_end(t->buf, line) - *start;
+	return line;
+}
+
+/* After the text changed at `position`: what is coloured from there on is worked out again. */
+static void edited(struct text *t, size_t position) {
+	size_t line = buffer_line_of(t->buf, MIN(position, buffer_length(t->buf)));
+	t->states_done = MAX((size_t)1, MIN(t->states_done, line + 1));
+	t->matched = false;
+	t->want_col = -1;
+	core_modified(buffer_modified(t->buf));
+}
+
+/* Scrolls so that the caret is on the screen. */
+static void reveal(struct text *t) {
+	if (t->rows <= 0 || t->cols <= 0) {
+		return;
+	}
+	size_t start, length, line = caret_line(t, t->caret, &start, &length);
+	const char *s;
+	size_t n;
+	if (!line_get(t, line, &s, &n)) {
+		return;
+	}
+	size_t col = col_of(s, n, t->caret - start);
+	size_t part = t->wrap ? col / (size_t)t->cols : 0;
+	if (line < t->top || (line == t->top && (int)part < t->sub)) {
+		t->top = line;
+		t->sub = (int)part;
+	} else {
+		long row;
+		if (line - t->top > (size_t)t->rows + 1) {
+			row = t->rows;
+		} else {
+			row = -t->sub;
+			for (size_t l = t->top; l < line; l++) {
+				row += line_rows(t, l);
+			}
+			row += (long)part;
+		}
+		if (row >= t->rows) {
+			t->top = line;
+			t->sub = (int)part;
+			scroll_rows(t, -(long)(t->rows - 1));
+		}
+	}
+	if (!t->wrap) {
+		if ((int)col < t->left) {
+			t->left = MAX(0, (int)col - 4);
+		} else if ((int)col >= t->left + t->cols) {
+			t->left = (int)col - t->cols + 4;
+		}
+	}
+}
+
+/* The caret goes to `position`, the selection with it unless it is being extended. */
+static void caret_to(struct text *t, size_t position, bool extend) {
+	t->caret = position;
+	if (!extend) {
+		t->anchor = position;
+	}
+	buffer_break(t->buf);
+	reveal(t);
+	core_redraw();
+}
+
+/* Up and Down by a row on the screen (a wrapped line is several). */
+static void caret_vertical(struct text *t, int rows, bool extend) {
+	size_t cols = t->wrap && t->cols > 0 ? (size_t)t->cols : SIZE_MAX / 4;
+	for (; rows != 0; rows += rows < 0 ? 1 : -1) {
+		size_t start, length, line = caret_line(t, t->caret, &start, &length);
+		const char *s;
+		size_t n;
+		line_get(t, line, &s, &n);
+		size_t col = col_of(s, n, t->caret - start), total = line_columns(s, n);
+		if (t->want_col < 0) {
+			t->want_col = (int)(col % cols);
+		}
+		size_t part = col / cols;
+		size_t target_col;
+		if (rows > 0) {
+			if ((part + 1) * cols <= total && cols != SIZE_MAX / 4) {
+				target_col = MIN((part + 1) * cols + (size_t)t->want_col, total);
+			} else if (line + 1 < buffer_lines(t->buf)) {
+				line++;
+				line_get(t, line, &s, &n);
+				start = buffer_line_start(t->buf, line);
+				target_col = MIN((size_t)t->want_col, line_columns(s, n));
+			} else {
+				t->caret = buffer_length(t->buf);
+				break;
+			}
+		} else {
+			if (part > 0) {
+				target_col = (part - 1) * cols + (size_t)t->want_col;
+			} else if (line > 0) {
+				line--;
+				line_get(t, line, &s, &n);
+				start = buffer_line_start(t->buf, line);
+				size_t above = line_columns(s, n);
+				target_col = MIN((above / cols) * cols + (size_t)t->want_col, above);
+			} else {
+				t->caret = 0;
+				break;
+			}
+		}
+		t->caret = start + byte_of(s, n, target_col);
+	}
+	if (!extend) {
+		t->anchor = t->caret;
+	}
+	buffer_break(t->buf);
+	reveal(t);
+	core_redraw();
+}
+
+/* Home goes to the first character that is not a blank, and again to the start. */
+static size_t line_home(struct text *t, bool smart) {
+	size_t start, length;
+	caret_line(t, t->caret, &start, &length);
+	size_t first = 0;
+	while (first < length && (buffer_at(t->buf, start + first) == ' ' || buffer_at(t->buf, start + first) == '\t')) {
+		first++;
+	}
+	return smart && first < length && t->caret != start + first ? start + first : start;
+}
+
+/* --- Changing the text --- */
+
+static void insert_text(struct text *t, const char *text, size_t length) {
+	size_t from, to, caret;
+	selection(t, &from, &to);
+	if (!buffer_replace(t->buf, from, to - from, text, length, &caret)) {
+		notice(t, "That cannot be put in the text");
+		return;
+	}
+	t->caret = t->anchor = caret;
+	edited(t, from);
+	reveal(t);
+	core_redraw();
+}
+
+static void delete_range(struct text *t, size_t from, size_t to) {
+	size_t caret;
+	if (to > from && buffer_replace(t->buf, from, to - from, "", 0, &caret)) {
+		t->caret = t->anchor = caret;
+		edited(t, from);
+		reveal(t);
+		core_redraw();
+	}
+}
+
+static void backspace(struct text *t, bool word) {
+	size_t from, to;
+	selection(t, &from, &to);
+	if (from == to) {
+		from = word ? buffer_prev_word(t->buf, to) : buffer_prev_char(t->buf, to);
+	}
+	delete_range(t, from, to);
+}
+
+static void delete_forward(struct text *t, bool word) {
+	size_t from, to;
+	selection(t, &from, &to);
+	if (from == to) {
+		to = word ? buffer_next_word(t->buf, from) : buffer_next_char(t->buf, from);
+	}
+	delete_range(t, from, to);
+}
+
+/* What one level of indentation is, as it is used in this file. */
+static void indent_detect(struct text *t) {
+	size_t tabbed = 0, spaced = 0, with[9] = {0};
+	for (size_t line = 0; line < buffer_lines(t->buf) && line < 2000; line++) {
+		size_t start = buffer_line_start(t->buf, line), end = buffer_line_end(t->buf, line), count = 0;
+		if (start < end && buffer_at(t->buf, start) == '\t') {
+			tabbed++;
+		}
+		while (start + count < end && buffer_at(t->buf, start + count) == ' ') {
+			count++;
+		}
+		if (count > 0 && start + count < end) {
+			spaced++;
+			for (size_t k = 2; k <= 8; k++) {
+				with[k] += count % k == 0;
+			}
+		}
+	}
+	t->indent_tabs = tabbed > spaced || (t->lang != NULL && strcmp(lang_name(t->lang), "Makefile") == 0);
+	t->indent_width = tab_width;
+	for (int k = 8; k >= 2 && spaced > 0; k--) {
+		if (with[k] * 10 >= spaced * 9) {
+			t->indent_width = k;
+			break;
+		}
+	}
+}
+
+static size_t indent_unit(const struct text *t, char *out, size_t column) {
+	if (t->indent_tabs) {
+		out[0] = '\t';
+		return 1;
+	}
+	size_t width = (size_t)t->indent_width - column % (size_t)t->indent_width;
+	memset(out, ' ', width);
+	return width;
+}
+
+/* Return: a new line that begins as the one before does, one level further in after an opening bracket or colon. */
+static void newline(struct text *t) {
+	size_t from, to;
+	selection(t, &from, &to);
+	size_t start, length;
+	caret_line(t, from, &start, &length);
+	char text[300];
+	size_t used = 0;
+	text[used++] = '\n';
+	while (used < 200 && start + used - 1 < from && (buffer_at(t->buf, start + used - 1) == ' ' ||
+			buffer_at(t->buf, start + used - 1) == '\t')) {
+		text[used] = buffer_at(t->buf, start + used - 1);
+		used++;
+	}
+	size_t before = from;
+	while (before > start && (buffer_at(t->buf, before - 1) == ' ' || buffer_at(t->buf, before - 1) == '\t')) {
+		before--;
+	}
+	char last = before > start ? buffer_at(t->buf, before - 1) : 0;
+	if (t->lang != NULL && strcmp(lang_name(t->lang), "Markdown") != 0 && last != 0 && strchr("{([:", last) != NULL) {
+		used += indent_unit(t, text + used, 0);
+	}
+	buffer_break(t->buf);
+	insert_text(t, text, used);
+	buffer_break(t->buf);
+}
+
+/* Tab and Shift+Tab: a level of indentation in, or the lines selected moved in or out. */
+static void tab_key(struct text *t, bool back) {
+	size_t from, to;
+	selection(t, &from, &to);
+	size_t first = buffer_line_of(t->buf, from), last = buffer_line_of(t->buf, to);
+	if (to > from && buffer_line_start(t->buf, last) == to) {
+		last--; /* a selection that ends at the start of a line does not take it in */
+	}
+	if (first == last && !back && from == to) {
+		size_t start, length;
+		caret_line(t, from, &start, &length);
+		const char *s;
+		size_t n;
+		line_get(t, first, &s, &n);
+		char unit[16];
+		size_t used = indent_unit(t, unit, col_of(s, n, from - start));
+		insert_text(t, unit, used);
+		return;
+	}
+	if (first == last && !back) {
+		insert_text(t, t->indent_tabs ? "\t" : "    ", t->indent_tabs ? 1 : (size_t)MIN(t->indent_width, 4));
+		return;
+	}
+	buffer_group_begin(t->buf);
+	size_t caret;
+	for (size_t line = last + 1; line-- > first;) {
+		size_t start = buffer_line_start(t->buf, line), end = buffer_line_end(t->buf, line);
+		if (!back && end > start) {
+			char unit[16];
+			size_t used = indent_unit(t, unit, 0);
+			buffer_replace(t->buf, start, 0, unit, used, &caret);
+		} else if (back) {
+			size_t take = 0;
+			if (buffer_at(t->buf, start) == '\t') {
+				take = 1;
+			} else {
+				while (take < (size_t)t->indent_width && start + take < end && buffer_at(t->buf, start + take) == ' ') {
+					take++;
+				}
+			}
+			if (take > 0) {
+				buffer_replace(t->buf, start, take, "", 0, &caret);
+			}
+		}
+	}
+	buffer_group_end(t->buf);
+	/* The lines are still selected, as whole lines. */
+	t->anchor = buffer_line_start(t->buf, first);
+	t->caret = buffer_line_end(t->buf, last);
+	edited(t, t->anchor);
+	reveal(t);
+	core_redraw();
+}
+
+static void select_all(struct text *t) {
+	t->anchor = 0;
+	t->caret = buffer_length(t->buf);
+	buffer_break(t->buf);
+	core_redraw();
+}
+
+static void copy_selection(struct text *t, bool cut) {
+	size_t from, to;
+	selection(t, &from, &to);
+	if (from == to) {
+		return;
+	}
+	char *text = buffer_text(t->buf, from, to - from);
+	if (text != NULL) {
+		core_clipboard_set(text, to - from);
+		free(text);
+	}
+	if (cut) {
+		delete_range(t, from, to);
+		buffer_break(t->buf);
+	} else {
+		notice(t, "Copied");
+	}
+}
+
+static void paste_done(const char *text, size_t length) {
+	struct text *t = paste_target;
+	paste_target = NULL;
+	if (t == NULL || t->buf == NULL) {
+		return;
+	}
+	if (text == NULL || length == 0) {
+		notice(t, "Nothing to paste");
+		return;
+	}
+	/* Line breaks as this text has them: CR LF and CR alone are LF. */
+	char *plain = malloc(length + 1);
+	if (plain == NULL) {
+		return;
+	}
+	size_t used = 0;
+	for (size_t i = 0; i < length; i++) {
+		if (text[i] == '\r') {
+			plain[used++] = '\n';
+			i += i + 1 < length && text[i + 1] == '\n';
+		} else {
+			plain[used++] = text[i];
+		}
+	}
+	buffer_break(t->buf);
+	insert_text(t, plain, used);
+	buffer_break(t->buf);
+	free(plain);
+}
+
+static void paste(struct text *t) {
+	paste_target = t;
+	core_clipboard_get(paste_done);
+}
+
+static void undo_redo(struct text *t, bool redo) {
+	size_t caret;
+	if (redo ? buffer_redo(t->buf, &caret) : buffer_undo(t->buf, &caret)) {
+		t->caret = t->anchor = caret;
+		t->states_done = 1;
+		t->matched = false;
+		t->want_col = -1;
+		core_modified(buffer_modified(t->buf));
+		reveal(t);
+		core_redraw();
+	} else {
+		notice(t, redo ? "Nothing to redo" : "Nothing to undo");
+	}
+}
+
+/* --- Search and replace in the text --- */
+
+static void edit_search(struct text *t, bool backward) {
+	if (t->needle[0] == '\0') {
+		return;
+	}
+	size_t from, to;
+	selection(t, &from, &to);
+	size_t start = t->matched ? (backward ? from : to) : t->search_origin, at;
+	bool fold = needle_fold(t);
+	bool found = buffer_find(t->buf, t->needle, start, backward, fold, &at) ||
+		buffer_find(t->buf, t->needle, backward ? buffer_length(t->buf) : 0, backward, fold, &at);
+	if (!found) {
+		t->matched = false;
+		notice(t, "Not found");
+		return;
+	}
+	t->matched = true;
+	t->match = at;
+	t->anchor = at;
+	t->caret = at + strlen(t->needle);
+	buffer_break(t->buf);
+	reveal(t);
+	core_redraw();
+}
+
+static void replace_all(struct text *t) {
+	size_t length = strlen(t->needle), with = strlen(t->replacement), count = 0, at, from = 0;
+	bool fold = needle_fold(t);
+	if (length == 0) {
+		return;
+	}
+	/* The places, then the last first, so that the earlier ones stay where they were. */
+	size_t *places = NULL, room = 0;
+	while (buffer_find(t->buf, t->needle, from, false, fold, &at)) {
+		if (count == room) {
+			room = room == 0 ? 64 : room * 2;
+			size_t *grown = realloc(places, room * sizeof(*places));
+			if (grown == NULL) {
+				break;
+			}
+			places = grown;
+		}
+		places[count++] = at;
+		from = at + length;
+	}
+	buffer_group_begin(t->buf);
+	size_t caret = t->caret, first = SIZE_MAX;
+	for (size_t i = count; i-- > 0;) {
+		if (buffer_replace(t->buf, places[i], length, t->replacement, with, &caret)) {
+			first = places[i];
+		}
+	}
+	buffer_group_end(t->buf);
+	free(places);
+	if (first != SIZE_MAX) {
+		t->caret = t->anchor = MIN(caret, buffer_length(t->buf));
+		edited(t, first);
+		reveal(t);
+	}
+	notice(t, count == 0 ? "Not found" : count == 1 ? "Replaced 1 match" : "Replaced %zu matches", count);
+}
+
+/* --- The file --- */
+
+static bool edit_enter_checked(struct text *t);
+
+static bool edit_enter(struct text *t) {
+	bool ok = edit_enter_checked(t);
+	core_say(ok ? "edit on" : "edit refused");
+	return ok;
+}
+
+static bool edit_enter_checked(struct text *t) {
+	if (t->hex) {
+		notice(t, "This is not a text file: it cannot be edited here");
+		return false;
+	}
+	if (t->size > (size_t)edit_max) {
+		notice(t, "Too big to edit here (%d MB at most)", edit_max >> 20);
+		return false;
+	}
+	if (access(t->path, W_OK) != 0) {
+		notice(t, "No permission to write this file");
+		return false;
+	}
+	/* The text as the file has it now, not as the map of it was when it was first shown: the file may have changed since. */
+	int fd = open(t->path, O_RDONLY | O_CLOEXEC);
+	struct stat info;
+	if (fd < 0 || fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || (size_t)info.st_size > (size_t)edit_max) {
+		if (fd >= 0) {
+			close(fd);
+		}
+		notice(t, "Cannot read the file to edit it");
+		return false;
+	}
+	size_t size = (size_t)info.st_size, got = 0;
+	char *data = malloc(size + 1);
+	while (data != NULL && got < size) {
+		ssize_t n = read(fd, data + got, size - got);
+		if (n <= 0) {
+			break;
+		}
+		got += (size_t)n;
+	}
+	close(fd);
+	size_t bom = got >= 3 && memcmp(data, "\xef\xbb\xbf", 3) == 0 ? 3 : 0;
+	struct buffer *buf = buffer_new();
+	bool loaded = data != NULL && got == size && buf != NULL && buffer_load(buf, data + bom, got - bom);
+	free(data);
+	if (!loaded) {
+		buffer_free(buf);
+		notice(t, "Not valid UTF-8 text: it cannot be edited here");
+		return false;
+	}
+	t->bom = bom;
+	t->disk_time = info.st_mtim;
+	t->disk_size = info.st_size;
+	t->states_done = 1;
+	for (size_t line = 0; line < buffer_lines(buf); line++) {
+		if (buffer_line_end(buf, line) - buffer_line_start(buf, line) > (size_t)line_max) {
+			buffer_free(buf);
+			notice(t, "A line is too long to edit here");
+			return false;
+		}
+	}
+	t->buf = buf;
+	t->top = MIN(t->top, buffer_lines(buf) - 1);
+	t->caret = t->anchor = buffer_line_start(buf, t->top);
+	t->want_col = -1;
+	t->prompt = PROMPT_NONE;
+	indent_detect(t);
+	t->text_cursor = true;
+	core_cursor(WIN_CURSOR_TEXT);
+	notice(t, "Editing: Ctrl+S saves, Esc closes");
+	return true;
+}
+
+/* Reads the file again, as it is on disk, keeping what the person had set. */
+static void remap(struct text *t) {
+	bool wrap = t->wrap, numbers = t->numbers;
+	size_t top = t->top;
+	if (t->data != NULL) {
+		munmap((void *)t->data, t->size);
+	}
+	free(t->lines);
+	free(t->states);
+	t->data = NULL;
+	t->lines = NULL;
+	t->states = NULL;
+	t->size = t->line_count = t->line_room = t->scanned = t->states_done = t->states_cap = t->bom = 0;
+	t->complete = false;
+	char error[160];
+	if (!text_load(t, error, sizeof(error))) {
+		t->complete = true;
+		snprintf(t->notice, sizeof(t->notice), "%s", error);
+	}
+	t->wrap = wrap;
+	t->numbers = numbers;
+	need_line(t, top);
+	t->top = MIN(top, t->line_count > 0 ? t->line_count - 1 : 0);
+	t->sub = 0;
+}
+
+/* Where text that was not saved goes when the viewer ends: not lost. */
+static void recover(struct text *t) {
+	const char *state = getenv("XDG_STATE_HOME"), *home = getenv("HOME");
+	char dir[4096];
+	if (state != NULL && state[0] == '/') {
+		snprintf(dir, sizeof(dir), "%s", state);
+	} else if (home != NULL) {
+		snprintf(dir, sizeof(dir), "%s/.local/state", home);
+	} else {
+		return;
+	}
+	char name[4400];
+	mkdir(dir, 0700);
+	size_t used = strlen(dir);
+	snprintf(dir + used, sizeof(dir) - used, "/tw-view");
+	mkdir(dir, 0700);
+	used = strlen(dir);
+	snprintf(dir + used, sizeof(dir) - used, "/recovered");
+	mkdir(dir, 0700);
+	snprintf(name, sizeof(name), "%s/%s.%lld", dir, path_base(t->path), (long long)time(NULL));
+	int fd = open(name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+	if (fd >= 0) {
+		if (t->bom > 0 && write(fd, "\xef\xbb\xbf", 3) != 3) {
+			/* it is written as far as it goes */
+		}
+		bool ok = buffer_write(t->buf, fd);
+		close(fd);
+		core_say("recovered %s %s", name, ok ? "ok" : "failed");
+	}
+}
+
+static bool disk_changed(const struct text *t) {
+	struct stat now;
+	return stat(t->path, &now) == 0 && (now.st_size != t->disk_size ||
+		now.st_mtim.tv_sec != t->disk_time.tv_sec || now.st_mtim.tv_nsec != t->disk_time.tv_nsec);
+}
+
+/* Writes the text as the file: to a new file beside it that is then renamed over it, so that a
+ * file is never half written, with the mode it had; in place if the folder cannot be written to. */
+static bool edit_save(struct text *t, bool force) {
+	if (!force && disk_changed(t)) {
+		t->confirm = CONFIRM_OVERWRITE;
+		core_redraw();
+		return false;
+	}
+	char *target = realpath(t->path, NULL);
+	if (target == NULL) {
+		target = strdup(t->path);
+	}
+	struct stat info;
+	if (target == NULL || stat(target, &info) != 0) {
+		free(target);
+		notice(t, "Cannot save: %s", strerror(errno));
+		return false;
+	}
+	char *folder = path_parent(target);
+	char *temp = NULL;
+	if (folder != NULL && asprintf(&temp, "%s/.%s.tw-XXXXXX", folder, path_base(target)) < 0) {
+		temp = NULL;
+	}
+	int fd = temp != NULL ? mkstemp(temp) : -1;
+	bool in_place = fd < 0;
+	if (fd >= 0) {
+		fchmod(fd, info.st_mode & 07777);
+		if (fchown(fd, info.st_uid, info.st_gid) != 0) {
+			/* not the owner's to give: the file is the person's own then */
+		}
+	} else {
+		fd = open(target, O_WRONLY | O_TRUNC | O_CLOEXEC);
+	}
+	bool ok = fd >= 0 && (t->bom == 0 || write(fd, "\xef\xbb\xbf", 3) == 3) && buffer_write(t->buf, fd) &&
+		(in_place || fsync(fd) == 0);
+	int saved_errno = errno;
+	if (fd >= 0 && close(fd) != 0) {
+		ok = false;
+		saved_errno = errno;
+	}
+	if (ok && !in_place && rename(temp, target) != 0) {
+		ok = false;
+		saved_errno = errno;
+	}
+	if (!ok && !in_place && temp != NULL) {
+		unlink(temp);
+	}
+	if (ok) {
+		struct stat now;
+		if (stat(target, &now) == 0) {
+			t->disk_time = now.st_mtim;
+			t->disk_size = now.st_size;
+		}
+		buffer_saved(t->buf);
+		core_modified(false);
+		core_say("saved %s", target);
+		notice(t, "Saved%s", in_place ? " (in place: the folder cannot be written to)" : "");
+	} else {
+		notice(t, "Cannot save: %s", strerror(saved_errno));
+	}
+	free(temp);
+	free(folder);
+	free(target);
+	return ok;
+}
+
+/* Ends editing: the file is shown as it is on disk, or the viewer ends. */
+static void edit_finish(struct text *t, bool quit) {
+	buffer_free(t->buf);
+	t->buf = NULL;
+	t->confirm = CONFIRM_NONE;
+	t->selecting = false;
+	core_modified(false);
+	if (quit) {
+		core_quit();
+		return;
+	}
+	remap(t);
+	if (t->text_cursor) {
+		t->text_cursor = false;
+		core_cursor(WIN_CURSOR_DEFAULT);
+	}
+	core_redraw();
+}
+
+static void edit_leave(struct text *t, bool quit) {
+	if (buffer_modified(t->buf)) {
+		t->confirm = CONFIRM_LEAVE;
+		t->leave_quits = quit;
+		core_redraw();
+		return;
+	}
+	edit_finish(t, quit);
+}
+
+static bool confirm_key(struct text *t, xkb_keysym_t sym) {
+	if (t->confirm == CONFIRM_LEAVE) {
+		if (sym == XKB_KEY_s || sym == XKB_KEY_S || sym == XKB_KEY_Return) {
+			t->confirm = CONFIRM_NONE;
+			t->leave_pending = true;
+			if (edit_save(t, false)) {
+				edit_finish(t, t->leave_quits);
+			} else if (t->confirm != CONFIRM_OVERWRITE) {
+				t->leave_pending = false; /* it could not be saved: it stays */
+			}
+		} else if (sym == XKB_KEY_d || sym == XKB_KEY_D) {
+			buffer_saved(t->buf); /* nothing to recover: it was thrown away on purpose */
+			edit_finish(t, t->leave_quits);
+		} else if (sym == XKB_KEY_Escape) {
+			t->confirm = CONFIRM_NONE;
+		}
+	} else if (t->confirm == CONFIRM_OVERWRITE) {
+		if (sym == XKB_KEY_y || sym == XKB_KEY_Y) {
+			t->confirm = CONFIRM_NONE;
+			if (edit_save(t, true) && t->leave_pending) {
+				t->leave_pending = false;
+				edit_finish(t, t->leave_quits);
+			}
+		} else if (sym == XKB_KEY_n || sym == XKB_KEY_N || sym == XKB_KEY_Escape) {
+			t->confirm = CONFIRM_NONE;
+			t->leave_pending = false;
+		}
+	}
+	core_redraw();
+	return true;
+}
+
+static void edit_status(const struct text *t, char *out, size_t size) {
+	if (t->confirm == CONFIRM_LEAVE) {
+		snprintf(out, size, "Save the changes?   S: save   D: discard   Esc: go on editing");
+		return;
+	}
+	if (t->confirm == CONFIRM_OVERWRITE) {
+		snprintf(out, size, "The file has changed on disk.   Y: overwrite it   N: do not");
+		return;
+	}
+	if (t->notice[0] != '\0') {
+		snprintf(out, size, "%s", t->notice);
+		return;
+	}
+	size_t start, length;
+	size_t line = buffer_line_of(t->buf, t->caret);
+	start = buffer_line_start(t->buf, line);
+	length = buffer_line_end(t->buf, line) - start;
+	char *line_text = buffer_text(t->buf, start, length);
+	size_t col = line_text != NULL ? line_columns(line_text, t->caret - start) + 1 : 1;
+	free(line_text);
+	size_t from, to;
+	selection(t, &from, &to);
+	char selected[40] = "";
+	if (to > from) {
+		snprintf(selected, sizeof(selected), "   %zu selected", to - from);
+	}
+	snprintf(out, size, "EDIT   %s   line %zu, column %zu%s   %s%s", lang_name(t->lang), line + 1, col, selected,
+		buffer_crlf(t->buf) ? "CRLF" : "LF", buffer_modified(t->buf) ? "   modified" : "");
+}
+
+/* --- What the editor draws over and under the text --- */
+
+/* The columns of the selection that are in a line, or false if none. */
+static bool selection_columns(const struct text *t, const char *s, size_t n, size_t line_off, size_t *c0, size_t *c1) {
+	size_t from, to;
+	selection(t, &from, &to);
+	size_t end = line_off + n;
+	if (from == to || to <= line_off || from > end) {
+		return false;
+	}
+	*c0 = from <= line_off ? 0 : line_columns(s, from - line_off);
+	*c1 = to > end ? line_columns(s, n) + 1 : line_columns(s, to - line_off);
+	return true;
+}
+
+/* Under the text of one row of the screen: the line the caret is on, and the selection. */
+static void edit_under(struct text *t, const char *s, size_t n, size_t line, size_t line_off, int first, int x64, int y) {
+	int cell64 = ui_cell64(), h = ui_px(ui_line_height());
+	size_t from, to;
+	selection(t, &from, &to);
+	if (from == to && buffer_line_of(t->buf, t->caret) == line) {
+		ui_fill_px(0, y, ui_width_px(), h, colour_current_line);
+	}
+	size_t c0, c1;
+	if (selection_columns(t, s, n, line_off, &c0, &c1)) {
+		size_t lo = MAX(c0, (size_t)first), hi = MIN(c1, (size_t)(first + t->cols));
+		if (lo < hi) {
+			int left = x64 + ((int)lo - first) * cell64, right = x64 + ((int)hi - first) * cell64;
+			ui_fill_px((left + 32) >> 6, y, ((right + 32) >> 6) - ((left + 32) >> 6), h, colour_selection);
+		}
+	}
+}
+
+/* Over the text: the caret, a thin bar before the character it is on. */
+static void edit_over(struct text *t, const char *s, size_t n, size_t line, size_t line_off, int first, int x64, int y) {
+	if (buffer_line_of(t->buf, t->caret) != line) {
+		return;
+	}
+	size_t col = col_of(s, n, t->caret - line_off);
+	if ((int)col < first || (int)col > first + t->cols) {
+		return;
+	}
+	int x = (x64 + ((int)col - first) * ui_cell64() + 32) >> 6;
+	ui_fill_px(x, y, MAX(1, ui_px(2)), ui_px(ui_line_height()), colour_caret);
+}
+
+/* --- The mouse --- */
+
+static long long now_ms(void) {
+	struct timespec time;
+	clock_gettime(CLOCK_MONOTONIC, &time);
+	return (long long)time.tv_sec * 1000 + time.tv_nsec / 1000000;
+}
+
+/* The byte offset a position in the picture is at. */
+static size_t offset_at(struct text *t, int x, int y) {
+	int rows = MAX(1, t->rows), row = MIN(MAX((y - t->area_top) / MAX(1, t->line_h), 0), rows - 1);
+	size_t line = t->top, total = buffer_lines(t->buf);
+	int sub = t->sub, part = 0;
+	for (;;) {
+		int here = line_rows(t, line);
+		if (sub + row < here) {
+			part = sub + row;
+			break;
+		}
+		row -= here - sub;
+		sub = 0;
+		if (line + 1 >= total) {
+			return buffer_length(t->buf);
+		}
+		line++;
+	}
+	const char *s;
+	size_t n;
+	line_get(t, line, &s, &n);
+	int px = ui_px(x);
+	long across = px <= t->origin_x_px ? 0 : ((long)(px - t->origin_x_px) * 64 + t->cell64 / 2) / MAX(1, t->cell64);
+	size_t col = (t->wrap ? (size_t)part * (size_t)t->cols : (size_t)t->left) + (size_t)across;
+	return buffer_line_start(t->buf, line) + byte_of(s, n, col);
+}
+
+static void select_word(struct text *t, size_t offset) {
+	buffer_word_at(t->buf, offset, &t->anchor, &t->caret);
+}
+
+static void select_line(struct text *t, size_t offset) {
+	size_t line = buffer_line_of(t->buf, offset);
+	t->anchor = buffer_line_start(t->buf, line);
+	t->caret = line + 1 < buffer_lines(t->buf) ? buffer_line_start(t->buf, line + 1) : buffer_length(t->buf);
+}
+
+static bool text_button(void *state, int x, int y, unsigned button, bool pressed, unsigned mods) {
+	struct text *t = state;
+	if (button != BTN_LEFT) {
+		return false;
+	}
+	if (!pressed) {
+		t->selecting = false;
+		return true;
+	}
+	if (t->hex || t->prompt != PROMPT_NONE || t->confirm != CONFIRM_NONE) {
+		return false;
+	}
+	long long now = now_ms();
+	bool again = t->click_time != 0 && now - t->click_time < 450;
+	if (t->buf == NULL) {
+		/* A double click on text turns the viewer into an editor there. */
+		t->click_time = again ? 0 : now;
+		if (again && edit_enter(t)) {
+			size_t at = offset_at(t, x, y);
+			t->caret = t->anchor = at;
+			core_redraw();
+		}
+		return true;
+	}
+	size_t at = offset_at(t, x, y);
+	t->clicks = again && at == t->click_at ? MIN(t->clicks + 1, 3) : 1;
+	t->click_time = now;
+	t->click_at = at;
+	if (t->clicks == 2) {
+		select_word(t, at);
+	} else if (t->clicks == 3) {
+		select_line(t, at);
+	} else if ((mods & WIN_SHIFT) != 0) {
+		t->caret = at;
+	} else {
+		t->caret = t->anchor = at;
+	}
+	t->selecting = true;
+	t->want_col = -1;
+	buffer_break(t->buf);
+	core_redraw();
+	return true;
+}
+
+static void text_motion(void *state, int x, int y, unsigned mods) {
+	struct text *t = state;
+	(void)mods;
+	if (t->buf == NULL) {
+		return;
+	}
+	if (t->selecting) {
+		/* Past the top or the bottom the text goes on scrolling. */
+		if (y < t->area_top) {
+			scroll_rows(t, -1);
+		} else if (y > t->area_top + t->rows * t->line_h) {
+			scroll_rows(t, 1);
+		}
+		t->caret = offset_at(t, x, y);
+		core_redraw();
+	}
+}
+
+/* --- Keys --- */
+
+static void edit_run_editor(struct text *t) {
+	const char *argv[16];
+	size_t used = 0;
+	for (; editor_command[used] != NULL && used < 14; used++) {
+		argv[used] = editor_command[used];
+	}
+	argv[used++] = t->path;
+	argv[used] = NULL;
+	core_spawn((char *const *)argv);
+}
+
+static bool edit_key(struct text *t, xkb_keysym_t sym, const char *text, unsigned mods) {
+	t->notice[0] = '\0';
+	bool ctrl = (mods & WIN_CTRL) != 0, shift = (mods & WIN_SHIFT) != 0, alt = (mods & WIN_ALT) != 0;
+	if (sym >= XKB_KEY_A && sym <= XKB_KEY_Z) {
+		sym += XKB_KEY_a - XKB_KEY_A;
+	}
+	if (alt) {
+		return true;
+	}
+	if (ctrl) {
+		switch (sym) {
+		case XKB_KEY_a:
+			select_all(t);
+			break;
+		case XKB_KEY_c:
+		case XKB_KEY_Insert:
+			copy_selection(t, false);
+			break;
+		case XKB_KEY_x:
+			copy_selection(t, true);
+			break;
+		case XKB_KEY_v:
+			paste(t);
+			break;
+		case XKB_KEY_z:
+			undo_redo(t, shift);
+			break;
+		case XKB_KEY_y:
+			undo_redo(t, true);
+			break;
+		case XKB_KEY_s:
+			edit_save(t, false);
+			break;
+		case XKB_KEY_f:
+			t->prompt = PROMPT_SEARCH;
+			t->search_origin = MIN(t->caret, t->anchor);
+			field_set(&t->field, t->needle);
+			t->field.selected = 0;
+			break;
+		case XKB_KEY_h:
+			t->prompt = PROMPT_REPLACE;
+			field_set(&t->field, t->needle);
+			t->field.selected = 0;
+			break;
+		case XKB_KEY_q:
+		case XKB_KEY_w:
+			edit_leave(t, true);
+			break;
+		case XKB_KEY_Left:
+			caret_to(t, buffer_prev_word(t->buf, t->caret), shift);
+			break;
+		case XKB_KEY_Right:
+			caret_to(t, buffer_next_word(t->buf, t->caret), shift);
+			break;
+		case XKB_KEY_BackSpace:
+			backspace(t, true);
+			break;
+		case XKB_KEY_Delete:
+			delete_forward(t, true);
+			break;
+		case XKB_KEY_Home:
+			caret_to(t, 0, shift);
+			break;
+		case XKB_KEY_End:
+			caret_to(t, buffer_length(t->buf), shift);
+			break;
+		default:
+			break;
+		}
+		core_redraw();
+		return true;
+	}
+	switch (sym) {
+	case XKB_KEY_Escape:
+		if (t->needle[0] != '\0') {
+			t->needle[0] = '\0';
+			t->matched = false;
+		} else {
+			edit_leave(t, false);
+		}
+		break;
+	case XKB_KEY_Return:
+	case XKB_KEY_KP_Enter:
+		newline(t);
+		break;
+	case XKB_KEY_Tab:
+		tab_key(t, false);
+		break;
+	case XKB_KEY_ISO_Left_Tab:
+		tab_key(t, true);
+		break;
+	case XKB_KEY_BackSpace:
+		backspace(t, false);
+		break;
+	case XKB_KEY_Delete:
+		delete_forward(t, false);
+		break;
+	case XKB_KEY_Left: {
+		size_t from, to;
+		selection(t, &from, &to);
+		caret_to(t, !shift && from != to ? from : buffer_prev_char(t->buf, t->caret), shift);
+		break;
+	}
+	case XKB_KEY_Right: {
+		size_t from, to;
+		selection(t, &from, &to);
+		caret_to(t, !shift && from != to ? to : buffer_next_char(t->buf, t->caret), shift);
+		break;
+	}
+	case XKB_KEY_Up:
+		caret_vertical(t, -1, shift);
+		break;
+	case XKB_KEY_Down:
+		caret_vertical(t, 1, shift);
+		break;
+	case XKB_KEY_Page_Up:
+		caret_vertical(t, -MAX(1, t->rows - 1), shift);
+		break;
+	case XKB_KEY_Page_Down:
+		caret_vertical(t, MAX(1, t->rows - 1), shift);
+		break;
+	case XKB_KEY_Home:
+		caret_to(t, line_home(t, true), shift);
+		break;
+	case XKB_KEY_End: {
+		size_t start, length;
+		caret_line(t, t->caret, &start, &length);
+		caret_to(t, start + length, shift);
+		break;
+	}
+	case XKB_KEY_F3:
+		edit_search(t, shift);
+		break;
+	default:
+		if (text[0] != '\0' && (unsigned char)text[0] >= 0x20 && text[0] != 0x7f) {
+			insert_text(t, text, strlen(text));
+		}
+		break;
+	}
+	core_redraw();
+	return true;
 }
 
 /* --- Input -------------------------------------------------------------------------------------------------------- */
 
+static bool confirm_key(struct text *t, xkb_keysym_t sym);
+static bool edit_key(struct text *t, xkb_keysym_t sym, const char *text, unsigned mods);
+static void replace_all(struct text *t);
+static void edit_run_editor(struct text *t);
+
 static bool text_key(void *state, xkb_keysym_t sym, const char *text, unsigned mods) {
 	struct text *t = state;
+	if (t->confirm != CONFIRM_NONE) {
+		return confirm_key(t, sym);
+	}
 	if (t->prompt != PROMPT_NONE) {
 		if (sym == XKB_KEY_Escape) {
 			t->prompt = PROMPT_NONE;
 		} else if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) {
 			if (t->prompt == PROMPT_GOTO) {
 				goto_line(t, (size_t)strtoull(t->field.text, NULL, 10));
+			} else if (t->prompt == PROMPT_REPLACE) {
+				snprintf(t->needle, sizeof(t->needle), "%.255s", t->field.text);
+				t->prompt = PROMPT_REPLACE_WITH;
+				field_set(&t->field, t->replacement);
+				t->field.selected = 0;
+				core_redraw();
+				return true;
+			} else if (t->prompt == PROMPT_REPLACE_WITH) {
+				snprintf(t->replacement, sizeof(t->replacement), "%.255s", t->field.text);
+				replace_all(t);
 			} else {
 				snprintf(t->needle, sizeof(t->needle), "%.255s", t->field.text);
 				t->matched = true; /* Return goes on from the match it is at */
@@ -771,10 +1994,19 @@ static bool text_key(void *state, xkb_keysym_t sym, const char *text, unsigned m
 		core_redraw();
 		return true;
 	}
+	if (t->buf != NULL) {
+		return edit_key(t, sym, text, mods);
+	}
 	if (mods != 0 && mods != WIN_SHIFT) {
 		return false;
 	}
 	switch (sym) {
+	case XKB_KEY_e:
+		edit_enter(t);
+		break;
+	case XKB_KEY_E:
+		edit_run_editor(t);
+		break;
 	case XKB_KEY_Down:
 	case XKB_KEY_j:
 		scroll_rows(t, 1);
@@ -879,7 +2111,7 @@ static void text_info(void *state, struct infobuf *out) {
 	info_add(out, "Language", "%s", lang_name(t->lang));
 	info_add(out, "Encoding", "%s%s", t->valid_utf8 ? "UTF-8" : "not UTF-8", t->bom > 0 ? " with a byte order mark" : "");
 	info_add(out, "Line endings", "%s", t->mixed_endings ? "mixed" : t->crlf ? "CRLF" : "LF");
-	info_add(out, "Lines", t->complete ? "%zu" : "%zu or more", t->line_count);
+	info_add(out, "Lines", t->complete || t->buf != NULL ? "%zu" : "%zu or more", line_total(t));
 }
 
 const struct renderer renderer_text = {
@@ -889,6 +2121,8 @@ const struct renderer renderer_text = {
 	.close = text_close,
 	.draw = text_paint,
 	.key = text_key,
+	.button = text_button,
+	.motion = text_motion,
 	.scroll = text_scroll,
 	.info = text_info,
 };

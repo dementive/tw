@@ -1547,6 +1547,10 @@ static void button(int x, int y, uint32_t which, bool pressed, unsigned mods) {
 			quick_button(x, y, which, pressed, mods);
 			return;
 		}
+		if (pressed && quick_modified()) {
+			message_set("The viewer has changes that are not saved");
+			return;
+		}
 		if (pressed) {
 			quick_close(); /* a click anywhere else is what it would have been */
 		}

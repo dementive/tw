@@ -1410,8 +1410,10 @@ over once as `SCM_RIGHTS` with their size) that tw-files copies over its
 view area. A message is a datagram (`proto.h`): to the viewer the list of
 files (a memfd of NUL-ended paths), the size, keys, the mouse, and "the
 picture you gave is free again"; from it "this picture is ready", a title, a
-cursor, "the file now shown is the Nth" (tw-files moves its selection), and
-"I am done". Wayland cannot share a surface between processes, so this is
+cursor, "the file now shown is the Nth" (tw-files moves its selection), "I am
+done", the text for the clipboard and a request for what it has (answered with
+a memfd of it, as the viewer has no connection of its own to take it from),
+and whether there are changes not saved. Wayland cannot share a surface between processes, so this is
 what embedded has to be; tw-view's memory (decoders, a text mapped into
 memory) never joins tw-files, and it is gone when Quick Look is.
 
@@ -1442,6 +1444,48 @@ strings yellow, numbers and constants purple, called names green, comments
 them as symbols.
 The code is set on a grid of columns in the picture's own pixels (a column is
 a fraction of a pixel wide), so a long comment does not drift.
+
+**Editing text** (`e`; `text.c`, `common/buffer.c`). A small editor for the quick
+change, in the same pane as the viewing: `e` (or a double click on the text)
+reads the file again, as it is on disk now, into a **gap buffer**
+(`buffer.c`: the bytes, an index of where the lines start, undo and redo, the
+modified state, CR LF held as LF and written back as it was; no Wayland and
+no drawing, `tests/buffer_test.c` runs it with 4000 random edits checked
+against a string, so a text editor of its own would take it unchanged) and
+the same drawing, colours and line numbers show it, with a caret (solid: a
+blinking one would be a wakeup every half second), a selection and the line
+the caret is on. **What it does:** typing, Backspace and Delete (with Ctrl by
+the word), the arrows with Shift to select and Ctrl to go by the word, Home
+(first the first character that is not a blank), End, Page Up and Down,
+Ctrl+Home and End, Ctrl+A, Ctrl+C, X and V through the system clipboard,
+Ctrl+Z and Ctrl+Shift+Z or Ctrl+Y (typing and Backspace in a row are one step,
+a word at a time; a replacement, a paste, a Replace All and an indented block
+are each one), Return keeping the indentation (and one level further after
+`{ ( [ :` in code), Tab and Shift+Tab (a level in or out, on every line of a
+selection; the file's own style, tabs or spaces and how many, is read from its
+first lines), Ctrl+F to find (the match is selected; F3 and Shift+F3 go on),
+Ctrl+H to replace every match, Ctrl+G to go to a line, the mouse (click, drag,
+double click for a word, triple for a line, Shift to extend), Ctrl+S to save and
+Esc to leave. `E` runs `editor_command` of `config.h` (a terminal editor)
+on the file instead, for what this is too small for.
+
+**What it will not do, and what it keeps.** Only text that is valid UTF-8 with
+no NUL, in a file of up to `edit_max` (16 MB) with no line longer than
+`line_max`, that the person may write; anything else says why and stays as it
+was. The file is saved by writing a new file beside it (`.name.tw-XXXXXX`) with
+the mode and owner of the old, `fsync`, and renaming it over, so it is never
+half written; in place only if the folder cannot be written to. A symbolic link
+is followed. The byte order mark, CR LF, and a missing final line break are
+kept. If the file has changed on disk since it was read, Ctrl+S asks (Y
+overwrites). Leaving with changes asks (S saves, D throws them away, Esc goes
+on). While there are changes the title has a bullet, tw-files does not close
+the viewer when a click lands elsewhere, and **if the viewer ends all the same
+(the window closed, tw-files gone) the text is written to
+`$XDG_STATE_HOME/tw-view/recovered/<name>.<time>`**, so nothing typed is lost.
+Not done: a second caret, a split, line wrap while editing a very long line
+(a line over 64 KB is refused), tab stops of other widths, spelling, anything
+that needs to know the language beyond its colours: the buffer is shared
+code, and a `tw-edit` for those would be a front end on it.
 
 **Pictures** (`pic.c`, `decode.c`, `exif.c`). PNG, JPEG (libjpeg-turbo; CMYK
 too), WebP and animated WebP, GIF (frames composed with their disposal),

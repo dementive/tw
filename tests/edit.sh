@@ -1,0 +1,165 @@
+#!/bin/sh
+# tw-view as an editor: `e` makes the text editable in place, and what is typed,
+# deleted, cut, pasted, undone and saved ends up in the file as it should, with
+# the file as it was in every other way (line endings, no final break, its mode).
+#
+# $3 = tw-test-keys, $4 = tw-view.
+set -eu
+. "$(dirname "$0")/lib.sh"
+keys_bin=$3
+view_bin=$(cd "$(dirname "$4")" && pwd)/$(basename "$4")
+
+dir=$run_dir/files
+home=$run_dir/home
+mkdir -p "$dir" "$home"
+
+view() {
+	name=$1
+	shift
+	env XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 PATH="$bin_dir" HOME="$home" \
+		XDG_DATA_HOME="$home/.local/share" XDG_STATE_HOME="$home/state" \
+		"$view_bin" -d "$@" >"$run_dir/$name.log" 2>&1 &
+	view_pid=$!
+	client_pids="$client_pids $view_pid"
+	wait_until "$name to have the keyboard" grep -qx keyboard "$run_dir/$name.log"
+}
+said() { grep -qx "$2" "$run_dir/$1.log"; }
+expect_said() { wait_until "$3" said "$1" "$2"; }
+mark() { lines "$1"; }
+expect_after() {
+	wait_until "$4" sh -c "tail -n +$(($2 + 1)) '$run_dir/$1.log' | grep -qx '$3'"
+}
+# holds <file> <printf text>: waits until the file is exactly that.
+holds() {
+	want=$(printf "$2"; printf x)
+	wait_until "$1 to hold what was typed" sh -c "[ \"\$(cat '$1'; printf x)\" = '$want' ]"
+}
+# edit: `e`, and waits for the editor to say it is on.
+edit() {
+	at=$(mark v)
+	press e
+	expect_after v "$at" "edit on" "e to start editing"
+}
+
+f=$dir/edit.txt
+printf 'alpha\nbeta\n' >"$f"
+start_tw
+view v "$f"
+v_pid=$view_pid
+expect_said v "show $f text" "the file to be shown"
+
+# `e` makes it editable. The caret is at the start of the first line shown.
+edit
+press x y
+at=$(mark v)
+press ctrl+s
+expect_after v "$at" "saved $f" "Ctrl+S to save"
+holds "$f" 'xyalpha\nbeta\n'
+
+# Undo takes typing back a word at a time; redo puts it again.
+press ctrl+z ctrl+s
+holds "$f" 'alpha\nbeta\n'
+press ctrl+shift+z ctrl+s
+holds "$f" 'xyalpha\nbeta\n'
+
+# A selection typed over: Shift+End selects to the end of the line.
+press Home shift+End shift+z ctrl+s
+holds "$f" 'Z\nbeta\n'
+
+# Return keeps the indentation; Backspace and Delete take a character; Tab puts a level in.
+press End Return space space a b c Return d
+press ctrl+s
+holds "$f" 'Z\n  abc\n  d\nbeta\n'
+press BackSpace Home Delete ctrl+s
+holds "$f" 'Z\n  abc\n \nbeta\n'
+press Tab x ctrl+s
+holds "$f" 'Z\n  abc\n    x \nbeta\n'
+
+# Copy and paste through the clipboard: the whole text twice, and once back.
+printf 'one\ntwo\n' >"$f"
+press Escape
+edit
+press ctrl+a ctrl+c ctrl+End ctrl+v ctrl+s
+holds "$f" 'one\ntwo\none\ntwo\n'
+press ctrl+z ctrl+s
+holds "$f" 'one\ntwo\n'
+# Cut a line and put it at the end.
+press ctrl+Home shift+Down ctrl+x ctrl+End ctrl+v ctrl+s
+holds "$f" 'two\none\n'
+
+# Leaving with changes asks; D throws them away and the file is untouched.
+press x
+press Escape
+sleep 0.3
+holds "$f" 'two\none\n'
+press d
+sleep 0.3
+holds "$f" 'two\none\n'
+# ... and the viewer shows the file again: `e` edits it once more.
+edit
+
+# Find and replace: Ctrl+H replaces every match, as one step.
+printf 'cat dog cat\ncat\n' >"$f"
+press Escape
+edit
+press ctrl+h c a t Return b i r d Return
+press ctrl+s
+holds "$f" 'bird dog bird\nbird\n'
+press ctrl+z ctrl+s
+holds "$f" 'cat dog cat\ncat\n'
+
+# A change on disk since the file was read is not overwritten unasked. (The first
+# Escape puts the marks of the search away, the second leaves.)
+press Escape Escape
+edit
+sleep 0.1
+printf 'changed elsewhere\n' >"$f"
+press z
+press ctrl+s
+sleep 0.3
+holds "$f" 'changed elsewhere\n'
+press n
+sleep 0.3
+holds "$f" 'changed elsewhere\n'
+press ctrl+s y
+holds "$f" 'zcat dog cat\ncat\n'
+press Escape
+
+# What the file had besides its text stays: CR LF line endings, no break at the end, its mode.
+printf 'a\r\nb' >"$f"
+chmod 640 "$f"
+edit
+press x ctrl+s
+holds "$f" 'xa\r\nb'
+[ "$(stat -c %a "$f")" = 640 ] || fail "the file's mode changed when it was saved"
+press Escape
+
+# What cannot be edited is not: a binary file, a file that is not UTF-8.
+printf '\000\001binary\n' >"$dir/bin.dat"
+printf 'caf\351\n' >"$dir/latin1.txt"
+kill "$v_pid"
+view b "$dir/bin.dat"
+b_pid=$view_pid
+at=$(mark b)
+press e
+expect_after b "$at" "edit refused" "a binary file not to be edited"
+kill "$b_pid"
+view l "$dir/latin1.txt"
+l_pid=$view_pid
+at=$(mark l)
+press e
+expect_after l "$at" "edit refused" "text that is not UTF-8 not to be edited"
+kill "$l_pid"
+
+# A double click on the text starts editing there.
+printf 'double click\n' >"$f"
+view d "$f"
+at=$(mark d)
+press "move:100,40:1280,720" click click
+expect_after d "$at" "edit on" "a double click to start editing"
+
+# Closing the window with changes not saved loses nothing: the text is kept.
+press x y z
+press super+q
+wait_until "the unsaved text to be kept" sh -c "ls '$home/state/tw-view/recovered'/edit.txt.* >/dev/null 2>&1"
+grep -q xyz "$home"/state/tw-view/recovered/edit.txt.* || fail "the kept text is not what was typed"

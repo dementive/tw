@@ -34,7 +34,12 @@ enum {
 	highlight_max = 16 << 20,
 	line_max = 1 << 16,
 	index_eager = 64 << 20, /* how much of a file is split into lines at once */
+	edit_max = 16 << 20,    /* the biggest file that can be edited (it is held in memory) */
 };
+
+/* The editor for what this one is too small for: `E` runs it on the file shown. A
+ * terminal editor in the terminal, so that nothing heavy is started. */
+static const char *const editor_command[] = {"foot", "-e", "micro", NULL};
 
 /* Pictures: how much decoded pictures may take of memory, and the biggest
  * file that is decoded ahead of being looked at (the ones either side of the
@@ -74,7 +79,9 @@ static const uint32_t colour_dim = 0x90908a;       /* line numbers, the status l
 static const uint32_t colour_accent = 0x66d9ef;
 static const uint32_t colour_match = 0x5a5230;     /* behind a search match */
 static const uint32_t colour_match_now = 0x8f7f2a; /* the one n goes to */
-static const uint32_t colour_current_line = 0x3e3d32;
+static const uint32_t colour_current_line = 0x2f302a;
+static const uint32_t colour_selection = 0x49483e;  /* behind the selected text of the editor */
+static const uint32_t colour_caret = 0xf8f8f0;
 
 static const uint32_t token_colour[C_CLASS_COUNT] = {
 	[C_NORMAL] = 0xf8f8f2,
