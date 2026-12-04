@@ -40,6 +40,7 @@ keys do the same.
 | --- | --- |
 | Mod+T | terminal |
 | Mod+Space, Mod+D | launcher |
+| Mod+E | file manager (`tw-files`: Thunar's layout and keys, its own trash and thumbnails) |
 | Mod+Escape | Wi-Fi, Bluetooth, volume, brightness, battery, power mode, lock, log out, restart, power off |
 | Mod+Q | close the window |
 | Mod+J / Mod+L | focus the column on the left / right; past the end of the strip, the monitor on that side |

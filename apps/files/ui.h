@@ -25,6 +25,11 @@ void ui_round(int x, int y, int width, int height, int radius, uint32_t colour, 
 /* A one-pixel outline inside the rectangle. */
 void ui_frame(int x, int y, int width, int height, uint32_t colour);
 
+/* Draws a picture already of the size it is to be (in pixels of the screen) in
+ * the middle of the box, over what is there, as opaque as `alpha` (0-255). */
+struct image;
+void ui_image(int x, int y, int width, int height, const struct image *image, int alpha);
+
 /* The lines of text are `ui_line_height()` tall at the size in use. */
 void ui_font(int size);
 int ui_line_height(void);

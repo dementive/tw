@@ -6,6 +6,7 @@
 #ifndef TW_FILES_CONFIG_H
 #define TW_FILES_CONFIG_H
 
+#include <stdbool.h>
 #include <stdint.h>
 #include <xkbcommon/xkbcommon.h>
 
@@ -27,6 +28,9 @@ enum {
 	toolbar_height = 44,
 	button_size = 34,     /* the toolbar's buttons: back, forward, up, home */
 	status_height = 26,
+	tab_bar_height = 32,  /* shown while there is more than one tab */
+	tab_width_max = 220,
+	tab_max = 24,
 	side_width = 145,     /* the side pane; a drag on its edge changes it */
 	side_min = 80,
 	side_row = 28,
@@ -63,6 +67,26 @@ enum {
 };
 static const bool sort_descending_default = false;
 static const bool show_hidden_default = true;
+
+/* The icon theme where GTK's settings (~/.config/gtk-3.0/settings.ini) name none. */
+static const char icon_theme_fallback[] = "breeze-dark";
+
+/*
+ * Custom actions, as Thunar's uca.xml has them: entries in the menus that
+ * run a command. The command is run by /bin/sh; %f is the one file or folder
+ * (the folder shown, when nothing is selected), %F all those selected, %n the
+ * name of the one, %d the folder shown, each quoted for the shell.
+ */
+static const struct custom_action {
+	const char *name;
+	const char *command;
+	bool on_folder;   /* offered for one folder selected */
+	bool on_files;    /* for files selected */
+	bool on_nothing;  /* for the folder shown, with nothing selected */
+} custom_actions[] = {
+	{"Open Terminal Here", "footclient --working-directory %f || exec foot --working-directory %f",
+		true, false, true},
+};
 
 /* Colours, as 0xRRGGBB. Dark, near the owner's GTK theme. */
 static const uint32_t colour_background = 0x1e1e1e;
@@ -108,7 +132,15 @@ enum action {
 	ACTION_OPEN,
 	ACTION_LOCATION,
 	ACTION_SIDE_PANE,
-	ACTION_CLOSE,
+	ACTION_CLOSE,      /* the window */
+	ACTION_CLOSE_TAB,
+	ACTION_NEW_TAB,
+	ACTION_NEW_WINDOW,
+	ACTION_TAB_NEXT,
+	ACTION_TAB_PREVIOUS,
+	ACTION_OPEN_IN_TAB,
+	ACTION_OPEN_IN_WINDOW,
+	ACTION_PROPERTIES,
 	ACTION_COPY,
 	ACTION_CUT,
 	ACTION_PASTE,
@@ -156,7 +188,17 @@ static const struct {
 	{WIN_CTRL, XKB_KEY_l, ACTION_LOCATION},
 	{WIN_ALT, XKB_KEY_d, ACTION_LOCATION},
 	{0, XKB_KEY_F9, ACTION_SIDE_PANE},
-	{WIN_CTRL, XKB_KEY_w, ACTION_CLOSE},
+	{WIN_CTRL, XKB_KEY_w, ACTION_CLOSE_TAB},
+	{WIN_CTRL | WIN_SHIFT, XKB_KEY_w, ACTION_CLOSE},
+	{WIN_CTRL, XKB_KEY_t, ACTION_NEW_TAB},
+	{WIN_CTRL, XKB_KEY_n, ACTION_NEW_WINDOW},
+	{WIN_CTRL, XKB_KEY_Page_Down, ACTION_TAB_NEXT},
+	{WIN_CTRL, XKB_KEY_Tab, ACTION_TAB_NEXT},
+	{WIN_CTRL, XKB_KEY_Page_Up, ACTION_TAB_PREVIOUS},
+	{WIN_CTRL | WIN_SHIFT, XKB_KEY_ISO_Left_Tab, ACTION_TAB_PREVIOUS},
+	{WIN_CTRL | WIN_SHIFT, XKB_KEY_Tab, ACTION_TAB_PREVIOUS},
+	{WIN_CTRL | WIN_SHIFT, XKB_KEY_p, ACTION_OPEN_IN_TAB},
+	{WIN_CTRL | WIN_SHIFT, XKB_KEY_o, ACTION_OPEN_IN_WINDOW},
 	{WIN_CTRL, XKB_KEY_q, ACTION_CLOSE},
 	{WIN_CTRL, XKB_KEY_c, ACTION_COPY},
 	{WIN_CTRL, XKB_KEY_Insert, ACTION_COPY},
@@ -171,6 +213,8 @@ static const struct {
 	{WIN_CTRL | WIN_SHIFT, XKB_KEY_n, ACTION_NEW_FOLDER},
 	{WIN_CTRL, XKB_KEY_z, ACTION_UNDO},
 	{WIN_CTRL | WIN_SHIFT, XKB_KEY_z, ACTION_REDO},
+	{WIN_ALT, XKB_KEY_Return, ACTION_PROPERTIES},
+	{WIN_ALT, XKB_KEY_KP_Enter, ACTION_PROPERTIES},
 	{0, XKB_KEY_F10, ACTION_MENU},
 	{0, XKB_KEY_Menu, ACTION_MENU},
 };

@@ -77,7 +77,7 @@ void win_title(const char *title);
 void win_cursor(enum win_cursor shape);
 /* Calls app->timer once after `ms`; 0 stops it. */
 void win_timer(int ms);
-/* Calls `ready` whenever `fd` can be read; NULL stops watching it. A few at most. */
+/* Calls `ready` whenever `fd` can be read; NULL stops watching it. Twelve at most. */
 void win_watch(int fd, void (*ready)(void));
 /*
  * The clipboard. What is offered is text in each of the types given, which

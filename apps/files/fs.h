@@ -11,6 +11,8 @@
 #include <sys/types.h>
 #include <time.h>
 
+struct image;
+
 struct entry {
 	char *name;
 	mode_t mode;     /* of what a link points at; of the link if it is broken */
@@ -22,6 +24,13 @@ struct entry {
 	bool selected;
 	/* In the trash only: where it was, the trash it is in, and its name there. */
 	char *original, *trash, *stored;
+	/* What it looks like, worked out when it is first drawn: its type, a
+	 * particular icon for it (a folder that is the Documents folder), and its
+	 * thumbnail (see thumbs.h) as made for a box of `thumb_px` pixels. */
+	const char *mime, *icon_hint;
+	struct image *thumb;
+	unsigned char thumb_state;
+	int thumb_px;
 };
 
 enum sort_column {

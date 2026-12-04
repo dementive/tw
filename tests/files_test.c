@@ -10,13 +10,19 @@
 #include <sys/time.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include "fs.h"
+#include "icons.h"
+#include "image.h"
+#include "mime.h"
 #include "ops.h"
+#include "runner.h"
+#include "thumbs.h"
 #include "trash.h"
 
 static int failures;
@@ -577,12 +583,433 @@ static void jobs(void) {
 	}
 }
 
+/* --- Pictures, types, thumbnails and icons ------------------------------------------- */
+
+static struct image *solid(int width, int height, uint32_t colour) {
+	struct image *image = image_new(width, height);
+	for (int i = 0; image != NULL && i < width * height; i++) {
+		image->pixels[i] = colour;
+	}
+	return image;
+}
+
+static void write_text(const char *folder, const char *name, const char *text) {
+	touch(folder, name, text);
+}
+
+static void images(void) {
+	char root[] = "/tmp/tw-files-images.XXXXXX";
+	if (mkdtemp(root) == NULL) {
+		failures++;
+		return;
+	}
+	char path[600];
+	snprintf(path, sizeof(path), "%s/a.png", root);
+	struct image *red = solid(40, 20, 0xffff0000);
+	red->pixels[0] = 0x00000000; /* a clear corner */
+	const char *keys[] = {"Thumb::MTime", "Thumb::URI"};
+	const char *values[] = {"1700000000", "file:///x"};
+	CHECK(image_save(path, red, keys, values, 2));
+	struct image *back = image_load(path);
+	CHECK(back != NULL && back->width == 40 && back->height == 20);
+	CHECK(back != NULL && back->pixels[0] >> 24 == 0 && back->pixels[1] == 0xffff0000);
+	char text[64];
+	CHECK(image_text(path, "Thumb::MTime", text, sizeof(text)) && strcmp(text, "1700000000") == 0);
+	CHECK(image_text(path, "Thumb::URI", text, sizeof(text)) && strcmp(text, "file:///x") == 0);
+	CHECK(!image_text(path, "Thumb::Size", text, sizeof(text)));
+	/* Fitted to a box on the longer side, keeping the shape. */
+	struct image *fitted = image_fit(back, 10, 10);
+	CHECK(fitted != NULL && fitted->width == 10 && fitted->height == 5);
+	CHECK(fitted != NULL && fitted->pixels[7] == 0xffff0000);
+	struct image *tall = image_fit(back, 80, 80);
+	CHECK(tall != NULL && tall->width == 80 && tall->height == 40);
+	image_free(tall);
+	image_free(fitted);
+	image_free(back);
+	image_free(red);
+	/* What is not a PNG is not loaded, nor a file that is not there. */
+	touch(root, "not.png", "hello world, this is not a picture");
+	snprintf(path, sizeof(path), "%s/not.png", root);
+	CHECK(image_load(path) == NULL);
+	CHECK(image_load("/nowhere/at/all.png") == NULL);
+	snprintf(path, sizeof(path), "rm -rf '%s'", root);
+	if (system(path) != 0) {
+		failures++;
+	}
+}
+
+static void names_and_types(void) {
+	char hex[33];
+	thumb_md5("", hex);
+	CHECK(strcmp(hex, "d41d8cd98f00b204e9800998ecf8427e") == 0);
+	thumb_md5("abc", hex);
+	CHECK(strcmp(hex, "900150983cd24fb0d6963f7d28e17f72") == 0);
+	thumb_md5("The quick brown fox jumps over the lazy dog", hex);
+	CHECK(strcmp(hex, "9e107d9d372bb6826bd81d3542a419d6") == 0);
+	/* A message that needs a second block. */
+	thumb_md5("12345678901234567890123456789012345678901234567890123456789012345678901234567890", hex);
+	CHECK(strcmp(hex, "57edf4a22be3c955ac49da2e2107b67a") == 0);
+
+	char *uri = thumb_uri("/home/dm/my files/é.png");
+	CHECK(strcmp(uri, "file:///home/dm/my%20files/%C3%A9.png") == 0);
+	free(uri);
+	uri = thumb_uri("/a/b!$&'()*+,;=:@c~._-");
+	CHECK(strcmp(uri, "file:///a/b!$&'()*+,;=:@c~._-") == 0); /* as GLib leaves them */
+	free(uri);
+	int pixels;
+	CHECK(strcmp(thumb_class(100, &pixels), "normal") == 0 && pixels == 128);
+	CHECK(strcmp(thumb_class(128, &pixels), "normal") == 0);
+	CHECK(strcmp(thumb_class(129, &pixels), "large") == 0 && pixels == 256);
+	CHECK(strcmp(thumb_class(500, &pixels), "x-large") == 0);
+	CHECK(strcmp(thumb_class(5000, &pixels), "xx-large") == 0 && pixels == 1024);
+
+	/* A MIME database of the test's own. */
+	char root[] = "/tmp/tw-files-mime.XXXXXX";
+	if (mkdtemp(root) == NULL) {
+		failures++;
+		return;
+	}
+	char dir[600];
+	snprintf(dir, sizeof(dir), "%s/text", root);
+	mkdir(dir, 0755);
+	write_text(root, "globs2",
+		"# comment\n50:image/png:*.png\n50:application/x-compressed-tar:*.tar.gz\n"
+		"50:application/gzip:*.gz\n50:text/x-makefile:Makefile\n50:text/x-csrc:*.c\n"
+		"10:text/plain:*.txt\n50:image/jpeg:*.jpg:cs\n");
+	write_text(root, "subclasses", "text/x-csrc text/plain\napplication/x-compressed-tar application/gzip\n");
+	write_text(root, "icons", "application/x-compressed-tar:package-x-generic\n");
+	write_text(root, "generic-icons", "image/png:image-x-generic\ntext/plain:text-x-generic\n");
+	write_text(root, "text/plain.xml",
+		"<?xml version=\"1.0\"?>\n<mime-type>\n  <comment>Plain text &amp; more</comment>\n"
+		"  <comment xml:lang=\"de\">Klartext</comment>\n</mime-type>\n");
+	mime_test_root(root);
+	CHECK(strcmp(mime_of_name("photo.PNG"), "image/png") == 0); /* case does not matter */
+	CHECK(strcmp(mime_of_name("backup.tar.gz"), "application/x-compressed-tar") == 0); /* the longer */
+	CHECK(strcmp(mime_of_name("file.gz"), "application/gzip") == 0);
+	CHECK(strcmp(mime_of_name("Makefile"), "text/x-makefile") == 0);
+	CHECK(strcmp(mime_of_name("makefile"), "text/x-makefile") == 0);
+	CHECK(strcmp(mime_of_name("photo.JPG"), "application/octet-stream") == 0); /* case sensitive */
+	CHECK(strcmp(mime_of_name("photo.jpg"), "image/jpeg") == 0);
+	CHECK(strcmp(mime_of_name("README"), "application/octet-stream") == 0);
+	CHECK(strcmp(mime_comment("text/plain"), "Plain text & more") == 0);
+	CHECK(strcmp(mime_comment("image/png"), "image/png") == 0); /* unknown: the type itself */
+	CHECK(mime_is_a("text/x-csrc", "text/plain") && mime_is_a("text/x-foo", "text/plain") &&
+		!mime_is_a("image/png", "text/plain") && mime_is_a("image/png", "application/octet-stream"));
+	const char *icons[16];
+	size_t count = mime_icon_names("application/x-compressed-tar", icons, 16);
+	CHECK(count >= 3 && strcmp(icons[0], "package-x-generic") == 0 &&
+		strcmp(icons[1], "application-x-compressed-tar") == 0);
+	count = mime_icon_names("text/x-csrc", icons, 16);
+	CHECK(count >= 3 && strcmp(icons[0], "text-x-csrc") == 0 && strcmp(icons[1], "text-plain") == 0 &&
+		strcmp(icons[count - 2], "text-x-generic") == 0);
+	/* By mode, name and, failing both, content. */
+	CHECK(strcmp(mime_of_file(NULL, "d", S_IFDIR | 0755), "inode/directory") == 0);
+	char work[600];
+	snprintf(work, sizeof(work), "%s/work", root);
+	mkdir(work, 0755);
+	touch(work, "script", "#!/bin/sh\necho hi\n");
+	touch(work, "words", "just some words\n");
+	touch(work, "empty", "");
+	touch(work, "blob", "\1\2\3\0\4");
+	snprintf(dir, sizeof(dir), "%s/script", work);
+	CHECK(strcmp(mime_of_file(dir, "script", S_IFREG | 0755), "application/x-shellscript") == 0);
+	snprintf(dir, sizeof(dir), "%s/words", work);
+	CHECK(strcmp(mime_of_file(dir, "words", S_IFREG | 0644), "text/plain") == 0);
+	snprintf(dir, sizeof(dir), "%s/empty", work);
+	CHECK(strcmp(mime_of_file(dir, "empty", S_IFREG | 0644), "application/x-zerosize") == 0);
+	snprintf(dir, sizeof(dir), "%s/blob", work);
+	CHECK(strcmp(mime_of_file(dir, "blob", S_IFREG | 0644), "application/octet-stream") == 0);
+	CHECK(strcmp(mime_of_file(dir, "x.png", S_IFREG | 0644), "image/png") == 0); /* the name first */
+	mime_close();
+	mime_test_root(NULL);
+	snprintf(dir, sizeof(dir), "rm -rf '%s'", root);
+	if (system(dir) != 0) {
+		failures++;
+	}
+}
+
+/* The runner's descriptors, for the tests to wait on. */
+static struct {
+	int fd;
+	void (*ready)(void);
+} watched[8];
+
+static void test_watch(int fd, void (*ready)(void)) {
+	for (size_t i = 0; i < sizeof(watched) / sizeof(watched[0]); i++) {
+		if (watched[i].ready != NULL && watched[i].fd == fd) {
+			watched[i].ready = ready;
+			return;
+		}
+	}
+	for (size_t i = 0; ready != NULL && i < sizeof(watched) / sizeof(watched[0]); i++) {
+		if (watched[i].ready == NULL) {
+			watched[i].fd = fd;
+			watched[i].ready = ready;
+			return;
+		}
+	}
+}
+
+static int changes;
+static void on_change(void) {
+	changes++;
+}
+
+/* Waits until a change is told, or two seconds. */
+static bool wait_for_change(int before) {
+	for (int tries = 0; changes == before && tries < 200; tries++) {
+		struct pollfd waits[8];
+		size_t count = 0;
+		for (size_t i = 0; i < sizeof(watched) / sizeof(watched[0]); i++) {
+			if (watched[i].ready != NULL) {
+				waits[count++] = (struct pollfd){watched[i].fd, POLLIN, 0};
+			}
+		}
+		poll(waits, count, 10);
+		for (size_t i = 0; i < sizeof(watched) / sizeof(watched[0]); i++) {
+			if (watched[i].ready != NULL) {
+				watched[i].ready();
+			}
+		}
+	}
+	return changes != before;
+}
+
+static int line_count(const char *path) {
+	FILE *file = fopen(path, "r");
+	int lines = 0;
+	for (int c; file != NULL && (c = fgetc(file)) != EOF;) {
+		lines += c == '\n';
+	}
+	if (file != NULL) {
+		fclose(file);
+	}
+	return lines;
+}
+
+static void thumbnails_and_icons(void) {
+	char root[] = "/tmp/tw-files-thumbs.XXXXXX";
+	if (mkdtemp(root) == NULL) {
+		failures++;
+		return;
+	}
+	char cache[600], data[600], bin[600], files[600], path[1200], command[1400];
+	snprintf(cache, sizeof(cache), "%s/cache", root);
+	snprintf(data, sizeof(data), "%s/data", root);
+	snprintf(bin, sizeof(bin), "%s/bin", root);
+	snprintf(files, sizeof(files), "%s/files", root);
+	mkdir(cache, 0755);
+	mkdir(data, 0755);
+	mkdir(bin, 0755);
+	mkdir(files, 0755);
+	snprintf(path, sizeof(path), "%s/thumbnailers", data);
+	mkdir(path, 0755);
+	/* The picture every stand-in makes, 20 wide and 10 high. */
+	struct image *made = solid(20, 10, 0xff00ff00);
+	snprintf(path, sizeof(path), "%s/made.png", root);
+	CHECK(image_save(path, made, NULL, NULL, 0));
+	image_free(made);
+	/* A thumbnailer that copies it to its output and says it ran; one that
+	 * fails; one whose program is not installed. */
+	char script[1400];
+	snprintf(script, sizeof(script), "#!/bin/sh\necho \"$1 $3\" >>'%s/ran'\ncp '%s/made.png' \"$2\"\n", root, root);
+	touch(bin, "make-thumb", script);
+	snprintf(path, sizeof(path), "%s/make-thumb", bin);
+	chmod(path, 0755);
+	snprintf(script, sizeof(script), "#!/bin/sh\necho \"$1\" >>'%s/ran-bad'\nexit 1\n", root);
+	touch(bin, "bad-thumb", script);
+	snprintf(path, sizeof(path), "%s/bad-thumb", bin);
+	chmod(path, 0755);
+	snprintf(path, sizeof(path), "%s/thumbnailers", data);
+	snprintf(script, sizeof(script),
+		"[Thumbnailer Entry]\nTryExec=%s/make-thumb\nExec=%s/make-thumb %%i %%o %%s\nMimeType=image/png;image/gif;\n",
+		bin, bin);
+	touch(path, "good.thumbnailer", script);
+	snprintf(script, sizeof(script),
+		"[Thumbnailer Entry]\nExec=%s/bad-thumb %%u %%o\nMimeType=application/x-bad;\n", bin);
+	touch(path, "bad.thumbnailer", script);
+	touch(path, "missing.thumbnailer",
+		"[Thumbnailer Entry]\nTryExec=/nowhere/at/all\nExec=/nowhere/at/all %i %o\nMimeType=video/x-none;\n");
+	snprintf(path, sizeof(path), "%s/a b.png", files);
+	touch(files, "a b.png", "pretend pixels");
+	struct stat info;
+	stat(path, &info);
+
+	thumbs_test_dirs(cache, data);
+	runner_init(test_watch);
+	thumbs_init(on_change);
+	enum thumb_state state = THUMB_UNKNOWN;
+	/* Nothing makes one for this type, nor can one for a type with no program. */
+	CHECK(thumb_get(path, "text/plain", info.st_mtime, info.st_size, 100, &state) == NULL && state == THUMB_NONE);
+	CHECK(thumb_get(path, "video/x-none", info.st_mtime, info.st_size, 100, &state) == NULL && state == THUMB_NONE);
+	/* This does: it is started, and is ready after it ran. */
+	int before = changes;
+	CHECK(thumb_get(path, "image/png", info.st_mtime, info.st_size, 100, &state) == NULL && state == THUMB_PENDING);
+	CHECK(thumbs_busy());
+	/* Asked for again while it runs it is not run twice. */
+	CHECK(thumb_get(path, "image/png", info.st_mtime, info.st_size, 100, &state) == NULL && state == THUMB_PENDING);
+	CHECK(wait_for_change(before));
+	CHECK(!thumbs_busy());
+	snprintf(command, sizeof(command), "%s/ran", root);
+	CHECK(line_count(command) == 1);
+	struct image *thumb = thumb_get(path, "image/png", info.st_mtime, info.st_size, 100, &state);
+	CHECK(thumb != NULL && thumb->width == 100 && thumb->height == 50); /* fitted to the box */
+	image_free(thumb);
+	/* It is where, and named as, the standard says; with what says it is current. */
+	char hex[33], text[64];
+	char *uri = thumb_uri(path);
+	thumb_md5(uri, hex);
+	snprintf(command, sizeof(command), "%s/thumbnails/normal/%s.png", cache, hex);
+	CHECK(access(command, R_OK) == 0);
+	CHECK(image_text(command, "Thumb::URI", text, sizeof(text)) && strcmp(text, uri) == 0);
+	free(uri);
+	snprintf(text, sizeof(text), "%lld", (long long)info.st_mtime);
+	char got[64];
+	CHECK(image_text(command, "Thumb::MTime", got, sizeof(got)) && strcmp(got, text) == 0);
+	CHECK(image_text(command, "Thumb::Size", got, sizeof(got)) && atoll(got) == (long long)info.st_size);
+	/* A file that changed has an old thumbnail that is no longer good: made again. */
+	before = changes;
+	CHECK(thumb_get(path, "image/png", info.st_mtime + 5, info.st_size, 100, &state) == NULL && state == THUMB_PENDING);
+	CHECK(wait_for_change(before));
+	snprintf(command, sizeof(command), "%s/ran", root);
+	CHECK(line_count(command) == 2);
+	/* A bigger box takes a bigger thumbnail, kept apart. */
+	before = changes;
+	CHECK(thumb_get(path, "image/png", info.st_mtime, info.st_size, 200, &state) == NULL && state == THUMB_PENDING);
+	CHECK(wait_for_change(before));
+	snprintf(command, sizeof(command), "%s/thumbnails/large", cache);
+	CHECK(access(command, R_OK) == 0);
+	/* A failure is remembered, and the program not run again. */
+	snprintf(path, sizeof(path), "%s/odd.bad", files);
+	touch(files, "odd.bad", "x");
+	stat(path, &info);
+	before = changes;
+	CHECK(thumb_get(path, "application/x-bad", info.st_mtime, info.st_size, 100, &state) == NULL && state == THUMB_PENDING);
+	CHECK(wait_for_change(before));
+	snprintf(command, sizeof(command), "%s/ran-bad", root);
+	CHECK(line_count(command) == 1);
+	CHECK(thumb_get(path, "application/x-bad", info.st_mtime, info.st_size, 100, &state) == NULL && state == THUMB_NONE);
+	CHECK(line_count(command) == 1);
+	uri = thumb_uri(path);
+	thumb_md5(uri, hex);
+	free(uri);
+	snprintf(command, sizeof(command), "%s/thumbnails/fail/tw-files/%s.png", cache, hex);
+	CHECK(access(command, R_OK) == 0);
+	/* Giving up on what has not been made leaves nothing behind. */
+	snprintf(path, sizeof(path), "%s/b.png", files);
+	touch(files, "b.png", "pretend");
+	stat(path, &info);
+	CHECK(thumb_get(path, "image/png", info.st_mtime, info.st_size, 100, &state) == NULL && state == THUMB_PENDING);
+	thumbs_cancel();
+	CHECK(!thumbs_busy());
+	thumbs_close();
+	runner_close();
+	thumbs_test_dirs(NULL, NULL);
+
+	/* Icons: a theme that inherits another, the nearest size, hicolor last. */
+	char icons[800];
+	snprintf(icons, sizeof(icons), "%s/icons", data);
+	mkdir(icons, 0755);
+	const char *themes[] = {"mine", "parent", "hicolor"};
+	for (size_t i = 0; i < 3; i++) {
+		snprintf(path, sizeof(path), "%s/%s", icons, themes[i]);
+		mkdir(path, 0755);
+	}
+	snprintf(path, sizeof(path), "%s/mine", icons);
+	touch(path, "index.theme",
+		"[Icon Theme]\nName=Mine\nInherits=parent\nDirectories=places/16,places/32,scalable/places\n"
+		"[places/16]\nSize=16\nType=Fixed\n[places/32]\nSize=32\nType=Fixed\n"
+		"[scalable/places]\nSize=64\nMinSize=48\nMaxSize=256\nType=Scalable\n");
+	snprintf(path, sizeof(path), "%s/parent", icons);
+	touch(path, "index.theme", "[Icon Theme]\nName=Parent\nDirectories=apps/48\n[apps/48]\nSize=48\nType=Fixed\n");
+	snprintf(path, sizeof(path), "%s/hicolor", icons);
+	touch(path, "index.theme", "[Icon Theme]\nName=Hicolor\nDirectories=apps/48\n[apps/48]\nSize=48\nType=Fixed\n");
+	const char *made_dirs[] = {"mine/places", "mine/places/16", "mine/places/32", "mine/scalable",
+		"mine/scalable/places", "parent/apps", "parent/apps/48", "hicolor/apps", "hicolor/apps/48"};
+	for (size_t i = 0; i < sizeof(made_dirs) / sizeof(made_dirs[0]); i++) {
+		snprintf(path, sizeof(path), "%s/%s", icons, made_dirs[i]);
+		mkdir(path, 0755);
+	}
+	struct image *icon_image = solid(8, 8, 0xff0000ff);
+	const char *files_to_make[] = {"mine/places/16/folder.png", "mine/places/32/folder.png",
+		"mine/scalable/places/folder.svg", "parent/apps/48/tool.png", "hicolor/apps/48/last.png"};
+	for (size_t i = 0; i < sizeof(files_to_make) / sizeof(files_to_make[0]); i++) {
+		snprintf(path, sizeof(path), "%s/%s", icons, files_to_make[i]);
+		if (strstr(files_to_make[i], ".svg") != NULL) {
+			touch(icons, files_to_make[i], "<svg/>");
+		} else {
+			CHECK(image_save(path, icon_image, NULL, NULL, 0));
+		}
+	}
+	image_free(icon_image);
+	icons_test_dirs(data, cache);
+	icons_init("mine", "hicolor", on_change);
+	CHECK(strcmp(icon_theme_name(), "mine") == 0);
+	char *found = icon_find("folder", 16);
+	CHECK(found != NULL && strstr(found, "mine/places/16/folder.png") != NULL);
+	free(found);
+	found = icon_find("folder", 30);
+	CHECK(found != NULL && strstr(found, "mine/places/32/folder.png") != NULL);
+	free(found);
+	found = icon_find("folder", 96); /* the scalable one covers it */
+	CHECK(found != NULL && strstr(found, "scalable/places/folder.svg") != NULL);
+	free(found);
+	found = icon_find("tool", 22); /* from the theme it inherits */
+	CHECK(found != NULL && strstr(found, "parent/apps/48/tool.png") != NULL);
+	free(found);
+	found = icon_find("last", 22); /* from hicolor */
+	CHECK(found != NULL && strstr(found, "hicolor/apps/48/last.png") != NULL);
+	free(found);
+	CHECK(icon_find("nothing-like-it", 22) == NULL);
+	/* The first of several names the theme has is the picture, at the size. */
+	const char *names[] = {"nothing-like-it", "tool"};
+	const struct image *picture = icon_get(names, 2, 20);
+	CHECK(picture != NULL && picture->width == 20 && picture->height == 20);
+	CHECK(icon_get(names, 1, 20) == NULL);
+	/* An SVG is drawn by rsvg-convert into the cache, once; a stand-in here. */
+	snprintf(script, sizeof(script),
+		"#!/bin/sh\nwhile [ $# -gt 0 ]; do [ \"$1\" = -o ] && out=$2; shift; done\necho x >>'%s/drawn'\ncp '%s/made.png' \"$out\"\n",
+		root, root);
+	touch(bin, "rsvg-convert", script);
+	snprintf(path, sizeof(path), "%s/rsvg-convert", bin);
+	chmod(path, 0755);
+	char old_path[2048];
+	snprintf(old_path, sizeof(old_path), "%s", getenv("PATH") != NULL ? getenv("PATH") : "/usr/bin:/bin");
+	snprintf(path, sizeof(path), "%s:%s", bin, old_path);
+	setenv("PATH", path, 1);
+	runner_init(test_watch);
+	const char *svg[] = {"folder"};
+	before = changes;
+	CHECK(icon_get(svg, 1, 96) == NULL && icons_busy());
+	CHECK(wait_for_change(before));
+	picture = icon_get(svg, 1, 96);
+	CHECK(picture != NULL && picture->width == 20 && picture->height == 10); /* as drawn: rsvg-convert makes the size asked */
+	snprintf(command, sizeof(command), "%s/drawn", root);
+	CHECK(line_count(command) == 1);
+	icons_close();
+	/* Another start finds it drawn already. */
+	icons_init("mine", "hicolor", on_change);
+	picture = icon_get(svg, 1, 96);
+	CHECK(picture != NULL && line_count(command) == 1);
+	icons_close();
+	runner_close();
+	setenv("PATH", old_path, 1);
+	icons_test_dirs(NULL, NULL);
+	snprintf(command, sizeof(command), "rm -rf '%s'", root);
+	if (system(command) != 0) {
+		failures++;
+	}
+}
+
 int main(void) {
 	names();
 	texts();
 	folders();
 	trash();
 	jobs();
+	images();
+	names_and_types();
+	thumbnails_and_icons();
 	if (failures == 0) {
 		puts("ok");
 	}

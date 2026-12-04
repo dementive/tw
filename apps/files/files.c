@@ -23,6 +23,7 @@
 #include "../common/win.h"
 #include "files.h"
 #include "fs.h"
+#include "look.h"
 #include "trash.h"
 #include "ui.h"
 #include "view.h"
@@ -45,7 +46,11 @@ void say(const char *format, ...) {
 
 /* --- State ------------------------------------------------------------------- */
 
-struct view view;
+/* The tabs, and the one shown: every `view->` is the one shown. */
+static struct view tabs[tab_max];
+static int tab_count = 1;
+static int tab_current;
+struct view *view = &tabs[0];
 char *home;
 int width, height;             /* of the window, as drawn last */
 static bool side_visible = true;
@@ -62,9 +67,11 @@ static char *title_shown;
 struct place {
 	char *label;
 	char *path;     /* NULL for a heading */
+	const char *icon;
 };
 static struct place *places_list;
 static size_t places_count;
+static bool trash_full;        /* there is something in a trash */
 
 /* Pointer. */
 enum drag {
@@ -126,13 +133,13 @@ static void watch_folder(void) {
 	}
 	watch_id = -1;
 	char *where = NULL;
-	if (view.folder.trash) {
+	if (view->folder.trash) {
 		/* The home trash's info folder: it changes with every thing trashed. */
 		char *trash = trash_home();
 		where = trash != NULL ? path_join(trash, "info") : NULL;
 		free(trash);
-	} else if (view.folder.path != NULL) {
-		where = strdup(view.folder.path);
+	} else if (view->folder.path != NULL) {
+		where = strdup(view->folder.path);
 	}
 	if (where != NULL) {
 		watch_id = inotify_add_watch(watch_fd, where, IN_CREATE | IN_DELETE | IN_MOVED_FROM |
@@ -163,7 +170,7 @@ void message_set(const char *format, ...) {
 }
 
 static void title_update(void) {
-	const char *name = view.folder.path != NULL ? path_base(view.folder.path) : "Files";
+	const char *name = view->folder.path != NULL ? path_base(view->folder.path) : "Files";
 	if (title_shown == NULL || strcmp(title_shown, name) != 0) {
 		free(title_shown);
 		title_shown = strdup(name);
@@ -173,18 +180,19 @@ static void title_update(void) {
 
 /* After a folder was shown. */
 static void shown(void) {
+	trash_full = trash_has_entries();
 	typing = false;
 	editing = false;
 	timer_set(TIMER_TYPEAHEAD, 0);
 	timer_set(TIMER_RELOAD, 0);
 	watch_folder();
 	title_update();
-	say("go %s", view.folder.path);
+	say("go %s", view->folder.path);
 	win_redraw();
 }
 
 void go(const char *path, const char *select) {
-	if (view_go(&view, path, select)) {
+	if (view_go(view, path, select)) {
 		shown();
 	} else {
 		message_set("Failed to open \"%s\": %s", path_base(path), strerror(errno));
@@ -192,15 +200,15 @@ void go(const char *path, const char *select) {
 }
 
 static void go_up(void) {
-	if (view.folder.path == NULL || strcmp(view.folder.path, "/") == 0) {
+	if (view->folder.path == NULL || strcmp(view->folder.path, "/") == 0) {
 		return;
 	}
-	if (view.folder.trash) {
+	if (view->folder.trash) {
 		go(home, NULL);
 		return;
 	}
-	char *parent = path_parent(view.folder.path);
-	char *came = strdup(path_base(view.folder.path));
+	char *parent = path_parent(view->folder.path);
+	char *came = strdup(path_base(view->folder.path));
 	if (parent != NULL && came != NULL) {
 		go(parent, came);
 	}
@@ -210,9 +218,10 @@ static void go_up(void) {
 
 void reload(void) {
 	timer_set(TIMER_RELOAD, 0);
-	if (!view_reload(&view)) {
+	trash_full = trash_has_entries();
+	if (!view_reload(view)) {
 		/* The folder is gone: show where it was. */
-		char *up = view.folder.path != NULL ? path_parent(view.folder.path) : NULL;
+		char *up = view->folder.path != NULL ? path_parent(view->folder.path) : NULL;
 		if (up != NULL) {
 			go(up, NULL);
 		}
@@ -225,7 +234,7 @@ void reload(void) {
 /* --- Programs ---------------------------------------------------------------- */
 
 /* Starts a program that outlives this one and is not waited for. */
-static void spawn(char *const argv[]) {
+void spawn(char *const argv[]) {
 	pid_t child = fork();
 	if (child == 0) {
 		setsid();
@@ -248,10 +257,10 @@ static void spawn(char *const argv[]) {
 }
 
 static void open_entry(const struct entry *entry) {
-	if (view.folder.trash) {
+	if (view->folder.trash) {
 		return; /* what is in the trash is restored first */
 	}
-	char *path = path_join(view.folder.path, entry->name);
+	char *path = path_join(view->folder.path, entry->name);
 	if (path == NULL) {
 		return;
 	}
@@ -265,15 +274,15 @@ static void open_entry(const struct entry *entry) {
 }
 
 static void open_selected(void) {
-	long selected = view_selected_count(&view);
-	if (selected == 0 && view.cursor >= 0) {
-		open_entry(&view.folder.entries[view.cursor]);
+	long selected = view_selected_count(view);
+	if (selected == 0 && view->cursor >= 0) {
+		open_entry(&view->folder.entries[view->cursor]);
 		return;
 	}
 	/* A folder is entered; files open together. Entering one ends it. */
-	for (size_t i = 0; i < view.folder.count; i++) {
-		if (view.folder.entries[i].selected) {
-			struct entry copy = view.folder.entries[i];
+	for (size_t i = 0; i < view->folder.count; i++) {
+		if (view->folder.entries[i].selected) {
+			struct entry copy = view->folder.entries[i];
 			char *name = strdup(copy.name);
 			copy.name = name;
 			open_entry(&copy);
@@ -287,13 +296,13 @@ static void open_selected(void) {
 
 /* --- The side pane ----------------------------------------------------------- */
 
-static void place_add(const char *label, const char *path) {
+static void place_add(const char *label, const char *path, const char *icon) {
 	struct place *grown = realloc(places_list, (places_count + 1) * sizeof(*grown));
 	if (grown == NULL) {
 		return;
 	}
 	places_list = grown;
-	places_list[places_count++] = (struct place){strdup(label), path != NULL ? strdup(path) : NULL};
+	places_list[places_count++] = (struct place){strdup(label), path != NULL ? strdup(path) : NULL, icon};
 }
 
 bool is_directory(const char *path) {
@@ -343,7 +352,7 @@ static void bookmarks_read(void) {
 		}
 		decoded[out] = '\0';
 		if (is_directory(decoded)) {
-			place_add(label != NULL && label[0] != '\0' ? label : path_base(decoded), decoded);
+			place_add(label != NULL && label[0] != '\0' ? label : path_base(decoded), decoded, "folder-bookmark");
 		}
 	}
 	free(line);
@@ -351,36 +360,40 @@ static void bookmarks_read(void) {
 }
 
 static void places_build(void) {
-	place_add("Places", NULL);
-	place_add(path_base(home), home);
+	place_add("Places", NULL, NULL);
+	place_add(path_base(home), home, "user-home");
 	for (size_t i = 0; i < LENGTH(places); i++) {
 		char *path = path_join(home, places[i][1]);
 		if (path != NULL && is_directory(path)) {
-			place_add(places[i][0], path);
+			place_add(places[i][0], path, "user-desktop");
 		}
 		free(path);
 	}
-	place_add("Trash", TRASH_PATH);
+	place_add("Trash", TRASH_PATH, "user-trash");
 	bookmarks_read();
-	place_add("Devices", NULL);
-	place_add("File System", "/");
+	place_add("Devices", NULL, NULL);
+	place_add("File System", "/", "drive-harddisk");
 }
 
 /* --- Drawing ----------------------------------------------------------------- */
 
 struct view_place view_area; /* where the view is, in the window */
 
+static int tabs_height(void) {
+	return tab_count > 1 ? tab_bar_height : 0;
+}
+
 static void areas(void) {
 	int left = side_visible ? side_size + 1 : 0;
 	view_area.x = left;
-	view_area.y = toolbar_height;
+	view_area.y = toolbar_height + tabs_height();
 	view_area.width = MAX(0, width - left);
-	view_area.height = MAX(0, height - toolbar_height - status_height);
+	view_area.height = MAX(0, height - view_area.y - status_height);
 }
 
 void relayout(void) {
 	areas();
-	view_layout(&view, view_area.width, view_area.height);
+	view_layout(view, view_area.width, view_area.height);
 }
 
 static const char *const nav_glyphs[] = {"\xe2\x86\x90", "\xe2\x86\x92", "\xe2\x86\x91", "\xe2\x8c\x82"};
@@ -388,11 +401,11 @@ static const char *const nav_glyphs[] = {"\xe2\x86\x90", "\xe2\x86\x92", "\xe2\x
 static bool nav_enabled(int button) {
 	switch (button) {
 	case 0:
-		return view.back_count > 0;
+		return view->back_count > 0;
 	case 1:
-		return view.forward_count > 0;
+		return view->forward_count > 0;
 	case 2:
-		return view.folder.path != NULL && strcmp(view.folder.path, "/") != 0;
+		return view->folder.path != NULL && strcmp(view->folder.path, "/") != 0;
 	default:
 		return true;
 	}
@@ -429,7 +442,7 @@ static void location_draw(void) {
 	ui_text(pencil_x + 6, top + (bar_height - line) / 2, "\xe2\x9c\x8e", 24, colour_dim);
 	/* The path as buttons: from the home folder if it is in it, else from
 	 * the root; the trash is one button. */
-	const char *path = view.folder.path != NULL ? view.folder.path : "/";
+	const char *path = view->folder.path != NULL ? view->folder.path : "/";
 	size_t home_length = strlen(home);
 	bool in_home = strncmp(path, home, home_length) == 0 && (path[home_length] == '/' ||
 		path[home_length] == '\0') && home_length > 1;
@@ -437,7 +450,7 @@ static void location_draw(void) {
 		char *label, *path;
 	} parts[64];
 	size_t count = 0;
-	if (view.folder.trash) {
+	if (view->folder.trash) {
 		parts[count].label = strdup("Trash");
 		parts[count++].path = strdup(TRASH_PATH);
 		path = "";
@@ -513,16 +526,22 @@ static void toolbar_draw(void) {
 		if (hover) {
 			ui_round(x, y, button_size, button_size, 6, colour_hover, 255);
 		}
-		int w = ui_text_width(nav_glyphs[i], strlen(nav_glyphs[i]));
-		ui_text(x + (button_size - w) / 2, y + (button_size - line) / 2, nav_glyphs[i],
-			button_size, nav_enabled(i) ? colour_text : colour_line);
+		static const char *const nav_icons[] = {"go-previous", "go-next", "go-up", "go-home"};
+		const struct image *icon = look_named(nav_icons[i], ui_px(22));
+		if (icon != NULL) {
+			ui_image(x, y, button_size, button_size, icon, nav_enabled(i) ? 255 : 70);
+		} else {
+			int w = ui_text_width(nav_glyphs[i], strlen(nav_glyphs[i]));
+			ui_text(x + (button_size - w) / 2, y + (button_size - line) / 2, nav_glyphs[i],
+				button_size, nav_enabled(i) ? colour_text : colour_line);
+		}
 	}
 	location_draw();
 }
 
 static bool place_current(const struct place *place) {
-	return place->path != NULL && view.folder.path != NULL &&
-		strcmp(place->path, view.folder.path) == 0;
+	return place->path != NULL && view->folder.path != NULL &&
+		strcmp(place->path, view->folder.path) == 0;
 }
 
 static void side_draw(void) {
@@ -549,7 +568,15 @@ static void side_draw(void) {
 			ui_round(4, y, side_size - 8, side_row, 5, place_current(place) ? colour_accent :
 				colour_hover, place_current(place) ? 120 : 255);
 		}
-		ui_round(padding + 4, y + (side_row - 16) / 2, 16, 16, 4, colour_folder, 255);
+		const char *icon_name = place->icon;
+		/* The trash looks full when there is something in it. */
+		const struct image *icon = icon_name != NULL ? look_named(strcmp(place->path, TRASH_PATH) == 0 &&
+			trash_full ? "user-trash-full" : icon_name, ui_px(16)) : NULL;
+		if (icon != NULL) {
+			ui_image(padding + 4, y + (side_row - 16) / 2, 16, 16, icon, 255);
+		} else {
+			ui_round(padding + 4, y + (side_row - 16) / 2, 16, 16, 4, colour_folder, 255);
+		}
 		ui_text(padding + 28, y + (side_row - ui_line_height()) / 2, place->label,
 			side_size - padding - 32, colour_text);
 		y += side_row;
@@ -561,29 +588,29 @@ static void status_text(char *out, size_t length) {
 		snprintf(out, length, "%s", message);
 		return;
 	}
-	long selected = view_selected_count(&view);
+	long selected = view_selected_count(view);
 	char size[32];
 	if (selected == 0) {
 		struct statvfs fs;
 		char free_space[48] = "";
-		if (view.folder.path != NULL && statvfs(view.folder.path, &fs) == 0) {
+		if (view->folder.path != NULL && statvfs(view->folder.path, &fs) == 0) {
 			char amount[32];
 			size_format(amount, sizeof(amount), (off_t)((unsigned long long)fs.f_bavail * fs.f_frsize));
 			snprintf(free_space, sizeof(free_space), ", Free space: %s", amount);
 		}
 		char hidden[32] = "";
-		if (view.folder.hidden > 0) {
-			snprintf(hidden, sizeof(hidden), " (%zu hidden)", view.folder.hidden);
+		if (view->folder.hidden > 0) {
+			snprintf(hidden, sizeof(hidden), " (%zu hidden)", view->folder.hidden);
 		}
-		snprintf(out, length, "%zu item%s%s%s", view.folder.count, view.folder.count == 1 ? "" : "s",
+		snprintf(out, length, "%zu item%s%s%s", view->folder.count, view->folder.count == 1 ? "" : "s",
 			hidden, free_space);
 	} else if (selected == 1) {
-		const struct entry *entry = &view.folder.entries[view_selected_first(&view)];
+		const struct entry *entry = &view->folder.entries[view_selected_first(view)];
 		if (entry_is_dir(entry)) {
 			int children = entry->children;
 			if (children < 0) {
-				char *path = path_join(view.folder.path, entry->name);
-				children = path != NULL ? folder_count(path, view.show_hidden) : -1;
+				char *path = path_join(view->folder.path, entry->name);
+				children = path != NULL ? folder_count(path, view->show_hidden) : -1;
 				free(path);
 			}
 			if (children >= 0) {
@@ -598,9 +625,9 @@ static void status_text(char *out, size_t length) {
 		}
 	} else {
 		off_t total = 0;
-		for (size_t i = 0; i < view.folder.count; i++) {
-			if (view.folder.entries[i].selected && !entry_is_dir(&view.folder.entries[i])) {
-				total += view.folder.entries[i].size;
+		for (size_t i = 0; i < view->folder.count; i++) {
+			if (view->folder.entries[i].selected && !entry_is_dir(&view->folder.entries[i])) {
+				total += view->folder.entries[i].size;
 			}
 		}
 		size_format(size, sizeof(size), total);
@@ -623,8 +650,8 @@ static void band_draw(void) {
 	if (dragging != DRAG_BAND) {
 		return;
 	}
-	bool across = view.mode == VIEW_COMPACT;
-	int x0 = band_x - (across ? view.scroll : 0), y0 = band_y - (across ? 0 : view.scroll);
+	bool across = view->mode == VIEW_COMPACT;
+	int x0 = band_x - (across ? view->scroll : 0), y0 = band_y - (across ? 0 : view->scroll);
 	int x1 = pointer_x - view_area.x, y1 = pointer_y - view_area.y;
 	int left = view_area.x + MIN(x0, x1), top = view_area.y + MIN(y0, y1);
 	ui_blend(left, top, MAX(x0, x1) - MIN(x0, x1), MAX(y0, y1) - MIN(y0, y1), colour_accent, 70);
@@ -644,6 +671,8 @@ static void typeahead_draw(void) {
 	field_draw(&typeahead, x + 2, y + 2, w - 4, h - 4, colour_field, colour_text, colour_accent);
 }
 
+static void tabbar_draw(void);
+
 static void draw(struct picture *picture, int new_width, int new_height) {
 	width = new_width;
 	height = new_height;
@@ -651,13 +680,133 @@ static void draw(struct picture *picture, int new_width, int new_height) {
 	picture_fill(picture, 0, 0, picture->width, picture->height, colour_background);
 	relayout();
 	/* The view first, and the rest over what it spills past its edges. */
-	view_draw(&view, view_area.x, view_area.y);
+	view_draw(view, view_area.x, view_area.y);
 	band_draw();
 	toolbar_draw();
 	side_draw();
+	tabbar_draw();
 	status_draw();
 	typeahead_draw();
 	actions_draw();
+}
+
+/* --- Tabs --------------------------------------------------------------------------------- */
+
+/* Shows the tab at `index`. */
+static void tab_activate(int index) {
+	if (index < 0 || index >= tab_count) {
+		return;
+	}
+	if (index != tab_current) {
+		look_release(&view->folder); /* the tab left holds no pictures while it is behind */
+	}
+	tab_current = index;
+	view = &tabs[index];
+	reload(); /* what it showed may have changed while it was behind */
+	shown();
+	say("tab %d of %d", tab_current + 1, tab_count);
+}
+
+/* Opens a tab on a folder, with the settings of the one shown; shows it if
+ * `switch_to`. */
+static void tab_open(const char *path, bool switch_to) {
+	if (tab_count == tab_max) {
+		message_set("There are as many tabs as there can be");
+		return;
+	}
+	struct view *tab = &tabs[tab_count];
+	view_init(tab);
+	tab->mode = view->mode;
+	memcpy(tab->zoom, view->zoom, sizeof(tab->zoom));
+	tab->sort = view->sort;
+	tab->descending = view->descending;
+	tab->show_hidden = view->show_hidden;
+	if (!view_go(tab, path, NULL)) {
+		message_set("Failed to open \"%s\": %s", path_base(path), strerror(errno));
+		return;
+	}
+	tab_count++;
+	say("tabs %d", tab_count);
+	if (switch_to) {
+		tab_activate(tab_count - 1);
+	}
+	win_redraw();
+}
+
+static void tab_close(int index) {
+	if (tab_count == 1) {
+		win_quit();
+		return;
+	}
+	view_close(&tabs[index]);
+	memmove(&tabs[index], &tabs[index + 1], (size_t)(tab_count - index - 1) * sizeof(tabs[0]));
+	tab_count--;
+	if (index < tab_current) {
+		tab_current--;
+	} else if (index == tab_current && tab_current == tab_count) {
+		tab_current--;
+	}
+	view = &tabs[tab_current];
+	say("tabs %d", tab_count);
+	reload();
+	shown();
+}
+
+/* The name a tab shows. */
+static const char *tab_title(const struct view *tab) {
+	return tab->folder.trash ? "Trash" : tab->folder.path != NULL ? path_base(tab->folder.path) : "";
+}
+
+static int tab_x(int index, int *tab_width) {
+	int room = view_area.width - 36;
+	*tab_width = MIN(tab_width_max, room / tab_count);
+	return view_area.x + index * *tab_width;
+}
+
+static void tabbar_draw(void) {
+	if (tab_count < 2) {
+		return;
+	}
+	int top = toolbar_height;
+	ui_fill(view_area.x, top, view_area.width, tab_bar_height, colour_toolbar);
+	ui_fill(view_area.x, top + tab_bar_height - 1, view_area.width, 1, colour_line);
+	ui_font(font_size);
+	int line = ui_line_height();
+	for (int i = 0; i < tab_count; i++) {
+		int w, x = tab_x(i, &w);
+		bool active = i == tab_current;
+		bool hover = pointer_x >= x && pointer_x < x + w && pointer_y >= top && pointer_y < top + tab_bar_height;
+		if (active) {
+			ui_fill(x, top, w, tab_bar_height - 1, colour_background);
+			ui_fill(x, top, w, 2, colour_accent);
+		} else if (hover) {
+			ui_fill(x, top, w, tab_bar_height - 1, colour_hover);
+		}
+		const char *title = tab_title(&tabs[i]);
+		ui_text(x + 12, top + (tab_bar_height - line) / 2, title, w - 12 - 28, active ? colour_text : colour_dim);
+		if (w > 60) {
+			ui_text(x + w - 22, top + (tab_bar_height - line) / 2, "\xc3\x97", 14, colour_dim);
+		}
+	}
+	int w, x = tab_x(tab_count, &w);
+	ui_text(x + 10, top + (tab_bar_height - line) / 2, "+", 14, colour_dim);
+}
+
+/* Which tab, and whether its close mark, a point on the bar is on; -1 for none and
+ * tab_count for the plus. */
+static int tabbar_hit(int x, int y, bool *close_mark) {
+	*close_mark = false;
+	if (tab_count < 2 || y < toolbar_height || y >= toolbar_height + tab_bar_height || x < view_area.x) {
+		return -1;
+	}
+	for (int i = 0; i <= tab_count; i++) {
+		int w, left = tab_x(i, &w);
+		if (x >= left && x < left + (i == tab_count ? 28 : w)) {
+			*close_mark = i < tab_count && w > 60 && x >= left + w - 28;
+			return i;
+		}
+	}
+	return -1;
 }
 
 /* --- Actions ----------------------------------------------------------------- */
@@ -679,33 +828,33 @@ static void typeahead_end(void) {
 }
 
 static void zoom(int step) {
-	view_zoom(&view, step);
-	say("zoom %d", zoom_percent[view.zoom[view.mode]]);
+	view_zoom(view, step);
+	say("zoom %d", zoom_percent[view->zoom[view->mode]]);
 	win_redraw();
 }
 
 static void mode_set(enum view_mode mode) {
-	view_set_mode(&view, mode);
+	view_set_mode(view, mode);
 	say("view %d", (int)mode);
 	win_redraw();
 }
 
 static void selection_changed(void) {
-	say("selected %ld", view_selected_count(&view));
+	say("selected %ld", view_selected_count(view));
 	win_redraw();
 }
 
-static void act(enum action action) {
+void act(enum action action) {
 	switch (action) {
 	case ACTION_NONE:
 		break;
 	case ACTION_BACK:
-		if (view_back(&view)) {
+		if (view_back(view)) {
 			shown();
 		}
 		break;
 	case ACTION_FORWARD:
-		if (view_forward(&view)) {
+		if (view_forward(view)) {
 			shown();
 		}
 		break;
@@ -719,8 +868,8 @@ static void act(enum action action) {
 		reload();
 		break;
 	case ACTION_HIDDEN:
-		view.show_hidden = !view.show_hidden;
-		say("hidden %d", view.show_hidden ? 0 : 1);
+		view->show_hidden = !view->show_hidden;
+		say("hidden %d", view->show_hidden ? 0 : 1);
 		reload();
 		break;
 	case ACTION_ZOOM_IN:
@@ -742,18 +891,18 @@ static void act(enum action action) {
 		mode_set(VIEW_COMPACT);
 		break;
 	case ACTION_SELECT_ALL:
-		view_select_all(&view);
+		view_select_all(view);
 		selection_changed();
 		break;
 	case ACTION_INVERT:
-		view_select_invert(&view);
+		view_select_invert(view);
 		selection_changed();
 		break;
 	case ACTION_UNSELECT:
 		if (typing) {
 			typeahead_end();
 		} else {
-			view_select_none(&view);
+			view_select_none(view);
 			selection_changed();
 		}
 		break;
@@ -762,7 +911,7 @@ static void act(enum action action) {
 		open_selected();
 		break;
 	case ACTION_LOCATION:
-		location_open(view.folder.path != NULL ? view.folder.path : "/");
+		location_open(view->folder.path != NULL ? view->folder.path : "/");
 		break;
 	case ACTION_SIDE_PANE:
 		side_visible = !side_visible;
@@ -771,6 +920,37 @@ static void act(enum action action) {
 		break;
 	case ACTION_CLOSE:
 		win_quit();
+		break;
+	case ACTION_CLOSE_TAB:
+		tab_close(tab_current);
+		break;
+	case ACTION_NEW_TAB:
+		tab_open(view->folder.path != NULL ? view->folder.path : home, true);
+		break;
+	case ACTION_NEW_WINDOW:
+		if (view->folder.path != NULL) {
+			spawn((char *[]){"tw-files", view->folder.path, NULL});
+		}
+		break;
+	case ACTION_TAB_NEXT:
+		tab_activate((tab_current + 1) % tab_count);
+		break;
+	case ACTION_TAB_PREVIOUS:
+		tab_activate((tab_current + tab_count - 1) % tab_count);
+		break;
+	case ACTION_OPEN_IN_TAB:
+	case ACTION_OPEN_IN_WINDOW:
+		for (size_t i = 0; !view->folder.trash && i < view->folder.count; i++) {
+			if (view->folder.entries[i].selected && entry_is_dir(&view->folder.entries[i])) {
+				char *path = path_join(view->folder.path, view->folder.entries[i].name);
+				if (path != NULL && action == ACTION_OPEN_IN_TAB) {
+					tab_open(path, false);
+				} else if (path != NULL) {
+					spawn((char *[]){"tw-files", path, NULL});
+				}
+				free(path);
+			}
+		}
 		break;
 	default:
 		actions_run(action);
@@ -789,7 +969,7 @@ static char *location_path(const char *text) {
 	if (text[0] == '/') {
 		return strdup(text);
 	}
-	return path_join(view.folder.path, text);
+	return path_join(view->folder.path, text);
 }
 
 /* Completes the last part of the path typed to the folders that begin with
@@ -868,12 +1048,12 @@ static void typeahead_key(const char *text) {
 		field_set(&typeahead, "");
 	}
 	field_insert(&typeahead, text);
-	long found = view_find_prefix(&view, typeahead.text);
+	long found = view_find_prefix(view, typeahead.text);
 	if (found >= 0) {
-		view_select_only(&view, found);
+		view_select_only(view, found);
 		relayout();
-		view_reveal(&view, found);
-		say("select %s", view.folder.entries[found].name);
+		view_reveal(view, found);
+		say("select %s", view->folder.entries[found].name);
 	}
 	timer_set(TIMER_TYPEAHEAD, typeahead_ms);
 	win_redraw();
@@ -892,11 +1072,11 @@ static void key(xkb_keysym_t sym, const char *text, unsigned mods) {
 		if (typeahead.length == 0) {
 			typeahead_end();
 		} else {
-			long found = view_find_prefix(&view, typeahead.text);
+			long found = view_find_prefix(view, typeahead.text);
 			if (found >= 0) {
-				view_select_only(&view, found);
+				view_select_only(view, found);
 				relayout();
-				view_reveal(&view, found);
+				view_reveal(view, found);
 			}
 			timer_set(TIMER_TYPEAHEAD, typeahead_ms);
 		}
@@ -920,25 +1100,25 @@ static void key(xkb_keysym_t sym, const char *text, unsigned mods) {
 	for (size_t i = 0; i < LENGTH(moves); i++) {
 		if (moves[i].sym == sym && (mods & WIN_ALT) == 0) {
 			relayout();
-			long to = view_move(&view, moves[i].move);
+			long to = view_move(view, moves[i].move);
 			if (to < 0) {
 				return;
 			}
 			typeahead_end();
 			if ((mods & WIN_CTRL) != 0) {
-				view.cursor = to;
+				view->cursor = to;
 			} else if ((mods & WIN_SHIFT) != 0) {
-				view_select_range(&view, view.anchor, to, false);
+				view_select_range(view, view->anchor, to, false);
 			} else {
-				view_select_only(&view, to);
+				view_select_only(view, to);
 			}
-			view_reveal(&view, to);
+			view_reveal(view, to);
 			selection_changed();
 			return;
 		}
 	}
 	if (sym == XKB_KEY_space && (mods & WIN_CTRL) != 0) {
-		view_select_toggle(&view, view.cursor);
+		view_select_toggle(view, view->cursor);
 		selection_changed();
 		return;
 	}
@@ -961,60 +1141,60 @@ static void band_end(void) {
 }
 
 static void band_update(void) {
-	bool across = view.mode == VIEW_COMPACT;
-	int x0 = band_x - (across ? view.scroll : 0), y0 = band_y - (across ? 0 : view.scroll);
+	bool across = view->mode == VIEW_COMPACT;
+	int x0 = band_x - (across ? view->scroll : 0), y0 = band_y - (across ? 0 : view->scroll);
 	int x1 = pointer_x - view_area.x, y1 = pointer_y - view_area.y;
-	for (size_t i = 0; i < view.folder.count; i++) {
-		view.folder.entries[i].selected = band_base != NULL && band_base[i];
+	for (size_t i = 0; i < view->folder.count; i++) {
+		view->folder.entries[i].selected = band_base != NULL && band_base[i];
 	}
-	view_select_rect(&view, x0, y0, x1, y1, true);
+	view_select_rect(view, x0, y0, x1, y1, true);
 }
 
 static void click_view(int x, int y, unsigned mods) {
 	int rx = x - view_area.x, ry = y - view_area.y;
-	enum column header = view_header_hit(&view, rx, ry);
+	enum column header = view_header_hit(view, rx, ry);
 	if (header != COLUMN_NONE) {
 		/* A click on the column sorts by it; on the same one again, the other way. */
-		bool again = (int)view.sort == (int)header;
-		view_resort(&view, (enum sort_column)header, again && !view.descending);
-		say("sort %d %d", (int)view.sort, view.descending ? 1 : 0);
+		bool again = (int)view->sort == (int)header;
+		view_resort(view, (enum sort_column)header, again && !view->descending);
+		say("sort %d %d", (int)view->sort, view->descending ? 1 : 0);
 		win_redraw();
 		return;
 	}
-	long hit = view_hit(&view, rx, ry);
+	long hit = view_hit(view, rx, ry);
 	typeahead_end();
 	if (hit < 0) {
 		/* Empty space: a band begins; without Ctrl the selection is dropped. */
 		if ((mods & WIN_CTRL) == 0) {
-			view_select_none(&view);
+			view_select_none(view);
 		} else {
 			free(band_base);
-			band_base = malloc(view.folder.count * sizeof(*band_base) + 1);
-			for (size_t i = 0; band_base != NULL && i < view.folder.count; i++) {
-				band_base[i] = view.folder.entries[i].selected;
+			band_base = malloc(view->folder.count * sizeof(*band_base) + 1);
+			for (size_t i = 0; band_base != NULL && i < view->folder.count; i++) {
+				band_base[i] = view->folder.entries[i].selected;
 			}
 		}
 		dragging = DRAG_BAND;
-		band_x = rx + (view.mode == VIEW_COMPACT ? view.scroll : 0);
-		band_y = ry + (view.mode == VIEW_COMPACT ? 0 : view.scroll);
+		band_x = rx + (view->mode == VIEW_COMPACT ? view->scroll : 0);
+		band_y = ry + (view->mode == VIEW_COMPACT ? 0 : view->scroll);
 		click_index = -1;
 		selection_changed();
 		return;
 	}
 	long long now = now_ms();
 	if ((mods & WIN_CTRL) != 0) {
-		view_select_toggle(&view, hit);
+		view_select_toggle(view, hit);
 	} else if ((mods & WIN_SHIFT) != 0) {
-		view_select_range(&view, view.anchor, hit, false);
+		view_select_range(view, view->anchor, hit, false);
 	} else if (hit == click_index && now - click_time < 400) {
-		view_select_only(&view, hit);
+		view_select_only(view, hit);
 		click_index = -1;
 		open_selected();
 		return;
-	} else if (!view.folder.entries[hit].selected) {
-		view_select_only(&view, hit);
+	} else if (!view->folder.entries[hit].selected) {
+		view_select_only(view, hit);
 	} else {
-		view.cursor = view.anchor = hit;
+		view->cursor = view->anchor = hit;
 	}
 	click_index = hit;
 	click_time = now;
@@ -1056,6 +1236,24 @@ static void button(int x, int y, uint32_t which, bool pressed, unsigned mods) {
 		act(ACTION_FORWARD);
 		return;
 	}
+	if (which == BTN_MIDDLE) {
+		/* A tab is closed; a folder is opened in a new tab behind. */
+		bool close_mark;
+		int tab = tabbar_hit(x, y, &close_mark);
+		if (tab >= 0 && tab < tab_count) {
+			tab_close(tab);
+		} else if (x >= view_area.x && y >= view_area.y && !view->folder.trash) {
+			long hit = view_hit(view, x - view_area.x, y - view_area.y);
+			if (hit >= 0 && entry_is_dir(&view->folder.entries[hit])) {
+				char *path = path_join(view->folder.path, view->folder.entries[hit].name);
+				if (path != NULL) {
+					tab_open(path, false);
+				}
+				free(path);
+			}
+		}
+		return;
+	}
 	if (which != BTN_LEFT) {
 		return;
 	}
@@ -1072,7 +1270,7 @@ static void button(int x, int y, uint32_t which, bool pressed, unsigned mods) {
 			}
 		}
 		if (x >= pencil_x && x < pencil_x + 24) {
-			location_open(view.folder.path != NULL ? view.folder.path : "/");
+			location_open(view->folder.path != NULL ? view->folder.path : "/");
 			return;
 		}
 		for (size_t i = 0; i < crumb_count; i++) {
@@ -1086,6 +1284,18 @@ static void button(int x, int y, uint32_t which, bool pressed, unsigned mods) {
 		return;
 	}
 	if (y >= height - status_height) {
+		return;
+	}
+	bool close_mark;
+	int tab = tabbar_hit(x, y, &close_mark);
+	if (tab >= 0) {
+		if (tab == tab_count) {
+			act(ACTION_NEW_TAB);
+		} else if (close_mark) {
+			tab_close(tab);
+		} else {
+			tab_activate(tab);
+		}
 		return;
 	}
 	if (side_visible && x >= side_size - 2 && x <= side_size + 3) {
@@ -1103,7 +1313,7 @@ static void motion(int x, int y, unsigned mods) {
 	pointer_x = x;
 	pointer_y = y;
 	if (x < 0) {
-		view.hover = -1;
+		view->hover = -1;
 		win_redraw();
 		return;
 	}
@@ -1125,9 +1335,9 @@ static void motion(int x, int y, unsigned mods) {
 		x >= location_left() ? WIN_CURSOR_TEXT : WIN_CURSOR_DEFAULT);
 	long hover = -1;
 	if (x >= view_area.x && y >= view_area.y && y < view_area.y + view_area.height) {
-		hover = view_hit(&view, x - view_area.x, y - view_area.y);
+		hover = view_hit(view, x - view_area.x, y - view_area.y);
 	}
-	view.hover = hover;
+	view->hover = hover;
 	win_redraw(); /* the toolbar's and the pane's hover are drawn from the pointer too */
 }
 
@@ -1144,11 +1354,11 @@ static void scroll(int x, int y, int delta, bool wheel, unsigned mods) {
 	if (x < view_area.x || y < view_area.y) {
 		return;
 	}
-	view_scroll_by(&view, delta, wheel);
+	view_scroll_by(view, delta, wheel);
 	if (dragging == DRAG_BAND) {
 		band_update();
 	}
-	view.hover = view_hit(&view, x - view_area.x, y - view_area.y);
+	view->hover = view_hit(view, x - view_area.x, y - view_area.y);
 	win_redraw();
 }
 
@@ -1170,6 +1380,9 @@ static void timer(void) {
 				break;
 			case TIMER_PROGRESS:
 				actions_timer(TIMER_PROGRESS);
+				break;
+			case TIMER_RUNNER:
+				look_timer();
 				break;
 			case TIMER_COUNT:
 				break;
@@ -1216,18 +1429,19 @@ int main(int argc, char **argv) {
 		env = user != NULL ? user->pw_dir : "/";
 	}
 	home = strdup(env);
-	view_init(&view);
+	view_init(view);
 	if (!win_connect(&app, verbose)) {
 		return 1;
 	}
 	places_build();
 	actions_init();
+	look_init();
 	watch_fd = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
 	if (watch_fd >= 0) {
 		win_watch(watch_fd, watch_ready);
 	}
-	if (!view_go(&view, start != NULL ? start : home, NULL) && !view_go(&view, home, NULL) &&
-			!view_go(&view, "/", NULL)) {
+	if (!view_go(view, start != NULL ? start : home, NULL) && !view_go(view, home, NULL) &&
+			!view_go(view, "/", NULL)) {
 		fprintf(stderr, "tw-files: cannot read any folder\n");
 		win_disconnect();
 		return 1;
@@ -1236,8 +1450,11 @@ int main(int argc, char **argv) {
 	shown();
 	win_run();
 	actions_exit();
+	look_close();
 	win_disconnect();
-	view_close(&view);
+	for (int i = 0; i < tab_count; i++) {
+		view_close(&tabs[i]);
+	}
 	crumbs_clear();
 	for (size_t i = 0; i < places_count; i++) {
 		free(places_list[i].label);

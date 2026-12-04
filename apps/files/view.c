@@ -8,6 +8,9 @@
 #include <time.h>
 
 #include "config.h"
+#include "image.h"
+#include "look.h"
+#include "mime.h"
 #include "ui.h"
 #include "view.h"
 
@@ -556,6 +559,10 @@ long view_find_prefix(const struct view *view, const char *prefix) {
 
 const char *entry_type_name(const struct entry *entry) {
 	static char text[64];
+	if (entry->mime != NULL && strcmp(entry->mime, "application/octet-stream") != 0 &&
+			strcmp(entry->mime, "inode/directory") != 0) {
+		return mime_comment(entry->mime);
+	}
 	if (entry_is_dir(entry)) {
 		return entry->link ? "link to folder" : "folder";
 	}
@@ -572,9 +579,13 @@ const char *entry_type_name(const struct entry *entry) {
 		S_ISCHR(entry->mode) ? "character device" : "file";
 }
 
-/* A stand-in for an icon from the theme: a folder, or a page. */
-static void icon_draw(int x, int y, int size, const struct entry *entry) {
-	if (entry_is_dir(entry)) {
+/* The picture of an entry: its thumbnail or the theme's icon, and while there
+ * is none, a stand-in (a folder, or a page, as rounded rectangles). */
+static void icon_draw(struct view *view, int x, int y, int size, struct entry *entry) {
+	const struct image *picture = look_entry(&view->folder, entry, ui_px(size));
+	if (picture != NULL) {
+		ui_image(x, y, size, size, picture, 255);
+	} else if (entry_is_dir(entry)) {
 		ui_round(x, y + size / 8, size * 2 / 5, size / 4, size / 12, colour_folder, 255);
 		ui_round(x, y + size / 4, size, size * 11 / 16, size / 10, colour_folder, 255);
 	} else {
@@ -582,7 +593,12 @@ static void icon_draw(int x, int y, int size, const struct entry *entry) {
 			colour_file, 255);
 	}
 	if (entry->link) {
-		ui_round(x + size * 2 / 3, y + size * 2 / 3, size / 3, size / 3, size / 8, colour_text, 255);
+		const struct image *emblem = look_named("emblem-symbolic-link", ui_px(size / 3));
+		if (emblem != NULL) {
+			ui_image(x + size * 2 / 3, y + size * 2 / 3, size / 3, size / 3, emblem, 255);
+		} else {
+			ui_round(x + size * 2 / 3, y + size * 2 / 3, size / 3, size / 3, size / 8, colour_text, 255);
+		}
 	}
 }
 
@@ -645,7 +661,7 @@ void view_draw(struct view *view, int ox, int oy) {
 		}
 		switch (view->mode) {
 		case VIEW_ICONS:
-			icon_draw(x + (width - m->icon) / 2, y + 8, m->icon, entry);
+			icon_draw(view, x + (width - m->icon) / 2, y + 8, m->icon, entry);
 			if (i == view->edit && view->edit_field != NULL) {
 				field_draw(view->edit_field, x + 2, y + 8 + m->icon + 2, width - 4, line + 8,
 					colour_field, colour_text, colour_accent);
@@ -656,7 +672,7 @@ void view_draw(struct view *view, int ox, int oy) {
 			break;
 		case VIEW_DETAILS: {
 			int icon = m->icon, name_x = x + m->name_x;
-			icon_draw(name_x, y + (height - icon) / 2, icon, entry);
+			icon_draw(view, name_x, y + (height - icon) / 2, icon, entry);
 			int name_end = m->show_size ? m->size_right - column_size_width : m->type_x - 12;
 			int name_width = name_end - m->name_x - icon - 16;
 			if (i == view->edit && view->edit_field != NULL) {
@@ -695,7 +711,7 @@ void view_draw(struct view *view, int ox, int oy) {
 		}
 		case VIEW_COMPACT: {
 			int icon = m->icon;
-			icon_draw(x + 8, y + (height - icon) / 2, icon, entry);
+			icon_draw(view, x + 8, y + (height - icon) / 2, icon, entry);
 			if (i == view->edit && view->edit_field != NULL) {
 				field_draw(view->edit_field, x + 8 + icon + 4, y + (height - line - 8) / 2,
 					width - icon - 20, line + 8, colour_field, colour_text, colour_accent);
@@ -706,6 +722,7 @@ void view_draw(struct view *view, int ox, int oy) {
 		}
 		}
 	}
+	look_trim(&view->folder, first, last);
 	if (view->mode == VIEW_DETAILS) {
 		/* The header covers what scrolled under it. */
 		ui_fill(ox, oy, m->width, m->top, colour_toolbar);

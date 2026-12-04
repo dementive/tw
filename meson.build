@@ -281,6 +281,7 @@ endforeach
 # they show something. Without those two, neither is built.
 fontconfig = dependency('fontconfig', required: get_option('notify').enabled())
 freetype = dependency('freetype2', required: get_option('notify').enabled())
+libpng = dependency('libpng', version: '>=1.6')
 apps_draw = fontconfig.found() and freetype.found()
 build_notify = apps_draw and not get_option('notify').disabled()
 app_protocols = [
@@ -359,8 +360,14 @@ if apps_draw
 		'apps/files/actions.c',
 		'apps/files/files.c',
 		'apps/files/fs.c',
+		'apps/files/icons.c',
+		'apps/files/image.c',
+		'apps/files/look.c',
+		'apps/files/mime.c',
 		'apps/files/ops.c',
 		'apps/files/popup.c',
+		'apps/files/runner.c',
+		'apps/files/thumbs.c',
 		'apps/files/trash.c',
 		'apps/files/ui.c',
 		'apps/files/view.c',
@@ -369,7 +376,7 @@ if apps_draw
 		app_protocols,
 		client_header['xdg-shell'],
 		include_directories: 'apps/common',
-		dependencies: [wayland_client, xkbcommon, fontconfig, freetype],
+		dependencies: [wayland_client, xkbcommon, fontconfig, freetype, libpng],
 		install: true,
 	)
 	# tw-lock: the lock screen, a client of ext-session-lock-v1. One lock
@@ -485,9 +492,15 @@ test('files-fs', executable(
 	'files-fs-test',
 	'tests/files_test.c',
 	'apps/files/fs.c',
+	'apps/files/icons.c',
+	'apps/files/image.c',
+	'apps/files/mime.c',
 	'apps/files/ops.c',
+	'apps/files/runner.c',
+	'apps/files/thumbs.c',
 	'apps/files/trash.c',
 	include_directories: 'apps/files',
+	dependencies: libpng,
 ))
 
 # The D-Bus messages of tw-notify: reading ones that are cut short or wrong.

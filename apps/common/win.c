@@ -776,7 +776,7 @@ bool win_roundtrip(void) {
 static struct {
 	int fd;
 	void (*ready)(void);
-} watched[4];
+} watched[12];
 
 void win_watch(int fd, void (*ready)(void)) {
 	for (size_t i = 0; i < LENGTH(watched); i++) {

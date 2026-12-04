@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include "fs.h"
+#include "image.h"
 #include "trash.h"
 
 bool entry_is_dir(const struct entry *entry) {
@@ -101,6 +102,7 @@ void folder_free(struct folder *folder) {
 		free(folder->entries[i].original);
 		free(folder->entries[i].trash);
 		free(folder->entries[i].stored);
+		image_free(folder->entries[i].thumb);
 	}
 	free(folder->entries);
 	free(folder->path);

@@ -289,6 +289,10 @@ static const char battery_warn_command[] =
  * its windows with it), a foot of its own. */
 static const char terminal[] = "footclient -E -N || foot";
 static const char launcher[] = "tw-launch";
+/* The file manager is tw's own (apps/files): Thunar's layout and keys, with
+ * the trash and thumbnails done by itself. Its settings are in
+ * apps/files/config.h. */
+static const char file_manager[] = "tw-files";
 /* Wi-Fi, Bluetooth, sound, light, the battery, the power mode and the
  * session in one box (apps/control); the same key closes it. */
 static const char control[] = "tw-control";
@@ -451,6 +455,7 @@ static const size_t clipboard_keep_bytes = 64 << 20;
 static const struct tw_binding bindings[] = {
 	/* modifiers    key                 action                              argument */
 	{MOD,           XKB_KEY_t,          action_spawn,                       {.s = terminal}},
+	{MOD,           XKB_KEY_e,          action_spawn,                       {.s = file_manager}},
 	{MOD | SHIFT,   XKB_KEY_t,          action_spawn,                       {.s = scratch_terminal}},
 	{MOD,           XKB_KEY_d,          action_spawn,                       {.s = launcher}},
 	{MOD,           XKB_KEY_space,      action_spawn,                       {.s = launcher}},

@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "image.h"
 #include "ui.h"
 
 static struct picture *canvas;
@@ -106,6 +107,31 @@ void ui_frame(int x, int y, int width, int height, uint32_t colour) {
 	ui_fill(x, y + height - 1, width, 1, colour);
 	ui_fill(x, y, 1, height, colour);
 	ui_fill(x + width - 1, y, 1, height, colour);
+}
+
+void ui_image(int x, int y, int width, int height, const struct image *image, int alpha) {
+	if (image == NULL || alpha <= 0) {
+		return;
+	}
+	/* In the middle of the box, to the pixel. */
+	int left = ui_px(x) + (ui_px(x + width) - ui_px(x) - image->width) / 2;
+	int top = ui_px(y) + (ui_px(y + height) - ui_px(y) - image->height) / 2;
+	for (int row = 0; row < image->height; row++) {
+		int at_y = top + row;
+		if (at_y < 0 || at_y >= canvas->height) {
+			continue;
+		}
+		for (int column = 0; column < image->width; column++) {
+			int at_x = left + column;
+			uint32_t pixel = image->pixels[row * image->width + column];
+			int cover = (int)(pixel >> 24) * alpha / 255;
+			if (cover == 0 || at_x < 0 || at_x >= canvas->width) {
+				continue;
+			}
+			uint32_t *under = &canvas->pixels[at_y * canvas->width + at_x];
+			*under = cover == 255 ? (pixel & 0xffffff) : mix(*under, pixel & 0xffffff, cover);
+		}
+	}
 }
 
 /* --- Text -------------------------------------------------------------------- */

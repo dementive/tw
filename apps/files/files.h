@@ -12,7 +12,7 @@
 #include "view.h"
 
 /* The view shown, the window's size and the place the view has in it. */
-extern struct view view;
+extern struct view *view;
 extern int width, height;
 extern struct view_place {
 	int x, y, width, height;
@@ -33,10 +33,16 @@ enum timer {
 	TIMER_TYPEAHEAD,
 	TIMER_MESSAGE,
 	TIMER_PROGRESS,
+	TIMER_RUNNER,
 	TIMER_COUNT,
 };
 void timer_set(enum timer which, int ms);
 bool is_directory(const char *path);
+/* Does what an action says: the window's own (tabs, going back, the zoom) as
+ * well as what actions.c does. */
+void act(enum action action);
+/* Starts a program that outlives this one and is not waited for. */
+void spawn(char *const argv[]);
 /* The pointer's place, as last told. */
 extern int pointer_x, pointer_y;
 

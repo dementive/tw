@@ -6,7 +6,11 @@
  */
 #define _GNU_SOURCE
 #include <errno.h>
+#include <grp.h>
 #include <linux/input-event-codes.h>
+#include <pwd.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,6 +19,7 @@
 
 #include "../common/win.h"
 #include "files.h"
+#include "mime.h"
 #include "ops.h"
 #include "popup.h"
 #include "trash.h"
@@ -31,9 +36,9 @@ static const char uri_type[] = "text/uri-list";
 /* The entries selected, as indexes; the one the keyboard is on if none is. */
 static size_t selected_indexes(long **indexes) {
 	size_t count = 0;
-	*indexes = calloc(view.folder.count + 1, sizeof(**indexes));
-	for (size_t i = 0; *indexes != NULL && i < view.folder.count; i++) {
-		if (view.folder.entries[i].selected) {
+	*indexes = calloc(view->folder.count + 1, sizeof(**indexes));
+	for (size_t i = 0; *indexes != NULL && i < view->folder.count; i++) {
+		if (view->folder.entries[i].selected) {
 			(*indexes)[count++] = (long)i;
 		}
 	}
@@ -177,7 +182,7 @@ static void select_after_collect(const struct step *done, size_t count) {
 	free(select_after);
 	select_after = NULL;
 	select_after_count = 0;
-	if (view.folder.path == NULL || view.folder.trash) {
+	if (view->folder.path == NULL || view->folder.trash) {
 		return;
 	}
 	select_after = calloc(count + 1, sizeof(*select_after));
@@ -188,7 +193,7 @@ static void select_after_collect(const struct step *done, size_t count) {
 			continue;
 		}
 		char *parent = path_parent(made);
-		if (parent != NULL && strcmp(parent, view.folder.path) == 0) {
+		if (parent != NULL && strcmp(parent, view->folder.path) == 0) {
 			select_after[select_after_count++] = strdup(path_base(made));
 		}
 		free(parent);
@@ -224,14 +229,14 @@ static void on_finished(bool cancelled, struct step *done, size_t done_count, st
 	reload();
 	/* The new things are selected, and the first shown. */
 	if (select_after_count > 0) {
-		view_select_none(&view);
+		view_select_none(view);
 		for (size_t i = 0; i < select_after_count; i++) {
-			long found = folder_find(&view.folder, select_after[i]);
+			long found = folder_find(&view->folder, select_after[i]);
 			if (found >= 0) {
-				view.folder.entries[found].selected = true;
+				view->folder.entries[found].selected = true;
 				if (i == 0) {
-					view.cursor = view.anchor = found;
-					view.reveal = found;
+					view->cursor = view->anchor = found;
+					view->reveal = found;
 				}
 			}
 		}
@@ -295,13 +300,13 @@ static struct step *steps_new(size_t count) {
 static void clipboard_put(bool cut) {
 	long *indexes;
 	size_t count = selected_indexes(&indexes);
-	if (count == 0 || view.folder.trash) {
+	if (count == 0 || view->folder.trash) {
 		free(indexes);
 		return;
 	}
 	char *gnome = strdup(cut ? "cut" : "copy"), *uris = strdup(""), *plain = strdup("");
 	for (size_t i = 0; i < count; i++) {
-		char *path = entry_path(&view.folder, &view.folder.entries[indexes[i]]);
+		char *path = entry_path(&view->folder, &view->folder.entries[indexes[i]]);
 		char *uri = path != NULL ? uri_of(path) : NULL;
 		if (uri != NULL) {
 			char *next_gnome = NULL, *next_uris = NULL, *next_plain = NULL;
@@ -440,8 +445,8 @@ static char *rename_from;
 
 static void rename_end(void) {
 	renaming = false;
-	view.edit = -1;
-	view.edit_field = NULL;
+	view->edit = -1;
+	view->edit_field = NULL;
 	free(rename_from);
 	rename_from = NULL;
 	win_cursor(WIN_CURSOR_DEFAULT);
@@ -449,24 +454,24 @@ static void rename_end(void) {
 }
 
 static void rename_start(void) {
-	long selected = view_selected_count(&view) == 1 ? view_selected_first(&view) : -1;
-	if (selected < 0 || view.folder.trash) {
+	long selected = view_selected_count(view) == 1 ? view_selected_first(view) : -1;
+	if (selected < 0 || view->folder.trash) {
 		return;
 	}
-	const char *name = view.folder.entries[selected].name;
+	const char *name = view->folder.entries[selected].name;
 	field_set(&rename_field, name);
 	/* Everything but the extension, as Thunar selects it (not for a folder). */
 	const char *dot = strrchr(name, '.');
-	size_t stem = !entry_is_dir(&view.folder.entries[selected]) && dot != NULL && dot != name ?
+	size_t stem = !entry_is_dir(&view->folder.entries[selected]) && dot != NULL && dot != name ?
 		(size_t)(dot - name) : strlen(name);
 	rename_field.selected = 0;
 	rename_field.cursor = stem;
 	rename_from = strdup(name);
 	renaming = true;
-	view.edit = selected;
-	view.edit_field = &rename_field;
+	view->edit = selected;
+	view->edit_field = &rename_field;
 	relayout();
-	view_reveal(&view, selected);
+	view_reveal(view, selected);
 	say("rename %s", name);
 	win_redraw();
 }
@@ -483,7 +488,7 @@ static void rename_commit(void) {
 	if (strchr(name, '/') != NULL) {
 		message_set("The name cannot contain slashes");
 	} else {
-		char *from = path_join(view.folder.path, old), *to = path_join(view.folder.path, name);
+		char *from = path_join(view->folder.path, old), *to = path_join(view->folder.path, name);
 		struct stat info;
 		if (from != NULL && to != NULL && lstat(to, &info) == 0) {
 			message_set("The name \"%s\" is already used in this folder. Please use a different name.", name);
@@ -511,7 +516,7 @@ static void new_folder_done(int button, const char *text, void *data) {
 		message_set("The name cannot contain slashes");
 		return;
 	}
-	char *path = path_join(view.folder.path, text);
+	char *path = path_join(view->folder.path, text);
 	struct stat info;
 	if (path != NULL && lstat(path, &info) == 0) {
 		message_set("The name \"%s\" is already used in this folder. Please use a different name.", text);
@@ -525,10 +530,10 @@ static void new_folder_done(int button, const char *text, void *data) {
 }
 
 static void new_folder(void) {
-	if (view.folder.trash || view.folder.path == NULL) {
+	if (view->folder.trash || view->folder.path == NULL) {
 		return;
 	}
-	char *name = name_unique(view.folder.path, "New Folder", false);
+	char *name = name_unique(view->folder.path, "New Folder", false);
 	struct dialog dialog = {
 		.title = strdup("Create New Folder"),
 		.text = strdup("Enter the name of the new folder:"),
@@ -539,7 +544,7 @@ static void new_folder(void) {
 		.done = new_folder_done,
 	};
 	/* "New Folder" if that is free; else the numbered one. */
-	char *plain = path_join(view.folder.path, "New Folder");
+	char *plain = path_join(view->folder.path, "New Folder");
 	struct stat info;
 	bool taken = plain != NULL && lstat(plain, &info) == 0;
 	free(plain);
@@ -595,20 +600,20 @@ static void remove_selected(bool for_good) {
 	}
 	struct step *steps = steps_new(count);
 	for (size_t i = 0; steps != NULL && i < count; i++) {
-		const struct entry *entry = &view.folder.entries[indexes[i]];
-		if (view.folder.trash) {
+		const struct entry *entry = &view->folder.entries[indexes[i]];
+		if (view->folder.trash) {
 			steps[i] = step_make(STEP_PURGE, NULL, entry->stored, entry->trash);
 		} else {
-			char *path = entry_path(&view.folder, entry);
+			char *path = entry_path(&view->folder, entry);
 			steps[i] = step_make(for_good ? STEP_DELETE : STEP_TRASH, path, NULL, NULL);
 			free(path);
 		}
 	}
-	if (for_good || view.folder.trash) {
+	if (for_good || view->folder.trash) {
 		char *text = NULL;
 		if (count == 1) {
 			asprintf(&text, "Are you sure that you want to permanently delete \"%s\"?\nIf you delete an "
-				"item, it will be permanently lost.", view.folder.entries[indexes[0]].name);
+				"item, it will be permanently lost.", view->folder.entries[indexes[0]].name);
 		} else {
 			asprintf(&text, "Are you sure that you want to permanently delete the %zu selected "
 				"items?\nIf you delete them, they will be permanently lost.", count);
@@ -627,7 +632,7 @@ static void restore_selected(void) {
 	size_t count = selected_indexes(&indexes);
 	struct step *steps = steps_new(count);
 	for (size_t i = 0; steps != NULL && i < count; i++) {
-		const struct entry *entry = &view.folder.entries[indexes[i]];
+		const struct entry *entry = &view->folder.entries[indexes[i]];
 		steps[i] = step_make(STEP_RESTORE, entry->original, entry->stored, entry->trash);
 	}
 	say("restore %zu", count);
@@ -645,17 +650,17 @@ static void empty_trash(void) {
 static void duplicate_or_link(bool link) {
 	long *indexes;
 	size_t count = selected_indexes(&indexes);
-	if (view.folder.trash || view.folder.path == NULL) {
+	if (view->folder.trash || view->folder.path == NULL) {
 		free(indexes);
 		return;
 	}
 	struct step *steps = steps_new(count);
 	size_t used = 0;
 	for (size_t i = 0; steps != NULL && i < count; i++) {
-		const struct entry *entry = &view.folder.entries[indexes[i]];
-		char *path = entry_path(&view.folder, entry);
-		char *fresh = name_unique(view.folder.path, entry->name, link);
-		char *target = fresh != NULL ? path_join(view.folder.path, fresh) : NULL;
+		const struct entry *entry = &view->folder.entries[indexes[i]];
+		char *path = entry_path(&view->folder, entry);
+		char *fresh = name_unique(view->folder.path, entry->name, link);
+		char *target = fresh != NULL ? path_join(view->folder.path, fresh) : NULL;
 		if (path != NULL && target != NULL) {
 			steps[used++] = step_make(link ? STEP_LINK : STEP_COPY, path, target, NULL);
 		}
@@ -684,8 +689,6 @@ static void undo_redo(bool redo) {
 	start(steps, count, redo ? "Redoing" : "Undoing", redo ? ORIGIN_REDO : ORIGIN_UNDO);
 }
 
-/* --- Menus --------------------------------------------------------------------------------------- */
-
 enum {
 	MENU_OPEN = 1,
 	MENU_CUT,
@@ -707,7 +710,224 @@ enum {
 	MENU_DESCENDING,
 	MENU_RESTORE,
 	MENU_EMPTY_TRASH,
+	MENU_OPEN_IN_TAB,
+	MENU_OPEN_IN_WINDOW,
+	MENU_PROPERTIES,
+	MENU_CUSTOM,       /* and the ones after it, one for each custom action */
 };
+
+/* --- Custom actions and Properties ------------------------------------------------------------- */
+
+/* `text` quoted for /bin/sh, appended to *out. */
+static void quote_append(char **out, const char *text) {
+	char *quoted = malloc(strlen(text) * 4 + 3), *at = quoted;
+	if (quoted == NULL) {
+		return;
+	}
+	*at++ = '\'';
+	for (const char *c = text; *c != '\0'; c++) {
+		if (*c == '\'') {
+			at += sprintf(at, "'\\''");
+		} else {
+			*at++ = *c;
+		}
+	}
+	*at++ = '\'';
+	*at = '\0';
+	char *joined = NULL;
+	if (asprintf(&joined, "%s%s", *out, quoted) >= 0) {
+		free(*out);
+		*out = joined;
+	}
+	free(quoted);
+}
+
+static void custom_run(size_t index) {
+	const struct custom_action *action = &custom_actions[index];
+	long *indexes;
+	size_t count = selected_indexes(&indexes);
+	char *command = strdup(""), *first = NULL, *all = strdup(""), *name = NULL;
+	for (size_t i = 0; i < count; i++) {
+		char *path = entry_path(&view->folder, &view->folder.entries[indexes[i]]);
+		if (path == NULL) {
+			continue;
+		}
+		if (first == NULL) {
+			first = strdup(path);
+			name = strdup(view->folder.entries[indexes[i]].name);
+		}
+		if (i > 0) {
+			char *spaced = NULL;
+			if (asprintf(&spaced, "%s ", all) >= 0) {
+				free(all);
+				all = spaced;
+			}
+		}
+		quote_append(&all, path);
+		free(path);
+	}
+	/* With nothing selected, the folder shown is the one file. */
+	if (first == NULL && view->folder.path != NULL) {
+		first = strdup(view->folder.path);
+		name = strdup(path_base(view->folder.path));
+		free(all);
+		all = NULL;
+		quote_append(&all, view->folder.path);
+	}
+	for (const char *at = action->command; *at != '\0' && command != NULL; at++) {
+		char *joined = NULL;
+		if (at[0] == '%' && at[1] == 'f' && first != NULL) {
+			quote_append(&command, first);
+			at++;
+		} else if (at[0] == '%' && at[1] == 'F' && all != NULL) {
+			joined = NULL;
+			if (asprintf(&joined, "%s%s", command, all) >= 0) {
+				free(command);
+				command = joined;
+			}
+			at++;
+		} else if (at[0] == '%' && at[1] == 'n' && name != NULL) {
+			quote_append(&command, name);
+			at++;
+		} else if (at[0] == '%' && at[1] == 'd' && view->folder.path != NULL) {
+			quote_append(&command, view->folder.path);
+			at++;
+		} else if (asprintf(&joined, "%s%c", command, *at) >= 0) {
+			free(command);
+			command = joined;
+		}
+	}
+	if (command != NULL) {
+		say("custom %s", action->name);
+		spawn((char *[]){"/bin/sh", "-c", command, NULL});
+	}
+	free(command);
+	free(first);
+	free(all);
+	free(name);
+	free(indexes);
+}
+
+/* The custom actions that apply to what is selected, into a menu. */
+static void custom_menu(struct menu *menu) {
+	long selected = view_selected_count(view);
+	bool one_folder = selected == 1 && entry_is_dir(&view->folder.entries[view_selected_first(view)]);
+	bool added = false;
+	for (size_t i = 0; i < sizeof(custom_actions) / sizeof(custom_actions[0]); i++) {
+		const struct custom_action *action = &custom_actions[i];
+		bool applies = selected == 0 ? action->on_nothing : one_folder ? action->on_folder :
+			(action->on_files && !one_folder);
+		if (applies && !view->folder.trash) {
+			if (!added) {
+				menu_separator(menu);
+				added = true;
+			}
+			menu_add(menu, action->name, NULL, MENU_CUSTOM + (int)i, true);
+		}
+	}
+}
+
+static const char *permissions_text(mode_t mode, char *out) {
+	static const char kinds[] = "?pc?d?b?-?l?s???";
+	out[0] = kinds[(mode >> 12) & 15];
+	const char *letters = "rwxrwxrwx";
+	for (int i = 0; i < 9; i++) {
+		out[1 + i] = (mode & (1u << (8 - i))) != 0 ? letters[i] : '-';
+	}
+	if ((mode & S_ISUID) != 0) {
+		out[3] = (mode & S_IXUSR) != 0 ? 's' : 'S';
+	}
+	if ((mode & S_ISGID) != 0) {
+		out[6] = (mode & S_IXGRP) != 0 ? 's' : 'S';
+	}
+	if ((mode & S_ISVTX) != 0) {
+		out[9] = (mode & S_IXOTH) != 0 ? 't' : 'T';
+	}
+	out[10] = '\0';
+	return out;
+}
+
+static void properties_done(int button, const char *text, void *data) {
+	(void)button;
+	(void)text;
+	(void)data;
+}
+
+static void properties(void) {
+	long selected_count = view_selected_count(view);
+	char *text = NULL, *title = NULL;
+	time_t now = time(NULL);
+	if (selected_count > 1) {
+		off_t total = 0;
+		for (size_t i = 0; i < view->folder.count; i++) {
+			if (view->folder.entries[i].selected && !entry_is_dir(&view->folder.entries[i])) {
+				total += view->folder.entries[i].size;
+			}
+		}
+		char size[32];
+		size_format(size, sizeof(size), total);
+		asprintf(&text, "%ld items selected\nTotal size of the files: %s\nLocation: %s", selected_count, size,
+			view->folder.trash ? "Trash" : view->folder.path);
+		title = strdup("Properties");
+	} else {
+		/* One entry, or the folder shown. */
+		long index = selected_count == 1 ? view_selected_first(view) : -1;
+		char *path = index >= 0 ? entry_path(&view->folder, &view->folder.entries[index]) :
+			view->folder.trash ? NULL : strdup(view->folder.path);
+		struct stat info;
+		if (path == NULL || lstat(path, &info) != 0) {
+			free(path);
+			message_set("Properties are not there to be read");
+			return;
+		}
+		const char *name = index >= 0 ? view->folder.entries[index].name : path_base(path);
+		const char *kind = mime_comment(mime_of_file(path, name, info.st_mode));
+		char size[32] = "", modified[64], accessed[64], mode[16], link[1024] = "";
+		if (S_ISDIR(info.st_mode)) {
+			int children = folder_count(path, true);
+			snprintf(size, sizeof(size), "%d item%s", children, children == 1 ? "" : "s");
+		} else {
+			size_format(size, sizeof(size), info.st_size);
+		}
+		time_format(modified, sizeof(modified), info.st_mtime, now);
+		time_format(accessed, sizeof(accessed), info.st_atime, now);
+		if (S_ISLNK(info.st_mode)) {
+			ssize_t length = readlink(path, link, sizeof(link) - 1);
+			link[length > 0 ? length : 0] = '\0';
+		}
+		const struct passwd *user = getpwuid(info.st_uid);
+		const struct group *group = getgrgid(info.st_gid);
+		char *folder = path_parent(path);
+		char free_text[64] = "";
+		struct statvfs fs;
+		if (S_ISDIR(info.st_mode) && statvfs(path, &fs) == 0) {
+			char amount[32];
+			size_format(amount, sizeof(amount), (off_t)((unsigned long long)fs.f_bavail * fs.f_frsize));
+			snprintf(free_text, sizeof(free_text), "\nFree space: %s", amount);
+		}
+		asprintf(&text, "Kind: %s%s%s\nLocation: %s\nSize: %s\nModified: %s\nAccessed: %s\nPermissions: %s (%04o)\n"
+			"Owner: %s    Group: %s%s", kind, link[0] != '\0' ? "\nLink target: " : "", link, folder, size, modified,
+			accessed, permissions_text(info.st_mode, mode), (unsigned)(info.st_mode & 07777),
+			user != NULL ? user->pw_name : "?", group != NULL ? group->gr_name : "?", free_text);
+		asprintf(&title, "%s", name);
+		free(folder);
+		free(path);
+	}
+	struct dialog dialog = {
+		.title = title != NULL ? title : strdup("Properties"),
+		.text = text != NULL ? text : strdup(""),
+		.buttons = {strdup("Close")},
+		.focus = 0,
+		.cancel = 0,
+		.done = properties_done,
+	};
+	say("properties");
+	dialog_open(&dialog);
+	win_redraw();
+}
+
+/* --- Menus --------------------------------------------------------------------------------------- */
+
 
 static void menu_picked(int id);
 
@@ -716,32 +936,36 @@ static struct menu *arrange_menu(void) {
 	static const char *const names[] = {"Sort By Name", "Sort By Size", "Sort By Type", "Sort By Modification Date"};
 	for (int i = 0; i < 4; i++) {
 		char *label = NULL;
-		if (asprintf(&label, "%s%s", (int)view.sort == i ? "\xe2\x80\xa2 " : "   ", names[i]) >= 0) {
+		if (asprintf(&label, "%s%s", (int)view->sort == i ? "\xe2\x80\xa2 " : "   ", names[i]) >= 0) {
 			menu_add(sub, label, NULL, MENU_SORT_NAME + i, true);
 			free(label);
 		}
 	}
 	menu_separator(sub);
-	menu_add(sub, view.descending ? "   Ascending" : "\xe2\x80\xa2 Ascending", NULL, MENU_ASCENDING, true);
-	menu_add(sub, view.descending ? "\xe2\x80\xa2 Descending" : "   Descending", NULL, MENU_DESCENDING, true);
+	menu_add(sub, view->descending ? "   Ascending" : "\xe2\x80\xa2 Ascending", NULL, MENU_ASCENDING, true);
+	menu_add(sub, view->descending ? "\xe2\x80\xa2 Descending" : "   Descending", NULL, MENU_DESCENDING, true);
 	return sub;
 }
 
 void actions_menu(int x, int y) {
 	struct menu *menu = menu_new();
-	long selected = view_selected_count(&view);
-	bool folder_one = selected == 1 && entry_is_dir(&view.folder.entries[view_selected_first(&view)]);
-	if (view.folder.trash) {
+	long selected = view_selected_count(view);
+	bool folder_one = selected == 1 && entry_is_dir(&view->folder.entries[view_selected_first(view)]);
+	if (view->folder.trash) {
 		if (selected > 0) {
 			menu_add(menu, "Restore", NULL, MENU_RESTORE, true);
 			menu_add(menu, "Delete", "Delete", MENU_DELETE, true);
 			menu_separator(menu);
 		}
-		menu_add(menu, "Empty Trash", NULL, MENU_EMPTY_TRASH, view.folder.count > 0);
+		menu_add(menu, "Empty Trash", NULL, MENU_EMPTY_TRASH, view->folder.count > 0);
 		menu_separator(menu);
-		menu_add(menu, "Select All", "Ctrl+A", MENU_SELECT_ALL, view.folder.count > 0);
+		menu_add(menu, "Select All", "Ctrl+A", MENU_SELECT_ALL, view->folder.count > 0);
 	} else if (selected > 0) {
 		menu_add(menu, "Open", "Enter", MENU_OPEN, true);
+		if (folder_one) {
+			menu_add(menu, "Open in New Tab", "Ctrl+Shift+P", MENU_OPEN_IN_TAB, true);
+			menu_add(menu, "Open in New Window", "Ctrl+Shift+O", MENU_OPEN_IN_WINDOW, true);
+		}
 		menu_separator(menu);
 		menu_add(menu, "Cut", "Ctrl+X", MENU_CUT, true);
 		menu_add(menu, "Copy", "Ctrl+C", MENU_COPY, true);
@@ -755,21 +979,27 @@ void actions_menu(int x, int y) {
 		menu_separator(menu);
 		menu_add(menu, "Move to Trash", "Delete", MENU_TRASH, true);
 		menu_add(menu, "Delete", "Shift+Delete", MENU_DELETE, true);
+		custom_menu(menu);
+		menu_separator(menu);
+		menu_add(menu, "Properties\xe2\x80\xa6", "Alt+Enter", MENU_PROPERTIES, true);
 	} else {
 		menu_add(menu, "Create Folder\xe2\x80\xa6", "Ctrl+Shift+N", MENU_NEW_FOLDER, true);
 		menu_separator(menu);
 		menu_add(menu, "Paste", "Ctrl+V", MENU_PASTE, clipboard_has_files());
-		menu_add(menu, "Select All", "Ctrl+A", MENU_SELECT_ALL, view.folder.count > 0);
+		menu_add(menu, "Select All", "Ctrl+A", MENU_SELECT_ALL, view->folder.count > 0);
 		menu_separator(menu);
 		menu_submenu(menu, "Arrange Items", arrange_menu());
+		custom_menu(menu);
+		menu_separator(menu);
+		menu_add(menu, "Properties\xe2\x80\xa6", "Alt+Enter", MENU_PROPERTIES, true);
 	}
 	menu_open(menu, x, y, width, height);
 	win_redraw();
 }
 
 static void sort_by(enum sort_column column, bool descending) {
-	view_resort(&view, column, descending);
-	say("sort %d %d", (int)view.sort, view.descending ? 1 : 0);
+	view_resort(view, column, descending);
+	say("sort %d %d", (int)view->sort, view->descending ? 1 : 0);
 }
 
 static void menu_picked(int id) {
@@ -784,13 +1014,13 @@ static void menu_picked(int id) {
 		clipboard_put(false);
 		break;
 	case MENU_PASTE:
-		if (!view.folder.trash && view.folder.path != NULL) {
-			paste_into(view.folder.path);
+		if (!view->folder.trash && view->folder.path != NULL) {
+			paste_into(view->folder.path);
 		}
 		break;
 	case MENU_PASTE_INTO: {
-		long entry = view_selected_first(&view);
-		char *path = entry >= 0 ? entry_path(&view.folder, &view.folder.entries[entry]) : NULL;
+		long entry = view_selected_first(view);
+		char *path = entry >= 0 ? entry_path(&view->folder, &view->folder.entries[entry]) : NULL;
 		if (path != NULL) {
 			paste_into(path);
 		}
@@ -816,26 +1046,40 @@ static void menu_picked(int id) {
 		new_folder();
 		break;
 	case MENU_SELECT_ALL:
-		view_select_all(&view);
-		say("selected %ld", view_selected_count(&view));
+		view_select_all(view);
+		say("selected %ld", view_selected_count(view));
 		break;
 	case MENU_SORT_NAME:
 	case MENU_SORT_SIZE:
 	case MENU_SORT_TYPE:
 	case MENU_SORT_DATE:
-		sort_by((enum sort_column)(id - MENU_SORT_NAME), view.descending);
+		sort_by((enum sort_column)(id - MENU_SORT_NAME), view->descending);
 		break;
 	case MENU_ASCENDING:
-		sort_by(view.sort, false);
+		sort_by(view->sort, false);
 		break;
 	case MENU_DESCENDING:
-		sort_by(view.sort, true);
+		sort_by(view->sort, true);
 		break;
 	case MENU_RESTORE:
 		restore_selected();
 		break;
 	case MENU_EMPTY_TRASH:
 		empty_trash();
+		break;
+	case MENU_OPEN_IN_TAB:
+		act(ACTION_OPEN_IN_TAB);
+		break;
+	case MENU_OPEN_IN_WINDOW:
+		act(ACTION_OPEN_IN_WINDOW);
+		break;
+	case MENU_PROPERTIES:
+		properties();
+		break;
+	default:
+		if (id >= MENU_CUSTOM) {
+			custom_run((size_t)(id - MENU_CUSTOM));
+		}
 		break;
 	}
 	win_redraw();
@@ -875,6 +1119,9 @@ bool actions_run(enum action action) {
 		return true;
 	case ACTION_REDO:
 		undo_redo(true);
+		return true;
+	case ACTION_PROPERTIES:
+		properties();
 		return true;
 	case ACTION_MENU: {
 		int x = pointer_x >= view_area.x ? pointer_x : view_area.x + 20;
@@ -951,11 +1198,11 @@ bool actions_button(int x, int y, unsigned button, bool pressed, unsigned mods) 
 	}
 	if (button == BTN_RIGHT && y >= view_area.y && y < view_area.y + view_area.height &&
 			x >= view_area.x) {
-		long hit = view_hit(&view, x - view_area.x, y - view_area.y);
-		if (hit >= 0 && !view.folder.entries[hit].selected) {
-			view_select_only(&view, hit);
+		long hit = view_hit(view, x - view_area.x, y - view_area.y);
+		if (hit >= 0 && !view->folder.entries[hit].selected) {
+			view_select_only(view, hit);
 		} else if (hit < 0) {
-			view_select_none(&view);
+			view_select_none(view);
 		}
 		actions_menu(x, y);
 		return true;

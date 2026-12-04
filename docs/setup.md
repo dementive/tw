@@ -24,12 +24,12 @@ To build:
 ```sh
 sudo pacman -S meson ninja gcc git pkgconf wayland wayland-protocols libxkbcommon \
     libinput pixman libdrm mesa libglvnd systemd-libs seatd hwdata \
-    freetype2 fontconfig noto-fonts pam
+    freetype2 fontconfig noto-fonts pam libpng
 ```
 
-The last four are for tw's own programs: `tw-launch` and `tw-notify` draw
-through FreeType and fontconfig, and `tw-lock` checks the password through
-PAM. Without `freetype2` and `fontconfig` tw builds without its apps and
+The last five are for tw's own programs: `tw-launch` and `tw-notify` draw
+through FreeType and fontconfig, `tw-files` reads and writes its pictures with
+libpng, and `tw-lock` checks the password through PAM. Without `freetype2` and `fontconfig` tw builds without its apps and
 does not lock either (`locker` in `src/config.h` then names a `tw-lock` that
 is not there); without `pam` the build stops at `tw-lock`.
 
@@ -39,7 +39,7 @@ or feature does nothing without its program:
 ```sh
 sudo pacman -S foot xwayland-satellite \
     grim slurp brightnessctl wl-clipboard wireplumber libnotify \
-    xdg-desktop-portal xdg-desktop-portal-gtk xdg-desktop-portal-wlr
+    xdg-desktop-portal xdg-desktop-portal-gtk xdg-desktop-portal-wlr librsvg
 ```
 
 | Program | What it is for |
@@ -49,6 +49,7 @@ sudo pacman -S foot xwayland-satellite \
 | grim, slurp | screenshots (Print, Shift+Print) |
 | wl-clipboard | `wl-copy` and `wl-paste`, the clipboard from a terminal |
 | brightnessctl, wireplumber | brightness, keyboard-light and volume keys |
+| librsvg | `rsvg-convert`, which `tw-files` runs to draw an icon's SVG the first time (Breeze's are all SVG); without it only PNG icons show |
 | libnotify | `notify-send`, for the low-battery warning and the level the volume and brightness keys set. What shows it is `tw-notify`, which comes with tw |
 | xdg-desktop-portal, -gtk, -wlr | file dialogs and screen capture (OBS, browsers) |
 
@@ -347,10 +348,15 @@ Its look is in `apps/launch/config.h`.
 
 ### The file manager
 
-`tw-files` (also "Files" in the launcher) is the file manager, laid out and
+`tw-files` (Mod+E, and "Files" in the launcher) is the file manager, laid out and
 keyed as Thunar is. It needs nothing else: the trash is the freedesktop one,
-as Thunar's and `gio trash`'s, so `gvfs` can stay out. To make it what opens
-folders, and Thunar can then go:
+as Thunar's and `gio trash`'s, so `gvfs` can stay out; thumbnails are kept in
+`~/.cache/thumbnails` as Thunar's are, so the ones Thunar made are used, and
+made by the programs in `/usr/share/thumbnailers` (`ffmpegthumbnailer`,
+`glycin-thumbnailer` and the rest), so `tumbler` can stay out too, and
+`tumblerd` (55 MB when it runs) with it; the icons are the icon theme GTK's
+settings name (`breeze-dark` here). To make it what opens folders, and
+Thunar can then go:
 
 ```sh
 xdg-mime default tw-files.desktop inode/directory

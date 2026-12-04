@@ -292,6 +292,63 @@ at=$(mark ops)
 press alt+Left
 expect_after ops "$at" "go $work" "Alt+Left to go back to the work folder"
 
+# Tabs: a new one on the same folder, each with a place of its own, switched
+# with the keyboard and the mouse, closed again; the window ends with the last.
+at=$(mark ops)
+press ctrl+t
+expect_after ops "$at" "tab 2 of 2" "Ctrl+T to open a tab"
+press Escape Escape
+press i n
+at=$(mark ops)
+press Return
+expect_after ops "$at" "go $work/in" "Return to enter a folder in the second tab"
+at=$(mark ops)
+press ctrl+Page_Up
+expect_after ops "$at" "tab 1 of 2" "Ctrl+PageUp to go to the first tab"
+expect_after ops "$at" "go $work" "the first tab to be where it was"
+at=$(mark ops)
+press ctrl+Page_Down
+expect_after ops "$at" "go $work/in" "Ctrl+PageDown to be where the second tab was"
+# The tab bar is under the toolbar, beside the side pane; the first tab is at its left.
+at=$(mark ops)
+pointer_to 200 60
+click
+expect_after ops "$at" "tab 1 of 2" "a click on the first tab"
+at=$(mark ops)
+press ctrl+Page_Down
+expect_after ops "$at" "tab 2 of 2" "Ctrl+PageDown to go to the second tab"
+at=$(mark ops)
+press ctrl+w
+expect_after ops "$at" "tabs 1" "Ctrl+W to close a tab"
+expect_after ops "$at" "go $work" "the tab that is left to be shown"
+select_file in i n
+at=$(mark ops)
+press ctrl+shift+p
+expect_after ops "$at" "tabs 2" "Ctrl+Shift+P to open the folder in a tab"
+press ctrl+Page_Down
+at=$(mark ops)
+press ctrl+w
+expect_after ops "$at" "tabs 1" "Ctrl+W to close it again"
+expect_after ops "$at" "go $work" "the work folder to be shown again"
+
+# Properties of the selected file, closed with Escape; and a custom action
+# ("Open Terminal Here", from config.h) in the menu of the empty space, which
+# runs its command through /bin/sh with the folder shown.
+fake_program footclient 'echo "$@" >"'"$run_dir"'/term-ran"'
+select_file renamed.txt r e n
+at=$(mark ops)
+press alt+Return
+expect_after ops "$at" "properties" "Alt+Return to show the properties"
+press Escape
+press Escape Escape ctrl+2
+pointer_to 400 500
+press click:273
+pointer_to 450 657
+click
+wait_until "the custom action to run its command" exists "$run_dir/term-ran"
+grep -q -- "--working-directory $work" "$run_dir/term-ran" || fail "the terminal was not asked for the folder shown: $(cat "$run_dir/term-ran")"
+press ctrl+1
+
 # Shift+Delete asks first, and Escape leaves it alone.
 select_file renamed.txt r e n
 press shift+Delete
@@ -299,9 +356,43 @@ press Escape
 sleep 0.2
 exists "$work/renamed.txt" || fail "a deletion that was not confirmed went ahead"
 
+# Thumbnails and the types they need, with a thumbnailer, a MIME database and
+# a cache of the test's own: a picture is asked for when it is drawn, made by
+# the program the .thumbnailer file names, and put where the standard says.
+data=$run_dir/data
+mkdir -p "$data/mime" "$data/thumbnailers" "$home/pics"
+printf '50:image/png:*.png\n' >"$data/mime/globs2"
+png='\211\120\116\107\015\012\032\012\000\000\000\015\111\110\104\122\000\000\000\002\000\000\000\002\010\006\000\000\000\162\266\015\044\000\000\000\021\111\104\101\124\170\234\143\370\317\300\360\037\204\031\140\014\000\107\312\007\371\147\131\156\267\000\000\000\000\111\105\116\104\256\102\140\202'
+printf "$png" >"$run_dir/pixel.png"
+[ "$(wc -c <"$run_dir/pixel.png")" -eq 74 ] || fail "the test's picture was not written"
+# The thumbnailer, with no PATH to find programs by: it says what it was asked
+# to make and writes the picture with the shell's own printf.
+{
+	printf '%s\n' '#!/bin/sh'
+	printf '%s\n' "echo \"\$1\" >>\"$run_dir/thumb-ran\""
+	printf '%s\n' "printf '$png' >\"\$2\""
+} >"$run_dir/make-thumb"
+chmod +x "$run_dir/make-thumb"
+printf '[Thumbnailer Entry]\nExec=%s %%i %%o %%s\nMimeType=image/png;\n' "$run_dir/make-thumb" >"$data/thumbnailers/test.thumbnailer"
+printf 'not really a picture' >"$home/pics/one.png"
+printf 'plain' >"$home/pics/two.txt"
+env XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 PATH="$bin_dir" \
+	HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_DATA_HOME="$home/.local/share" \
+	XDG_DATA_DIRS="$data" XDG_CACHE_HOME="$run_dir/cache" TW_MOUNTINFO="$run_dir/mountinfo" \
+	"$files_bin" -d "$home/pics" >"$run_dir/thumbs.log" 2>&1 &
+thumbs_pid=$!
+client_pids="$client_pids $thumbs_pid"
+expect_said thumbs "thumbnails ready" "a thumbnail to be made for the picture"
+made() { ls "$run_dir"/cache/thumbnails/large/*.png "$run_dir"/cache/thumbnails/normal/*.png 2>/dev/null | grep -q .; }
+wait_until "the thumbnail to be in the cache" made
+[ "$(wc -l <"$run_dir/thumb-ran")" -eq 1 ] || fail "the thumbnailer ran for something other than the one picture"
+grep -q "pics/one.png" "$run_dir/thumb-ran" || fail "the thumbnailer was not given the picture"
+kill "$thumbs_pid" 2>/dev/null || true
+wait "$thumbs_pid" 2>/dev/null || true
+
 kill "$files_pid" 2>/dev/null || true
 wait "$files_pid" 2>/dev/null || true
-if grep -q 'Sanitizer\|runtime error' "$run_dir/fm.log" "$run_dir/ops.log"; then
+if grep -q 'Sanitizer\|runtime error' "$run_dir/fm.log" "$run_dir/ops.log" "$run_dir/thumbs.log"; then
 	fail "sanitizer report in tw-files"
 fi
 stop_tw

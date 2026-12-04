@@ -1174,8 +1174,81 @@ turns it into a text field with Tab completion of folders, and typing `/` or
 `~` in the view opens it. Typing letters in the view looks for a name
 (Thunar's type-ahead), cleared by a timer 1.5 s after the last letter. The
 detailed list drops its Type column below 620 px and its Size column below
-420, so the name keeps room. Icons are stand-ins (a folder and a page drawn
-as rounded rectangles) until the theme's are read.
+420, so the name keeps room.
+
+**Icons** (`icons.c`, `mime.c`, `look.c`). An entry's type is from
+shared-mime-info (`/usr/share/mime`): the name's glob patterns (the longest
+that matches, then the heavier; `*.tar.gz` before `*.gz`), and for a name no
+pattern knows the first 4 KiB (ELF, `#!`, the common picture formats, text).
+The icon is the first name the theme has of: a particular one for the user's
+own folders (`user-dirs.dirs`: `folder-documents`, `folder-download`), the
+`icons` file's for the type, the type's own name (`image-png`), those of the
+types it is a kind of, the generic one (`image-x-generic`). The theme is the
+one in `~/.config/gtk-3.0/settings.ini` (`gtk-icon-theme-name`), else
+`icon_theme_fallback` in `config.h`; it is read as the Icon Theme
+Specification says: `index.theme`, the directory whose size is nearest,
+`Inherits`, then hicolor. A PNG is read as it is. **An SVG is drawn by
+`rsvg-convert`**, a program of librsvg run in the background once for each
+icon and size, into a cache of PNGs
+(`~/.cache/tw-files/icons/<md5 of the file and size>.png`, drawn again when
+the SVG is newer) that every later start reads: no SVG code is in `tw-files`
+and nothing is drawn twice. This is not the vendored nanosvg the plan named:
+Breeze's icons use `<use>` and CSS (`.ColorScheme-Text`, `currentColor`),
+which nanosvg does not read, so its folders would come out black and its
+pages without a body, and librsvg is already installed. Without
+`rsvg-convert` an SVG icon is not shown and a stand-in is drawn instead. The
+folder and the page, drawn as rounded rectangles, are those stand-ins too,
+for the first moments of a folder before its icons are drawn.
+
+**Thumbnails** (`thumbs.c`) are the freedesktop Thumbnail Managing Standard,
+so the cache is Thunar's and tumbler's: `~/.cache/thumbnails/<class>/<md5 of
+the file's URI>.png`, with the URI written as GLib writes it (what a path may
+hold stays as it is), the class `normal` (128), `large` (256), `x-large` or
+`xx-large` by the size of the box asked for; good while its `Thumb::MTime`
+and `Thumb::Size` say the file is as it was. A miss is made by the program of
+the `.thumbnailer` file for the type (`$XDG_DATA_HOME` and each
+`$XDG_DATA_DIRS`' `thumbnailers/`, `TryExec` checked, `%i %u %o %s` filled
+in), into a temporary name beside it; the picture it made is read and
+written again with `Thumb::URI`, `Thumb::MTime`, `Thumb::Size` and
+`Thumb::Mimetype` added, which most thumbnailers do not write, and renamed
+into place. One that fails (or takes over 30 s) leaves a mark in
+`fail/tw-files/`, so it is not run again for that file. They run three at a
+time (`runner.c`: a process each, ended by a pidfd the window waits on, with
+its timeout looked at by a one-shot timer only while one runs), only for the
+entries drawn, and are given up on when the folder changes. An entry holds
+its thumbnail, scaled to the box, until it is more than a screen from
+view. Nothing runs when nothing is being made.
+
+**Tabs.** A tab is a `struct view` of its own (its folder, history, zoom,
+sort, selection, scroll), so each is a whole view and the one shown is
+`view` in `files.c`/`actions.c`. The bar appears under the toolbar, beside the
+side pane, only while there are two or more: the title is the folder's name,
+a close mark on each, a plus after the last. Ctrl+T opens one on the folder
+shown, with its settings; Ctrl+W closes the tab (the window with the last);
+Ctrl+PageUp/PageDown and Ctrl+Tab/Ctrl+Shift+Tab move between them;
+Ctrl+Shift+P and a middle click open a folder in a tab behind, Ctrl+Shift+O
+in a window of its own (another `tw-files`). A tab behind holds no pictures
+(`look_release()`) and is read again when it is shown; only the one shown is
+watched. Split view (F3) is not done yet.
+
+**Custom actions and Properties.** Thunar's `uca.xml` is `custom_actions` in
+`apps/files/config.h`: a name, a command run by `/bin/sh` with `%f` (the one
+file or folder, or the folder shown when nothing is selected), `%F`, `%n` and
+`%d` filled in and quoted, and which selections it is offered for. The one
+the owner had, "Open Terminal Here", runs `footclient` (or `foot`) in the
+folder. Alt+Return (or Properties in the menus) shows a dialog: kind,
+location, size (a folder's item count), modified and accessed times,
+permissions as text and octal, owner and group, a link's target, a folder's
+free space; for several items their number and the size of the files. It is
+read-only for now: permissions are not edited from it.
+
+**Cost.** Measured headless with the release build on a folder of 1040 files
+(40 of them pictures, thumbnails made by glycin and the icons drawn by
+`rsvg-convert` as it went): 12.6 MB resident, of which 2.6 MB is its own and
+the rest the shared libraries (FreeType, fontconfig, libpng); 13.2 MB after
+scrolling through the whole folder in the icon view; no wakeups at all over
+5 s when idle. Thunar was 52.9 MB with `tumblerd` at 55 MB beside it
+([g533zw.md](g533zw.md)).
 
 **The trash** (`trash.c`) is the freedesktop.org Trash specification 1.0 and
 nothing else, so that what `tw-files` trashes is found by Thunar and
