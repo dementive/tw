@@ -24,10 +24,18 @@ enum {
 	jump_depth = 4,         /* how far below the home folder the index looks */
 	jump_limit = 20000,     /* folders in it, at most */
 	jump_ms = 40,           /* how long it may take to make */
+	/* An index of files as well, for searching below one folder. */
+	jump_files_depth = 8,
+	jump_files_limit = 60000,
+	jump_files_ms = 80,
+	jump_file = 255,        /* in `boost`: this one is a file, not a folder */
 };
 
 /* Looks at the disk below `root` (and below `here` if that is somewhere else). */
 void jump_build(struct jump *jump, const char *root, const char *here);
+/* The same for searching: every file and folder below `root` that is not hidden,
+ * eight levels deep, at most 60 000 and 80 ms, nearest first. */
+void jump_build_files(struct jump *jump, const char *root);
 /* A folder the person knows: pinned, visited. Counts for more than one only found. */
 void jump_add(struct jump *jump, const char *path, int boost);
 void jump_free(struct jump *jump);
@@ -37,6 +45,9 @@ void jump_free(struct jump *jump);
  * is what ~ is and `here` what a relative path is relative to. */
 size_t jump_suggest(const struct jump *jump, const char *typed, const char *home, const char *here,
 	char **found, size_t max);
+/* What matches `pattern` in the index, best first, by its name and by its path
+ * below `base`: at most `max` (16) absolute paths in new strings. */
+size_t jump_find(const struct jump *jump, const char *pattern, const char *base, char **found, size_t max);
 /* Which of the characters of `text` a pattern matched, for showing: marks[i]
  * is set for each one. The pattern's spaces mean nothing. */
 void jump_marks(const char *pattern, const char *text, bool *marks);

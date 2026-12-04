@@ -1084,6 +1084,35 @@ static void jumping(void) {
 		free(found[i]);
 	}
 	jump_free(&jump);
+	/* Searching: the files are in the index too, found by name or by path below the root. */
+	{
+		char file[900];
+		snprintf(file, sizeof(file), "%s/dev/tw/apps/report-final.txt", root);
+		FILE *out = fopen(file, "w");
+		if (out != NULL) {
+			fclose(out);
+		}
+		snprintf(file, sizeof(file), "%s/dev/.hidden-file", root);
+		out = fopen(file, "w");
+		if (out != NULL) {
+			fclose(out);
+		}
+		struct jump files = {0};
+		jump_build_files(&files, root);
+		n = jump_find(&files, "rpt fin", root, found, 8);
+		CHECK(n >= 1 && strcmp(path_base(found[0]), "report-final.txt") == 0);
+		for (size_t i = 0; i < n; i++) {
+			free(found[i]);
+		}
+		n = jump_find(&files, "hidden-file", root, found, 8);
+		CHECK(n == 0);
+		n = jump_find(&files, "devtwapps", root, found, 8);   /* by path */
+		CHECK(n >= 1);
+		for (size_t i = 0; i < n; i++) {
+			free(found[i]);
+		}
+		jump_free(&files);
+	}
 	/* A path being typed, a part at a time: the real folders, fuzzily. */
 	struct jump none = {0};
 	char typed[900];

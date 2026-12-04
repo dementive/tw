@@ -1166,21 +1166,44 @@ window draws only when something changed: the pointer moving to another
 entry, a key, a change in the folder. Only the entries in view are worked
 out, and a folder's item count (the Size column) only when its row is drawn.
 
-**Layout.** Everything is in logical pixels, from `config.h`: the toolbar
-(Back, Forward, the location bar; Up and Home are Alt+Up and Alt+Home and the
-side pane's home folder), the side pane 145 px wide that a drag on its edge
-resizes, the view, the status bar. Icons are laid out in as many columns as
-fit, and the room left over is shared out between the cells, so the grid
-fills the window evenly instead of leaving a bare strip on its right. The
-location bar is the path as buttons, from the home folder when inside it; the
-pencil (large, lit under the pointer) or Ctrl+L turns it into a text field,
-and typing `/` or `~` in the view opens it. Typing letters in the view looks
-for a name (Thunar's type-ahead), cleared by a timer 1.5 s after the last
-letter. The detailed list drops its Type column below 620 px and its Size
-column below 420, so the name keeps room.
+**Layout.** Everything is in logical pixels, from `config.h`: the toolbar,
+which is the location bar alone (no Back, Forward, Up or Home buttons, no
+pencil: their keys stay, and so do the mouse's back and forward buttons), the
+side pane 145 px wide that a drag on its edge resizes, the view, the status
+bar. **A click anywhere on the bar starts the search for a folder** (below),
+and typing `/` or `~` in the view does too; the path is shown on the bar as
+a label and is not clickable. **The side pane collapses**: dragged under
+`side_collapse` (60 px) it becomes a rail `side_rail_width` (44 px) wide with
+the icons alone, headings as thin lines, and the name of the one under the
+pointer in a small tooltip beside it (drawn from the pointer's position, so
+nothing is timed); dragged out again it is as wide as the pointer. Icons are
+laid out in as many columns as fit, and the room left over is shared out
+between the cells, so the grid fills the window evenly instead of leaving a
+bare strip on its right. Typing letters in the view looks for a name
+(Thunar's type-ahead), cleared by a timer 1.5 s after the last letter. The
+detailed list drops its Type column below 620 px and its Size column below
+420, so the name keeps room.
+
+**Keys like tw's.** Alt+I, J, K, L are Up, Left, Down, Right, as Mod+I J K L
+are tw's directions (Mod itself never reaches a program: tw takes it); Ctrl
+goes with them as with the arrows. With Shift they are what Mod+Shift is in
+tw, a step to another place: J and L are Back and Forward, I is the parent
+folder, K enters the folder or opens the file. It is one function
+(`direction_keys()`) in front of every key, so it works in the location bar,
+the menus and Quick Look (Alt+J and L flip through the pictures) as the
+arrows do. Plain letters stay the type-ahead.
+
+**Searching for files** (Ctrl+S). The bar becomes a search for files below the
+folder shown: an index of what is there (not hidden, eight levels, 60 000
+entries, 80 ms at most, nearest first, made when Ctrl+S is pressed and let go
+of when the bar shuts) is matched fuzzily by name and by path, and the list
+shows the best ten with the path below the folder and the letters that
+matched. Return goes to the folder of the one chosen with it selected, or into
+it if it is a folder. A very large tree is searched as far as the 80 ms
+reached.
 
 **Finding a folder** (`jump.c`, `common/fuzzy.c`). While the location bar is
-a text field it offers up to eight folders for what is typed, in a list under
+a text field it offers up to ten folders for what is typed, in a list under
 it, best first, with the letters that matched in the accent colour. A name
 with no slash (`dpr`, `tax 24`) is looked for in an index of the folders
 below the home folder (four levels, no hidden ones, no links, no

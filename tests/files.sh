@@ -163,6 +163,50 @@ press s t u b
 press Return
 expect_after fm "$at" "open-with stub.desktop $tree/sub/inner.txt" "Other Application to find the program by name"
 
+# Alt+I J K L are the arrow keys, as Mod+I J K L are tw's directions; with Shift, J and L
+# are Back and Forward and I the parent folder.
+press Escape
+at=$(mark fm)
+press alt+l
+expect_after fm "$at" "selected 1" "Alt+L to move the cursor as Right does"
+at=$(mark fm)
+press alt+shift+i
+expect_after fm "$at" "go $tree" "Alt+Shift+I to go to the parent folder"
+
+# Ctrl+S searches for files below the folder shown: a few letters of a name, and Return
+# shows the folder it is in.
+at=$(mark fm)
+press ctrl+s
+expect_after fm "$at" "search $tree" "Ctrl+S to start a search"
+at=$(mark fm)
+press i n n
+press Return
+expect_after fm "$at" "go $tree/sub" "a search for inn to go to the folder of inner.txt"
+at=$(mark fm)
+press alt+shift+j
+expect_after fm "$at" "go $tree" "Alt+Shift+J to go back"
+at=$(mark fm)
+press alt+shift+l
+expect_after fm "$at" "go $tree/sub" "Alt+Shift+L to go forward"
+
+# A click anywhere on the location bar starts it (there is no pencil), and typing finds folders.
+at=$(mark fm)
+pointer_to 300 22
+click
+press d p r
+press Return
+expect_after fm "$at" "go $tree/sub/deeper" "a click on the bar, then dpr, to find deeper"
+at=$(mark fm)
+press alt+shift+j
+expect_after fm "$at" "go $tree/sub" "back from it"
+
+# Dragging the edge of the side pane to nothing collapses it to the icons; dragging it out opens it.
+# (One run of the key tool, as its pointer lets go of the button when it ends.)
+press "move:146,300:$screen_size" down "move:20,300:$screen_size" up
+expect_said fm "side rail" "the side pane collapsed when dragged down"
+press "move:45,300:$screen_size" down "move:145,300:$screen_size" up
+expect_said fm "side full" "the side pane opened when dragged out"
+
 # Clicking: the side pane's first place is the home folder.
 at=$(mark fm)
 pointer_to 60 85

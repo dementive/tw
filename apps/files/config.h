@@ -26,13 +26,15 @@ enum {
 enum {
 	font_size = 13,       /* Noto Sans 10pt at 96 dpi */
 	toolbar_height = 44,
-	button_size = 34,     /* the toolbar's buttons: back, forward, up, home */
+	button_size = 34,     /* the location bar's height */
 	status_height = 26,
 	tab_bar_height = 32,  /* shown while there is more than one tab */
 	tab_width_max = 220,
 	tab_max = 24,
 	side_width = 145,     /* the side pane; a drag on its edge changes it */
 	side_min = 80,
+	side_rail_width = 44,      /* the side pane collapsed to its icons: how wide */
+	side_collapse = 60,   /* a drag of its edge to less than this collapses it */
 	side_row = 28,
 	row_height = 26,      /* of the detailed list at its smallest zoom */
 	header_height = 26,   /* of the detailed list's column names */
@@ -160,6 +162,7 @@ enum action {
 	ACTION_UNDO,
 	ACTION_REDO,
 	ACTION_MENU,       /* the menu of what is selected, at the pointer */
+	ACTION_SEARCH,     /* looks for files below the folder shown */
 	ACTION_BOOKMARK,   /* pins the folder shown to the side pane, or lets it go */
 };
 
@@ -198,6 +201,7 @@ static const struct {
 	{WIN_CTRL, XKB_KEY_l, ACTION_LOCATION},
 	{WIN_ALT, XKB_KEY_d, ACTION_LOCATION},
 	{WIN_CTRL, XKB_KEY_d, ACTION_BOOKMARK},
+	{WIN_CTRL, XKB_KEY_s, ACTION_SEARCH},
 	{0, XKB_KEY_F9, ACTION_SIDE_PANE},
 	{WIN_CTRL, XKB_KEY_w, ACTION_CLOSE_TAB},
 	{WIN_CTRL | WIN_SHIFT, XKB_KEY_w, ACTION_CLOSE},

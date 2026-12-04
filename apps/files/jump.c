@@ -58,8 +58,9 @@ void jump_add(struct jump *jump, const char *path, int boost) {
 }
 
 /* Breadth first from `root`, so that the near folders are there when time or
- * room runs out. The index's own paths are the queue. */
-static void walk(struct jump *jump, const char *root, int depth, long long deadline) {
+ * room runs out. The index's own paths are the queue (the files in it are not
+ * walked). With `files`, the files are in the index too. */
+static void walk(struct jump *jump, const char *root, int depth, size_t limit, long long deadline, bool files) {
 	size_t level_start = jump->count;
 	jump_add(jump, root, 0);
 	size_t level_end = jump->count;
@@ -68,20 +69,27 @@ static void walk(struct jump *jump, const char *root, int depth, long long deadl
 	}
 	for (int level = 0; level < depth; level++) {
 		for (size_t i = level_start; i < level_end; i++) {
-			if (jump->count >= jump_limit || now_ms() > deadline) {
+			if (jump->count >= limit || now_ms() > deadline) {
 				return;
+			}
+			if (jump->boost[i] == jump_file) {
+				continue;
 			}
 			DIR *dir = opendir(jump->paths[i]);
 			for (struct dirent *item; dir != NULL && (item = readdir(dir)) != NULL;) {
-				/* No hidden folders (they are typed in full when wanted), no links (loops),
-				 * and not the folders that programs fill with thousands of others. */
-				if (item->d_name[0] == '.' || item->d_type != DT_DIR || strcmp(item->d_name, "node_modules") == 0) {
+				/* No hidden entries (they are typed in full when wanted), no links to
+				 * folders (loops), and not the folders that programs fill with thousands
+				 * of others. */
+				if (item->d_name[0] == '.' || strcmp(item->d_name, "node_modules") == 0) {
+					continue;
+				}
+				bool directory = item->d_type == DT_DIR;
+				if (!directory && !(files && (item->d_type == DT_REG || item->d_type == DT_LNK))) {
 					continue;
 				}
 				char *path = path_join(jump->paths[i], item->d_name);
-				if (path != NULL && jump->count < jump_limit) {
-					/* The root may be met a second time from `here`'s walk. */
-					push(jump, path, 0);
+				if (path != NULL && jump->count < limit) {
+					push(jump, path, directory ? 0 : jump_file);
 				} else {
 					free(path);
 				}
@@ -97,12 +105,16 @@ static void walk(struct jump *jump, const char *root, int depth, long long deadl
 
 void jump_build(struct jump *jump, const char *root, const char *here) {
 	long long deadline = now_ms() + jump_ms;
-	walk(jump, root, jump_depth, deadline);
+	walk(jump, root, jump_depth, jump_limit, deadline, false);
 	/* Where the person is, if that is not below the root: its own few levels. */
 	size_t root_length = strlen(root);
 	if (here != NULL && !(strncmp(here, root, root_length) == 0 && (here[root_length] == '/' || here[root_length] == '\0'))) {
-		walk(jump, here, 3, deadline);
+		walk(jump, here, 3, jump_limit, deadline, false);
 	}
+}
+
+void jump_build_files(struct jump *jump, const char *root) {
+	walk(jump, root, jump_files_depth, jump_files_limit, now_ms() + jump_files_ms, true);
 }
 
 void jump_free(struct jump *jump) {
@@ -183,6 +195,48 @@ static void in_folder(const char *dir, const char *shown_dir, const char *last, 
 	}
 }
 
+size_t jump_find(const struct jump *jump, const char *typed, const char *base, char **found, size_t max) {
+	struct hit hits[16];
+	size_t used = 0;
+	if (max > 16) {
+		max = 16;
+	}
+	char pattern[128];
+	squeeze(typed, pattern, sizeof(pattern));
+	size_t base_length = strlen(base);
+	for (size_t i = 0; max > 0 && pattern[0] != '\0' && i < jump->count; i++) {
+		const char *path = jump->paths[i];
+		bool inside = strncmp(path, base, base_length) == 0 && (path[base_length] == '/' || path[base_length] == '\0');
+		const char *relative = inside ? path + base_length + (path[base_length] == '/') : path;
+		if (relative[0] == '\0' || !fuzzy_matches(pattern, relative)) {
+			continue;
+		}
+		const char *name = path_base(path);
+		int by_name = fuzzy_score(pattern, name), by_path = fuzzy_score(pattern, relative);
+		int score = by_name > FUZZY_NO_MATCH ? by_name + 25 : by_path;
+		if (score <= FUZZY_NO_MATCH) {
+			continue;
+		}
+		if (strncasecmp(name, pattern, strlen(pattern)) == 0) {
+			score += 20;
+		}
+		/* The near ones before the deep ones. */
+		int depth = 0;
+		for (const char *at = relative; *at != '\0'; at++) {
+			depth += *at == '/';
+		}
+		score += (jump->boost[i] == jump_file ? 0 : jump->boost[i]) - depth * 3;
+		char *copy = strdup(path);
+		if (copy != NULL) {
+			offer(hits, &used, max, copy, score);
+		}
+	}
+	for (size_t i = 0; i < used; i++) {
+		found[i] = hits[i].path;
+	}
+	return used;
+}
+
 size_t jump_suggest(const struct jump *jump, const char *typed, const char *home, const char *here,
 		char **found, size_t max) {
 	struct hit hits[16];
@@ -220,36 +274,7 @@ size_t jump_suggest(const struct jump *jump, const char *typed, const char *home
 		}
 		free(dir);
 	} else if (typed[0] != '\0') {
-		char pattern[128];
-		squeeze(typed, pattern, sizeof(pattern));
-		size_t home_length = strlen(home);
-		for (size_t i = 0; pattern[0] != '\0' && i < jump->count; i++) {
-			const char *path = jump->paths[i];
-			bool in_home = strncmp(path, home, home_length) == 0 && (path[home_length] == '/' || path[home_length] == '\0');
-			const char *relative = in_home ? path + home_length + (path[home_length] == '/') : path;
-			if (relative[0] == '\0' || !fuzzy_matches(pattern, relative)) {
-				continue;
-			}
-			const char *name = path_base(path);
-			int by_name = fuzzy_score(pattern, name), by_path = fuzzy_score(pattern, relative);
-			int score = by_name > FUZZY_NO_MATCH ? by_name + 25 : by_path;
-			if (score <= FUZZY_NO_MATCH) {
-				continue;
-			}
-			if (strncasecmp(name, pattern, strlen(pattern)) == 0) {
-				score += 20;
-			}
-			/* The near ones before the deep ones. */
-			int depth = 0;
-			for (const char *at = relative; *at != '\0'; at++) {
-				depth += *at == '/';
-			}
-			score += jump->boost[i] - depth * 3;
-			char *copy = strdup(path);
-			if (copy != NULL) {
-				offer(hits, &used, max, copy, score);
-			}
-		}
+		return jump_find(jump, typed, home, found, max);
 	}
 	for (size_t i = 0; i < used; i++) {
 		found[i] = hits[i].path;
