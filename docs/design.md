@@ -1321,8 +1321,8 @@ held. The mouse back and forward buttons go back and forward.
 ## The viewer: tw-view
 
 `tw-view` (`apps/view/`) shows a file: the one given and the others in its
-folder, which the arrow keys go through. Text with colours, pictures and video
-are done; the rest (3D meshes, drawings and CAD) is staged in the plan the
+folder, which the arrow keys go through. Text with colours, pictures, video and
+3D meshes are done; the rest (DXF drawings and STEP) is staged in the plan the
 owner approved, one renderer at a time. It runs only while it is looked at.
 
 **One viewer, two ways of being shown.** `core.c` is the viewer: the list of
@@ -1437,6 +1437,38 @@ tw-files sets them on its own window), so tw neither blanks the screen nor caps
 the frames on battery. Audio files play the same way and show their cover. A
 1080p30 clip (software-rendered) costs 225 MB resident and about a quarter of
 a core in the viewer's thread, the decoders' threads on top.
+
+**3D meshes** (`model.c`, `mesh.c`, `raster.c`). STL (binary and text), OBJ
+(quads and polygons as fans, negative indices, normals, `mtllib` colours,
+vertex colours), PLY (text and binary of both byte orders, vertex colours,
+and a cloud of points when there are no faces) and glTF and GLB (an own JSON
+reader, accessors with strides, normalised and integer types, buffers in the
+file, in a data URI or beside it, the node hierarchy's matrices or
+translation, rotation and scale, base colours; no textures, animation or
+skins). The file is read in a child, as pictures are, which hands over the
+corners (position, normal, colour) in a memfd; whatever the format, a mesh
+is that. A corner without a normal gets the average of the faces that meet
+there and lean within 40 degrees of its own, found by welding corners that
+are the same place to a millionth of the mesh's size (so a rounded surface is
+smooth and a cube's edges are sharp, and the noise in the last digits of a
+printer's text does not open seams): glTF and OBJ normals are used as given.
+Up is Z for STL and PLY, Y for OBJ and glTF (`u` flips it).
+
+**The rasterizer** draws triangles itself: a depth buffer (of 1/depth), Gouraud
+shading with a light from above left of the viewer, both faces lit (the back
+ones less), a perspective or orthographic camera that orbits, tilts, moves
+and zooms, edges over the surface (`w`, up to 600 000 triangles), back faces
+off (`b`), the three axes in the corner (`a`). A mesh with a million triangles
+is read in 0.23 s and held in 72 MB of shared memory. While it is turned
+or moved only every Nth triangle is drawn if there are over 250 000 and
+nothing is smoothed; 180 ms after the last move (one one-shot timer) it is
+drawn whole, at twice the size and brought down. Keys: the mouse turns, the
+right or middle button or Shift moves, the wheel zooms; 1 to 6 are the
+front, back, right, left, top and bottom, 7 a corner, `f` fits, `o` flips
+perspective and orthographic, Shift with the arrows turns by 15 degrees. The
+information panel has the triangles, the size of the box, the surface and, if
+it closes, the volume. STEP and IGES (OpenCASCADE) are not done: that needs
+the 157 MB package, which is not on this machine.
 
 **In tw-files** (`quick.c`): Space on a selected file opens it (a space goes
 into the type-ahead instead when some name has one there), Escape or Space

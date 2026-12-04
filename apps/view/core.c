@@ -27,6 +27,7 @@ static const struct renderer *const renderers[] = {
 	&renderer_video,
 #endif
 	&renderer_image,
+	&renderer_model,
 	&renderer_text,
 };
 

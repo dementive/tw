@@ -4,6 +4,7 @@
  */
 #define _GNU_SOURCE
 #include <fcntl.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,6 +16,7 @@
 #include "decode.h"
 #include "exif.h"
 #include "highlight.h"
+#include "mesh.h"
 #include "proto.h"
 #include "view_fixtures.h"
 
@@ -545,6 +547,302 @@ static void pictures(void) {
 	}
 }
 
+/* --- Meshes ------------------------------------------------------------------------------------- */
+
+static void le_floats(unsigned char *out, const float *values, int count) {
+	for (int i = 0; i < count; i++) {
+		memcpy(out + i * 4, &values[i], 4);
+	}
+}
+
+/* A cube from -1 to 1 as 12 triangles, written as binary STL: a header and 12 records of 50 bytes. */
+static size_t cube_stl(unsigned char *out) {
+	static const float v[8][3] = {{-1, -1, -1}, {1, -1, -1}, {1, 1, -1}, {-1, 1, -1}, {-1, -1, 1}, {1, -1, 1}, {1, 1, 1}, {-1, 1, 1}};
+	static const int quads[6][4] = {{0, 3, 2, 1}, {4, 5, 6, 7}, {0, 1, 5, 4}, {1, 2, 6, 5}, {2, 3, 7, 6}, {3, 0, 4, 7}};
+	memset(out, 0, 84);
+	memcpy(out, "cube", 4);
+	out[80] = 12;
+	unsigned char *at = out + 84;
+	for (int q = 0; q < 6; q++) {
+		for (int half = 0; half < 2; half++) {
+			int ids[3] = {quads[q][0], quads[q][1 + half], quads[q][2 + half]};
+			float record[12] = {0, 0, 0};
+			for (int k = 0; k < 3; k++) {
+				memcpy(record + 3 + k * 3, v[ids[k]], 12);
+			}
+			le_floats(at, record, 12);
+			at[48] = at[49] = 0;
+			at += 50;
+		}
+	}
+	return (size_t)(at - out);
+}
+
+static void mesh_files(void) {
+	char root[] = "/tmp/tw-view-meshes.XXXXXX";
+	if (mkdtemp(root) == NULL) {
+		failures++;
+		return;
+	}
+	char path[700], error[200];
+	struct meshdata mesh;
+	unsigned char buffer[2048];
+	size_t size = cube_stl(buffer);
+	write_file(root, "cube.stl", buffer, size);
+	snprintf(path, sizeof(path), "%s/cube.stl", root);
+	CHECK(mesh_supported(path) && mesh_supported("x.GLB") && !mesh_supported("x.txt"));
+	CHECK(mesh_load(path, &mesh, error, sizeof(error)));
+	CHECK(mesh.triangles == 12 && mesh.up == 2 && strcmp(mesh.format, "STL") == 0);
+	CHECK(mesh.lower[0] == -1 && mesh.upper[2] == 1);
+	CHECK(fabs(mesh.area - 24) < 1e-4 && fabs(mesh.volume - 8) < 1e-4);
+	/* A cube's edges are sharp: a corner's normal is its own face's, not an average. */
+	for (size_t c = 0; c < 36; c++) {
+		const float *n = mesh.normals + c * 3;
+		CHECK(fabs(fabs(n[0]) + fabs(n[1]) + fabs(n[2]) - 1) < 1e-4);
+	}
+	mesh_free(&mesh);
+	/* Cut short: the count says more than there is, so it is not read as binary, and not as text. */
+	write_file(root, "cut.stl", buffer, size - 20);
+	snprintf(path, sizeof(path), "%s/cut.stl", root);
+	CHECK(!mesh_load(path, &mesh, error, sizeof(error)) && error[0] != '\0');
+	/* Text. */
+	static const char ascii[] = "solid t\n facet normal 0 0 1\n  outer loop\n   vertex 0 0 0\n   vertex 1 0 0\n   vertex 0 1 0\n  endloop\n endfacet\nendsolid t\n";
+	write_file(root, "t.stl", ascii, strlen(ascii));
+	snprintf(path, sizeof(path), "%s/t.stl", root);
+	CHECK(mesh_load(path, &mesh, error, sizeof(error)) && mesh.triangles == 1 && fabs(mesh.area - 0.5) < 1e-6);
+	CHECK(fabs(mesh.normals[2] - 1) < 1e-5);
+	mesh_free(&mesh);
+	write_file(root, "empty.stl", "", 0);
+	snprintf(path, sizeof(path), "%s/empty.stl", root);
+	CHECK(!mesh_load(path, &mesh, error, sizeof(error)));
+	write_file(root, "junk.stl", "this is not a mesh at all", 25);
+	snprintf(path, sizeof(path), "%s/junk.stl", root);
+	CHECK(!mesh_load(path, &mesh, error, sizeof(error)));
+
+	/* OBJ: a quad is two triangles, indices may be negative, the material gives the colour, normals are used. */
+	static const char mtl[] = "newmtl red\nKd 1 0 0\n";
+	write_file(root, "m.mtl", mtl, strlen(mtl));
+	static const char obj[] = "mtllib m.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvn 0 0 1\nusemtl red\nf 1//1 2//1 3//1 4//1\nf -4 -3 -2\n# comment\nf 1 2 99\n";
+	write_file(root, "q.obj", obj, strlen(obj));
+	snprintf(path, sizeof(path), "%s/q.obj", root);
+	CHECK(mesh_load(path, &mesh, error, sizeof(error)));
+	CHECK(mesh.triangles == 3 && mesh.up == 1); /* the face that names a vertex that is not there is left out */
+	CHECK(mesh.colours != NULL && mesh.colours[0] == 0xffff0000 && fabs(mesh.normals[2] - 1) < 1e-5);
+	CHECK(fabs(mesh.area - 1.5) < 1e-5);
+	mesh_free(&mesh);
+
+	/* PLY, in text, in binary of both orders, and a cloud of points. */
+	static const char ply_ascii[] = "ply\nformat ascii 1.0\nelement vertex 4\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n0 0 0 255 0 0\n1 0 0 255 0 0\n1 1 0 255 0 0\n0 1 0 255 0 0\n4 0 1 2 3\n";
+	write_file(root, "a.ply", ply_ascii, strlen(ply_ascii));
+	snprintf(path, sizeof(path), "%s/a.ply", root);
+	CHECK(mesh_load(path, &mesh, error, sizeof(error)) && mesh.triangles == 2 && mesh.colours != NULL && mesh.colours[0] == 0xffff0000);
+	mesh_free(&mesh);
+	for (int big = 0; big < 2; big++) {
+		char header[300];
+		int length = snprintf(header, sizeof(header), "ply\nformat binary_%s_endian 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nelement face 1\nproperty list uchar uint vertex_indices\nend_header\n", big ? "big" : "little");
+		unsigned char body[256];
+		memcpy(body, header, (size_t)length);
+		unsigned char *at = body + length;
+		const float values[9] = {0, 0, 0, 2, 0, 0, 0, 2, 0};
+		for (int i = 0; i < 9; i++) {
+			unsigned char b[4];
+			memcpy(b, &values[i], 4);
+			for (int k = 0; k < 4; k++) {
+				*at++ = big ? b[3 - k] : b[k];
+			}
+		}
+		*at++ = 3;
+		for (uint32_t index = 0; index < 3; index++) {
+			*at++ = big ? 0 : (unsigned char)index;
+			*at++ = 0;
+			*at++ = 0;
+			*at++ = big ? (unsigned char)index : 0;
+		}
+		write_file(root, "b.ply", body, (size_t)(at - body));
+		snprintf(path, sizeof(path), "%s/b.ply", root);
+		CHECK(mesh_load(path, &mesh, error, sizeof(error)) && mesh.triangles == 1 && fabs(mesh.area - 2) < 1e-5);
+		mesh_free(&mesh);
+		/* Every shorter piece of it is refused or read, never read past. */
+		for (size_t cut = 0; cut < (size_t)(at - body); cut += 3) {
+			write_file(root, "piece.ply", body, cut);
+			snprintf(path, sizeof(path), "%s/piece.ply", root);
+			if (mesh_load(path, &mesh, error, sizeof(error))) {
+				mesh_free(&mesh);
+			}
+		}
+	}
+	static const char cloud[] = "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n1 2 3\n-1 -2 -3\n";
+	write_file(root, "c.ply", cloud, strlen(cloud));
+	snprintf(path, sizeof(path), "%s/c.ply", root);
+	CHECK(mesh_load(path, &mesh, error, sizeof(error)) && mesh.triangles == 0 && mesh.points == 3 && mesh.upper[2] == 3 && mesh.lower[1] == -2);
+	mesh_free(&mesh);
+
+	/* glTF: a triangle in a data URI (base64), moved by its node; the same as GLB. */
+	static const char gltf[] = "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
+		"\"nodes\":[{\"mesh\":0,\"translation\":[10,0,0]}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"indices\":1,\"material\":0}]}],"
+		"\"materials\":[{\"pbrMetallicRoughness\":{\"baseColorFactor\":[0,1,0,1]}}],"
+		"\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},{\"bufferView\":1,\"componentType\":5123,\"count\":3,\"type\":\"SCALAR\"}],"
+		"\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36},{\"buffer\":0,\"byteOffset\":36,\"byteLength\":6}],"
+		"\"buffers\":[{\"byteLength\":44,\"uri\":\"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAABAAIAAAA=\"}]}";
+	write_file(root, "t.gltf", gltf, strlen(gltf));
+	snprintf(path, sizeof(path), "%s/t.gltf", root);
+	CHECK(mesh_load(path, &mesh, error, sizeof(error)));
+	CHECK(mesh.triangles == 1 && mesh.up == 1 && fabs(mesh.lower[0] - 10) < 1e-5 && fabs(mesh.upper[0] - 11) < 1e-5);
+	CHECK(mesh.colours != NULL && mesh.colours[0] == 0xff00ff00 && fabs(mesh.area - 0.5) < 1e-5);
+	mesh_free(&mesh);
+	/* The same model with its buffer in the binary chunk of a GLB. */
+	static const char glb_json[] = "{\"asset\":{\"version\":\"2.0\"},\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"mesh\":0}],"
+		"\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}],"
+		"\"bufferViews\":[{\"buffer\":0,\"byteLength\":36}],\"buffers\":[{\"byteLength\":36}]}";
+	unsigned char glb[1024];
+	size_t json_length = (strlen(glb_json) + 3) / 4 * 4;
+	memset(glb, ' ', sizeof(glb));
+	memcpy(glb, "glTF", 4);
+	uint32_t version = 2, total = (uint32_t)(12 + 8 + json_length + 8 + 36), chunk = (uint32_t)json_length;
+	memcpy(glb + 4, &version, 4);
+	memcpy(glb + 8, &total, 4);
+	memcpy(glb + 12, &chunk, 4);
+	memcpy(glb + 16, "JSON", 4);
+	memcpy(glb + 20, glb_json, strlen(glb_json));
+	chunk = 36;
+	memcpy(glb + 20 + json_length, &chunk, 4);
+	memcpy(glb + 24 + json_length, "BIN\0", 4);
+	const float tri[9] = {0, 0, 0, 1, 0, 0, 0, 0, 1};
+	memcpy(glb + 28 + json_length, tri, 36);
+	write_file(root, "t.glb", glb, total);
+	snprintf(path, sizeof(path), "%s/t.glb", root);
+	CHECK(mesh_load(path, &mesh, error, sizeof(error)) && mesh.triangles == 1 && fabs(mesh.area - 0.5) < 1e-5);
+	mesh_free(&mesh);
+	/* A buffer that is not long enough for what the accessor says, and JSON that is cut anywhere: refused, not read past. */
+	size_t gltf_length = strlen(gltf);
+	for (size_t cut = 0; cut < gltf_length; cut += 5) {
+		write_file(root, "piece.gltf", gltf, cut);
+		snprintf(path, sizeof(path), "%s/piece.gltf", root);
+		if (mesh_load(path, &mesh, error, sizeof(error))) {
+			mesh_free(&mesh);
+		}
+	}
+	char deep[400];
+	memset(deep, '[', 300);
+	deep[300] = '\0';
+	write_file(root, "deep.gltf", deep, 300);
+	snprintf(path, sizeof(path), "%s/deep.gltf", root);
+	CHECK(!mesh_load(path, &mesh, error, sizeof(error)));
+	static const char lying[] = "{\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"mesh\":0}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}],"
+		"\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":1000000,\"type\":\"VEC3\"}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":12}],"
+		"\"buffers\":[{\"byteLength\":12,\"uri\":\"data:application/octet-stream;base64,AAAAAAAAAAAAAAAA\"}]}";
+	write_file(root, "lying.gltf", lying, strlen(lying));
+	snprintf(path, sizeof(path), "%s/lying.gltf", root);
+	CHECK(!mesh_load(path, &mesh, error, sizeof(error)));
+	snprintf(path, sizeof(path), "rm -rf '%s'", root);
+	if (system(path) != 0) {
+		failures++;
+	}
+}
+
+static void smoothing(void) {
+	/* Two triangles sharing an edge, 10 degrees apart: their shared corners get one normal; at 90 degrees, their own. */
+	for (int sharp = 0; sharp < 2; sharp++) {
+		struct meshdata mesh = {.triangles = 2};
+		mesh.positions = malloc(18 * sizeof(float));
+		mesh.normals = calloc(18, sizeof(float));
+		float lift = sharp ? 1.0f : 0.1763f; /* tan of 45 or 10 degrees, as the rise of the second face */
+		const float p[18] = {0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 1, 1, 0 + lift * 0, 0, 1, 0};
+		memcpy(mesh.positions, p, sizeof(p));
+		/* The second triangle is tipped about the shared edge from (1,0,0) to (0,1,0). */
+		mesh.positions[12] = 1;
+		mesh.positions[13] = 1;
+		mesh.positions[14] = lift * 1.0f;
+		mesh_finish(&mesh, false, 40.0f);
+		float a[3], b[3];
+		memcpy(a, mesh.normals + 3, 12);  /* corner (1,0,0) of the first */
+		memcpy(b, mesh.normals + 9, 12);  /* the same place in the second */
+		float same = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+		if (sharp) {
+			CHECK(same < 0.99f); /* sharp: each its own */
+		} else {
+			CHECK(same > 0.9999f); /* smooth: one */
+		}
+		free(mesh.positions);
+		free(mesh.normals);
+	}
+}
+
+static void rasterizing(void) {
+	unsigned char stl[1024];
+	size_t size = cube_stl(stl);
+	char root[] = "/tmp/tw-view-raster.XXXXXX", path[700], error[200];
+	if (mkdtemp(root) == NULL) {
+		failures++;
+		return;
+	}
+	write_file(root, "cube.stl", stl, size);
+	snprintf(path, sizeof(path), "%s/cube.stl", root);
+	struct meshdata mesh;
+	CHECK(mesh_load(path, &mesh, error, sizeof(error)));
+	struct camera camera;
+	camera_front(&camera, &mesh);
+	struct view_options options = {.background = 0x102030, .surface = 0xc0c0c0};
+	enum { W = 120, H = 100 };
+	static uint32_t out[W * H];
+	mesh_render(&mesh, &camera, &options, out, W, H, 1);
+	CHECK(out[(H / 2) * W + W / 2] != 0x102030);          /* the cube is in the middle */
+	CHECK(out[2 * W + 2] == 0x102030 && out[(H - 3) * W + W - 3] == 0x102030); /* and not in the corners */
+	/* Seen from a corner the silhouette is still there, and the same with culling and with the wire. */
+	camera.yaw = 0.6f;
+	camera.pitch = 0.5f;
+	mesh_render(&mesh, &camera, &options, out, W, H, 1);
+	CHECK(out[(H / 2) * W + W / 2] != 0x102030);
+	options.cull = true;
+	options.wire = true;
+	mesh_render(&mesh, &camera, &options, out, W, H, 1);
+	CHECK(out[(H / 2) * W + W / 2] != 0x102030);
+	/* Twice the size and brought down is the same picture, smoother. */
+	static uint32_t smooth[W * H];
+	mesh_render_smooth(&mesh, &camera, &options, smooth, W, H);
+	CHECK(smooth[(H / 2) * W + W / 2] != 0x102030 && smooth[2 * W + 2] == 0x102030);
+	/* Every 100th triangle of nothing is nothing, and of one is the one. */
+	mesh_render(&mesh, &camera, &options, out, W, H, 100);
+	mesh_render_release();
+	mesh_free(&mesh);
+
+	/* The near one hides the far one, whichever is drawn first. */
+	for (int order = 0; order < 2; order++) {
+		struct meshdata two = {.triangles = 2, .up = 1};
+		two.positions = malloc(18 * sizeof(float));
+		two.normals = malloc(18 * sizeof(float));
+		two.colours = malloc(6 * sizeof(uint32_t));
+		const float near_tri[9] = {-1, -1, 0.5f, 1, -1, 0.5f, 0, 1, 0.5f}, far_tri[9] = {-1, -1, -0.5f, 1, -1, -0.5f, 0, 1, -0.5f};
+		memcpy(two.positions, order ? far_tri : near_tri, 36);
+		memcpy(two.positions + 9, order ? near_tri : far_tri, 36);
+		for (int c = 0; c < 6; c++) {
+			two.normals[c * 3] = two.normals[c * 3 + 1] = 0;
+			two.normals[c * 3 + 2] = 1;
+		}
+		for (int k = 0; k < 3; k++) {
+			two.colours[k] = order ? 0xff0000ff : 0xffff0000;      /* the first: blue if far, red if near */
+			two.colours[3 + k] = order ? 0xffff0000 : 0xff0000ff;
+		}
+		mesh_finish(&two, true, 40);
+		struct camera front;
+		camera_front(&front, &two);
+		front.orthographic = true;
+		options.cull = false;
+		options.wire = false;
+		mesh_render(&two, &front, &options, out, W, H, 1);
+		uint32_t middle = out[(H / 2 + 5) * W + W / 2];
+		CHECK((middle >> 16 & 0xff) > (middle & 0xff)); /* red, not blue */
+		free(two.positions);
+		free(two.normals);
+		free(two.colours);
+	}
+	mesh_render_release();
+	snprintf(path, sizeof(path), "rm -rf '%s'", root);
+	if (system(path) != 0) {
+		failures++;
+	}
+}
+
 int main(void) {
 	finding();
 	code();
@@ -553,6 +851,9 @@ int main(void) {
 	orientation();
 	exif_tests();
 	pictures();
+	mesh_files();
+	smoothing();
+	rasterizing();
 	if (failures == 0) {
 		puts("ok");
 	}

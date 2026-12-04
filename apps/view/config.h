@@ -50,6 +50,17 @@ enum {
 static const char video_hwdec[] = "auto-copy";
 static const char video_audio_output[] = "";
 
+/* 3D: the colour of a model that has none of its own, how many triangles are
+ * drawn at once while it is being turned (the rest when it stops), above how
+ * many it is not drawn smoothed (twice the size), and how long after the
+ * last move it is drawn carefully. */
+static const uint32_t model_surface = 0xa9b4c8;
+enum {
+	model_moving_triangles = 250000,
+	model_smooth_triangles = 1500000,
+	model_settle_ms = 180,
+};
+
 /* The font, as fontconfig names one: monospace, as the text is set on a grid
  * (the program draws with one font). */
 static const char font[] = "monospace";

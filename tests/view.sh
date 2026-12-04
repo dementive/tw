@@ -172,6 +172,52 @@ if command -v ffmpeg >/dev/null 2>&1; then
 	fi
 fi
 
+# Models: read in a child, drawn by the viewer's own rasterizer, turned with the
+# keys, drawn again carefully when they stop, and nothing drawn when still.
+models=$run_dir/models
+mkdir -p "$models"
+{
+	echo 'solid t'
+	for tri in '0 0 0 1 0 0 0 1 0' '0 0 0 0 1 0 0 0 1' '0 0 0 0 0 1 1 0 0' '1 0 0 0 1 0 0 0 1'; do
+		set -- $tri
+		echo ' facet normal 0 0 1'
+		echo '  outer loop'
+		echo "   vertex $1 $2 $3"
+		echo "   vertex $4 $5 $6"
+		echo "   vertex $7 $8 $9"
+		echo '  endloop'
+		echo ' endfacet'
+	done
+	echo 'endsolid t'
+} >"$models/tetra.stl"
+printf 'v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n' >"$models/tri.obj"
+printf 'not a model' >"$models/bad.stl"
+view model "$models/tetra.stl"
+expect_said model "show $models/tetra.stl model" "the model renderer to show the model"
+expect_said model "model tetra.stl 4 triangles STL" "the model to be read"
+press 1 2 3 4 5 6 7 f w w b b o o a a u u equal minus shift+Left shift+Right shift+Up shift+Down i i
+sleep 0.5
+drawn=$(lines model)
+sleep 1
+[ "$(lines model)" -eq "$drawn" ] || fail "tw-view drew a model again with nothing to do"
+kill -0 "$view_pid" || fail "tw-view ended on a model's keys"
+at=$(mark model)
+press Right
+expect_after model "$at" "show $models/tri.obj model" "Right to the next model"
+at=$(mark model)
+press Left Left
+expect_after model "$at" "show $models/bad.stl model" "Left to the damaged model"
+expect_after model "$at" "model bad.stl failed" "the damaged model to be refused"
+press w f i i
+kill -0 "$view_pid" || fail "tw-view ended on a damaged model"
+press Escape
+status=0
+wait "$view_pid" || status=$?
+[ "$status" -eq 0 ] || fail "tw-view exited with status $status after models"
+if grep -q 'Sanitizer\|runtime error' "$run_dir/model.log"; then
+	fail "sanitizer report in tw-view on models"
+fi
+
 # A file that is not there says so, and a folder is not shown as text.
 view missing "$dir/nowhere.txt"
 expect_said missing "show $dir/nowhere.txt error" "an error page for a file that is not there"
