@@ -1210,6 +1210,13 @@ Forward, and the maths of where each entry is. `files.c` is the window: the
 toolbar, the location bar, the side pane, the status bar, and what a key or
 a click does.
 
+**The rubber band** begins at a place among the entries, not on the screen:
+what scrolls away under it stays selected. Its other corner is the pointer,
+kept to where entries show; held at or past an edge there, a one-shot timer
+scrolls the view on, faster the further past, until it is at the end. If the
+pointer is taken from the window with the button still down (another
+workspace is shown), the drag is over.
+
 **Fields.** The location bar, a name being renamed and the lines of the
 dialogs and lists are one kind of field (`ui.c`): the arrows, Home and End,
 with Ctrl a word at a time (also Backspace and Delete), Ctrl+A, C, X and V,

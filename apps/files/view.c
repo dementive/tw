@@ -481,12 +481,10 @@ void view_select_rect(struct view *view, int x0, int y0, int x1, int y1, bool ke
 	if (!keep) {
 		view_select_none(view);
 	}
+	/* Also what has scrolled out of sight: the rectangle is where it is. */
 	for (size_t i = 0; i < view->folder.count; i++) {
 		int x, y, width, height;
 		view_item_rect(view, (long)i, &x, &y, &width, &height);
-		if (y + height < view->m.top || y > view->m.height || x + width < 0 || x > view->m.width) {
-			continue;
-		}
 		if (x < right && x + width > left && y < bottom && y + height > top) {
 			view->folder.entries[i].selected = true;
 		}

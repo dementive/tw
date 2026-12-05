@@ -109,7 +109,7 @@ Bugs:
       paste blocks and truncates silently (a paste is still waited for, three
       seconds at most)
 - [x] Rubber band: over-reads after a reload
-- [ ] Rubber band: loses what scrolls away, no scrolling at the edge
+- [x] Rubber band: loses what scrolls away, no scrolling at the edge
       (`files.c:1428`, `view.c:482`)
 - [x] Back or Forward to a deleted folder sticks; a reload climbs only one
       parent

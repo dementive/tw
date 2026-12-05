@@ -35,6 +35,7 @@ enum timer {
 	TIMER_TYPEAHEAD,
 	TIMER_MESSAGE,
 	TIMER_PROGRESS,
+	TIMER_BAND,     /* a rubber band held past the edge scrolls */
 	TIMER_COUNT,
 };
 void timer_set(enum timer which, int ms);

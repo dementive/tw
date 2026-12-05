@@ -899,6 +899,40 @@ expect_after list "$at" "open-with app03.desktop $nav/odd/zzmystery" "the list t
 kill "$files_pid" 2>/dev/null || true
 wait "$files_pid" 2>/dev/null || true
 
+# --- The rubber band ---------------------------------------------------------------
+# A band keeps what scrolls away under it, and held past the edge of the view it
+# scrolls by itself.
+files band "$wide"
+pointer_on band 400 400
+# banded <actions>: draws a band from the view's first corner and says how many
+# it selected.
+banded() {
+	at=$(mark band)
+	press "move:151,46:$screen_size" down "$@" up
+	wait_until "the band to end" sh -c "tail -n +$((at + 1)) '$run_dir/band.log' | grep -q '^band '"
+	selected=$(tail -n +"$((at + 1))" "$run_dir/band.log" | sed -n 's/^band //p' | tail -n 1)
+}
+banded "move:600,350:$screen_size"
+shown=$selected
+[ "$shown" -gt 0 ] || fail "the band selected nothing"
+banded "move:600,350:$screen_size" wheel:3
+[ "$selected" -gt $((2 * shown)) ] || fail "the band over $shown, scrolled on three rows, has $selected"
+press Home
+sleep 0.3
+banded "move:600,719:$screen_size" pause:1500
+[ "$selected" -gt $((3 * shown)) ] || fail "held past the edge the band selected $selected, from $shown at first"
+# Another workspace shown with the button still down takes the pointer: the
+# release never comes, and the band is over.
+press Home
+sleep 0.3
+at=$(mark band)
+press "move:151,46:$screen_size" down "move:600,350:$screen_size" super+2 pause:300 "move:610,360:$screen_size" pause:300 up
+expect_after band "$at" "pointer gone" "the drag to end with the pointer"
+press super+1
+sleep 0.3
+kill "$files_pid" 2>/dev/null || true
+wait "$files_pid" 2>/dev/null || true
+
 # --- Fields of text --------------------------------------------------------------
 # A name or a path being typed is moved through a word at a time, copied from,
 # pasted into and clicked in, as any field is.
@@ -1063,7 +1097,7 @@ unset job_gate
 
 kill "$files_pid" 2>/dev/null || true
 wait "$files_pid" 2>/dev/null || true
-if grep -q 'Sanitizer\|runtime error' "$run_dir/fm.log" "$run_dir/ops.log" "$run_dir/thumbs.log" "$run_dir"/j[0-9].log "$run_dir/nav.log" "$run_dir/odd.log" "$run_dir/wheel.log" "$run_dir/list.log" "$run_dir/leave.log" "$run_dir/field.log"; then
+if grep -q 'Sanitizer\|runtime error' "$run_dir/fm.log" "$run_dir/ops.log" "$run_dir/thumbs.log" "$run_dir"/j[0-9].log "$run_dir/nav.log" "$run_dir/odd.log" "$run_dir/wheel.log" "$run_dir/list.log" "$run_dir/leave.log" "$run_dir/field.log" "$run_dir/band.log"; then
 	fail "sanitizer report in tw-files"
 fi
 stop_tw

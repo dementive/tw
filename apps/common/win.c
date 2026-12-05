@@ -246,6 +246,9 @@ static void motion(int x, int y) {
 }
 
 static void leave(void) {
+	if (app->left != NULL) {
+		app->left();
+	}
 	app->motion(-1, -1, 0);
 }
 

@@ -45,8 +45,12 @@ struct win_app {
 	void (*key)(xkb_keysym_t sym, const char *text, unsigned mods);
 	/* A button (BTN_LEFT ...) went down or up at x,y, in logical pixels. */
 	void (*button)(int x, int y, uint32_t button, bool pressed, unsigned mods);
-	/* The pointer moved, entered (mods 0) or left (x and y -1). */
+	/* The pointer moved, entered (mods 0) or left (x and y -1). With a button
+	 * held it can be outside the window, at any coordinates. */
 	void (*motion)(int x, int y, unsigned mods);
+	/* Optional: the pointer left, just before motion() says so. A button
+	 * still held is not heard of again. */
+	void (*left)(void);
 	/* The wheel or a finger scrolled over x,y. A wheel: `delta` is notches,
 	 * > 0 down. A finger: logical pixels, > 0 down. */
 	void (*scroll)(int x, int y, int delta, bool wheel, unsigned mods);

@@ -770,16 +770,29 @@ static void status_draw(void) {
 		message[0] != '\0' ? colour_text : colour_dim);
 }
 
+/* The band's two corners, from the view's: where it began, which scrolls with
+ * the entries, and the pointer, kept to where entries show. */
+static void band_corners(int *x0, int *y0, int *x1, int *y1) {
+	bool across = view->mode == VIEW_COMPACT;
+	*x0 = band_x - (across ? view->scroll : 0);
+	*y0 = band_y - (across ? 0 : view->scroll);
+	*x1 = MAX(0, MIN(pointer_x - view_area.x, view_area.width));
+	*y1 = MAX(view->m.top, MIN(pointer_y - view_area.y, view_area.height));
+}
+
 static void band_draw(void) {
 	if (dragging != DRAG_BAND) {
 		return;
 	}
-	bool across = view->mode == VIEW_COMPACT;
-	int x0 = band_x - (across ? view->scroll : 0), y0 = band_y - (across ? 0 : view->scroll);
-	int x1 = pointer_x - view_area.x, y1 = pointer_y - view_area.y;
-	int left = view_area.x + MIN(x0, x1), top = view_area.y + MIN(y0, y1);
-	ui_blend(left, top, MAX(x0, x1) - MIN(x0, x1), MAX(y0, y1) - MIN(y0, y1), colour_accent, 70);
-	ui_frame(left, top, MAX(x0, x1) - MIN(x0, x1), MAX(y0, y1) - MIN(y0, y1), colour_accent);
+	int x0, y0, x1, y1;
+	band_corners(&x0, &y0, &x1, &y1);
+	/* Where it began may have scrolled out of sight. */
+	x0 = view_area.x + MAX(0, MIN(x0, view_area.width));
+	y0 = view_area.y + MAX(view->m.top, MIN(y0, view_area.height));
+	int left = MIN(x0, view_area.x + x1), top = MIN(y0, view_area.y + y1);
+	int wide = MAX(x0, view_area.x + x1) - left, high = MAX(y0, view_area.y + y1) - top;
+	ui_blend(left, top, wide, high, colour_accent, 70);
+	ui_frame(left, top, wide, high, colour_accent);
 }
 
 static void typeahead_draw(void) {
@@ -1409,19 +1422,51 @@ static void key(xkb_keysym_t sym, const char *text, unsigned mods) {
 
 /* --- The mouse --------------------------------------------------------------- */
 
+enum {
+	band_edge = 16,    /* this near the edge of what is shown, a band scrolls */
+	band_tick_ms = 30,
+	band_step_most = 60,
+};
+
 static void band_end(void) {
 	band_keeps = false;
 	dragging = DRAG_NONE;
+	timer_set(TIMER_BAND, 0);
 }
 
 static void band_update(void) {
-	bool across = view->mode == VIEW_COMPACT;
-	int x0 = band_x - (across ? view->scroll : 0), y0 = band_y - (across ? 0 : view->scroll);
-	int x1 = pointer_x - view_area.x, y1 = pointer_y - view_area.y;
+	int x0, y0, x1, y1;
+	band_corners(&x0, &y0, &x1, &y1);
 	for (size_t i = 0; i < view->folder.count; i++) {
 		view->folder.entries[i].selected = band_keeps && view->folder.entries[i].banded;
 	}
 	view_select_rect(view, x0, y0, x1, y1, true);
+}
+
+/* How far past an edge of what is shown the pointer is, the way the view
+ * scrolls: below 0 before its start, 0 well inside. */
+static int band_beyond(void) {
+	bool across = view->mode == VIEW_COMPACT;
+	int at = across ? pointer_x - view_area.x : pointer_y - view_area.y - view->m.top;
+	int length = across ? view_area.width : view_area.height - view->m.top;
+	if (at < band_edge) {
+		return at - band_edge;
+	}
+	return at > length - band_edge ? at - (length - band_edge) : 0;
+}
+
+/* Scrolls on, and comes again while there is somewhere to go. */
+static void band_tick(void) {
+	int beyond = dragging == DRAG_BAND ? band_beyond() : 0, before = view->scroll;
+	if (beyond == 0) {
+		return;
+	}
+	view_scroll_by(view, MAX(-band_step_most, MIN(beyond, band_step_most)), false);
+	if (view->scroll != before) {
+		band_update();
+		win_redraw();
+		timer_set(TIMER_BAND, band_tick_ms);
+	}
 }
 
 static void click_view(int x, int y, unsigned mods) {
@@ -1548,6 +1593,9 @@ static void button(int x, int y, uint32_t which, bool pressed, unsigned mods) {
 	}
 	if (!pressed) {
 		if (which == BTN_LEFT && dragging != DRAG_NONE) {
+			if (dragging == DRAG_BAND) {
+				say("band %ld", view_selected_count(view));
+			}
 			band_end();
 			win_redraw();
 		}
@@ -1644,12 +1692,31 @@ static void button(int x, int y, uint32_t which, bool pressed, unsigned mods) {
 	click_view(x, y, mods);
 }
 
+/* Taken away with a button still down (another workspace was shown, say):
+ * whatever was being dragged is over. */
+static void pointer_left(void) {
+	if (dragging != DRAG_NONE) {
+		say("pointer gone");
+		band_end();
+	}
+}
+
 static void motion(int x, int y, unsigned mods) {
 	if (x >= 0 && pointer_x < 0) {
 		say("pointer in"); /* the tests wait for it: a new window slides into place */
 	}
 	pointer_x = x;
 	pointer_y = y;
+	if (dragging == DRAG_BAND) {
+		/* The pointer is the band's while the button is held, also outside
+		 * the window. */
+		band_update();
+		if (due[TIMER_BAND] == 0 && band_beyond() != 0) {
+			timer_set(TIMER_BAND, band_tick_ms);
+		}
+		win_redraw();
+		return;
+	}
 	if (x < 0) {
 		view->hover = -1;
 		win_redraw();
@@ -1680,11 +1747,6 @@ static void motion(int x, int y, unsigned mods) {
 		}
 		side_rail = rail;
 		side_size = rail ? side_rail_width : MIN(MAX(x, side_min), width / 2);
-		win_redraw();
-		return;
-	}
-	if (dragging == DRAG_BAND) {
-		band_update();
 		win_redraw();
 		return;
 	}
@@ -1756,6 +1818,9 @@ static void timer(void) {
 			case TIMER_PROGRESS:
 				actions_timer(TIMER_PROGRESS);
 				break;
+			case TIMER_BAND:
+				band_tick();
+				break;
 			case TIMER_COUNT:
 				break;
 			}
@@ -1774,6 +1839,7 @@ static const struct win_app app = {
 	.key = key,
 	.button = button,
 	.motion = motion,
+	.left = pointer_left,
 	.scroll = scroll,
 	.sideways = sideways,
 	.timer = timer,
