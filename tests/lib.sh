@@ -84,11 +84,12 @@ spawn_client() {
 	client_pids="$client_pids $last_client_pid"
 }
 
-# start_client <name> [client mode]: spawn_client, then wait for its surface
-# to be configured.
+# start_client <name> [client mode]: spawn_client, then wait until what it
+# drew has reached tw: only then is there a window, and the next one started is
+# sure to come after it.
 start_client() {
 	spawn_client "$@"
-	wait_until "client $1 to be configured" grep -q 'configure' "$run_dir/$1.log"
+	wait_until "client $1 to show its surface" grep -qx 'mapped' "$run_dir/$1.log"
 }
 
 # Columns glide, and one that opens is uncovered from its left edge: what the

@@ -289,7 +289,17 @@ static void frame_done(void *data, struct wl_callback *callback, uint32_t time) 
 
 static const struct wl_callback_listener frame_listener = {.done = frame_done};
 
+/* "mapped", once the compositor has had the first picture: an initial
+ * configure comes before there is a window. */
+static void mapped_done(void *data, struct wl_callback *callback, uint32_t time) {
+	wl_callback_destroy(callback);
+	say("mapped");
+}
+
+static const struct wl_callback_listener mapped_listener = {.done = mapped_done};
+
 static void draw(int32_t width, int32_t height) {
+	static bool announced;
 	drawn_width = width;
 	drawn_height = height;
 	if (animate && frame_callback == NULL) {
@@ -297,6 +307,10 @@ static void draw(int32_t width, int32_t height) {
 		wl_callback_add_listener(frame_callback, &frame_listener, NULL);
 	}
 	draw_on(surface, &buffer, width, height);
+	if (!announced) {
+		announced = true;
+		wl_callback_add_listener(wl_display_sync(display), &mapped_listener, NULL);
+	}
 }
 
 /* --- A menu ----------------------------------------------------------------- */
