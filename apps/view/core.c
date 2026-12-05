@@ -166,27 +166,32 @@ static void open_current(void) {
 	if (path == NULL) {
 		return;
 	}
+	struct stat info;
+	bool there = stat(path, &info) == 0;
+	/* A pipe or a device: opening one may wait for ever, or give no end. */
+	bool special = there && !S_ISREG(info.st_mode) && !S_ISDIR(info.st_mode);
 	unsigned char head[8192];
 	size_t head_length = 0;
-	int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+	int fd = special ? -1 : open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
 	if (fd >= 0) {
 		ssize_t got = read(fd, head, sizeof(head));
 		head_length = got > 0 ? (size_t)got : 0;
 		close(fd);
 	}
-	struct stat info;
-	const char *mime = stat(path, &info) == 0 ? mime_of_file(path, path_base(path), info.st_mode) :
+	const char *mime = there && !special ? mime_of_file(path, path_base(path), info.st_mode) :
 		"application/octet-stream";
 	const struct renderer *best = NULL;
 	int best_score = 0;
-	for (size_t i = 0; i < LENGTH(renderers); i++) {
+	for (size_t i = 0; !special && i < LENGTH(renderers); i++) {
 		int score = renderers[i]->score(path, mime, head, head_length);
 		if (score > best_score) {
 			best_score = score;
 			best = renderers[i];
 		}
 	}
-	if (best == NULL) {
+	if (special) {
+		snprintf(error, sizeof(error), "This is not a regular file");
+	} else if (best == NULL) {
 		snprintf(error, sizeof(error), "Nothing here shows %s", mime);
 	} else if (best->load == NULL || (best = best->load(error, sizeof(error))) != NULL) {
 		state = best->open(path, error, sizeof(error));

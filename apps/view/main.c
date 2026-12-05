@@ -58,7 +58,7 @@ static char **siblings(const char *path, size_t *count, size_t *index) {
 		}
 		char *full = path_join(folder, item->d_name);
 		struct stat info;
-		if (full == NULL || stat(full, &info) != 0 || S_ISDIR(info.st_mode)) {
+		if (full == NULL || stat(full, &info) != 0 || !S_ISREG(info.st_mode)) {
 			free(full);
 			continue;
 		}

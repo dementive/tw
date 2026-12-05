@@ -384,7 +384,7 @@ static void preload_neighbours(void) {
 		const char *path = core_path_at(order[i]);
 		struct stat info;
 		if (path == NULL || !decode_supported(path) || slot_find(path) != NULL || stat(path, &info) != 0 ||
-				info.st_size > image_preload_file_max) {
+				!S_ISREG(info.st_mode) || info.st_size > image_preload_file_max) {
 			continue;
 		}
 		slot_start(path, current_slot());

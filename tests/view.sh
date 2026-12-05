@@ -176,6 +176,52 @@ if case " $TW_VIEW_FORMATS " in *" -DHAVE_WEBP "*) true ;; *) false ;; esac &&
 	view_bin=$built
 fi
 
+# A .ts file is as likely TypeScript as video: it is a video's only if it
+# begins as a transport stream does.
+printf 'export const answer: number = 42;\n' >"$dir/main.ts"
+view source "$dir/main.ts"
+expect_said source "show $dir/main.ts text" "TypeScript to be shown as text"
+press Escape
+wait "$view_pid" || fail "tw-view did not end on Escape after a source file"
+rm "$dir/main.ts"
+
+# A pipe is not a file to show: opening one would wait for who writes to it.
+mkdir -p "$run_dir/pipes"
+mkfifo "$run_dir/pipes/a.txt" "$run_dir/pipes/b.png" "$run_dir/pipes/c.stl"
+printf 'beside them\n' >"$run_dir/pipes/d.txt"
+view pipe "$run_dir/pipes/a.txt"
+expect_said pipe "show $run_dir/pipes/a.txt error" "a pipe to be refused, not waited for"
+press Escape
+wait "$view_pid" || fail "tw-view did not end on Escape after a pipe"
+view beside "$run_dir/pipes/d.txt"
+expect_said beside "show $run_dir/pipes/d.txt text" "the file beside the pipes"
+at=$(mark beside)
+press Left
+sleep 0.3
+said beside "show $run_dir/pipes/c.stl error" && fail "a pipe is among the files gone through"
+press Escape
+wait "$view_pid" || fail "tw-view did not end on Escape beside pipes"
+status=0
+timeout 10 "$view_bin" --thumbnail -s 64 "$run_dir/pipes/a.txt" "$run_dir/thumb-pipe.png" 2>/dev/null || status=$?
+[ "$status" -ne 0 ] && [ "$status" -ne 124 ] || fail "thumbnailing a pipe ended with $status"
+rm -r "$run_dir/pipes"
+
+# A file taken away and made again, as a log being rotated is, comes back.
+rotated=$run_dir/rotated.txt
+printf 'old\n' >"$rotated"
+view rotated "$rotated"
+expect_said rotated "show $rotated text" "the file to be shown before it goes"
+rm "$rotated"
+at=$(mark rotated)
+press Down
+expect_after rotated "$at" "reloaded" "the file to be found gone"
+printf 'new\nand longer\n' >"$rotated"
+at=$(mark rotated)
+press Down
+expect_after rotated "$at" "reloaded" "the file made again to be shown"
+press Escape
+wait "$view_pid" || fail "tw-view did not end on Escape after a rotated file"
+
 # Video, by libmpv drawn into the picture: it plays, pauses with nothing drawn
 # while paused, seeks, ends, starts again, and the sound's volume keys do not
 # end the viewer. Only where ffmpeg can make a clip to play.
@@ -184,6 +230,13 @@ if command -v ffmpeg >/dev/null 2>&1 && case " $TW_VIEW_FORMATS " in *" -DHAVE_M
 	mkdir -p "$vids"
 	ffmpeg -v error -y -f lavfi -i testsrc=size=160x90:rate=10 -t 2 -c:v mpeg4 "$vids/clip.mp4" ||
 		fail "ffmpeg could not make a clip"
+	ffmpeg -v error -y -i "$vids/clip.mp4" -c copy -f mpegts "$vids/stream.ts" ||
+		fail "ffmpeg could not make a transport stream"
+	view stream "$vids/stream.ts"
+	expect_said stream "show $vids/stream.ts video" "a transport stream to be shown as video"
+	press Escape
+	wait "$view_pid" || fail "tw-view did not end on Escape after a stream"
+	rm "$vids/stream.ts"
 	view video "$vids/clip.mp4"
 	expect_said video "show $vids/clip.mp4 video" "the clip to be shown by the video renderer"
 	expect_said video "video loaded clip.mp4" "the clip to load"

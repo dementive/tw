@@ -25,9 +25,26 @@ static bool has_extension(const char *path, const char *const *list) {
 	return false;
 }
 
+/* TypeScript has the names of transport streams, and the MIME type guessed
+ * from them. A stream shows itself: a sync byte at every packet of 188 bytes,
+ * or of 192 with a timestamp before each. */
+static const char *const shared_extensions[] = {"ts", "mts", NULL};
+
+static bool transport_stream(const unsigned char *head, size_t length) {
+	for (size_t packet = 188; packet <= 192; packet += 4) {
+		size_t first = packet - 188;
+		if (length > first + 2 * packet && head[first] == 0x47 && head[first + packet] == 0x47 &&
+				head[first + 2 * packet] == 0x47) {
+			return true;
+		}
+	}
+	return false;
+}
+
 static int score(const char *path, const char *mime, const unsigned char *head, size_t head_length) {
-	(void)head;
-	(void)head_length;
+	if (has_extension(path, shared_extensions)) {
+		return transport_stream(head, head_length) ? 100 : 0;
+	}
 	if (strncmp(mime, "video/", 6) == 0 || has_extension(path, video_extensions)) {
 		return 100;
 	}

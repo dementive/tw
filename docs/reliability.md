@@ -139,11 +139,11 @@ Bugs:
 ## 6. tw-view
 
 - [ ] Split `text.c`: viewer and hex dump, search, editor, Markdown
-- [ ] A `.ts` source file opens as a video (`video.c:59`) (read)
+- [x] A `.ts` source file opens as a video
 - [ ] Flipping through large pictures shows errors (`pic.c:180`)
 - [ ] A video's seek drag sticks if let go above the bar (`video.c:428`)
-- [ ] A FIFO hangs the viewer (`text.c:455`)
-- [ ] A file removed and made again never comes back (`text.c:2234`)
+- [x] A FIFO hangs the viewer
+- [x] A file removed and made again never comes back
 - [ ] A picture that cannot be deleted says nothing (`pic.c:723`)
 - [ ] Closing the window with changes should ask
 - [ ] Searching or going to the end of a huge file blocks (`text.c:1191`)

@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -173,6 +174,11 @@ static bool text_thumbnail(const char *path, int size, const char *output) {
 bool thumbnail_make(const char *path, int size, const char *output) {
 	if (size < 16 || size > 4096) {
 		size = 256;
+	}
+	struct stat info;
+	if (stat(path, &info) != 0 || !S_ISREG(info.st_mode)) {
+		fprintf(stderr, "tw-view: %s: not a file\n", path);
+		return false;
 	}
 	if (mesh_supported(path)) {
 		return model_thumbnail(path, size, output);

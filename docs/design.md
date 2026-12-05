@@ -1562,7 +1562,10 @@ Python, GDScript, Lua, Rust, Go, JavaScript and TypeScript, JSON, shell,
 GLSL and Godot shaders, Meson, Make, CMake, CSS, HTML and XML, Markdown, diffs,
 and settings files: TOML, YAML, INI, `.desktop`, `.tscn`), chosen by the name
 and, failing that, a `#!` line; no grammar library. Files over 16 MB are not
-coloured. A file with a NUL or mostly not UTF-8 is a hex dump. Keys: arrows,
+coloured. A file with a NUL or mostly not UTF-8 is a hex dump. A pipe or a
+device is not opened at all, and a `.ts` or `.mts` file is video only if it
+begins as a transport stream does (they are TypeScript's names too). Keys:
+arrows,
 j/k, PageUp/Down, Home/End, g/G, `w` wraps (Markdown does by default), `l`
 line numbers, `/` searches as it is typed (smart case; `n` and `N` go on),
 Ctrl+G goes to a line, Shift with the arrows or the wheel scrolls sideways.

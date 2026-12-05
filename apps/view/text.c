@@ -444,7 +444,8 @@ static size_t md_offset_of_line(const struct text *t, size_t line) {
 static bool text_load(struct text *t, char *error, size_t error_length) {
 	const char *path = t->path;
 	struct stat info;
-	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	/* (Not waiting, should it have become a pipe.) */
+	int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
 	if (fd < 0 || fstat(fd, &info) != 0) {
 		snprintf(error, error_length, "Cannot read it: %s", strerror(errno));
 		if (fd >= 0) {
@@ -2178,7 +2179,7 @@ static bool edit_enter_checked(struct text *t) {
 		return false;
 	}
 	/* The text as the file has it now, not as the map of it was when it was first shown: the file may have changed since. */
-	int fd = open(t->path, O_RDONLY | O_CLOEXEC);
+	int fd = open(t->path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
 	struct stat info;
 	if (fd < 0 || fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || (size_t)info.st_size > (size_t)edit_max) {
 		if (fd >= 0) {
@@ -2258,6 +2259,14 @@ static void remap(struct text *t) {
 	if (!text_load(t, error, sizeof(error))) {
 		t->complete = true;
 		snprintf(t->notice, sizeof(t->notice), "%s", error);
+		/* What could not be read, so that another in its place is seen. */
+		struct stat info = {0};
+		stat(t->path, &info);
+		t->ino = info.st_ino;
+		t->disk_time = info.st_mtim;
+		t->disk_size = info.st_size;
+	} else {
+		t->notice[0] = '\0';
 	}
 	t->wrap = wrap;
 	t->numbers = numbers;
@@ -2269,13 +2278,15 @@ static void remap(struct text *t) {
 /* The file has been changed, made shorter or put in place of by another since it was read? Then it
  * is read again, here and where the person was. Asked at each key and scroll, never on a timer. */
 static void refresh(struct text *t) {
-	if (t->buf != NULL || t->fd < 0) {
+	if (t->buf != NULL) {
 		return;
 	}
 	struct stat now;
 	bool gone = stat(t->path, &now) != 0;
-	if (!t->shrunk && !gone && now.st_ino == t->ino && now.st_size == t->disk_size &&
-			now.st_mtim.tv_sec == t->disk_time.tv_sec && now.st_mtim.tv_nsec == t->disk_time.tv_nsec) {
+	bool same = !gone && now.st_ino == t->ino && now.st_size == t->disk_size &&
+		now.st_mtim.tv_sec == t->disk_time.tv_sec && now.st_mtim.tv_nsec == t->disk_time.tv_nsec;
+	/* One that could not be read is tried again once something else is there. */
+	if (t->fd < 0 ? gone || same : same && !t->shrunk) {
 		return;
 	}
 	remap(t);
