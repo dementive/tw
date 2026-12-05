@@ -9,8 +9,8 @@
 #include "icons.h"
 #include "look.h"
 #include "mime.h"
-#include "runner.h"
 #include "thumbs.h"
+#include "proc.h"
 
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 
@@ -21,7 +21,7 @@ static void changed(void) {
 }
 
 void look_init(void) {
-	runner_init(win_watch);
+	win_watch(proc_fd(), proc_ready); /* the thumbnailers, and what draws SVGs */
 	icons_init(NULL, icon_theme_fallback, changed);
 	thumbs_init(changed);
 }
@@ -29,20 +29,9 @@ void look_init(void) {
 void look_close(void) {
 	thumbs_close();
 	icons_close();
-	runner_close();
+	win_watch(proc_fd(), NULL);
+	proc_close();
 	mime_close();
-}
-
-/* The runner's timeouts are looked at while something is running, no longer. */
-static void timer_arm(void) {
-	if (runner_busy() > 0) {
-		timer_set(TIMER_RUNNER, 5000);
-	}
-}
-
-void look_timer(void) {
-	thumbs_check();
-	timer_arm();
 }
 
 /* --- Icon names for a type, kept ------------------------------------------------------- */
@@ -165,9 +154,6 @@ const struct image *look_entry(const struct folder *folder, struct entry *entry,
 				entry->thumb_state = THUMB_READY;
 			} else {
 				entry->thumb_state = state == THUMB_UNKNOWN ? THUMB_NONE : state;
-				if (state == THUMB_PENDING) {
-					timer_arm();
-				}
 			}
 		}
 		if (entry->thumb != NULL) {
@@ -202,7 +188,6 @@ void look_prefetch(const struct folder *folder, struct entry *entry, int px) {
 	char *path = entry_path(folder, entry);
 	if (path != NULL) {
 		thumb_prefetch(path, entry->mime, entry->mtime, entry->size, px);
-		timer_arm();
 	}
 	free(path);
 }

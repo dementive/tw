@@ -1142,7 +1142,13 @@ never resized; each key draws one new picture.
 to outlive the app is started in a session of its own, with nothing of the
 app's: SIGPIPE back to what programs expect (`tw-view` ignores it, and a
 program inherits that), no file left open, and no zombie. The app learns
-whether it started at all.
+whether it started at all. One whose answer is wanted runs beside the app,
+which goes on: a few at a time and the rest waiting, each with a time limit
+after which it and what it started are ended, so that nothing that hangs
+takes the app with it. The app waits on one descriptor for all of them (an
+epoll of a pidfd and a pipe each and one timer), which is silent while none
+runs. `done` is only ever called from there, never from inside the call
+that asked, also for a program that could not be started.
 
 **Keys and the mouse** are the same code in every app that has them
 (`apps/common/keys.c` and `seat.c`; `tw-notify`, with no keyboard, links only
@@ -1316,9 +1322,7 @@ written again with `Thumb::URI`, `Thumb::MTime`, `Thumb::Size` and
 `Thumb::Mimetype` added, which most thumbnailers do not write, and renamed
 into place. One that fails (or takes over 30 s) leaves a mark in
 `fail/tw-files/`, so it is not run again for that file. They run three at a
-time (`runner.c`: a process each, ended by a pidfd the window waits on, with
-its timeout looked at by a one-shot timer only while one runs), only for the
-entries drawn, and are given up on when the folder changes. An entry holds
+time (**Programs**, above), only for the entries drawn. An entry holds
 its thumbnail, scaled to the box, until it is more than a screen from
 view. A screenful either side of the window is asked for ahead too
 (`look_prefetch()`: only the missing ones are started, the cached are not

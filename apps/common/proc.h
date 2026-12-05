@@ -5,6 +5,7 @@
 #define TW_PROC_H
 
 #include <stdbool.h>
+#include <stddef.h>
 
 /* True if `program` can be run: a path, or a name found in $PATH. */
 bool proc_found(const char *program);
@@ -22,5 +23,38 @@ struct proc_start {
  * with errno saying why, if it did not start.
  */
 bool proc_spawn(const char *const *argv, const struct proc_start *how);
+
+/*
+ * Programs run beside the app, which goes on: a few at a time, the rest
+ * waiting their turn, each ended, with what it started, if it takes longer
+ * than it is given. The app watches one descriptor, so nothing is polled and
+ * nothing wakes while none is running.
+ */
+enum proc_end {
+	PROC_OK,      /* it ended with status 0 */
+	PROC_FAILED,  /* with another, or never started */
+	PROC_OVERDUE, /* it was ended for taking too long */
+};
+
+/* Runs a program, found in $PATH, with nothing to read and its errors going
+ * nowhere. `done` is called from proc_ready() or proc_wait() with how it ended
+ * and the first `keep` bytes of what it printed ("" if none were asked for),
+ * and is never called for a job proc_cancel() dropped. The strings are copied.
+ * False if it cannot be queued. */
+bool proc_run(const char *const *argv, int limit_ms, size_t keep,
+	void (*done)(enum proc_end end, const char *output, void *data), void *data);
+/* To be watched for reading, with proc_ready() called when it can be. */
+int proc_fd(void);
+void proc_ready(void);
+/* Waits until nothing is running or waiting, for `limit_ms` at most. */
+void proc_wait(int limit_ms);
+/* How many are running or waiting. */
+size_t proc_busy(void);
+/* How many run at once: 3 unless said, 8 at most. */
+void proc_at_once(size_t count);
+/* Ends what is running and forgets what is waiting. */
+void proc_cancel(void);
+/* proc_cancel(), and lets go of the descriptor. */
+void proc_close(void);
 
 #endif

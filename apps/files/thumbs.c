@@ -12,7 +12,6 @@
 #include "fs.h"
 #include "mime.h"
 #include "proc.h"
-#include "runner.h"
 #include "thumbs.h"
 
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
@@ -428,8 +427,9 @@ static bool valid(const char *file, time_t mtime, off_t size) {
 }
 
 /* What the thumbnailer made, with what a thumbnail says of its file added. */
-static void request_finish(bool ok, void *data) {
+static void request_finish(enum proc_end end, const char *output, void *data) {
 	struct request *request = data;
+	bool ok = end == PROC_OK;
 	char mtime[32], size[32];
 	snprintf(mtime, sizeof(mtime), "%lld", (long long)request->mtime);
 	snprintf(size, sizeof(size), "%lld", (long long)request->size);
@@ -551,7 +551,8 @@ static struct image *lookup(const char *path, const char *mime, time_t mtime, of
 	free(fail_dir);
 	char **words = exec_words(thumbnailer->exec, path, request->uri, temporary, pixels);
 	if (request->name == NULL || request->class_dir == NULL || request->final == NULL || words == NULL ||
-			words[0] == NULL || !runner_start((const char *const *)words, request_finish, request)) {
+			words[0] == NULL || !proc_run((const char *const *)words, thumbnailer_limit_ms, 0, request_finish,
+				request)) {
 		request_free(request);
 		request = NULL;
 	}
@@ -583,7 +584,7 @@ void thumb_prefetch(const char *path, const char *mime, time_t mtime, off_t size
 }
 
 void thumbs_cancel(void) {
-	runner_cancel();
+	proc_cancel();
 	while (pending != NULL) {
 		struct request *request = pending;
 		pending = request->next;
@@ -594,10 +595,6 @@ void thumbs_cancel(void) {
 
 bool thumbs_busy(void) {
 	return pending != NULL;
-}
-
-int thumbs_check(void) {
-	return runner_check(thumbnailer_limit_ms);
 }
 
 void thumbs_close(void) {

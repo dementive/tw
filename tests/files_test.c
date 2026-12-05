@@ -13,6 +13,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -25,7 +26,7 @@
 #include "image.h"
 #include "mime.h"
 #include "ops.h"
-#include "runner.h"
+#include "proc.h"
 #include "thumbs.h"
 #include "trash.h"
 
@@ -830,7 +831,7 @@ static void names_and_types(void) {
 	}
 }
 
-/* The runner's descriptors, for the tests to wait on. */
+/* The descriptors to wait on while what is run beside the test finishes. */
 static struct {
 	int fd;
 	void (*ready)(void);
@@ -938,7 +939,7 @@ static void thumbnails_and_icons(void) {
 	stat(path, &info);
 
 	thumbs_test_dirs(cache, data);
-	runner_init(test_watch);
+	test_watch(proc_fd(), proc_ready);
 	thumbs_init(on_change);
 	enum thumb_state state = THUMB_UNKNOWN;
 	/* Nothing makes one for this type, nor can one for a type with no program. */
@@ -1005,7 +1006,8 @@ static void thumbnails_and_icons(void) {
 	thumbs_cancel();
 	CHECK(!thumbs_busy());
 	thumbs_close();
-	runner_close();
+	test_watch(proc_fd(), NULL);
+	proc_close();
 	thumbs_test_dirs(NULL, NULL);
 
 	/* Icons: a theme that inherits another, the nearest size, hicolor last. */
@@ -1079,7 +1081,7 @@ static void thumbnails_and_icons(void) {
 	snprintf(old_path, sizeof(old_path), "%s", getenv("PATH") != NULL ? getenv("PATH") : "/usr/bin:/bin");
 	snprintf(path, sizeof(path), "%s:%s", bin, old_path);
 	setenv("PATH", path, 1);
-	runner_init(test_watch);
+	test_watch(proc_fd(), proc_ready);
 	const char *svg[] = {"folder"};
 	before = changes;
 	CHECK(icon_get(svg, 1, 96) == NULL && icons_busy());
@@ -1094,7 +1096,8 @@ static void thumbnails_and_icons(void) {
 	picture = icon_get(svg, 1, 96);
 	CHECK(picture != NULL && line_count(command) == 1);
 	icons_close();
-	runner_close();
+	test_watch(proc_fd(), NULL);
+	proc_close();
 	setenv("PATH", old_path, 1);
 	icons_test_dirs(NULL, NULL);
 	snprintf(command, sizeof(command), "rm -rf '%s'", root);
@@ -1375,7 +1378,94 @@ static void fuzzy(void) {
 	CHECK(fuzzy_score(long_pattern, long_text) == FUZZY_NO_MATCH);
 }
 
+/* What ran, in the order it ended: a letter for each. */
+static char ran[16], printed[64];
+static enum proc_end ended;
+
+static void ran_one(enum proc_end end, const char *output, void *data) {
+	ran[strlen(ran)] = *(const char *)data;
+	ended = end;
+	snprintf(printed, sizeof(printed), "%s", output);
+}
+
+static void run_one(const char *tag, const char *script, int limit_ms, size_t keep) {
+	const char *argv[] = {"/bin/sh", "-c", script, NULL};
+	CHECK(proc_run(argv, limit_ms, keep, ran_one, (void *)tag));
+}
+
+static long long test_ms(void) {
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return (long long)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+static void programs(void) {
+	CHECK(proc_found("/bin/sh") && proc_found("sh"));
+	CHECK(!proc_found("") && !proc_found("/bin") && !proc_found("no-such-program-anywhere"));
+
+	/* What it prints, the first of it, and how it ended. */
+	run_one("a", "echo hello", 5000, 63);
+	proc_wait(5000);
+	CHECK(strcmp(ran, "a") == 0 && ended == PROC_OK && strcmp(printed, "hello\n") == 0);
+	run_one("b", "echo hello; exit 3", 5000, 3);
+	proc_wait(5000);
+	CHECK(strcmp(ran, "ab") == 0 && ended == PROC_FAILED && strcmp(printed, "hel") == 0);
+	/* More than a pipe holds is taken as it comes. */
+	run_one("c", "head -c 1000000 /dev/zero | tr '\\0' x", 5000, 5);
+	proc_wait(5000);
+	CHECK(strcmp(ran, "abc") == 0 && ended == PROC_OK && strcmp(printed, "xxxxx") == 0);
+
+	/* One that takes too long is ended with what it started, which would
+	 * otherwise hold the pipe, and so is told apart. */
+	memset(ran, 0, sizeof(ran));
+	long long began = test_ms();
+	run_one("d", "echo early; sleep 20; true", 200, 63);
+	proc_wait(5000);
+	CHECK(strcmp(ran, "d") == 0 && ended == PROC_OVERDUE && strcmp(printed, "early\n") == 0);
+	CHECK(test_ms() - began < 2000);
+	/* A program left behind is not waited for. */
+	run_one("e", "sleep 20 & echo done", 5000, 63);
+	began = test_ms();
+	proc_wait(5000);
+	CHECK(strcmp(ran, "de") == 0 && ended == PROC_OK && test_ms() - began < 2000);
+
+	/* One at a time, in the order asked. */
+	memset(ran, 0, sizeof(ran));
+	proc_at_once(1);
+	run_one("f", "sleep 0.2", 5000, 0);
+	run_one("g", "true", 5000, 0);
+	CHECK(proc_busy() == 2);
+	proc_wait(5000);
+	CHECK(strcmp(ran, "fg") == 0 && proc_busy() == 0);
+	proc_at_once(3);
+
+	/* One that cannot be started, here for want of a descriptor, is told as
+	 * any other, later: not from inside proc_run(), whose caller is not ready
+	 * for it. */
+	memset(ran, 0, sizeof(ran));
+	struct rlimit files;
+	CHECK(getrlimit(RLIMIT_NOFILE, &files) == 0);
+	int next = dup(STDERR_FILENO);
+	close(next);
+	struct rlimit full = {.rlim_cur = (rlim_t)next, .rlim_max = files.rlim_max};
+	CHECK(setrlimit(RLIMIT_NOFILE, &full) == 0);
+	run_one("i", "true", 5000, 8);
+	CHECK(ran[0] == '\0' && proc_busy() == 1);
+	CHECK(setrlimit(RLIMIT_NOFILE, &files) == 0);
+	proc_wait(5000);
+	CHECK(strcmp(ran, "i") == 0 && ended == PROC_FAILED && proc_busy() == 0);
+
+	/* What is cancelled is not told. */
+	memset(ran, 0, sizeof(ran));
+	run_one("h", "sleep 20", 5000, 0);
+	proc_cancel();
+	proc_wait(100);
+	CHECK(ran[0] == '\0' && proc_busy() == 0);
+	proc_close();
+}
+
 int main(void) {
+	programs();
 	names();
 	texts();
 	folders();

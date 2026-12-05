@@ -46,8 +46,6 @@ void thumb_prefetch(const char *path, const char *mime, time_t mtime, off_t size
 void thumbs_cancel(void);
 /* True while any is being made. */
 bool thumbs_busy(void);
-/* Ends those that take too long; returns when to look again, in ms, or 0. */
-int thumbs_check(void);
 void thumbs_close(void);
 
 /* The pieces, for the tests. */

@@ -1735,9 +1735,6 @@ static void timer(void) {
 			case TIMER_PROGRESS:
 				actions_timer(TIMER_PROGRESS);
 				break;
-			case TIMER_RUNNER:
-				look_timer();
-				break;
 			case TIMER_COUNT:
 				break;
 			}

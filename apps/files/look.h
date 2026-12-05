@@ -32,7 +32,5 @@ void look_retry(struct folder *folder);
 void look_trim(struct folder *folder, long first, long last);
 /* Lets go of every thumbnail of a folder (its tab is not shown). */
 void look_release(struct folder *folder);
-/* Called when the runner's timer is due. */
-void look_timer(void);
 
 #endif

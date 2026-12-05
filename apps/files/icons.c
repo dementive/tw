@@ -10,7 +10,6 @@
 #include "fs.h"
 #include "icons.h"
 #include "proc.h"
-#include "runner.h"
 #include "thumbs.h"
 
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
@@ -423,14 +422,16 @@ static bool make_path(const char *path) {
 	return ok;
 }
 
+enum { drawing_limit_ms = 30000 }; /* rsvg-convert, drawing one icon */
+
 struct drawing {
 	char *temporary;
 	char *final;
 };
 
-static void drawn(bool ok, void *data) {
+static void drawn(enum proc_end end, const char *output, void *data) {
 	struct drawing *drawing = data;
-	if (ok && rename(drawing->temporary, drawing->final) == 0) {
+	if (end == PROC_OK && rename(drawing->temporary, drawing->final) == 0) {
 		/* Found by the next look. */
 	} else {
 		unlink(drawing->temporary);
@@ -503,7 +504,7 @@ static const struct image *picture(const char *file, int px) {
 			drawing->final = strdup(cached);
 			const char *argv[] = {"rsvg-convert", "-w", size, "-h", size, "-a", "-o", drawing->temporary,
 				file, NULL};
-			if (drawing->final != NULL && runner_start(argv, drawn, drawing)) {
+			if (drawing->final != NULL && proc_run(argv, drawing_limit_ms, 0, drawn, drawing)) {
 				slot->pending = true;
 				drawing = NULL;
 			}

@@ -112,8 +112,8 @@ Bugs:
 - [ ] The wheel jumps in the compact view (`view.c:370`) and does nothing in
       Open With (`files.c:1708`); sideways scrolling is ignored
       (`win.c:451`)
-- [ ] Thumbnails stop after leaving a big folder (`runner.c:18`,
-      `look.c:164`); a use-after-free if fork fails (`runner.c:97`)
+- [ ] Thumbnails stop after leaving a big folder: the queue of 256 fills and
+      what was waiting is not given up (`common/proc.c`, `look.c`)
 - [ ] A file that will not open says nothing (`files.c:292`)
 - [ ] Defaults are read only from the user's `mimeapps.list`, not the
       system's or a parent type's (`apps.c:230`)
