@@ -69,6 +69,10 @@
  *   --notification  a 300x80 layer surface on the overlay layer in the top
  *                 right corner that does not take the keyboard, like a
  *                 notification
+ *   --notification-changes  the same, made taller four seconds later, as a
+ *                 list of notifications is by another one ("grown"), and
+ *                 shorter again six seconds after that, as one leaves it
+ *                 ("shrunk")
  *   --bar         a layer surface 30 pixels high across the top of the
  *                 screen that keeps those 30 pixels to itself, like a bar
  *   --bar-menu    the same bar on the bottom layer, as waybar's default is,
@@ -1401,6 +1405,40 @@ static const struct zwp_keyboard_shortcuts_inhibitor_v1_listener shortcuts_liste
 	.inactive = shortcuts_inactive,
 };
 
+/* Dispatches for `ms`. */
+static void serve_for(int ms) {
+	struct timespec start, now;
+	clock_gettime(CLOCK_MONOTONIC, &start);
+	long left = ms;
+	while (running && left > 0) {
+		struct pollfd fd = {wl_display_get_fd(display), POLLIN, 0};
+		while (wl_display_prepare_read(display) != 0) {
+			wl_display_dispatch_pending(display);
+		}
+		wl_display_flush(display);
+		if (poll(&fd, 1, (int)left) > 0) {
+			wl_display_read_events(display);
+		} else {
+			wl_display_cancel_read(display);
+		}
+		wl_display_dispatch_pending(display);
+		clock_gettime(CLOCK_MONOTONIC, &now);
+		left = ms - ((now.tv_sec - start.tv_sec) * 1000 + (now.tv_nsec - start.tv_nsec) / 1000000);
+	}
+}
+
+static void notification_changes(void) {
+	serve_for(4000);
+	zwlr_layer_surface_v1_set_size(own_layer_surface, 300, 160);
+	wl_surface_commit(surface);
+	say("grown");
+	serve_for(6000);
+	zwlr_layer_surface_v1_set_size(own_layer_surface, 300, 80);
+	wl_surface_commit(surface);
+	say("shrunk");
+	wl_display_flush(display);
+}
+
 int main(int argc, char *argv[]) {
 	const char *mode = argc > 1 ? argv[1] : "";
 
@@ -1480,7 +1518,7 @@ int main(int argc, char *argv[]) {
 				&scale_listener, NULL);
 		}
 		wl_surface_commit(surface);
-	} else if (strcmp(mode, "--notification") == 0) {
+	} else if (strcmp(mode, "--notification") == 0 || strcmp(mode, "--notification-changes") == 0) {
 		own_layer_surface = zwlr_layer_shell_v1_get_layer_surface(
 			layer_shell, surface, NULL, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "notifications");
 		zwlr_layer_surface_v1_add_listener(own_layer_surface, &layer_listener, NULL);
@@ -1557,6 +1595,9 @@ int main(int argc, char *argv[]) {
 		wl_surface_commit(surface);
 	}
 
+	if (strcmp(mode, "--notification-changes") == 0) {
+		notification_changes();
+	}
 	while (running && wl_display_dispatch(display) != -1) {
 	}
 

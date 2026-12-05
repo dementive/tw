@@ -34,6 +34,7 @@ struct tw_layer_surface {
 	 * new, and wlroots sends one whenever asked. */
 	bool configured;
 	struct wlr_box configured_full, configured_room, configured_left;
+	uint32_t height; /* the one it last asked for */
 	struct wl_listener map;
 	struct wl_listener unmap;
 	struct wl_listener commit;
@@ -176,19 +177,23 @@ static void handle_commit(struct wl_listener *listener, void *data) {
 	struct tw_layer_surface *surface = wl_container_of(listener, surface, commit);
 	struct wlr_layer_surface_v1 *layer_surface = surface->layer_surface;
 
+	/* A surface over the windows that does not ask for the keyboard is a
+	 * notification (tw-notify, mako) or an on-screen display: what it shows
+	 * wants to be seen, so the screen comes on for it, as it appears and
+	 * as it grows (another notification under the first). A launcher asks
+	 * for the keyboard and comes from input anyway. */
+	bool taller = layer_surface->current.desired_height > surface->height;
+	surface->height = layer_surface->current.desired_height;
+	if ((layer_surface->initial_commit || taller) &&
+			layer_surface->current.layer >= ZWLR_LAYER_SHELL_V1_LAYER_TOP &&
+			layer_surface->current.keyboard_interactive ==
+				ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE) {
+		idle_wake(surface->server);
+	}
 	/* The initial commit needs a configure in reply; later ones matter only
 	 * if they changed size, anchor, layer and the like. */
 	if (layer_surface->initial_commit) {
 		surface->awaiting_initial_commit = false;
-		/* A surface over the windows that does not ask for the keyboard is
-		 * a notification (tw-notify, mako) or an on-screen display: what it
-		 * shows wants to be seen, so the screen comes on for it. A
-		 * launcher asks for the keyboard and comes from input anyway. */
-		if (layer_surface->current.layer >= ZWLR_LAYER_SHELL_V1_LAYER_TOP &&
-				layer_surface->current.keyboard_interactive ==
-					ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE) {
-			idle_wake(surface->server);
-		}
 	} else if (layer_surface->current.committed == 0) {
 		return;
 	}

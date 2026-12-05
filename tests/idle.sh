@@ -100,6 +100,22 @@ expect_state n "suspended=0" "a notification to turn the screen back on"
 expect_state n "suspended=1" "the screen to turn off again two seconds after the notification"
 stop_tw
 
+# So does another one while the first is still up, which makes their list
+# taller; one leaving the list does not.
+start_tw -b 2
+start_client n2
+expect_state n2 "suspended=1" "the screen to turn off before the notifications"
+start_client list --notification-changes
+expect_state n2 "suspended=0" "the first notification to turn the screen on"
+expect_state n2 "suspended=1" "the screen to turn off under it"
+expect_line list grown "the list of notifications to grow"
+expect_state n2 "suspended=0" "another notification to turn the screen on again"
+expect_state n2 "suspended=1" "the screen to turn off again"
+expect_line list shrunk "a notification to leave the list"
+sleep 0.5
+last_line_matches n2 configure "suspended=1" || fail "a notification leaving turned the screen on"
+stop_tw
+
 # Mod+Shift+P turns the screen off at once, with the timeout disabled. Letting
 # go of those keys must not wake it; the next key press does.
 start_tw -b 0
