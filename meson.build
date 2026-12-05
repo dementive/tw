@@ -397,6 +397,7 @@ endforeach
 if apps_draw
 	tw_launch = executable(
 		'tw-launch',
+		'apps/common/file.c',
 		'apps/common/say.c',
 		'apps/common/proc.c',
 		'apps/common/keys.c',
@@ -414,6 +415,7 @@ if apps_draw
 	# place; tw runs it with --apply to put back what it kept.
 	tw_monitors = executable(
 		'tw-monitors',
+		'apps/common/file.c',
 		'apps/common/say.c',
 		'apps/common/keys.c',
 		'apps/common/seat.c',
@@ -551,6 +553,7 @@ if apps_draw
 	pam = dependency('pam', version: '>=1.6.0')
 	tw_lock = executable(
 		'tw-lock',
+		'apps/common/file.c',
 		'apps/common/say.c',
 		'apps/common/keys.c',
 		'apps/common/seat.c',

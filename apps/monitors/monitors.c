@@ -33,6 +33,7 @@
 #include <wayland-client.h>
 #include <xkbcommon/xkbcommon.h>
 
+#include "file.h"
 #include "box.h"
 #include "config.h"
 #include "draw.h"
@@ -501,19 +502,20 @@ static const char *kept_line(const char *block, const char *end, const char *id,
  * moment (a laptop's own behind its closed lid), so what was kept for it
  * stays; with nothing kept, "-" says nothing of it. */
 static void kept_write(void) {
-	char path[4096], temporary[4200];
+	char path[4096];
 	if (!kept_path(path, sizeof(path))) {
 		return;
 	}
 	char *old = kept_read();
 	const char *block_end = NULL;
 	const char *block = old != NULL ? kept_block(old, &block_end) : NULL;
-	snprintf(temporary, sizeof(temporary), "%s.%d", path, (int)getpid());
-	FILE *stream = fopen(temporary, "we");
-	if (stream == NULL) {
+	struct file_write file;
+	if (!file_write_open(&file, path, 0666)) {
+		fprintf(stderr, "tw-monitors: could not write %s: %s\n", path, strerror(errno));
 		free(old);
 		return;
 	}
+	FILE *stream = file.stream;
 	if (old == NULL) {
 		fputs("# How tw-monitors last left the screens, for each set of screens plugged in\n"
 			"# together: a block per set, a line per screen, written when a change is\n"
@@ -556,9 +558,8 @@ static void kept_write(void) {
 		fputs(block_end, stream);
 	}
 	free(old);
-	if (fclose(stream) != 0 || rename(temporary, path) != 0) {
-		unlink(temporary);
-		fprintf(stderr, "tw-monitors: could not write %s\n", path);
+	if (!file_write_close(&file)) {
+		fprintf(stderr, "tw-monitors: could not write %s: %s\n", path, strerror(errno));
 		return;
 	}
 	say("kept");

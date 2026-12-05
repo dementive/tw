@@ -181,6 +181,21 @@ holds "$f" 'xa\r\nb'
 [ "$(stat -c %a "$f")" = 640 ] || fail "the file's mode changed when it was saved"
 press Escape
 
+# A file whose name is as long as a name may be is saved the same way: written
+# anew and put in the old one's place, not over it, where it could be left half
+# written.
+long=$dir/$(printf '%0251d' 0).txt
+printf 'long\n' >"$long"
+kill "$v_pid"
+view v "$long"
+v_pid=$view_pid
+inode=$(stat -c %i "$long")
+edit
+press x ctrl+s
+holds "$long" 'xlong\n'
+[ "$(stat -c %i "$long")" != "$inode" ] || fail "a file with a long name was written over"
+press Escape
+
 # What cannot be edited is not: a binary file, a file that is not UTF-8.
 printf '\000\001binary\n' >"$dir/bin.dat"
 printf 'caf\351\n' >"$dir/latin1.txt"

@@ -1103,8 +1103,9 @@ start first, then from the start of a word in it, then anywhere in it; then
 the kind and the keywords ("browser" finds Firefox); then the name's
 characters in that order. Among equal matches the one started most often
 comes first, then by name: `$XDG_CACHE_HOME/tw-launch` keeps a count per
-entry ID, written anew (to a new file renamed over the old) at each start,
-and an entry no longer installed drops out of it.
+entry ID, written anew once a program has started (writing waits for the
+disk, and the program does not), and an entry no longer installed drops out of
+it.
 
 **Starting.** The `Exec` line is split as the specification says (double
 quotes, their four escapes), the field codes for files, URLs and the icon
@@ -1149,6 +1150,17 @@ takes the app with it. The app waits on one descriptor for all of them (an
 epoll of a pidfd and a pipe each and one timer), which is silent while none
 runs. `done` is only ever called from there, never from inside the call
 that asked, also for a program that could not be started.
+
+**Files** are written by `apps/common/file.c`. A file that is saved is written
+to a new file beside it, put on the disk and renamed over it, so that it is
+whole or as it was, never half written or empty after a power cut. A link is
+followed and the file it names replaced, since settings are often kept in a
+folder of their own and linked to; the file keeps its mode and, where that can
+be given, its owner, and missing folders above a new one are made, the user's
+alone. The new file's name is short whatever the old one's. A tree being
+deleted is followed into no link and onto no other drive, and a folder in it
+that may not be written to or read, as a Go module cache has them, is made so
+first.
 
 **Keys and the mouse** are the same code in every app that has them
 (`apps/common/keys.c` and `seat.c`; `tw-notify`, with no keyboard, links only
@@ -1262,7 +1274,7 @@ folder shown or lets it go; the menu of a folder (or of the empty space) has
 Add to Sidebar and Remove from Sidebar; a right click on a pinned entry offers
 Open, Open in New Tab and Window, Rename (a label after the path, as GTK
 writes it) and Remove, a middle click opens it in a tab. The file is written
-whole to a new file and renamed over the old; lines that are not local folders
+whole (`file.c`); lines that are not local folders
 (a network address) are kept as they were. A pinned folder that is gone is
 not shown and not forgotten.
 
@@ -1280,8 +1292,8 @@ in `config.h`. Double click still goes to `xdg-open`. **Make it the default:** t
 panel has a box under the list (Tab or a click ticks it) that, when the
 program is picked, makes it the one for the file's type: the line
 `type=id;` of `[Default Applications]` in `~/.config/mimeapps.list` is put in
-place of the one there, the rest of the file left as it was (written whole to a
-new file and renamed over). That is the file `xdg-open`, browsers and other
+place of the one there, the rest of the file left as it was (written whole,
+`file.c`). That is the file `xdg-open`, browsers and other
 file managers read, so it holds everywhere, and the next Open With menu lists
 the program first.
 
@@ -1580,11 +1592,11 @@ typed over; an address pasted over words makes them a link.
 **What it will not do, and what it keeps.** Only text that is valid UTF-8 with
 no NUL, in a file of up to `edit_max` (16 MB) with no line longer than
 `line_max`, that the person may write; anything else says why and stays as it
-was. The file is saved by writing a new file beside it (`.name.tw-XXXXXX`) with
-the mode and owner of the old, `fsync`, and renaming it over, so it is never
-half written; in place only if the folder cannot be written to. A symbolic link
-is followed. The byte order mark, CR LF, and a missing final line break are
-kept. If the file has changed on disk since it was read, Ctrl+S asks (Y
+was. The file is saved whole (`file.c`, as every app saves: a new file renamed
+over the old, a link followed, mode and owner kept), and written over in place
+only if a new file may not be made beside it; any other failure, a full disk
+say, leaves it as it was. The byte order mark, CR LF, and a missing final line
+break are kept. If the file has changed on disk since it was read, Ctrl+S asks (Y
 overwrites). Leaving with changes asks (S saves, D throws them away, Esc goes
 on). While there are changes the title has a bullet, tw-files does not close
 the viewer when a click lands elsewhere, and **if the viewer ends all the same
@@ -1844,8 +1856,8 @@ monitor is known at any connector and through a dock; one without a make
 and model by its connector. `--apply` finds the block whose screens are
 exactly those plugged in and sends it if the screens differ from it; a mode
 the screen no longer offers keeps the one it has. Keeping a change writes
-that block anew and leaves the others; the file is replaced whole (a new
-file renamed over it). A screen that is off and was not turned off by the
+that block anew and leaves the others; the file is replaced whole
+(`file.c`). A screen that is off and was not turned off by the
 change being kept keeps the line it had (`-`, nothing said of it, if it had
 none): a laptop's own is off behind its lid without anyone having chosen so. A desktop entry, `Monitors`, lets the launcher
 start the box.

@@ -56,7 +56,7 @@ launch() {
 	shift
 	env XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 PATH="$bin_dir" \
 		HOME="$run_dir" XDG_DATA_HOME="$run_dir/home" XDG_DATA_DIRS="$run_dir/data" \
-		XDG_CACHE_HOME="$run_dir/cache" XDG_CURRENT_DESKTOP=tw \
+		XDG_CACHE_HOME="${cache:-$run_dir/cache}" XDG_CURRENT_DESKTOP=tw \
 		"$launch_bin" -d "$@" >"$run_dir/$name.out" 2>"$run_dir/$name.log" <"${input:-/dev/null}" &
 	launcher=$!
 	wait_until "$name to have the keyboard" grep -qx keyboard "$run_dir/$name.log"
@@ -81,6 +81,13 @@ press f i r Return
 finished "$launcher" 0
 [ "$(last_started)" = "firefox" ] || fail "started '$(last_started)', not firefox without the %u"
 grep -q "^1 firefox.desktop$" "$run_dir/cache/tw-launch" || fail "firefox's start was not counted"
+# Counted too where there is no cache folder yet, nor the one above it.
+cache=$run_dir/fresh/cache
+launch fresh
+press f i r Return
+finished "$launcher" 0
+unset cache
+grep -qs "^1 firefox.desktop$" "$run_dir/fresh/cache/tw-launch" || fail "not counted without a cache folder"
 
 # Field codes: %c is the name, %% a percent sign. Started twice, Tool comes
 # first among equal matches; Firefox, started once, next.

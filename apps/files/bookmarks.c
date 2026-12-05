@@ -6,6 +6,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "file.h"
 #include "../common/path.h"
 #include "../common/trash.h"
 #include "bookmarks.h"
@@ -88,37 +89,16 @@ void bookmarks_free(struct bookmark *list, size_t count) {
 	free(list);
 }
 
-/* Writes the lines whole, to a new file renamed over the old. */
+/* Writes the lines anew, whole or not at all. */
 static bool lines_write(const char *file, char **lines, size_t count) {
-	char *folder = path_parent(file);
-	if (folder != NULL) {
-		/* The folder may not be there on a machine that never had a GTK program. */
-		char *grand = path_parent(folder);
-		if (grand != NULL) {
-			mkdir(grand, 0755);
-		}
-		free(grand);
-		mkdir(folder, 0755);
-	}
-	free(folder);
-	char *temporary = NULL;
-	if (asprintf(&temporary, "%s.tw-new", file) < 0) {
+	struct file_write out;
+	if (!file_write_open(&out, file, 0666)) {
 		return false;
 	}
-	FILE *out = fopen(temporary, "w");
-	bool ok = out != NULL;
-	for (size_t i = 0; ok && i < count; i++) {
-		ok = fprintf(out, "%s\n", lines[i]) >= 0;
+	for (size_t i = 0; i < count; i++) {
+		fprintf(out.stream, "%s\n", lines[i]);
 	}
-	if (out != NULL) {
-		ok = fclose(out) == 0 && ok;
-	}
-	ok = ok && rename(temporary, file) == 0;
-	if (!ok) {
-		unlink(temporary);
-	}
-	free(temporary);
-	return ok;
+	return file_write_close(&out);
 }
 
 bool bookmarks_add(const char *file, const char *path) {

@@ -3,6 +3,7 @@
 #define TW_FILE_H
 
 #include <stdbool.h>
+#include <stdio.h>
 #include <sys/types.h>
 
 /* Makes a folder and those above it that are missing, with `mode`. True if it
@@ -11,5 +12,23 @@ bool file_make_path(const char *path, mode_t mode);
 /* Removes a file, or a folder and all in it: links are not followed and other
  * drives not entered. True if nothing is left; errno says why not. */
 bool file_remove_tree(const char *path);
+
+/*
+ * A file written anew, whole or not at all: into a new file beside it, which
+ * takes its place once it is on the disk. A link is followed, and the file it
+ * names is the one replaced. A file that was there keeps its mode, and its
+ * owner where that may be given; a new one gets `mode`, as the umask allows,
+ * in folders made for it if they are missing, the owner's alone.
+ */
+struct file_write {
+	FILE *stream; /* to be written to */
+	char *target, *temporary;
+};
+bool file_write_open(struct file_write *file, const char *path, mode_t mode);
+/* Puts what was written in the file's place. False, with errno saying why and
+ * the file as it was, if not all of it could be written. */
+bool file_write_close(struct file_write *file);
+/* Leaves the file as it was; errno is kept. */
+void file_write_drop(struct file_write *file);
 
 #endif

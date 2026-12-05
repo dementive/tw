@@ -26,6 +26,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "file.h"
 #include "../common/buffer.h"
 #include "../common/path.h"
 #include "../common/ui.h"
@@ -2285,8 +2286,8 @@ static bool disk_changed(const struct text *t) {
 		now.st_mtim.tv_sec != t->disk_time.tv_sec || now.st_mtim.tv_nsec != t->disk_time.tv_nsec);
 }
 
-/* Writes the text as the file: to a new file beside it that is then renamed over it, so that a
- * file is never half written, with the mode it had; in place if the folder cannot be written to. */
+/* Writes the text as the file, whole or not at all (file.h); in place if the folder cannot be
+ * written to, and then only. */
 static bool edit_save(struct text *t, bool force) {
 	if (!force && disk_changed(t)) {
 		t->confirm = CONFIRM_OVERWRITE;
@@ -2303,34 +2304,25 @@ static bool edit_save(struct text *t, bool force) {
 		notice(t, "Cannot save: %s", strerror(errno));
 		return false;
 	}
-	char *folder = path_parent(target);
-	char *temp = NULL;
-	if (folder != NULL && asprintf(&temp, "%s/.%s.tw-XXXXXX", folder, path_base(target)) < 0) {
-		temp = NULL;
-	}
-	int fd = temp != NULL ? mkstemp(temp) : -1;
-	bool in_place = fd < 0;
-	if (fd >= 0) {
-		fchmod(fd, info.st_mode & 07777);
-		if (fchown(fd, info.st_uid, info.st_gid) != 0) {
-			/* not the owner's to give: the file is the person's own then */
-		}
-	} else {
+	struct file_write file;
+	bool in_place = false, ok = file_write_open(&file, target, 0666);
+	int fd = ok ? fileno(file.stream) : -1;
+	if (!ok && (errno == EACCES || errno == EPERM || errno == EROFS)) {
 		fd = open(target, O_WRONLY | O_TRUNC | O_CLOEXEC);
+		in_place = ok = fd >= 0;
 	}
-	bool ok = fd >= 0 && (t->bom == 0 || write(fd, "\xef\xbb\xbf", 3) == 3) && buffer_write(t->buf, fd) &&
-		(in_place || fsync(fd) == 0);
+	ok = ok && (t->bom == 0 || write(fd, "\xef\xbb\xbf", 3) == 3) && buffer_write(t->buf, fd);
 	int saved_errno = errno;
-	if (fd >= 0 && close(fd) != 0) {
-		ok = false;
+	if (in_place) {
+		if (close(fd) != 0 && ok) {
+			ok = false;
+			saved_errno = errno;
+		}
+	} else if (ok) {
+		ok = file_write_close(&file);
 		saved_errno = errno;
-	}
-	if (ok && !in_place && rename(temp, target) != 0) {
-		ok = false;
-		saved_errno = errno;
-	}
-	if (!ok && !in_place && temp != NULL) {
-		unlink(temp);
+	} else if (fd >= 0) {
+		file_write_drop(&file);
 	}
 	if (ok) {
 		struct stat now;
@@ -2345,8 +2337,6 @@ static bool edit_save(struct text *t, bool force) {
 	} else {
 		notice(t, "Cannot save: %s", strerror(saved_errno));
 	}
-	free(temp);
-	free(folder);
 	free(target);
 	return ok;
 }

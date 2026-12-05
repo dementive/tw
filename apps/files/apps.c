@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "file.h"
 #include "../common/mime.h"
 #include "../common/path.h"
 #include "../common/trash.h"
@@ -353,23 +354,12 @@ bool apps_set_default(const char *file, const char *type, const char *id) {
 	free(text);
 	bool ok = result != NULL;
 	if (ok) {
-		char *folder = path_parent(path);
-		if (folder != NULL) {
-			mkdir(folder, 0755);
+		struct file_write out_file;
+		ok = file_write_open(&out_file, path, 0666);
+		if (ok) {
+			fputs(result, out_file.stream);
+			ok = file_write_close(&out_file);
 		}
-		free(folder);
-		char *temporary = NULL;
-		ok = asprintf(&temporary, "%s.tw-new", path) >= 0;
-		FILE *out_file = ok ? fopen(temporary, "w") : NULL;
-		ok = out_file != NULL && fputs(result, out_file) >= 0;
-		if (out_file != NULL) {
-			ok = fclose(out_file) == 0 && ok;
-		}
-		ok = ok && rename(temporary, path) == 0;
-		if (!ok && temporary != NULL) {
-			unlink(temporary);
-		}
-		free(temporary);
 	}
 	free(result);
 	free(own);

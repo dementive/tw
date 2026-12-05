@@ -66,6 +66,10 @@ listed "HEADLESS-1 HEADLESS-1 on 1280x720@0 1.25 1280,0" || fail "listed: $(moni
 press Return
 wait_until "the change to be kept" said one kept
 grep -qx "$(printf 'HEADLESS-1\ton\t1280x720@0\t1.25\t1280,0')" "$kept" || fail "kept: $(cat "$kept")"
+# From here it is kept elsewhere and linked to, as a folder of settings has it.
+mkdir -p "$config/dots"
+mv "$kept" "$config/dots/screens"
+ln -s dots/screens "$kept"
 press Right Return Escape
 wait_until "Escape to go back" said one back
 wait_until "the screen back at 1.25" listed "HEADLESS-1 HEADLESS-1 on 1280x720@0 1.25 1280,0"
@@ -79,6 +83,9 @@ wait_until "the screen back at 1.25" listed "HEADLESS-1 HEADLESS-1 on 1280x720@0
 # With the other screen off, the one left cannot be turned off.
 press Tab Up Up Right Return Return
 wait_until "HEADLESS-2 to be off" listed "HEADLESS-2 HEADLESS-2 off"
+# The box was on it: it opens again on the other, and keys pressed before it
+# has the keyboard back go nowhere.
+wait_until "the box to be back" sh -c "[ \$(grep -cx keyboard '$run_dir/one.log') = 2 ]"
 press Tab Right
 wait_until "the last screen kept on" said one "status: One screen stays on."
 press Escape
@@ -94,6 +101,9 @@ press Return
 wait_until "that to be kept" said two kept
 press Escape
 wait_until "the box to leave" sh -c "! kill -0 $box_pid 2>/dev/null"
+[ -L "$kept" ] || fail "the link to the kept settings was replaced by a file"
+grep -q "$(printf '^HEADLESS-2\ton\t.*\t1\\.00\t')" "$config/dots/screens" ||
+	fail "the file linked to was not written: $(cat "$config/dots/screens")"
 
 # A screen turned off by something else (a laptop's lid does it to its own) is
 # not what a change to another keeps: its line stays as it was.

@@ -73,8 +73,10 @@ monitors, then keeping it that way. A batch is done when its CI run is green.
       dispatch; fixes the leaks in tw-notify and tw-lock when a screen goes
 - [x] `apps/common/proc.c`: finding and starting programs, commands run
       without blocking and with a timeout
-- [ ] `apps/common/file.c`: atomic replace that follows links, `make_path`,
+- [x] `apps/common/file.c`: atomic replace that follows links, `make_path`,
       `remove_tree`; one `say()`
+- [x] A trash with a folder in it that may not be written to could not be
+      emptied
 - [ ] tw-notify uses `common/dbus.c` (with `abstract=`); a full table of
       pending replies drops none; a dropped bus is unwatched
       (`control.c:1052`)
@@ -120,7 +122,7 @@ Bugs:
 - [ ] A very long name cannot be copied (`ops.c:269`)
 - [ ] A move across filesystems deletes the source without a sync
       (`ops.c:510`)
-- [ ] Saving over a linked `mimeapps.list` or bookmarks file replaces the
+- [x] Saving over a linked `mimeapps.list` or bookmarks file replaces the
       link (`apps.c:372`, `bookmarks.c:92`)
 - [ ] A conflict question cannot be answered by keyboard under Quick Look, and
       a second question replaces the first (`files.c:1333`, `popup.c:340`)
@@ -139,7 +141,7 @@ Bugs:
 - [ ] Window states are ignored: fullscreen gets out of step (`win.c:202`)
 - [ ] In a folder of two, reading ahead can free the picture shown
       (`pic.c:156`)
-- [ ] Any `mkstemp` failure makes a save write over the file in place
+- [x] Any `mkstemp` failure makes a save write over the file in place
       (`text.c:2342`)
 
 ## 7. Lock and notify

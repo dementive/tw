@@ -38,6 +38,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
+#include "file.h"
 #include "animals.h"
 #include "config.h"
 #include "draw.h"
@@ -147,25 +148,19 @@ static bool state_read(const char *name, char *text, size_t size) {
 
 static void state_write(const char *name, const char *text) {
 	char path[PATH_MAX];
+	struct file_write file;
 	if (!state_path(path, sizeof(path), name)) {
 		return;
 	}
-	/* The directory, and the ones above it that a fresh home lacks. */
-	for (char *at = strchr(path + 1, '/'); at != NULL; at = strchr(at + 1, '/')) {
-		*at = '\0';
-		mkdir(path, 0700);
-		*at = '/';
-	}
-	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-	if (fd < 0) {
+	if (!file_write_open(&file, path, 0600)) {
 		say("cannot keep %s: %s", name, strerror(errno));
 		return;
 	}
-	size_t length = strlen(text);
-	if (fchmod(fd, 0600) != 0 || write(fd, text, length) != (ssize_t)length) {
-		say("cannot keep %s", name);
+	fchmod(fileno(file.stream), 0600); /* also one that was there with another */
+	fputs(text, file.stream);
+	if (!file_write_close(&file)) {
+		say("cannot keep %s: %s", name, strerror(errno));
 	}
-	close(fd);
 }
 
 /*

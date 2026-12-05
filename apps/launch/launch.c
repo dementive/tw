@@ -35,6 +35,7 @@
 #include <unistd.h>
 #include <xkbcommon/xkbcommon.h>
 
+#include "file.h"
 #include "box.h"
 #include "config.h"
 #include "draw.h"
@@ -307,30 +308,21 @@ static void uses_read(void) {
 	fclose(stream);
 }
 
-/* Counts one more start of `started` and writes the file anew, whole or not
- * at all: to a new file that then takes the old one's place. */
+/* Counts one more start of `started` and writes the file anew. */
 static void uses_write(struct entry *started) {
-	char path[4096], temporary[4200];
-	if (!uses_path(path, sizeof(path))) {
+	char path[4096];
+	struct file_write file;
+	if (!uses_path(path, sizeof(path)) || !file_write_open(&file, path, 0666)) {
 		return;
 	}
 	started->uses++;
-	char *slash = strrchr(path, '/');
-	*slash = '\0';
-	mkdir(path, 0700);
-	*slash = '/';
-	snprintf(temporary, sizeof(temporary), "%s.%d", path, (int)getpid());
-	FILE *stream = fopen(temporary, "we");
-	if (stream == NULL) {
-		return;
-	}
 	for (size_t i = 0; i < entry_count; i++) {
 		if (entries[i].uses > 0 && entries[i].shown) {
-			fprintf(stream, "%d %s\n", entries[i].uses, entries[i].id);
+			fprintf(file.stream, "%d %s\n", entries[i].uses, entries[i].id);
 		}
 	}
-	if (fclose(stream) != 0 || rename(temporary, path) != 0) {
-		unlink(temporary);
+	if (!file_write_close(&file)) {
+		say("cannot write %s: %s", path, strerror(errno));
 	}
 }
 
@@ -571,7 +563,6 @@ static void entry_start(struct entry *entry, const char *token) {
 		}
 		fputc('\n', stderr);
 	}
-	uses_write(entry);
 
 	char activation[2][512];
 	const char *env[3] = {NULL};
@@ -585,7 +576,9 @@ static void entry_start(struct entry *entry, const char *token) {
 	/* Without the GPU's wrapper where it is not installed, or will not start. */
 	bool started = through_gpu != NULL && proc_found(through_gpu[0]) &&
 		proc_spawn((const char *const *)through_gpu, &how);
-	if (!started && !proc_spawn((const char *const *)command, &how)) {
+	if (started || proc_spawn((const char *const *)command, &how)) {
+		uses_write(entry); /* after: writing it waits for the disk */
+	} else {
 		fprintf(stderr, "tw-launch: cannot start %s: %s\n", command[0], strerror(errno));
 	}
 	free(through_gpu);

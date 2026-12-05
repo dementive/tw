@@ -197,6 +197,13 @@ static char *slurp(const char *path) {
 	return text;
 }
 
+/* A shell command run in `folder`. */
+static bool system_in(const char *folder, const char *script) {
+	char command[2048];
+	snprintf(command, sizeof(command), "cd '%s' && { %s; }", folder, script);
+	return system(command) == 0;
+}
+
 static void trash(void) {
 	char *escaped = trash_escape("/a b/c%d/é");
 	CHECK(strcmp(escaped, "/a%20b/c%25d/%C3%A9") == 0);
@@ -295,6 +302,17 @@ static void trash(void) {
 	trash_list_free(list, count);
 
 	/* What is left is emptied, the link too. */
+	CHECK(trash_empty() == 1);
+	CHECK(!trash_has_entries());
+	/* Folders in a tree that may not be written to, or even read, as a Go module
+	 * cache has them, do not keep it from being deleted. */
+	snprintf(path, sizeof(path), "%s/work", root);
+	snprintf(other, sizeof(other), "%s/work/module/pkg/deep", root);
+	CHECK(system_in(path, "mkdir -p module/pkg/deep module/shut/in && echo x >module/pkg/deep/file && "
+		"echo y >module/shut/in/file && chmod 555 module/pkg/deep module/pkg && chmod 0 module/shut"));
+	snprintf(other, sizeof(other), "%s/work/module", root);
+	CHECK(trash_put(other, &stored, NULL, 1700000005));
+	free(stored);
 	CHECK(trash_empty() == 1);
 	CHECK(!trash_has_entries());
 	snprintf(path, sizeof(path), "%s/Trash/files/link", data);
@@ -1301,6 +1319,21 @@ static void openers(void) {
 	CHECK(apps_set_default(list, "text/plain", "n.desktop"));          /* no group, no final break */
 	made = slurp(list);
 	CHECK(strcmp(made, "[Added Associations]\nimage/png=x.desktop;\n[Default Applications]\ntext/plain=n.desktop;\n") == 0);
+	/* A list kept elsewhere and linked to, as a folder of settings has it: the
+	 * file it names is written, as private as it was, and the link stays. */
+	CHECK(system_in(root, "mkdir kept && echo '[Default Applications]' >kept/mimeapps.list && "
+		"chmod 600 kept/mimeapps.list && ln -s kept/mimeapps.list linked.list"));
+	snprintf(list, sizeof(list), "%s/linked.list", root);
+	CHECK(apps_set_default(list, "text/plain", "a.desktop"));
+	struct stat info;
+	CHECK(lstat(list, &info) == 0 && S_ISLNK(info.st_mode));
+	CHECK(stat(list, &info) == 0 && (info.st_mode & 0777) == 0600);
+	snprintf(list, sizeof(list), "%s/kept/mimeapps.list", root);
+	CHECK(strstr(slurp(list), "text/plain=a.desktop;") != NULL);
+	/* No folder for it yet, nor the one above. */
+	snprintf(list, sizeof(list), "%s/fresh/config/mimeapps.list", root);
+	CHECK(apps_set_default(list, "text/plain", "a.desktop"));
+	CHECK(strstr(slurp(list), "text/plain=a.desktop;") != NULL);
 	unsetenv("XDG_CONFIG_HOME");
 	char command[800];
 	snprintf(command, sizeof(command), "rm -rf '%s'", root);
@@ -1345,6 +1378,19 @@ static void pinned(void) {
 	CHECK(count == 1 && strcmp(list[0].path, "/home/dm/dev") == 0);
 	bookmarks_free(list, count);
 	CHECK(strstr(slurp(file), "smb://server/share Share\n") != NULL);
+	/* The same through a link, also one to a file not written yet. */
+	CHECK(system_in(root, "mkdir -p kept && mv gtk-3.0/bookmarks kept/pins && ln -s ../kept/pins gtk-3.0/bookmarks"));
+	CHECK(bookmarks_add(file, "/home/dm/linked"));
+	struct stat info;
+	CHECK(lstat(file, &info) == 0 && S_ISLNK(info.st_mode));
+	char kept[800];
+	snprintf(kept, sizeof(kept), "%s/kept/pins", root);
+	CHECK(strstr(slurp(kept), "file:///home/dm/linked\n") != NULL);
+	unlink(kept);
+	CHECK(bookmarks_add(file, "/home/dm/again"));
+	CHECK(lstat(file, &info) == 0 && S_ISLNK(info.st_mode));
+	CHECK(strstr(slurp(kept), "file:///home/dm/again\n") != NULL);
+	CHECK(system_in(root, "test \"$(ls -A kept gtk-3.0 | grep -c '\\.tw')\" = 0"));
 	char command[800];
 	snprintf(command, sizeof(command), "rm -rf '%s'", root);
 	if (system(command) != 0) {
