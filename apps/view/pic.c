@@ -25,6 +25,7 @@
 #include "core.h"
 #include "decode.h"
 #include "reader.h"
+#include "say.h"
 
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
@@ -399,10 +400,10 @@ static void animate(struct pic *p) {
 
 static void report(const struct slot *slot) {
 	if (slot->state == SLOT_READY) {
-		core_say("picture %s %dx%d %s", path_base(slot->path), slot->width, slot->height, slot->format);
+		say("picture %s %dx%d %s", path_base(slot->path), slot->width, slot->height, slot->format);
 	} else if (slot->state == SLOT_FAILED) {
-		core_say("picture %s failed", path_base(slot->path));
-		core_say("because %s", slot->error);
+		say("picture %s failed", path_base(slot->path));
+		say("because %s", slot->error);
 	}
 }
 

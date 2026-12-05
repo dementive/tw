@@ -397,6 +397,7 @@ endforeach
 if apps_draw
 	tw_launch = executable(
 		'tw-launch',
+		'apps/common/say.c',
 		'apps/common/proc.c',
 		'apps/common/keys.c',
 		'apps/common/seat.c',
@@ -413,6 +414,7 @@ if apps_draw
 	# place; tw runs it with --apply to put back what it kept.
 	tw_monitors = executable(
 		'tw-monitors',
+		'apps/common/say.c',
 		'apps/common/keys.c',
 		'apps/common/seat.c',
 		'apps/common/surface.c',
@@ -430,6 +432,7 @@ if apps_draw
 	# session in one box (Mod+Escape). Speaks D-Bus to iwd and BlueZ itself.
 	tw_control = executable(
 		'tw-control',
+		'apps/common/say.c',
 		'apps/common/proc.c',
 		'apps/common/keys.c',
 		'apps/common/seat.c',
@@ -458,6 +461,7 @@ if apps_draw
 	# its own folder, thumbnail and trash handling; no daemon.
 	tw_files = executable(
 		'tw-files',
+		'apps/common/say.c',
 		'apps/common/proc.c',
 		'apps/common/keys.c',
 		'apps/common/seat.c',
@@ -497,6 +501,7 @@ if apps_draw
 	tw_view = executable(
 		'tw-view',
 		view_libraries.has_key('mpv') ? files('apps/view/videofiles.c') : [],
+		'apps/common/say.c',
 		'apps/common/proc.c',
 		'apps/common/keys.c',
 		'apps/common/seat.c',
@@ -544,6 +549,7 @@ if apps_draw
 	pam = dependency('pam', version: '>=1.6.0')
 	tw_lock = executable(
 		'tw-lock',
+		'apps/common/say.c',
 		'apps/common/keys.c',
 		'apps/common/seat.c',
 		'apps/common/surface.c',
@@ -579,6 +585,7 @@ tw_notify = disabler()
 if build_notify
 	tw_notify = executable(
 		'tw-notify',
+		'apps/common/say.c',
 		'apps/common/seat.c',
 		'apps/common/surface.c',
 		'apps/notify/notify.c',

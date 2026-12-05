@@ -36,23 +36,12 @@
 #include "box.h"
 #include "config.h"
 #include "draw.h"
+#include "say.h"
 #include "wlr-output-management-unstable-v1-client-protocol.h"
 
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 #define MAX_SCREENS 8
 
-static bool verbose;
-
-static void say(const char *format, ...) __attribute__((format(printf, 1, 2)));
-static void say(const char *format, ...) {
-	if (verbose) {
-		va_list args;
-		va_start(args, format);
-		vfprintf(stderr, format, args);
-		va_end(args);
-		fputc('\n', stderr);
-	}
-}
 
 /* --- The screens ------------------------------------------------------------- */
 
@@ -1157,7 +1146,7 @@ int main(int argc, char *argv[]) {
 	};
 	int result = 1;
 	answered = applied;
-	if (!box_connect(&app, verbose)) {
+	if (!box_connect(&app)) {
 		box_disconnect();
 		return 1;
 	}

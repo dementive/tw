@@ -41,9 +41,8 @@ struct box_app {
 };
 
 /* Connects to the compositor and binds what the box needs, without showing
- * it; false without a compositor or one without the layer shell. With
- * `verbose` box and font say what they do on stderr. */
-bool box_connect(const struct box_app *app, bool verbose);
+ * it; false without a compositor or one without the layer shell. */
+bool box_connect(const struct box_app *app);
 /* Whether the key app->key is being handed is one held down, repeating. */
 bool box_repeated(void);
 /* Shows the box. */
@@ -72,7 +71,7 @@ void box_watch(int fd, void (*ready)(void));
  * True if this program is the one; false if another was open, which is
  * ended. The first holds a lock on $XDG_RUNTIME_DIR/<name>.pid until it exits.
  */
-bool box_only_one(const char *name, bool verbose);
+bool box_only_one(const char *name);
 /* The compositor's process, or 0. */
 pid_t box_compositor_pid(void);
 

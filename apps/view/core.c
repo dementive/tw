@@ -16,6 +16,7 @@
 #include "../common/ui.h"
 #include "config.h"
 #include "core.h"
+#include "say.h"
 
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
@@ -32,7 +33,7 @@ static const struct renderer *const renderers[] = {
 	&renderer_text,
 };
 
-static bool verbose, embedded;
+static bool embedded;
 static char **files;
 static size_t file_count, file_index;
 /* Where each of them was in the list given, which the file manager knows them by. */
@@ -204,8 +205,7 @@ static void open_current(void) {
 	core_redraw();
 }
 
-void core_init(bool say, bool embed) {
-	verbose = say;
+void core_init(bool embed) {
 	embedded = embed;
 }
 
@@ -348,7 +348,7 @@ void core_button(int x, int y, unsigned button, bool pressed, unsigned mods) {
 
 void core_motion(int x, int y, unsigned mods) {
 	/* For the tests: a click means nothing until the window is where they point. */
-	core_say("pointer %d %d", x, y);
+	say("pointer %d %d", x, y);
 	if (renderer != NULL && state != NULL && renderer->motion != NULL) {
 		renderer->motion(state, x, y, mods);
 	}
@@ -403,23 +403,6 @@ void core_draw_status(const char *text) {
 		colour_dim);
 }
 
-void core_say(const char *format, ...) {
-	if (verbose) {
-		/* One write, so that what the file manager says to the same log is not run into it. */
-		char line[1024];
-		va_list args;
-		va_start(args, format);
-		int length = vsnprintf(line, sizeof(line) - 1, format, args);
-		va_end(args);
-		if (length > 0) {
-			line[length < (int)sizeof(line) - 1 ? length : (int)sizeof(line) - 2] = '\n';
-			if (write(2, line, (size_t)(length < (int)sizeof(line) - 1 ? length : (int)sizeof(line) - 2) + 1) < 0) {
-				/* nowhere to say it */
-			}
-		}
-	}
-}
-
 int core_width(void) {
 	return width;
 }
@@ -432,6 +415,3 @@ bool core_embedded(void) {
 	return embedded;
 }
 
-bool core_verbose(void) {
-	return verbose;
-}

@@ -11,6 +11,7 @@
 #include <wayland-client.h>
 
 #include "draw.h"
+#include "say.h"
 
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 
@@ -83,7 +84,6 @@ struct fontset {
 	} advances[256];
 };
 
-static bool verbose;
 static bool freetype_ready;
 static FT_Library library;
 static struct fontset sets[fonts_max];
@@ -143,13 +143,12 @@ static bool fontset_open(struct fontset *set, const char *name) {
 	return false;
 }
 
-void font_open(const char *name, bool say) {
+void font_open(const char *name) {
 	static bool tried;
 	if (tried) {
 		return;
 	}
 	tried = true;
-	verbose = say;
 	if (fontset_open(&sets[0], name)) {
 		set_count = 1;
 		return;

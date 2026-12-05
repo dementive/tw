@@ -32,10 +32,10 @@ void picture_fill(struct picture *picture, int x, int y, int width, int height,
 /*
  * The font, as fontconfig names one ("sans-serif", "DejaVu Sans:bold"), then
  * whatever fontconfig ranks next for a character it lacks. Opened once;
- * without a font, text takes room but nothing is drawn. With `verbose` the
- * file of each face opened is said on stderr.
+ * without a font, text takes room but nothing is drawn. With -d the file of
+ * each face opened is said on stderr.
  */
-void font_open(const char *name, bool verbose);
+void font_open(const char *name);
 void font_close(void);
 /* Another font beside the first, for a bold or an italic or a monospace one: its place (1 and
  * up), 0 if there is none. Fonts open on first use. */

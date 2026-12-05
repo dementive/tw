@@ -43,23 +43,12 @@
 #include "draw.h"
 #include "ext-session-lock-v1-client-protocol.h"
 #include "keys.h"
+#include "say.h"
 #include "seat.h"
 #include "surface.h"
 
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 
-static bool verbose;
-
-static void say(const char *format, ...) __attribute__((format(printf, 1, 2)));
-static void say(const char *format, ...) {
-	if (verbose) {
-		va_list args;
-		va_start(args, format);
-		vfprintf(stderr, format, args);
-		va_end(args);
-		fputc('\n', stderr);
-	}
-}
 
 static struct wl_display *display;
 static struct wl_registry *registry;

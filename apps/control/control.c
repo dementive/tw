@@ -46,22 +46,11 @@
 #include "dbus.h"
 #include "draw.h"
 #include "proc.h"
+#include "say.h"
 #include "tw-windows-v1-client-protocol.h"
 
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 
-static bool verbose;
-
-static void say(const char *format, ...) __attribute__((format(printf, 1, 2)));
-static void say(const char *format, ...) {
-	if (verbose) {
-		va_list args;
-		va_start(args, format);
-		vfprintf(stderr, format, args);
-		va_end(args);
-		fputc('\n', stderr);
-	}
-}
 
 static void copy(char *to, size_t size, const char *from) {
 	snprintf(to, size, "%s", from != NULL ? from : "");
@@ -1836,7 +1825,7 @@ int main(int argc, char *argv[]) {
 			return 2;
 		}
 	}
-	if (!box_only_one("tw-control", verbose)) {
+	if (!box_only_one("tw-control")) {
 		return 0;
 	}
 	proc_at_once(8); /* none of them is heavy, and one that hangs holds its place */
@@ -1864,7 +1853,7 @@ int main(int argc, char *argv[]) {
 		.global = global,
 		.timer = tick,
 	};
-	if (box_connect(&app, verbose)) {
+	if (box_connect(&app)) {
 		box_watch(proc_fd(), proc_ready);
 		windows_ask();
 		if (dbus_open(incoming)) {

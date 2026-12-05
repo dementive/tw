@@ -22,6 +22,7 @@
 #include "core.h"
 #include "mesh.h"
 #include "reader.h"
+#include "say.h"
 
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
@@ -148,7 +149,7 @@ static void ready(void) {
 			snprintf(m->mesh.format, sizeof(m->mesh.format), "%s", reply.format);
 			camera_front(&m->camera, &m->mesh);
 			m->state = MODEL_READY;
-			core_say("model %s %zu triangles %s", path_base(m->path), m->mesh.triangles, m->mesh.format);
+			say("model %s %zu triangles %s", path_base(m->path), m->mesh.triangles, m->mesh.format);
 		} else {
 			snprintf(m->error, sizeof(m->error), "Could not map the model");
 		}
@@ -157,7 +158,7 @@ static void ready(void) {
 		close(fd);
 	}
 	if (m->state == MODEL_FAILED) {
-		core_say("model %s failed", path_base(m->path));
+		say("model %s failed", path_base(m->path));
 	}
 	m->smooth = false;
 	core_redraw();

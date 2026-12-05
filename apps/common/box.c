@@ -16,6 +16,7 @@
 
 #include "box.h"
 #include "keys.h"
+#include "say.h"
 #include "seat.h"
 #include "surface.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
@@ -24,18 +25,6 @@
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 
 static const struct box_app *app;
-static bool verbose;
-
-static void say(const char *format, ...) __attribute__((format(printf, 1, 2)));
-static void say(const char *format, ...) {
-	if (verbose) {
-		va_list args;
-		va_start(args, format);
-		vfprintf(stderr, format, args);
-		va_end(args);
-		fputc('\n', stderr);
-	}
-}
 
 static struct wl_display *display;
 static struct wl_registry *registry;
@@ -74,7 +63,7 @@ static void paint(void) {
 	if (!configured) {
 		return;
 	}
-	font_open(app->font, verbose); /* once */
+	font_open(app->font); /* once */
 	struct picture picture;
 	if (!picture_open(&picture, box_px(app->width), box_px(app->height))) {
 		fprintf(stderr, "%s: no memory for the picture\n", program_invocation_short_name);
@@ -223,9 +212,8 @@ static const struct wl_registry_listener registry_listener = {
 	.global_remove = registry_global_remove,
 };
 
-bool box_connect(const struct box_app *with, bool say_more) {
+bool box_connect(const struct box_app *with) {
 	app = with;
-	verbose = say_more;
 	bool keys_ready = keys_open(&keys);
 	timer_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
 	display = wl_display_connect(NULL);
@@ -268,8 +256,7 @@ void box_watch(int fd, void (*ready)(void)) {
 	}
 }
 
-bool box_only_one(const char *name, bool say_more) {
-	verbose = say_more;
+bool box_only_one(const char *name) {
 	const char *runtime = getenv("XDG_RUNTIME_DIR");
 	char path[4096];
 	if (runtime == NULL || snprintf(path, sizeof(path), "%s/%s.pid", runtime, name) >=

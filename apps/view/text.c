@@ -33,6 +33,7 @@
 #include "core.h"
 #include "highlight.h"
 #include "mdview.h"
+#include "say.h"
 
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
@@ -1170,7 +1171,7 @@ static void search_next(struct text *t, bool backward) {
 	if (rendering(t)) {
 		if (t->needle[0] != '\0') {
 			t->matched = mdview_find(t->md, t->needle, backward, !t->matched);
-			core_say(t->matched ? "found page" : "not found page");
+			say(t->matched ? "found page" : "not found page");
 		}
 		return;
 	}
@@ -1197,7 +1198,7 @@ static void search_next(struct text *t, bool backward) {
 	}
 	t->matched = true;
 	t->match = at;
-	core_say("found %zu", at);
+	say("found %zu", at);
 	if (t->hex) {
 		t->top = t->match / hex_per_row;
 		scroll_rows(t, -(long)(t->rows / 3));
@@ -2121,7 +2122,7 @@ static bool edit_enter_checked(struct text *t);
 
 static bool edit_enter(struct text *t) {
 	bool ok = edit_enter_checked(t);
-	core_say(ok ? "edit on" : "edit refused");
+	say(ok ? "edit on" : "edit refused");
 	return ok;
 }
 
@@ -2240,7 +2241,7 @@ static void refresh(struct text *t) {
 		return;
 	}
 	remap(t);
-	core_say("reloaded");
+	say("reloaded");
 	if (t->notice[0] == '\0') {
 		snprintf(t->notice, sizeof(t->notice), "The file changed: shown again");
 	}
@@ -2274,7 +2275,7 @@ static void recover(struct text *t) {
 		}
 		bool ok = buffer_write(t->buf, fd);
 		close(fd);
-		core_say("recovered %s %s", name, ok ? "ok" : "failed");
+		say("recovered %s %s", name, ok ? "ok" : "failed");
 	}
 }
 
@@ -2339,7 +2340,7 @@ static bool edit_save(struct text *t, bool force) {
 		}
 		buffer_saved(t->buf);
 		core_modified(false);
-		core_say("saved %s", target);
+		say("saved %s", target);
 		notice(t, "Saved%s", in_place ? " (in place: the folder cannot be written to)" : "");
 	} else {
 		notice(t, "Cannot save: %s", strerror(saved_errno));
@@ -2726,7 +2727,7 @@ static bool edit_key(struct text *t, xkb_keysym_t sym, const char *text, unsigne
 					mdview_live_off(t->md);
 				}
 				t->reveal_pending = true;
-				core_say(t->source_mode ? "edit source" : "edit page");
+				say(t->source_mode ? "edit source" : "edit page");
 			}
 			break;
 		case XKB_KEY_Left:
@@ -2858,11 +2859,11 @@ static void show_source_toggle(struct text *t) {
 		t->top = MIN(line, t->line_count > 0 ? t->line_count - 1 : 0);
 		t->sub = 0;
 		t->show_source = true;
-		core_say("markdown source");
+		say("markdown source");
 	} else {
 		mdview_show_source(t->md, md_offset_of_line(t, t->top));
 		t->show_source = false;
-		core_say("markdown page");
+		say("markdown page");
 	}
 	core_redraw();
 }
@@ -2881,7 +2882,7 @@ static void zoom_text(struct text *t, int by) {
 		font_step = MIN(MAX(font_step + by, 0), (int)(sizeof(font_steps) / sizeof(font_steps[0])) - 1);
 	}
 	if (font_step != before) {
-		core_say("text zoom %d", font_steps[font_step]);
+		say("text zoom %d", font_steps[font_step]);
 		t->reveal_pending = true;
 		t->sub = 0;
 	}

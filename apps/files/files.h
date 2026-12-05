@@ -10,6 +10,7 @@
 
 #include "config.h"
 #include "view.h"
+#include "say.h"
 
 /* The view shown, the window's size and the place the view has in it. */
 extern struct view *view;
@@ -19,8 +20,6 @@ extern struct view_place {
 } view_area;
 extern char *home;
 
-extern bool verbose;
-void say(const char *format, ...) __attribute__((format(printf, 1, 2)));
 /* The window's title is the folder's name again (after Quick Look had its own). */
 void title_restore(void);
 /* A line in the status bar for a few seconds. */

@@ -63,8 +63,8 @@ struct win_app {
 };
 
 /* Connects and binds what the window needs, without showing it. False without
- * a compositor. With `verbose` window and font say what they do on stderr. */
-bool win_connect(const struct win_app *app, bool verbose);
+ * a compositor. */
+bool win_connect(const struct win_app *app);
 /* Shows the window. */
 void win_open(void);
 /* The picture is to be painted anew. */

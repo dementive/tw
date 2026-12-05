@@ -15,6 +15,7 @@
 #include "content-type-v1-client-protocol.h"
 #include "idle-inhibit-unstable-v1-client-protocol.h"
 #include "keys.h"
+#include "say.h"
 #include "seat.h"
 #include "surface.h"
 #include "win.h"
@@ -23,18 +24,6 @@
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 
 static const struct win_app *app;
-static bool verbose;
-
-static void say(const char *format, ...) __attribute__((format(printf, 1, 2)));
-static void say(const char *format, ...) {
-	if (verbose) {
-		va_list args;
-		va_start(args, format);
-		vfprintf(stderr, format, args);
-		va_end(args);
-		fputc('\n', stderr);
-	}
-}
 
 static struct wl_display *display;
 static struct wl_registry *registry;
@@ -137,7 +126,7 @@ static void paint(void) {
 	if (!configured) {
 		return;
 	}
-	font_open(app->font, verbose); /* once */
+	font_open(app->font); /* once */
 	struct picture picture;
 	if (!picture_open(&picture, win_px(width), win_px(height))) {
 		fprintf(stderr, "%s: no memory for the picture\n", program_invocation_short_name);
@@ -554,9 +543,8 @@ static const struct wl_registry_listener registry_listener = {
 	.global_remove = registry_global_remove,
 };
 
-bool win_connect(const struct win_app *with, bool say_more) {
+bool win_connect(const struct win_app *with) {
 	app = with;
-	verbose = say_more;
 	bool keys_ready = keys_open(&keys);
 	timer_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
 	display = wl_display_connect(NULL);

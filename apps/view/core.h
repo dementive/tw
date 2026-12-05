@@ -90,7 +90,7 @@ void core_open_window(const char *path);
 
 /* --- What the front end calls ---------------------------------------------------------------- */
 
-void core_init(bool verbose, bool embedded);
+void core_init(bool embedded);
 void core_exit(void);
 /* The files, which are taken over, and the one to show. */
 void core_files(char **paths, size_t count, size_t index);
@@ -103,7 +103,6 @@ void core_motion(int x, int y, unsigned mods);
 void core_scroll(int x, int y, int delta, bool wheel, unsigned mods);
 void core_timer_fired(void);
 const char *core_current_path(void);
-bool core_verbose(void);
 int core_width(void);
 int core_height(void);
 /* Shown inside the file manager, not in a window of its own. */
@@ -114,8 +113,6 @@ void core_fullscreen_toggle(void);
 const char *core_path_at(long delta);
 /* Takes the file shown out of the list and shows the next. */
 void core_remove_current(void);
-/* A line on stderr, when asked to say what it does (-d). */
-void core_say(const char *format, ...) __attribute__((format(printf, 1, 2)));
 /* Draws the line at the bottom that says where you are. */
 void core_draw_status(const char *text);
 

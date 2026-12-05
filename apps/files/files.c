@@ -36,25 +36,6 @@
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 
-bool verbose;
-
-void say(const char *format, ...) {
-	if (verbose) {
-		/* One write: Quick Look's viewer says things to the same log. */
-		char line[1024];
-		va_list args;
-		va_start(args, format);
-		int length = vsnprintf(line, sizeof(line) - 1, format, args);
-		va_end(args);
-		if (length > 0) {
-			int used = length < (int)sizeof(line) - 1 ? length : (int)sizeof(line) - 2;
-			line[used] = '\n';
-			if (write(2, line, (size_t)used + 1) < 0) {
-				/* nowhere to say it */
-			}
-		}
-	}
-}
 
 /* --- State ------------------------------------------------------------------- */
 
@@ -1781,7 +1762,7 @@ int main(int argc, char **argv) {
 	}
 	home = strdup(env);
 	view_init(view);
-	if (!win_connect(&app, verbose)) {
+	if (!win_connect(&app)) {
 		return 1;
 	}
 	places_build();

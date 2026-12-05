@@ -39,22 +39,12 @@
 #include "config.h"
 #include "draw.h"
 #include "proc.h"
+#include "say.h"
 
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 
-static bool verbose, dmenu;
+static bool dmenu;
 static const char *prompt_text = prompt;
-
-static void say(const char *format, ...) __attribute__((format(printf, 1, 2)));
-static void say(const char *format, ...) {
-	if (verbose) {
-		va_list args;
-		va_start(args, format);
-		vfprintf(stderr, format, args);
-		va_end(args);
-		fputc('\n', stderr);
-	}
-}
 
 _Noreturn static void die(const char *why) {
 	fprintf(stderr, "tw-launch: %s\n", why);
@@ -846,7 +836,7 @@ int main(int argc, char *argv[]) {
 	if (dmenu) {
 		lines_read();
 	} else {
-		if (!box_only_one("tw-launch", verbose)) {
+		if (!box_only_one("tw-launch")) {
 			return 0;
 		}
 		entries_read();
@@ -864,7 +854,7 @@ int main(int argc, char *argv[]) {
 		.click = click,
 		.scroll = scroll,
 	};
-	if (box_connect(&app, verbose)) {
+	if (box_connect(&app)) {
 		box_open();
 		box_run();
 	}

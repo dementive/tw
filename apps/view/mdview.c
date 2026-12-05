@@ -20,6 +20,7 @@
 #include "markdown.h"
 #include "mdview.h"
 #include "reader.h"
+#include "say.h"
 
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
@@ -292,7 +293,7 @@ static void image_ready(void) {
 				image->width = result.width;
 				image->height = result.height;
 				image->state = IMG_READY;
-				core_say("md image ready");
+				say("md image ready");
 			}
 		}
 		if (fd >= 0) {
@@ -615,7 +616,7 @@ bool mdview_key(struct mdview *view, xkb_keysym_t sym, unsigned mods) {
 		char *text = selected(view) ? selection_text(view, &length) : NULL;
 		if (text != NULL) {
 			core_clipboard_set(text, length);
-			core_say("copied page text");
+			say("copied page text");
 			free(text);
 		}
 		return true;

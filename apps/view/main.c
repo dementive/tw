@@ -29,10 +29,11 @@
 #include "proc.h"
 #include "proto.h"
 #include "thumb.h"
+#include "say.h"
 
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 
-static bool verbose, embedded;
+static bool embedded;
 static int socket_fd = -1;
 static bool running;
 
@@ -534,8 +535,8 @@ int main(int argc, char **argv) {
 		return 2;
 	}
 	signal(SIGPIPE, SIG_IGN);
-	core_init(verbose, embedded);
-	font_open(font, verbose);
+	core_init(embedded);
+	font_open(font);
 	if (embedded) {
 		embedded_run();
 	} else {
@@ -559,7 +560,7 @@ int main(int argc, char **argv) {
 				index = 0;
 			}
 		}
-		if (!win_connect(&window_app, verbose)) {
+		if (!win_connect(&window_app)) {
 			return 1;
 		}
 		core_files(paths, count, index);

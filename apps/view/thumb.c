@@ -117,7 +117,7 @@ static bool text_thumbnail(const char *path, int size, const char *output) {
 		free(text);
 		return false;
 	}
-	font_open(font, false);
+	font_open(font);
 	ui_begin(&picture, 120);
 	picture_fill(&picture, 0, 0, size, size, colour_background);
 	int px = size / 14 < 7 ? 7 : size / 14;

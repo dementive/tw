@@ -34,6 +34,7 @@
 #include "surface.h"
 #include "config.h"
 #include "draw.h"
+#include "say.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "xdg-activation-v1-client-protocol.h"
 
@@ -62,21 +63,10 @@ static int note_count;
 static uint32_t last_id;
 static bool dirty; /* the screen does not show what `notes` says */
 
-static bool verbose;
 static int timeout_ms = default_timeout_ms;
 
 _Noreturn static void quit(int status);
 _Noreturn static void die(const char *why);
-
-static void say(const char *format, ...) {
-	if (verbose) {
-		va_list args;
-		va_start(args, format);
-		vfprintf(stderr, format, args);
-		va_end(args);
-		fputc('\n', stderr);
-	}
-}
 
 static int64_t now_ms(void) {
 	struct timespec now;
@@ -892,7 +882,7 @@ static void window_update(void) {
 		notes_close_all();
 		return;
 	}
-	font_open(font, verbose); /* once; without a font, only the frames are drawn */
+	font_open(font); /* once; without a font, only the frames are drawn */
 	layout();
 	int width = buffer_width * 120 / (int)surface_scale(&list);
 	int height = buffer_height * 120 / (int)surface_scale(&list);

@@ -22,6 +22,7 @@
 #include "../common/ui.h"
 #include "config.h"
 #include "core.h"
+#include "say.h"
 
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
@@ -68,7 +69,7 @@ static void events_handle(struct video *v) {
 		switch (event->event_id) {
 		case MPV_EVENT_FILE_LOADED:
 			v->loaded = true;
-			core_say("video loaded %s", path_base(v->path));
+			say("video loaded %s", path_base(v->path));
 			playing_changed(v);
 			core_redraw();
 			break;
@@ -76,9 +77,9 @@ static void events_handle(struct video *v) {
 			mpv_event_end_file *end = event->data;
 			if (end->reason == MPV_END_FILE_REASON_ERROR) {
 				snprintf(v->error, sizeof(v->error), "%s", mpv_error_string(end->error));
-				core_say("video failed %s", v->error);
+				say("video failed %s", v->error);
 			} else {
-				core_say("video ended");
+				say("video ended");
 			}
 			v->ended = true;
 			playing_changed(v);
@@ -105,7 +106,7 @@ static void events_handle(struct video *v) {
 				/* With keep-open the file is not unloaded at its end: it pauses on its last frame. */
 				bool at_end = *(int *)property->data != 0;
 				if (at_end && !v->ended) {
-					core_say("video ended");
+					say("video ended");
 				}
 				v->ended = at_end;
 				playing_changed(v);
@@ -172,7 +173,7 @@ static void *video_open(const char *path, char *error, size_t error_length) {
 	for (size_t i = 0; i < sizeof(options) / sizeof(options[0]); i++) {
 		mpv_set_option_string(v->mpv, options[i][0], options[i][1]);
 	}
-	if (core_verbose()) {
+	if (verbose) {
 		/* With -d, what the player says goes to stderr. */
 		mpv_set_option_string(v->mpv, "terminal", "yes");
 		mpv_set_option_string(v->mpv, "msg-level", "all=warn");
@@ -320,7 +321,7 @@ static void toggle_pause(struct video *v) {
 	if (v->ended) {
 		seek_to(v, 0, true);
 		v->ended = false;
-		core_say("video restarted");
+		say("video restarted");
 	}
 	command(v, "cycle", "pause", NULL, NULL);
 }

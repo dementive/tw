@@ -17,6 +17,7 @@
 #include "core.h"
 #include "dxf.h"
 #include "reader.h"
+#include "say.h"
 
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
@@ -129,7 +130,7 @@ static void ready(void) {
 			memcpy(v->drawing.upper, reply.upper, sizeof(reply.upper));
 			v->fit = true;
 			v->state = DRAWING_READY;
-			core_say("drawing %s %zu lines", path_base(v->path), v->drawing.count);
+			say("drawing %s %zu lines", path_base(v->path), v->drawing.count);
 		} else {
 			snprintf(v->error, sizeof(v->error), "Could not map the drawing");
 		}
@@ -138,7 +139,7 @@ static void ready(void) {
 		close(fd);
 	}
 	if (v->state == DRAWING_FAILED) {
-		core_say("drawing %s failed", path_base(v->path));
+		say("drawing %s failed", path_base(v->path));
 	}
 	core_redraw();
 }
