@@ -74,6 +74,7 @@ struct screen {
 	struct ext_session_lock_surface_v1 *lock_surface;
 	int width, height; /* as configured, in logical pixels */
 	bool configured;
+	bool gone; /* unplugged or turned off; closed after the dispatch */
 	struct screen *next;
 };
 static struct screen *screens;
@@ -734,16 +735,10 @@ static void registry_global(void *data, struct wl_registry *from, uint32_t name,
 }
 
 static void registry_global_remove(void *data, struct wl_registry *from, uint32_t name) {
-	struct screen **at = &screens;
-	while (*at != NULL) {
-		if ((*at)->global == name) {
-			struct screen *screen = *at;
-			*at = screen->next;
-			screen_close(screen);
-			free(screen);
-			return;
+	for (struct screen *screen = screens; screen != NULL; screen = screen->next) {
+		if (screen->global == name) {
+			screen->gone = true; /* surface_close() has to wait */
 		}
-		at = &(*at)->next;
 	}
 }
 
@@ -753,6 +748,21 @@ static const struct wl_registry_listener registry_listener = {
 };
 
 /* --- Running ----------------------------------------------------------------- */
+
+/* Closes the surfaces of the screens that went. */
+static void screens_sweep(void) {
+	struct screen **at = &screens;
+	while (*at != NULL) {
+		struct screen *screen = *at;
+		if (screen->gone) {
+			*at = screen->next;
+			screen_close(screen);
+			free(screen);
+		} else {
+			at = &screen->next;
+		}
+	}
+}
 
 static int run(void) {
 	while (running) {
@@ -773,6 +783,7 @@ static int run(void) {
 		if ((fds[0].revents & POLLIN) != 0 && wl_display_dispatch(display) < 0) {
 			return 1;
 		}
+		screens_sweep();
 		if (granted && locked && running) {
 			password_accepted();
 		}

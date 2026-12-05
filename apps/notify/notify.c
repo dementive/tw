@@ -659,6 +659,7 @@ static struct zwlr_layer_surface_v1 *layer_surface;
 static int asked_width, asked_height; /* the size last asked for, logical */
 static bool configured;               /* the compositor has answered once */
 static bool waiting;                  /* for its answer to a new size */
+static bool closed; /* the compositor closed the list; acted on after the dispatch */
 static int pointer_y; /* logical pixels, on the list */
 static struct xdg_activation_token_v1 *token; /* being made, for a click */
 static uint32_t token_for;            /* the notification it is for */
@@ -670,7 +671,7 @@ static void window_close(void) {
 	zwlr_layer_surface_v1_destroy(layer_surface);
 	layer_surface = NULL;
 	surface_close(&list);
-	configured = waiting = false;
+	configured = waiting = closed = false;
 }
 
 static void layer_configure(void *data, struct zwlr_layer_surface_v1 *layer, uint32_t configure,
@@ -686,13 +687,7 @@ static void layer_configure(void *data, struct zwlr_layer_surface_v1 *layer, uin
 }
 
 static void layer_closed(void *data, struct zwlr_layer_surface_v1 *layer) {
-	/* The screen it was on is gone. Opened again, the list goes on one
-	 * that is left. Only if it had been shown: with no screen at all the
-	 * compositor closes it before its first configure, and it waits for
-	 * one to be plugged in (registry_global) instead of trying forever. */
-	bool shown = configured;
-	window_close();
-	dirty = dirty || shown;
+	closed = true; /* surface_close() has to wait */
 }
 
 static const struct zwlr_layer_surface_v1_listener layer_listener = {
@@ -717,6 +712,16 @@ static void window_open(void) {
 	zwlr_layer_surface_v1_set_size(layer_surface, (uint32_t)asked_width, (uint32_t)asked_height);
 	wl_surface_commit(list.wl);
 	waiting = true;
+}
+
+/* The screen the list was on is gone. Opened again, it goes on one that is
+ * left. Only if it had been shown: with no screen at all the compositor closes
+ * it before its first configure, and it waits for one to be plugged in
+ * (registry_global) instead of trying forever. */
+static void window_lost(void) {
+	bool shown = configured;
+	window_close();
+	dirty = dirty || shown;
 }
 
 /* Paints the list into a new picture and shows it. */
@@ -1030,6 +1035,9 @@ int main(int argc, char *argv[]) {
 		if ((fds[1].revents & ~POLLOUT) != 0 && display != NULL &&
 				wl_display_dispatch(display) < 0) {
 			compositor_gone();
+		}
+		if (closed) {
+			window_lost();
 		}
 
 		now = now_ms();

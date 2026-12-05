@@ -292,6 +292,29 @@ logged 'no Wayland compositor' || fail "tw-notify did not say there is no compos
 wait_until "tw-notify to leave" gone
 stop_bus
 
+# The screen the list is on goes, with the pointer on a notification: the list
+# is shown on the screen left, and nothing of the old one stays behind, which
+# the check for leaks below looks for.
+export WLR_HEADLESS_OUTPUTS=2
+start_tw -d
+start_bus wayland-0
+mark=$(wc -l <"$run_dir/bus.log")
+since_mark() { tail -n +$((mark + 1)) "$run_dir/bus.log" | grep -c "$1" || true; }
+moved=$(note 0 'Moved' '' "$plain" 0)
+wait_until "it on screen" settled
+# Top right of the left screen, which has the focus.
+press move:1150,30:2560,720
+wait_until "the pointer on it" sh -c "tail -n +$((mark + 1)) '$run_dir/bus.log' | grep -q '^cursor default'"
+drawn=$(since_mark '^draw ')
+XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 "$client_bin" --screen-off 1 ||
+	fail "tw refused turning a screen off"
+redrawn() { [ "$(since_mark '^draw ')" -gt "$drawn" ]; }
+wait_until "the list on the screen left" redrawn
+call CloseNotification u "$moved" >/dev/null
+wait_until "tw-notify to leave" gone
+stop_bus
+stop_tw
+
 if grep -q 'Sanitizer\|runtime error' "$run_dir/bus.log"; then
 	fail "sanitizer report from tw-notify"
 fi

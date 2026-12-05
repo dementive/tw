@@ -185,4 +185,22 @@ expect_line holder unlocked "the lock client to unlock"
 expect_state a "activated=1 suspended=0" "the window to come back after the second unlock"
 expect_keyboard a enter "the keyboard to come back to the window"
 
+# --- A screen that goes while locked --------------------------------------------
+# The one with the keyboard and the pointer. The lock goes on on the other, and
+# nothing of the surface that went stays behind: under the sanitizers a leak
+# fails tw-lock's exit.
+start_locker unplugged
+wait_until "tw-lock to lock again" grep -qx locked "$run_dir/unplugged.log"
+expect_line unplugged keyboard "tw-lock to have the keyboard"
+press move:100,100:2560,720
+sleep 0.3
+XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 "$client_bin" --screen-off 1 ||
+	fail "tw refused turning a screen off while locked"
+keyboard_again() { [ "$(grep -c '^keyboard$' "$run_dir/unplugged.log")" -ge 2 ]; }
+wait_until "the keyboard to move to the screen left" keyboard_again
+press ctrl+u s e c r e t Return
+expect_line unplugged unlocked "the password to unlock with one screen"
+wait_until "tw-lock to go" locker_gone "$locker_pid"
+wait "$locker_pid" || fail "tw-lock did not exit cleanly after a screen went: $(cat "$run_dir/unplugged.log")"
+
 stop_tw

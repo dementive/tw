@@ -69,8 +69,8 @@ monitors, then keeping it that way. A batch is done when its CI run is green.
       for box, win, lock and notify. Fixes: a touchpad scrolls far too fast;
       repeats replayed freeze the box; Shift or Ctrl pressed stops a repeat;
       Caps Lock breaks Ctrl shortcuts; no dead or compose keys
-- [ ] `apps/common/surface.c`: registry, buffers, scale, outputs going,
-      closing after dispatch; fixes the leaks at `notify.c:712`, `box.c:175`
+- [x] `apps/common/surface.c`: globals, buffers, scale, closing after
+      dispatch; fixes the leaks in tw-notify and tw-lock when a screen goes
 - [ ] `apps/common/proc.c`: finding and starting programs, commands run
       without blocking and with a timeout (`control.c:87` uses `popen`)
 - [ ] `apps/common/file.c`: atomic replace that follows links, `make_path`,
@@ -177,7 +177,7 @@ Bugs:
 - [ ] A column still being uncovered (75 ms) takes the pointer only over the
       part shown: a game confining the pointer as it opens can lose it for
       that long if the mouse moves past it
-- [ ] The test client leaks a 96-byte proxy in several modes (LeakSanitizer
-      reports in the logs; CI saw `mouse` fail on one)
+- [x] The test client leaks a 96-byte proxy in several modes: objects it held
+      only on main's stack, which LeakSanitizer reports or not by chance
 - [ ] design.md, testing.md and CLAUDE.md brought up to date; this file
       deleted

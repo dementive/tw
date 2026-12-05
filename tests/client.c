@@ -114,6 +114,7 @@
  * Setting screens, then exiting:
  *   --refresh <mHz>    every screen, headless ones being 1280x720, to draw at
  *                      that rate, 1000 being once a second
+ *   --screen-off <n>   turns off the screen announced in place n, from 0
  *
  * Without a Wayland connection, for the X11 socket tests:
  *   --x11 <path|abstract> <:N>   connects to X11 display N the way an X11
@@ -186,6 +187,14 @@ static struct wp_tearing_control_manager_v1 *tearing_manager;
 static struct wl_pointer *pointer;
 static struct zwp_locked_pointer_v1 *locked_pointer;
 static struct ext_session_lock_v1 *session_lock;
+/* Made by a request and not spoken to again: kept, so that LeakSanitizer sees
+ * where they are. */
+static struct ext_session_lock_surface_v1 *session_lock_surface;
+static struct zwp_relative_pointer_v1 *relative_pointer;
+static struct zwp_confined_pointer_v1 *confined_pointer;
+static struct zwp_keyboard_shortcuts_inhibitor_v1 *shortcuts_inhibitor;
+static struct zwlr_layer_surface_v1 *own_layer_surface;
+static struct wl_registry *own_registry;
 static struct wl_surface *surface;
 static struct wl_buffer *buffer;
 static struct xdg_surface *window_xdg_surface;
@@ -798,16 +807,15 @@ static void pointer_enter(void *data, struct wl_pointer *wl_pointer, uint32_t se
 		locked_pointer = zwp_pointer_constraints_v1_lock_pointer(constraints, surface,
 			wl_pointer, NULL, ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_PERSISTENT);
 		zwp_locked_pointer_v1_add_listener(locked_pointer, &locked_listener, NULL);
-		zwp_relative_pointer_v1_add_listener(
-			zwp_relative_pointer_manager_v1_get_relative_pointer(relative_manager, wl_pointer),
-			&relative_listener, NULL);
+		relative_pointer = zwp_relative_pointer_manager_v1_get_relative_pointer(relative_manager,
+			wl_pointer);
+		zwp_relative_pointer_v1_add_listener(relative_pointer, &relative_listener, NULL);
 	} else {
 		struct wl_region *region = wl_compositor_create_region(compositor);
 		wl_region_add(region, 0, 0, 100, 100);
-		zwp_confined_pointer_v1_add_listener(
-			zwp_pointer_constraints_v1_confine_pointer(constraints, surface, wl_pointer,
-				region, ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_PERSISTENT),
-			&confined_listener, NULL);
+		confined_pointer = zwp_pointer_constraints_v1_confine_pointer(constraints, surface,
+			wl_pointer, region, ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_PERSISTENT);
+		zwp_confined_pointer_v1_add_listener(confined_pointer, &confined_listener, NULL);
 		wl_region_destroy(region);
 	}
 }
@@ -1221,7 +1229,9 @@ static const struct wl_registry_listener manager_listener = {
 	.global_remove = manager_global_remove,
 };
 
-static int refresh_set(int millihertz) {
+/* Sets every screen to 1280x720 at `millihertz`, or with `off` >= 0 turns off
+ * the one announced in that place and leaves the others as they are. */
+static int screens_set(int off, int millihertz) {
 	struct wl_display *connection = wl_display_connect(NULL);
 	if (connection == NULL) {
 		return 1;
@@ -1238,8 +1248,15 @@ static int refresh_set(int millihertz) {
 		zwlr_output_manager_v1_create_configuration(manager, heads_serial);
 	zwlr_output_configuration_v1_add_listener(configuration, &configuration_listener, NULL);
 	for (size_t i = 0; i < head_count; i++) {
-		zwlr_output_configuration_head_v1_set_custom_mode(
-			zwlr_output_configuration_v1_enable_head(configuration, heads[i]), 1280, 720, millihertz);
+		if ((int)i == off) {
+			zwlr_output_configuration_v1_disable_head(configuration, heads[i]);
+			continue;
+		}
+		struct zwlr_output_configuration_head_v1 *head =
+			zwlr_output_configuration_v1_enable_head(configuration, heads[i]);
+		if (off < 0) {
+			zwlr_output_configuration_head_v1_set_custom_mode(head, 1280, 720, millihertz);
+		}
 	}
 	zwlr_output_configuration_v1_apply(configuration);
 	while (heads_answer == 0 && wl_display_dispatch(connection) >= 0) {
@@ -1374,7 +1391,10 @@ int main(int argc, char *argv[]) {
 	const char *mode = argc > 1 ? argv[1] : "";
 
 	if (strcmp(mode, "--refresh") == 0 && argc == 3) {
-		return refresh_set(atoi(argv[2]));
+		return screens_set(-1, atoi(argv[2]));
+	}
+	if (strcmp(mode, "--screen-off") == 0 && argc == 3) {
+		return screens_set(atoi(argv[2]), 0);
 	}
 	if (strcmp(mode, "--x11") == 0 && argc == 4) {
 		return x11_client(argv[2], argv[3]);
@@ -1402,8 +1422,8 @@ int main(int argc, char *argv[]) {
 		fprintf(stderr, "cannot connect to a Wayland display\n");
 		return 1;
 	}
-	struct wl_registry *registry = wl_display_get_registry(display);
-	wl_registry_add_listener(registry, &registry_listener, NULL);
+	own_registry = wl_display_get_registry(display);
+	wl_registry_add_listener(own_registry, &registry_listener, NULL);
 	/* Twice: the second round delivers the seat's capabilities, so the
 	 * keyboard is bound before the surface can be focused. */
 	wl_display_roundtrip(display);
@@ -1434,11 +1454,11 @@ int main(int argc, char *argv[]) {
 		if (strcmp(mode, "--layer-inhibit") == 0) {
 			zwp_idle_inhibit_manager_v1_create_inhibitor(inhibit_manager, surface);
 		}
-		struct zwlr_layer_surface_v1 *layer_surface = zwlr_layer_shell_v1_get_layer_surface(
+		own_layer_surface = zwlr_layer_shell_v1_get_layer_surface(
 			layer_shell, surface, NULL, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "tw-test");
-		zwlr_layer_surface_v1_add_listener(layer_surface, &layer_listener, NULL);
-		zwlr_layer_surface_v1_set_size(layer_surface, 400, 200);
-		zwlr_layer_surface_v1_set_keyboard_interactivity(layer_surface,
+		zwlr_layer_surface_v1_add_listener(own_layer_surface, &layer_listener, NULL);
+		zwlr_layer_surface_v1_set_size(own_layer_surface, 400, 200);
+		zwlr_layer_surface_v1_set_keyboard_interactivity(own_layer_surface,
 			ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE);
 		if (scale_manager != NULL) {
 			wp_fractional_scale_v1_add_listener(
@@ -1447,31 +1467,30 @@ int main(int argc, char *argv[]) {
 		}
 		wl_surface_commit(surface);
 	} else if (strcmp(mode, "--notification") == 0) {
-		struct zwlr_layer_surface_v1 *layer_surface = zwlr_layer_shell_v1_get_layer_surface(
+		own_layer_surface = zwlr_layer_shell_v1_get_layer_surface(
 			layer_shell, surface, NULL, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "notifications");
-		zwlr_layer_surface_v1_add_listener(layer_surface, &layer_listener, NULL);
-		zwlr_layer_surface_v1_set_size(layer_surface, 300, 80);
-		zwlr_layer_surface_v1_set_anchor(layer_surface,
+		zwlr_layer_surface_v1_add_listener(own_layer_surface, &layer_listener, NULL);
+		zwlr_layer_surface_v1_set_size(own_layer_surface, 300, 80);
+		zwlr_layer_surface_v1_set_anchor(own_layer_surface,
 			ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
 		wl_surface_commit(surface);
 	} else if (strcmp(mode, "--bar") == 0 || strcmp(mode, "--bar-menu") == 0) {
 		bar_menu = strcmp(mode, "--bar-menu") == 0;
-		struct zwlr_layer_surface_v1 *layer_surface = zwlr_layer_shell_v1_get_layer_surface(
+		own_layer_surface = zwlr_layer_shell_v1_get_layer_surface(
 			layer_shell, surface, NULL, bar_menu ? ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM :
 				ZWLR_LAYER_SHELL_V1_LAYER_TOP, "tw-test-bar");
-		zwlr_layer_surface_v1_add_listener(layer_surface, &layer_listener, NULL);
-		zwlr_layer_surface_v1_set_anchor(layer_surface, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP |
+		zwlr_layer_surface_v1_add_listener(own_layer_surface, &layer_listener, NULL);
+		zwlr_layer_surface_v1_set_anchor(own_layer_surface, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP |
 			ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
-		zwlr_layer_surface_v1_set_size(layer_surface, 0, 30);
-		zwlr_layer_surface_v1_set_exclusive_zone(layer_surface, 30);
+		zwlr_layer_surface_v1_set_size(own_layer_surface, 0, 30);
+		zwlr_layer_surface_v1_set_exclusive_zone(own_layer_surface, 30);
 		wl_surface_commit(surface);
 	} else if (strcmp(mode, "--lock") == 0) {
 		/* A lock surface gets its role without an initial commit. */
 		session_lock = ext_session_lock_manager_v1_lock(lock_manager);
 		ext_session_lock_v1_add_listener(session_lock, &lock_listener, NULL);
-		struct ext_session_lock_surface_v1 *lock_surface =
-			ext_session_lock_v1_get_lock_surface(session_lock, surface, output);
-		ext_session_lock_surface_v1_add_listener(lock_surface, &lock_surface_listener, NULL);
+		session_lock_surface = ext_session_lock_v1_get_lock_surface(session_lock, surface, output);
+		ext_session_lock_surface_v1_add_listener(session_lock_surface, &lock_surface_listener, NULL);
 	} else {
 		struct xdg_surface *xdg_surface = xdg_wm_base_get_xdg_surface(wm_base, surface);
 		window_xdg_surface = xdg_surface;
@@ -1516,9 +1535,9 @@ int main(int argc, char *argv[]) {
 		} else if (strcmp(mode, "--inhibit") == 0) {
 			zwp_idle_inhibit_manager_v1_create_inhibitor(inhibit_manager, surface);
 		} else if (strcmp(mode, "--shortcuts") == 0 && shortcuts_manager != NULL) {
-			zwp_keyboard_shortcuts_inhibitor_v1_add_listener(
-				zwp_keyboard_shortcuts_inhibit_manager_v1_inhibit_shortcuts(
-					shortcuts_manager, surface, seat),
+			shortcuts_inhibitor = zwp_keyboard_shortcuts_inhibit_manager_v1_inhibit_shortcuts(
+				shortcuts_manager, surface, seat);
+			zwp_keyboard_shortcuts_inhibitor_v1_add_listener(shortcuts_inhibitor,
 				&shortcuts_listener, NULL);
 		}
 		wl_surface_commit(surface);
