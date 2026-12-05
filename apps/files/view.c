@@ -95,17 +95,19 @@ static bool read_sorted(const struct view *view, const char *path, struct folder
 			return false;
 		}
 	} else {
-		char *real = realpath(path, NULL);
-		if (real == NULL) {
+		/* By the name it was reached by: Up from a folder entered through a
+		 * link leads back to where the link is. */
+		char *clean = path_clean(path);
+		if (clean == NULL) {
 			return false;
 		}
-		if (!folder_read(folder, real, view->show_hidden)) {
+		if (!folder_read(folder, clean, view->show_hidden)) {
 			int saved = errno;
-			free(real);
+			free(clean);
 			errno = saved;
 			return false;
 		}
-		free(real);
+		free(clean);
 	}
 	folder_sort(folder, view->sort, view->descending);
 	return true;
@@ -150,21 +152,22 @@ bool view_go(struct view *view, const char *path, const char *select) {
  * folder left goes. */
 static bool walk(struct view *view, char ***from, size_t *from_count, char ***to,
 		size_t *to_count) {
-	if (*from_count == 0) {
-		return false;
-	}
-	char *target = (*from)[*from_count - 1];
 	char *left = view->folder.path != NULL ? strdup(view->folder.path) : NULL;
 	/* The folder just left is selected, so that Back lands where you were. */
 	const char *came = left != NULL ? path_base(left) : NULL;
 	char *parent = left != NULL ? path_parent(left) : NULL;
-	bool shown = load(view, target, parent != NULL && strcmp(parent, target) == 0 ? came : NULL);
-	if (shown) {
-		(*from_count)--;
-		free(target);
-		if (left != NULL) {
-			push(to, to_count, left);
+	bool shown = false;
+	while (*from_count > 0 && !shown) {
+		char *target = (*from)[--*from_count];
+		/* One that cannot be shown any more, or is the one shown, is passed
+		 * over. */
+		if (left == NULL || strcmp(target, left) != 0) {
+			shown = load(view, target, parent != NULL && strcmp(parent, target) == 0 ? came : NULL);
 		}
+		free(target);
+	}
+	if (shown && left != NULL) {
+		push(to, to_count, left);
 	}
 	free(parent);
 	free(left);

@@ -751,6 +751,47 @@ sleep 1
 kill "$ahead_pid" 2>/dev/null || true
 wait "$ahead_pid" 2>/dev/null || true
 
+# --- Folders that go, and links to folders ---------------------------------------
+nav=$home/nav
+mkdir -p "$nav/top/a/b/c" "$nav/top/x" "$nav/far/real"
+ln -s ../far/real "$nav/top/lnk"
+# enter <typed...> <name> <folder>: selects what is typed and enters it.
+enter() {
+	folder=$1
+	shift
+	press Escape Escape
+	at=$(mark nav)
+	press "$@" Return
+	expect_after nav "$at" "go $folder" "$folder to be entered"
+}
+files nav "$nav"
+enter "$nav/top" t o p
+enter "$nav/top/a" a
+enter "$nav/top/a/b" b
+enter "$nav/top/a/b/c" c
+# The folder shown goes, with those above it: the nearest one left is shown.
+at=$(mark nav)
+rm -r "$nav/top/a"
+expect_after nav "$at" "go $nav/top" "the nearest folder left to be shown"
+# Back passes over what is no longer there.
+enter "$nav/top/x" x
+at=$(mark nav)
+press alt+Up
+expect_after nav "$at" "go $nav/top" "Alt+Up"
+rm -r "$nav/top/x"
+sleep 0.4
+at=$(mark nav)
+press alt+Left
+expect_after nav "$at" "go $nav" "Back to pass over the folders that are gone"
+# A link to a folder is entered as what it is called, and Up leads back out.
+enter "$nav/top" t o p
+enter "$nav/top/lnk" l n k
+at=$(mark nav)
+press alt+Up
+expect_after nav "$at" "go $nav/top" "Up from a link to the folder the link is in"
+kill "$files_pid" 2>/dev/null || true
+wait "$files_pid" 2>/dev/null || true
+
 # --- Jobs, one behind another ----------------------------------------------------
 # Their work waits for the gate (TW_FILES_JOB_GATE) to be there, so that what
 # happens while a copy runs can be seen.
@@ -866,7 +907,7 @@ unset job_gate
 
 kill "$files_pid" 2>/dev/null || true
 wait "$files_pid" 2>/dev/null || true
-if grep -q 'Sanitizer\|runtime error' "$run_dir/fm.log" "$run_dir/ops.log" "$run_dir/thumbs.log" "$run_dir"/j[0-9].log; then
+if grep -q 'Sanitizer\|runtime error' "$run_dir/fm.log" "$run_dir/ops.log" "$run_dir/thumbs.log" "$run_dir"/j[0-9].log "$run_dir/nav.log"; then
 	fail "sanitizer report in tw-files"
 fi
 stop_tw

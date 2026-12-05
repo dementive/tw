@@ -1207,6 +1207,13 @@ Forward, and the maths of where each entry is. `files.c` is the window: the
 toolbar, the location bar, the side pane, the status bar, and what a key or
 a click does.
 
+**Where one is.** A folder is shown by the name it was reached by, cleaned of
+`.` and `..` (`path_clean()`) and not resolved: Up from a folder entered
+through a link leads to where the link is. What must know that two names are
+one folder (a paste into the folder copied from) compares device and inode.
+A folder removed while shown gives way to the nearest one above that is
+there, and Back and Forward pass over folders that cannot be shown any more.
+
 **Idle.** Nothing is polled. A folder is watched with one inotify descriptor
 on the folder shown; a burst of changes is one reload 150 ms after the first
 (`reload_ms`). A reload is a merge (`folder_merge()`): an entry that was there

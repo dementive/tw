@@ -9,5 +9,9 @@ const char *path_base(const char *path);
 char *path_parent(const char *path);
 /* `name` inside `folder`, in a new string. */
 char *path_join(const char *folder, const char *name);
+/* The path from the root, without ".", ".." and doubled slashes, in a new
+ * string; links in it are left as they are, so ".." after one leads back to
+ * the folder that holds it. */
+char *path_clean(const char *path);
 
 #endif

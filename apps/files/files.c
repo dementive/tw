@@ -228,11 +228,18 @@ static void go_up(void) {
 void reload(void) {
 	timer_set(TIMER_RELOAD, 0);
 	trash_full = trash_has_entries();
-	if (!view_reload(view)) {
-		/* The folder is gone: show where it was. */
-		char *up = view->folder.path != NULL ? path_parent(view->folder.path) : NULL;
-		if (up != NULL) {
-			go(up, NULL);
+	if (!view_reload(view) && view->folder.path != NULL && !view->folder.trash) {
+		/* The folder is gone: the nearest one above where it was is shown. */
+		char *up = strdup(view->folder.path);
+		while (up != NULL && strcmp(up, "/") != 0) {
+			char *parent = path_parent(up);
+			free(up);
+			up = parent;
+			if (up != NULL && view_go(view, up, NULL)) {
+				quick_close();
+				shown();
+				break;
+			}
 		}
 		free(up);
 	}

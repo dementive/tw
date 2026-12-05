@@ -110,9 +110,9 @@ Bugs:
 - [x] Rubber band: over-reads after a reload
 - [ ] Rubber band: loses what scrolls away, no scrolling at the edge
       (`files.c:1428`, `view.c:482`)
-- [ ] Back or Forward to a deleted folder sticks (`view.c:143`); a reload
-      climbs only one parent
-- [ ] Up from a followed link goes to the target's parent (`view.c:99`)
+- [x] Back or Forward to a deleted folder sticks; a reload climbs only one
+      parent
+- [x] Up from a followed link goes to the target's parent
 - [ ] The wheel jumps in the compact view (`view.c:370`) and does nothing in
       Open With (`files.c:1708`); sideways scrolling is ignored
       (`win.c:451`)

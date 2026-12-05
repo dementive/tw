@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "path.h"
 
@@ -24,4 +25,39 @@ char *path_join(const char *folder, const char *name) {
 		return NULL;
 	}
 	return path;
+}
+
+char *path_clean(const char *path) {
+	char *whole = NULL;
+	if (path[0] == '/') {
+		whole = strdup(path);
+	} else {
+		char *here = getcwd(NULL, 0);
+		whole = here != NULL ? path_join(here, path) : NULL;
+		free(here);
+	}
+	/* It only gets shorter, but for the root of nothing. */
+	char *clean = whole != NULL ? malloc(strlen(whole) + 2) : NULL;
+	if (clean == NULL) {
+		free(whole);
+		return NULL;
+	}
+	size_t used = 0;
+	char *rest = whole;
+	for (char *part; (part = strsep(&rest, "/")) != NULL;) {
+		if (strcmp(part, "..") == 0) {
+			while (used > 0 && clean[--used] != '/') {
+			}
+		} else if (part[0] != '\0' && strcmp(part, ".") != 0) {
+			clean[used++] = '/';
+			memcpy(clean + used, part, strlen(part));
+			used += strlen(part);
+		}
+	}
+	if (used == 0) {
+		clean[used++] = '/';
+	}
+	clean[used] = '\0';
+	free(whole);
+	return clean;
 }

@@ -504,8 +504,11 @@ static void paste_into(const char *folder) {
 	struct step *steps = steps_new(count);
 	size_t used = 0;
 	for (size_t i = 0; steps != NULL && i < count; i++) {
+		/* However each was reached: by a link or not. */
 		char *parent = path_parent(paths[i]);
-		bool same_folder = parent != NULL && strcmp(parent, folder) == 0;
+		struct stat from, to;
+		bool same_folder = parent != NULL && stat(parent, &from) == 0 && stat(folder, &to) == 0 &&
+			from.st_dev == to.st_dev && from.st_ino == to.st_ino;
 		free(parent);
 		char *target = NULL;
 		if (same_folder && cut) {

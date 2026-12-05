@@ -87,6 +87,18 @@ static void texts(void) {
 	joined = path_join("/", "b");
 	CHECK(strcmp(joined, "/b") == 0);
 	free(joined);
+	static const char *cleaned[][2] = {{"/a//b/./c/", "/a/b/c"}, {"/a/b/../c", "/a/c"},
+		{"/..", "/"}, {"/a/..", "/"}, {"/", "/"}, {"/a/b/../../..", "/"}, {"/.a/..b/...", "/.a/..b/..."}};
+	for (size_t i = 0; i < sizeof(cleaned) / sizeof(cleaned[0]); i++) {
+		char *clean = path_clean(cleaned[i][0]);
+		CHECK(clean != NULL && strcmp(clean, cleaned[i][1]) == 0);
+		free(clean);
+	}
+	char *here = getcwd(NULL, 0), *relative = path_clean("x/../y"), *expected = path_join(here, "y");
+	CHECK(relative != NULL && strcmp(relative, expected) == 0);
+	free(here);
+	free(relative);
+	free(expected);
 
 	/* Dates, in the time zone of the test. */
 	setenv("TZ", "UTC", 1);
