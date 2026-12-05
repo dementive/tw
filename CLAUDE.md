@@ -80,7 +80,7 @@ what it would do and starts nothing.
 | `data/tw-gpu`, `tw-power`, `tw-bluetooth` | The three commands that need root. Each comes with a root helper (`*-root`), a system unit (`*@.service.in`) and a polkit rule (`*.rules`) |
 | `data/` (rest) | udev rules, the Bluetooth blacklist, timer and service drop-in, the accessibility drop-in, the logind drop-in for the power key, the sleep keys and the lid, the Thunderbolt rule, the login-screen entry, the portal configuration, the D-Bus entry that starts `tw-notify`, and `post-install.sh`, which `meson install` runs to have the system read all of it |
 | `protocols/` | Protocol XML that wayland-protocols does not ship: copied from the pinned wlroots, and `tw-windows-v1.xml`, tw's own |
-| `tests/` | `lib.sh` starts tw headless with a private runtime directory and PATH; `client.c`, `keys.c`, `clip.c` and `capture.c` are the test programs, `radios.c` stands in for iwd and BlueZ; one `.sh` per area. [docs/testing.md](docs/testing.md) lists them |
+| `tests/` | `lib.sh` starts tw headless with a private runtime directory and PATH; `client.c`, `keys.c`, `clip.c` and `capture.c` are the test programs, `radios.c` stands in for iwd and BlueZ, `fuzz/` has libFuzzer targets for what reads files and messages; one `.sh` per area. [docs/testing.md](docs/testing.md) lists them |
 
 How it hangs together, in one paragraph; [docs/design.md](docs/design.md)
 has the rest. Each workspace is a strip of columns, each monitor has nine

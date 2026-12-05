@@ -764,6 +764,32 @@ test('dbus', executable(
 	include_directories: 'apps/common',
 ))
 
+# What reads files and messages from outside, under libFuzzer: built when
+# asked for, with clang, and run by hand (docs/testing.md).
+if get_option('fuzz')
+	fuzzed = {
+		'exif': ['apps/view/exif.c'],
+		'mesh': ['apps/view/mesh.c', 'apps/common/path.c'],
+		'dxf': ['apps/view/dxf.c', 'apps/common/path.c'],
+		'markdown': ['apps/view/markdown.c', 'apps/view/mdlive.c', 'apps/view/highlight.c'],
+		'bus': ['apps/common/bus.c'],
+		'mime': ['apps/common/mime.c', 'apps/common/path.c'],
+		'desktop': ['apps/files/apps.c', 'apps/common/mime.c', 'apps/common/path.c',
+			'apps/common/file.c', 'apps/common/proc.c', 'apps/common/trash.c'],
+	}
+	fuzz_args = ['-fsanitize=fuzzer,address,undefined', '-fno-sanitize-recover=all']
+	foreach name, sources : fuzzed
+		executable(
+			'fuzz-' + name,
+			['tests/fuzz/' + name + '.c'] + sources,
+			include_directories: ['tests/fuzz', 'apps/view', 'apps/files', 'apps/common'],
+			c_args: fuzz_args,
+			link_args: fuzz_args,
+			dependencies: [libm, md4c],
+		)
+	endforeach
+endif
+
 # A minimal client that reports the state the compositor gives it, and a tool
 # that presses keys through the virtual-keyboard protocol.
 test_client = executable(

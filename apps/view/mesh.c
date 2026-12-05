@@ -2,6 +2,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -134,10 +135,17 @@ static char *file_text(const char *path, size_t *size, char *error, size_t error
 }
 
 static uint32_t pack(float r, float g, float b) {
-	r = r < 0 ? 0 : r > 1 ? 1 : r;
-	g = g < 0 ? 0 : g > 1 ? 1 : g;
-	b = b < 0 ? 0 : b > 1 ? 1 : b;
+	/* Not a number counts as none of that colour. */
+	r = !(r > 0) ? 0 : r > 1 ? 1 : r;
+	g = !(g > 0) ? 0 : g > 1 ? 1 : g;
+	b = !(b > 0) ? 0 : b > 1 ? 1 : b;
 	return 0xffu << 24 | (uint32_t)(r * 255 + 0.5f) << 16 | (uint32_t)(g * 255 + 0.5f) << 8 | (uint32_t)(b * 255 + 0.5f);
+}
+
+/* A number a file gives as a count or a place: converting one that does not
+ * fit is undefined, so those that are none become more than any there is. */
+static size_t whole(double value) {
+	return value >= 0 && value < 0x1p52 ? (size_t)value : SIZE_MAX;
 }
 
 /* --- STL ---------------------------------------------------------------------------------------------- */
@@ -552,12 +560,17 @@ static bool ply_load(const char *path, struct soup *soup, struct meshdata *mesh,
 		.binary = binary, .big = big, .text = body};
 	for (int e = 0; e < element_count && !reader.failed; e++) {
 		struct ply_element *element = &elements[e];
+		if (element->property_count == 0) {
+			continue; /* nothing to read, however many it says there are */
+		}
 		bool is_vertex = strcmp(element->name, "vertex") == 0, is_face = strcmp(element->name, "face") == 0;
 		if (is_vertex) {
 			if (element->count > (size_t)mesh_triangles_max * 3) {
 				fail(error, error_length, "The PLY has too many vertices");
 				goto out;
 			}
+			free(vertices); /* of an element that was said before */
+			free(vertex_colours);
 			vertices = malloc(MAX(element->count, 1) * 3 * sizeof(float));
 			vertex_colours = calloc(MAX(element->count, 1), sizeof(uint32_t));
 			if (vertices == NULL || vertex_colours == NULL) {
@@ -573,12 +586,13 @@ static bool ply_load(const char *path, struct soup *soup, struct meshdata *mesh,
 			for (int p = 0; p < element->property_count; p++) {
 				const struct ply_property *property = &element->properties[p];
 				if (property->list) {
-					long count = (long)ply_value(&reader, property->count_type);
-					for (long k = 0; k < count && !reader.failed; k++) {
-						double value = ply_value(&reader, property->type);
+					size_t count = whole(ply_value(&reader, property->count_type));
+					count = count == SIZE_MAX ? 0 : count; /* less than none */
+					for (size_t k = 0; k < count && !reader.failed; k++) {
+						size_t value = whole(ply_value(&reader, property->type));
 						if (is_face && face_corners < 64 && (strcmp(property->name, "vertex_indices") == 0 ||
 								strcmp(property->name, "vertex_index") == 0)) {
-							face[face_corners++] = (long)value;
+							face[face_corners++] = value < LONG_MAX ? (long)value : -1;
 						}
 					}
 				} else {
@@ -826,7 +840,7 @@ static const struct json *json_get(const struct json *object, const char *key) {
 }
 
 static const struct json *json_at(const struct json *array, double index) {
-	if (array == NULL || array->kind != J_ARRAY || index < 0 || index >= (double)array->count) {
+	if (array == NULL || array->kind != J_ARRAY || !(index >= 0 && index < (double)array->count)) {
 		return NULL;
 	}
 	return &array->children[(size_t)index];
@@ -913,6 +927,9 @@ struct gltf {
 	struct gltf_buffer *buffers;
 	size_t buffer_count;
 	struct soup *soup;
+	/* The nodes are a tree: each is shown once, however often a file that is
+	 * wrong lists it, which could be more often than could ever be done. */
+	bool *shown;
 };
 
 /* Reads accessor `index` as floats (or an integer type as it is), `components` wide: into `out`, count values. */
@@ -922,25 +939,30 @@ static bool gltf_accessor(const struct gltf *g, double index, int want_component
 	if (accessor == NULL || view == NULL) {
 		return false;
 	}
-	int type = (int)json_number(json_get(accessor, "componentType"), 0);
+	size_t type = whole(json_number(json_get(accessor, "componentType"), 0));
 	const struct json *type_name = json_get(accessor, "type");
 	int components = type_name != NULL && type_name->string != NULL ? (strcmp(type_name->string, "SCALAR") == 0 ? 1 :
 		strcmp(type_name->string, "VEC2") == 0 ? 2 : strcmp(type_name->string, "VEC3") == 0 ? 3 :
 		strcmp(type_name->string, "VEC4") == 0 ? 4 : 0) : 0;
-	size_t n = (size_t)json_number(json_get(accessor, "count"), 0);
+	size_t n = whole(json_number(json_get(accessor, "count"), 0));
 	size_t component_size = type == 5120 || type == 5121 ? 1 : type == 5122 || type == 5123 ? 2 : type == 5125 || type == 5126 ? 4 : 0;
 	double buffer_index = json_number(json_get(view, "buffer"), -1);
-	if (components == 0 || component_size == 0 || buffer_index < 0 || (size_t)buffer_index >= g->buffer_count || n > (size_t)mesh_triangles_max * 3 ||
+	if (components == 0 || component_size == 0 || !(buffer_index >= 0 && buffer_index < (double)g->buffer_count) || n > (size_t)mesh_triangles_max * 3 ||
 			(want_components != 0 && components < want_components)) {
 		return false;
 	}
 	const struct gltf_buffer *buffer = &g->buffers[(size_t)buffer_index];
-	size_t offset = (size_t)json_number(json_get(view, "byteOffset"), 0) + (size_t)json_number(json_get(accessor, "byteOffset"), 0);
-	size_t stride = (size_t)json_number(json_get(view, "byteStride"), 0);
+	size_t of_view = whole(json_number(json_get(view, "byteOffset"), 0));
+	size_t of_accessor = whole(json_number(json_get(accessor, "byteOffset"), 0));
+	size_t stride = whole(json_number(json_get(view, "byteStride"), 0));
+	if (of_view > buffer->size || of_accessor > buffer->size - of_view || stride > 65536) {
+		return false;
+	}
+	size_t offset = of_view + of_accessor;
 	if (stride == 0) {
 		stride = component_size * (size_t)components;
 	}
-	if (n > 0 && (offset > buffer->size || (n - 1) * stride + component_size * (size_t)components > buffer->size - offset)) {
+	if (n > 0 && (n - 1) * stride + component_size * (size_t)components > buffer->size - offset) {
 		return false;
 	}
 	bool normalized = json_get(accessor, "normalized") != NULL && json_get(accessor, "normalized")->number != 0;
@@ -1032,7 +1054,7 @@ static void node_matrix(const struct json *node, float m[16]) {
 }
 
 static void gltf_primitive(const struct gltf *g, const struct json *primitive, const float m[16]) {
-	if ((int)json_number(json_get(primitive, "mode"), 4) != 4) {
+	if (json_number(json_get(primitive, "mode"), 4) != 4) {
 		return; /* lines and points are not shown */
 	}
 	const struct json *attributes = json_get(primitive, "attributes");
@@ -1073,7 +1095,7 @@ static void gltf_primitive(const struct gltf *g, const struct json *primitive, c
 		uint32_t c[3];
 		bool have_n = normals != NULL, valid = true;
 		for (int j = 0; j < 3; j++) {
-			size_t v = indexed ? (size_t)indices[t * 3 + (size_t)j] : t * 3 + (size_t)j;
+			size_t v = indexed ? whole(indices[t * 3 + (size_t)j]) : t * 3 + (size_t)j;
 			if (v >= position_count || (normals != NULL && v >= normal_count)) {
 				valid = false;
 				break;
@@ -1102,10 +1124,12 @@ static void gltf_primitive(const struct gltf *g, const struct json *primitive, c
 }
 
 static void gltf_node(const struct gltf *g, double index, const float parent[16], int depth) {
-	const struct json *node = json_at(json_get(g->root, "nodes"), index);
-	if (node == NULL || depth > 32) {
+	const struct json *nodes = json_get(g->root, "nodes");
+	const struct json *node = json_at(nodes, index);
+	if (node == NULL || depth > 32 || g->shown == NULL || g->shown[node - nodes->children]) {
 		return;
 	}
+	g->shown[node - nodes->children] = true;
 	float local[16], world[16];
 	node_matrix(node, local);
 	matrix_multiply(parent, local, world);
@@ -1179,6 +1203,9 @@ static bool gltf_load(const char *path, struct soup *soup, char *error, size_t e
 	}
 	free(folder);
 	/* The default scene's nodes, or the first scene's, or every node without a parent. */
+	const struct json *nodes = json_get(&root, "nodes");
+	size_t node_count = nodes != NULL && nodes->kind == J_ARRAY ? nodes->count : 0;
+	g.shown = calloc(node_count + 1, sizeof(*g.shown));
 	float identity[16];
 	matrix_identity(identity);
 	const struct json *scenes = json_get(&root, "scenes");
@@ -1189,11 +1216,24 @@ static bool gltf_load(const char *path, struct soup *soup, char *error, size_t e
 			gltf_node(&g, json_number(&roots->children[i], -1), identity, 0);
 		}
 	} else {
-		const struct json *nodes = json_get(&root, "nodes");
-		for (size_t i = 0; nodes != NULL && nodes->kind == J_ARRAY && i < nodes->count; i++) {
-			gltf_node(&g, (double)i, identity, 0);
+		bool *child = calloc(node_count + 1, sizeof(*child));
+		for (size_t i = 0; child != NULL && i < node_count; i++) {
+			const struct json *children = json_get(&nodes->children[i], "children");
+			for (size_t k = 0; children != NULL && children->kind == J_ARRAY && k < children->count; k++) {
+				const struct json *named = json_at(nodes, json_number(&children->children[k], -1));
+				if (named != NULL) {
+					child[named - nodes->children] = true;
+				}
+			}
 		}
+		for (size_t i = 0; child != NULL && i < node_count; i++) {
+			if (!child[i]) {
+				gltf_node(&g, (double)i, identity, 0);
+			}
+		}
+		free(child);
 	}
+	free(g.shown);
 	if (soup->count == 0) {
 		fail(error, error_length, "The glTF has no triangles it can show");
 	} else {

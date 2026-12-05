@@ -182,8 +182,13 @@ Bugs:
 
 ## 9. Keeping it that way
 
-- [ ] Fuzz targets for exif, mesh, dxf, markdown, bus, mime and desktop
-      entries; a pass of `gcc -fanalyzer` and `scan-build`
+- [x] Fuzz targets for exif, mesh, dxf, markdown, bus, mime and desktop
+      entries. Found and fixed: a PLY saying vertices twice leaked; a PLY
+      element with no properties, and a glTF node that is its own child,
+      loaded for ever; numbers in a PLY or glTF converted out of range; a
+      glTF with no scene showed children twice; `qsort(NULL)` with no
+      desktop entries
+- [ ] A pass of `gcc -fanalyzer` and `scan-build`
 - [ ] Test sleeps become waits for a log line (edit, idle, overview first)
 - [x] Compositor tests that failed now and then under load. `outputs`: a
       real bug, a column gliding into view was drawn on the monitor beside

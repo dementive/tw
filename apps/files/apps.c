@@ -193,7 +193,9 @@ void apps_load(struct apps *apps, const char *dirs) {
 		}
 		free(dir);
 	}
-	qsort(apps->list, apps->count, sizeof(*apps->list), by_name);
+	if (apps->count > 0) { /* none leaves no list to give qsort() */
+		qsort(apps->list, apps->count, sizeof(*apps->list), by_name);
+	}
 }
 
 void apps_free(struct apps *apps) {

@@ -96,6 +96,29 @@ A check that a test repeats must be a function or a command that reads
 anew each time: `wait_until "..." test "$(count ...)" -gt 1` reads once,
 before `wait_until` starts, and passes or times out on that one reading.
 
+## Fuzzing
+
+What reads files and messages from outside has a target in `tests/fuzz/`:
+Exif, meshes, drawings, Markdown, D-Bus messages, file types and desktop
+entries. They are not part of the test run: build and run them by hand
+after changing one of those readers, with clang.
+
+```sh
+CC=clang meson setup build-fuzz -Dfuzz=true
+ninja -C build-fuzz fuzz-mesh
+mkdir -p build-fuzz/corpus-mesh   # kept between runs; a few real files help
+build-fuzz/fuzz-mesh -max_total_time=300 -timeout=20 -rss_limit_mb=3000 \
+	-artifact_prefix=build-fuzz/ build-fuzz/corpus-mesh
+```
+
+A finding is written beside the corpus; give the target that file to see it
+again, and put the case in the reader's unit test with the fix. On
+2026-12-05, minutes to a quarter of an hour each, they found a leak, two
+loops that would not have ended and undefined number conversions, all in
+the mesh readers, and a null pointer given to `qsort()` for no desktop
+entries. A drawing can take a second or two under the sanitizers and
+700 MB, up to the segments it may hold.
+
 ## The budgets
 
 The three numbers at the bottom of `meson.build`, checked on the release

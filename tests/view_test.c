@@ -692,6 +692,55 @@ static void mesh_files(void) {
 	CHECK(mesh_load(path, &mesh, error, sizeof(error)) && mesh.triangles == 0 && mesh.points == 3 && mesh.upper[2] == 3 && mesh.lower[1] == -2);
 	mesh_free(&mesh);
 
+	/* A header that says vertices twice (the sanitizer sees what is dropped),
+	 * and one with a great many of something that has nothing in it, which is
+	 * not to be counted through. */
+	static const char twice[] = "ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n1 1 1\n";
+	write_file(root, "twice.ply", twice, strlen(twice));
+	snprintf(path, sizeof(path), "%s/twice.ply", root);
+	CHECK(mesh_load(path, &mesh, error, sizeof(error)) && mesh.points == 1);
+	mesh_free(&mesh);
+	static const char hollow[] = "ply\nformat ascii 1.0\nelement nothing 18446744073709551615\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n1 2 3\n";
+	write_file(root, "hollow.ply", hollow, strlen(hollow));
+	snprintf(path, sizeof(path), "%s/hollow.ply", root);
+	CHECK(mesh_load(path, &mesh, error, sizeof(error)) && mesh.points == 1 && mesh.upper[2] == 3);
+	mesh_free(&mesh);
+
+	/* Numbers that are no count and no place (the sanitizer sees them
+	 * converted): in a PLY's face, and in a glTF whose indices are floats. */
+	static const char absurd[] = "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nelement face 2\nproperty list float float vertex_indices\nend_header\n0 0 0\n1 0 0\n0 1 0\n3 0 1 1e300\n-5 0 1 2\n";
+	write_file(root, "absurd.ply", absurd, strlen(absurd));
+	snprintf(path, sizeof(path), "%s/absurd.ply", root);
+	mesh_load(path, &mesh, error, sizeof(error));
+	mesh_free(&mesh);
+	static const char below[] = "{\"meshes\":[{\"primitives\":[{\"mode\":1e300,\"attributes\":{\"POSITION\":0}},{\"attributes\":{\"POSITION\":0},\"indices\":1}]}],"
+		"\"nodes\":[{\"mesh\":0}],\"scenes\":[{\"nodes\":[0]}],"
+		"\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"SCALAR\"},{\"bufferView\":0,\"componentType\":1e300,\"count\":-1,\"type\":\"VEC3\"}],"
+		"\"bufferViews\":[{\"buffer\":0,\"byteLength\":36}],"
+		"\"buffers\":[{\"byteLength\":36,\"uri\":\"data:application/octet-stream;base64,AACAvwAAgL8AAIC/AACAvwAAgL8AAIC/AACAvwAAgL8AAIC/\"}]}";
+	write_file(root, "below.gltf", below, strlen(below));
+	snprintf(path, sizeof(path), "%s/below.gltf", root);
+	CHECK(!mesh_load(path, &mesh, error, sizeof(error)));
+
+	/* A node that is its own child several times over: shown once, not 4 to
+	 * the 32nd. And with no scene, a child listed before its parent is moved
+	 * by it and shown once. */
+#define TRIANGLE "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}]," \
+	"\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}]," \
+	"\"bufferViews\":[{\"buffer\":0,\"byteLength\":36}]," \
+	"\"buffers\":[{\"byteLength\":36,\"uri\":\"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA\"}]}"
+	static const char self[] = "{\"nodes\":[{\"mesh\":0,\"children\":[0,0,0,0]}],\"scenes\":[{\"nodes\":[0,0]}]," TRIANGLE;
+	write_file(root, "self.gltf", self, strlen(self));
+	snprintf(path, sizeof(path), "%s/self.gltf", root);
+	CHECK(mesh_load(path, &mesh, error, sizeof(error)) && mesh.triangles == 1);
+	mesh_free(&mesh);
+	static const char orphans[] = "{\"nodes\":[{\"mesh\":0},{\"translation\":[10,0,0],\"children\":[0]}]," TRIANGLE;
+	write_file(root, "orphans.gltf", orphans, strlen(orphans));
+	snprintf(path, sizeof(path), "%s/orphans.gltf", root);
+	CHECK(mesh_load(path, &mesh, error, sizeof(error)) && mesh.triangles == 1 && fabs(mesh.lower[0] - 10) < 1e-5);
+	mesh_free(&mesh);
+#undef TRIANGLE
+
 	/* glTF: a triangle in a data URI (base64), moved by its node; the same as GLB. */
 	static const char gltf[] = "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
 		"\"nodes\":[{\"mesh\":0,\"translation\":[10,0,0]}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"indices\":1,\"material\":0}]}],"
