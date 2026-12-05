@@ -22,10 +22,11 @@ monitors, then keeping it that way. A batch is done when its CI run is green.
 - [x] Codecs are meson features, on by default
 - [x] CI builds with every codec and with none, with warnings as errors, a
       release build too, daily, and opens an issue when it fails
-- [ ] `tests/gpu.sh` failed once in a loaded run (load about 50) and passed
-      24 runs after; the output of that run was lost
-- [ ] `tests/edit.sh` timed out once in a release run ("e to start editing")
-      and passed 20 runs after; the output of that run was lost
+- [x] `tests/gpu.sh` failed once in a loaded run (load about 50): it gave
+      programs set times to run beside each other; they wait on files now
+- [x] `tests/edit.sh` timed out once in a release run. Reproduced by running
+      the whole suite several times at once: waits of 5 s were too short for
+      a save syncing to a busy disk (and once for tw-lock starting); 20 s
 
 ## 2. Data loss, crashes, safety
 

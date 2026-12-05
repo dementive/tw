@@ -92,6 +92,10 @@ every time; so were the newer focus, lock, inhibitor, menu and fullscreen
 tests, the recorded window kept awake off screen, and the video window
 uncapped.
 
+A wait is up to 20 seconds, and a test that needs two programs to overlap
+makes them wait for a file of its own, not for a time: under load
+(`--repeat 8 --num-processes 40` is a good shake) times are guesses.
+
 A check that a test repeats must be a function or a command that reads
 anew each time: `wait_until "..." test "$(count ...)" -gt 1` reads once,
 before `wait_until` starts, and passes or times out on that one reading.
