@@ -1178,6 +1178,33 @@ static void thumbnails_and_icons(void) {
 	free(uri);
 	snprintf(command, sizeof(command), "%s/thumbnails/fail/tw-files/%s.png", cache, hex);
 	CHECK(access(command, R_OK) == 0);
+	/* One turned away because too many wait is asked for again later, not
+	 * given up for good; and those of a folder left behind are let go, so that
+	 * the next one's are made at once. */
+	snprintf(path, sizeof(path), "%s/slow-thumb", bin);
+	touch(bin, "slow-thumb", "#!/bin/sh\nexec /bin/sleep 20\n");
+	chmod(path, 0755);
+	thumbs_close();
+	snprintf(script, sizeof(script), "[Thumbnailer Entry]\nExec=%s %%i %%o\nMimeType=application/x-slow;\n", path);
+	snprintf(path, sizeof(path), "%s/thumbnailers", data);
+	touch(path, "slow.thumbnailer", script);
+	thumbs_init(on_change);
+	int turned_away = 0;
+	for (int i = 0; i < 270; i++) {
+		char name[32];
+		snprintf(name, sizeof(name), "%d.slow", i);
+		touch(files, name, "x");
+		snprintf(path, sizeof(path), "%s/%s", files, name);
+		stat(path, &info);
+		CHECK(thumb_get(path, "application/x-slow", info.st_mtime, info.st_size, 100, &state) == NULL);
+		turned_away += state == THUMB_NONE;
+	}
+	CHECK(turned_away == 0 && proc_busy() == 3 + 256);
+	thumbs_leave();
+	CHECK(proc_busy() == 3 && thumbs_busy());
+	CHECK(thumb_get(path, "application/x-slow", info.st_mtime, info.st_size, 100, &state) == NULL &&
+		state == THUMB_PENDING && proc_busy() == 4);
+	thumbs_cancel();
 	/* Giving up on what has not been made leaves nothing behind. */
 	snprintf(path, sizeof(path), "%s/b.png", files);
 	touch(files, "b.png", "pretend");

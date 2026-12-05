@@ -410,6 +410,21 @@ void proc_at_once(size_t count) {
 	at_once = count < 1 ? 1 : count > slots ? slots : count;
 }
 
+void proc_forget(void (*done)(enum proc_end end, const char *output, void *data),
+		void (*dropped)(void *data)) {
+	size_t kept = 0;
+	for (size_t i = 0; i < waiting_count; i++) {
+		if (waiting[i].done != done) {
+			waiting[kept++] = waiting[i];
+			continue;
+		}
+		void *data = waiting[i].data;
+		job_free(&waiting[i]);
+		dropped(data);
+	}
+	waiting_count = kept;
+}
+
 void proc_cancel(void) {
 	for (size_t i = 0; i < waiting_count; i++) {
 		job_free(&waiting[i]);

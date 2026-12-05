@@ -751,6 +751,43 @@ sleep 1
 kill "$ahead_pid" 2>/dev/null || true
 wait "$ahead_pid" 2>/dev/null || true
 
+# Thumbnails not yet made for a folder that is left do not hold up those of the
+# one gone to.
+slow=$run_dir/slowdata
+mkdir -p "$slow/mime" "$slow/thumbnailers" "$home/slow/many" "$home/slow/quick"
+cp "$data/mime/globs2" "$slow/mime/"
+{
+	printf '%s\n' '#!/bin/sh'
+	printf '%s\n' "echo \"\$1\" >>\"$run_dir/slow-ran\""
+	printf '%s\n' 'case $1 in */many/*) /bin/sleep 2 ;; esac'
+	printf '%s\n' "printf '$png' >\"\$2\""
+} >"$run_dir/slow-thumb"
+chmod +x "$run_dir/slow-thumb"
+printf '[Thumbnailer Entry]\nExec=%s %%i %%o %%s\nMimeType=image/png;\n' "$run_dir/slow-thumb" >"$slow/thumbnailers/test.thumbnailer"
+n=0
+while [ "$n" -lt 40 ]; do
+	printf 'not really a picture %s' "$n" >"$home/slow/many/p$(printf %02d "$n").png"
+	n=$((n + 1))
+done
+printf 'another' >"$home/slow/quick/q.png"
+: >"$run_dir/slow-ran"
+env XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 PATH="$bin_dir" \
+	HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_DATA_HOME="$home/.local/share" \
+	XDG_DATA_DIRS="$slow" XDG_CACHE_HOME="$run_dir/cache3" TW_MOUNTINFO="$run_dir/mountinfo" \
+	"$files_bin" -d "$home/slow/many" >"$run_dir/leave.log" 2>&1 &
+leave_pid=$!
+client_pids="$client_pids $leave_pid"
+expect_said leave keyboard "the window on the slow folder"
+wait_until "thumbnails of the slow folder to be started" grep -q many "$run_dir/slow-ran"
+press alt+Up
+expect_said leave "go $home/slow" "the folder above"
+at=$(mark leave)
+press q u i Return
+expect_after leave "$at" "go $home/slow/quick" "the other folder"
+wait_until "its thumbnail to be made at once" grep -q "q.png" "$run_dir/slow-ran"
+kill "$leave_pid" 2>/dev/null || true
+wait "$leave_pid" 2>/dev/null || true
+
 # --- Folders that go, and links to folders ---------------------------------------
 # The window of the sections above is closed: those below are alone.
 kill "$files_pid" 2>/dev/null || true
@@ -970,7 +1007,7 @@ unset job_gate
 
 kill "$files_pid" 2>/dev/null || true
 wait "$files_pid" 2>/dev/null || true
-if grep -q 'Sanitizer\|runtime error' "$run_dir/fm.log" "$run_dir/ops.log" "$run_dir/thumbs.log" "$run_dir"/j[0-9].log "$run_dir/nav.log" "$run_dir/odd.log" "$run_dir/wheel.log" "$run_dir/list.log"; then
+if grep -q 'Sanitizer\|runtime error' "$run_dir/fm.log" "$run_dir/ops.log" "$run_dir/thumbs.log" "$run_dir"/j[0-9].log "$run_dir/nav.log" "$run_dir/odd.log" "$run_dir/wheel.log" "$run_dir/list.log" "$run_dir/leave.log"; then
 	fail "sanitizer report in tw-files"
 fi
 stop_tw

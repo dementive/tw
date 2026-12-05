@@ -24,6 +24,9 @@ const struct image *look_named(const char *name, int px);
 /* Starts the thumbnail of an entry just off the screen, so that it is there by
  * the time it is scrolled to. */
 void look_prefetch(const struct folder *folder, struct entry *entry, int px);
+/* Another folder, `folder`, is shown: thumbnails waited for elsewhere are let
+ * go, and those of this one asked for anew. */
+void look_leave(struct folder *folder);
 /* What was being made is ready or failed: asks again for the entries that
  * waited. */
 void look_retry(struct folder *folder);

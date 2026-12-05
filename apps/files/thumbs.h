@@ -42,6 +42,9 @@ struct image *thumb_get(const char *path, const char *mime, time_t mtime, off_t 
 /* Starts making the thumbnail of a file that is about to be shown, if there is
  * none and one can be made; does nothing if there is one. */
 void thumb_prefetch(const char *path, const char *mime, time_t mtime, off_t size, int box);
+/* Gives up on what has not been started, for a folder left behind; what is
+ * being made is finished. */
+void thumbs_leave(void);
 /* Gives up on what is not made yet. */
 void thumbs_cancel(void);
 /* True while any is being made. */

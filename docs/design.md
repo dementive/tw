@@ -1364,7 +1364,10 @@ its thumbnail, scaled to the box, until it is more than a screen from
 view. A screenful either side of the window is asked for ahead too
 (`look_prefetch()`: only the missing ones are started, the cached are not
 read), so that thumbnails are there by the time they are scrolled to; not
-the whole folder. Nothing runs when nothing is being made.
+the whole folder. Another folder or tab shown lets go of those not yet
+started, so its own do not wait behind them; one turned away because 256
+wait already is asked for again as others finish. Nothing runs when nothing
+is being made.
 
 **Tabs.** A tab is a `struct view` of its own (its folder, history, zoom,
 sort, selection, scroll), so each is a whole view and the one shown is

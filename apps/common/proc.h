@@ -56,6 +56,10 @@ void proc_wait(int limit_ms);
 size_t proc_busy(void);
 /* How many run at once: 3 unless said, 8 at most. */
 void proc_at_once(size_t count);
+/* Forgets what waits its turn and would have told `done`: `dropped` is called
+ * with each one's data instead. What runs goes on. */
+void proc_forget(void (*done)(enum proc_end end, const char *output, void *data),
+	void (*dropped)(void *data));
 /* Ends what is running (but for proc_run_lasting()'s) and forgets what is
  * waiting. */
 void proc_cancel(void);

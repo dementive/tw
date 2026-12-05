@@ -116,8 +116,8 @@ Bugs:
 - [x] The wheel jumps in the compact view and does nothing in Open With;
       sideways scrolling is ignored (in `tw-files`; `tw-view` takes it in
       batch 6 if it wants it)
-- [ ] Thumbnails stop after leaving a big folder: the queue of 256 fills and
-      what was waiting is not given up (`common/proc.c`, `look.c`)
+- [x] Thumbnails stop after leaving a big folder: the queue of 256 fills and
+      what was waiting is not given up
 - [x] A file that will not open says nothing (where no program is listed for
       it, or `xdg-open` is missing; one listed that then fails stays silent,
       since `xdg-open` runs for as long as what it opens)

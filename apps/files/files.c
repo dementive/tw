@@ -195,6 +195,7 @@ static void shown(void) {
 	timer_set(TIMER_RELOAD, 0);
 	watch_folder();
 	title_update();
+	look_leave(&view->folder);
 	say("go %s", view->folder.path);
 	win_redraw();
 }

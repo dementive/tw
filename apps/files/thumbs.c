@@ -534,10 +534,15 @@ static struct image *lookup(const char *path, const char *mime, time_t mtime, of
 	free(fail_dir);
 	char **words = exec_words(thumbnailer->exec, path, request->uri, temporary, pixels);
 	if (request->name == NULL || request->class_dir == NULL || request->final == NULL || words == NULL ||
-			words[0] == NULL || !proc_run((const char *const *)words, thumbnailer_limit_ms, 0, request_finish,
-				request)) {
+			words[0] == NULL) {
 		request_free(request);
 		request = NULL;
+	} else if (!proc_run((const char *const *)words, thumbnailer_limit_ms, 0, request_finish, request)) {
+		/* Too many wait their turn: it is asked for again once some are
+		 * done. */
+		request_free(request);
+		request = NULL;
+		*state = THUMB_PENDING;
 	}
 	for (size_t i = 0; words != NULL && words[i] != NULL; i++) {
 		free(words[i]);
@@ -564,6 +569,23 @@ struct image *thumb_get(const char *path, const char *mime, time_t mtime, off_t 
 void thumb_prefetch(const char *path, const char *mime, time_t mtime, off_t size, int box) {
 	enum thumb_state state;
 	lookup(path, mime, mtime, size, box, &state, false);
+}
+
+/* Takes a request off the list of those waited for. */
+static void request_dropped(void *data) {
+	struct request *request = data;
+	for (struct request **at = &pending; *at != NULL; at = &(*at)->next) {
+		if (*at == request) {
+			*at = request->next;
+			break;
+		}
+	}
+	unlink(request->temporary);
+	request_free(request);
+}
+
+void thumbs_leave(void) {
+	proc_forget(request_finish, request_dropped);
 }
 
 void thumbs_cancel(void) {

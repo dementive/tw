@@ -200,6 +200,14 @@ void look_retry(struct folder *folder) {
 	}
 }
 
+void look_leave(struct folder *folder) {
+	thumbs_leave();
+	look_retry(folder);
+	for (size_t i = 0; i < folder->count; i++) {
+		folder->entries[i].prefetch_px = 0;
+	}
+}
+
 void look_release(struct folder *folder) {
 	for (size_t i = 0; i < folder->count; i++) {
 		struct entry *entry = &folder->entries[i];
