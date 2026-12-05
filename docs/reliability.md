@@ -65,11 +65,10 @@ monitors, then keeping it that way. A batch is done when its CI run is green.
 
 ## 4. Shared app foundations
 
-- [ ] `apps/common/seat.c`: keyboard, repeat, pointer, scroll for box, win,
-      lock and notify. Fixes: a touchpad scrolls far too fast
-      (`box.c:328`); repeats replayed freeze the box (`box.c:547`); Shift or
-      Ctrl pressed stops a repeat; Caps Lock breaks Ctrl shortcuts
-      (`box.c:215`); no dead or compose keys
+- [x] `apps/common/seat.c` and `keys.c`: keyboard, repeat, pointer, scroll
+      for box, win, lock and notify. Fixes: a touchpad scrolls far too fast;
+      repeats replayed freeze the box; Shift or Ctrl pressed stops a repeat;
+      Caps Lock breaks Ctrl shortcuts; no dead or compose keys
 - [ ] `apps/common/surface.c`: registry, buffers, scale, outputs going,
       closing after dispatch; fixes the leaks at `notify.c:712`, `box.c:175`
 - [ ] `apps/common/proc.c`: finding and starting programs, commands run

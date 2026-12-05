@@ -9,15 +9,15 @@
 #include <signal.h>
 #include <string.h>
 #include <sys/file.h>
-#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/timerfd.h>
 #include <unistd.h>
 #include <wayland-client.h>
 
 #include "box.h"
-#include "cursor-shape-v1-client-protocol.h"
 #include "fractional-scale-v1-client-protocol.h"
+#include "keys.h"
+#include "seat.h"
 #include "viewporter-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "xdg-activation-v1-client-protocol.h"
@@ -42,15 +42,10 @@ static struct wl_display *display;
 static struct wl_registry *registry;
 static struct wl_compositor *compositor;
 static struct wl_shm *shm;
-static struct wl_seat *seat;
-static struct wl_keyboard *keyboard;
-static struct wl_pointer *pointer;
 static struct zwlr_layer_shell_v1 *layer_shell;
 static struct wp_viewporter *viewporter;
 static struct wp_fractional_scale_manager_v1 *scale_manager;
 static struct xdg_activation_v1 *activation;
-static struct wp_cursor_shape_manager_v1 *cursor_shapes;
-static struct wp_cursor_shape_device_v1 *cursor;
 
 static struct wl_surface *surface;
 static struct zwlr_layer_surface_v1 *layer_surface;
@@ -60,8 +55,7 @@ static struct wl_buffer *buffer;
 static bool configured, dirty, running;
 static bool closed; /* the compositor closed the box; acted on after the dispatch */
 static uint32_t scale = 120; /* of the screen the box is on, in 120ths */
-static uint32_t last_serial; /* of the last key or click */
-static int timer_fd = -1, repeat_fd = -1;
+static int timer_fd = -1;
 
 int box_px(int logical) {
 	return (logical * (int)scale + 60) / 120;
@@ -75,18 +69,11 @@ void box_quit(void) {
 	running = false;
 }
 
-static void arm(int fd, int first_ms, int every_ms) {
-	struct itimerspec spec = {
-		.it_value = {first_ms / 1000, (long)(first_ms % 1000) * 1000000},
-		.it_interval = {every_ms / 1000, (long)(every_ms % 1000) * 1000000},
-	};
-	if (fd >= 0) {
-		timerfd_settime(fd, 0, &spec, NULL);
-	}
-}
-
 void box_timer(int ms) {
-	arm(timer_fd, ms, 0);
+	struct itimerspec spec = {.it_value = {ms / 1000, (long)(ms % 1000) * 1000000}};
+	if (timer_fd >= 0) {
+		timerfd_settime(timer_fd, 0, &spec, NULL);
+	}
 }
 
 /* --- The picture ------------------------------------------------------------- */
@@ -193,156 +180,43 @@ void box_open(void) {
 	wl_surface_commit(surface);
 }
 
-/* --- Keys -------------------------------------------------------------------- */
-
-static struct xkb_context *xkb;
-static struct xkb_keymap *keymap;
-static struct xkb_state *xkb_state;
-static int repeat_rate = 25, repeat_delay = 600;
-static uint32_t repeat_key;
-static bool repeating; /* the key being handed on is one held down */
+/* --- Keys and the mouse ------------------------------------------------------ */
 
 bool box_repeated(void) {
-	return repeating;
+	return keys_repeated();
 }
 
-static void key_handle(uint32_t code) {
-	char text[16];
-	int length = xkb_state_key_get_utf8(xkb_state, code, text, sizeof(text));
-	if (length <= 0 || length >= (int)sizeof(text) || (unsigned char)text[0] < 0x20 ||
-			text[0] == 0x7f) {
-		text[0] = '\0';
-	}
-	bool ctrl = xkb_state_mod_name_is_active(xkb_state, XKB_MOD_NAME_CTRL,
-		XKB_STATE_MODS_EFFECTIVE) > 0;
-	bool alt = xkb_state_mod_name_is_active(xkb_state, XKB_MOD_NAME_ALT,
-		XKB_STATE_MODS_EFFECTIVE) > 0;
-	app->key(xkb_state_key_get_one_sym(xkb_state, code), text, ctrl, alt);
+static void key(xkb_keysym_t sym, const char *text, unsigned mods) {
+	app->key(sym, text, (mods & KEYS_CTRL) != 0, (mods & KEYS_ALT) != 0);
 }
 
-static void keyboard_keymap(void *data, struct wl_keyboard *wl_keyboard, uint32_t format,
-		int32_t fd, uint32_t size) {
-	char *text = format == WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 ?
-		mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0) : MAP_FAILED;
-	close(fd);
-	if (text == MAP_FAILED) {
-		return;
-	}
-	struct xkb_keymap *made = xkb_keymap_new_from_string(xkb, text,
-		XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
-	munmap(text, size);
-	if (made == NULL) {
-		return;
-	}
-	xkb_state_unref(xkb_state);
-	xkb_keymap_unref(keymap);
-	keymap = made;
-	xkb_state = xkb_state_new(keymap);
-}
-
-static void keyboard_enter(void *data, struct wl_keyboard *wl_keyboard, uint32_t serial,
-		struct wl_surface *entered, struct wl_array *keys) {
-	last_serial = serial;
+static void keyboard_entered(void) {
 	say("keyboard");
 }
 
-static void keyboard_leave(void *data, struct wl_keyboard *wl_keyboard, uint32_t serial,
-		struct wl_surface *left) {
-	repeat_key = 0;
-	arm(repeat_fd, 0, 0);
-}
-
-static void keyboard_key(void *data, struct wl_keyboard *wl_keyboard, uint32_t serial,
-		uint32_t time, uint32_t key, uint32_t state) {
-	if (xkb_state == NULL) {
-		return;
-	}
-	uint32_t code = key + 8; /* evdev to XKB */
-	if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
-		last_serial = serial;
-		key_handle(code);
-		/* Held, it repeats by the compositor's settings, until let go. */
-		bool repeats = repeat_rate > 0 && xkb_keymap_key_repeats(keymap, code);
-		repeat_key = repeats ? code : 0;
-		arm(repeat_fd, repeats ? (repeat_delay > 0 ? repeat_delay : 1) : 0,
-			repeats ? 1000 / repeat_rate : 0);
-	} else if (code == repeat_key) {
-		repeat_key = 0;
-		arm(repeat_fd, 0, 0);
-	}
-}
-
-static void keyboard_modifiers(void *data, struct wl_keyboard *wl_keyboard, uint32_t serial,
-		uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group) {
-	if (xkb_state != NULL) {
-		xkb_state_update_mask(xkb_state, depressed, latched, locked, 0, 0, group);
-	}
-}
-
-static void keyboard_repeat_info(void *data, struct wl_keyboard *wl_keyboard,
-		int32_t rate, int32_t delay) {
-	repeat_rate = rate;
-	repeat_delay = delay;
-}
-
-static const struct wl_keyboard_listener keyboard_listener = {
-	.keymap = keyboard_keymap,
-	.enter = keyboard_enter,
-	.leave = keyboard_leave,
-	.key = keyboard_key,
-	.modifiers = keyboard_modifiers,
-	.repeat_info = keyboard_repeat_info,
+static const struct keys_app keys = {
+	.key = key,
+	.entered = keyboard_entered,
 };
 
-/* --- The mouse --------------------------------------------------------------- */
-
-static wl_fixed_t pointer_x, pointer_y;
-
-static void pointer_enter(void *data, struct wl_pointer *wl_pointer, uint32_t serial,
-		struct wl_surface *entered, wl_fixed_t x, wl_fixed_t y) {
-	pointer_x = x;
-	pointer_y = y;
-	/* The cursor is ours to set on entering, or it stays as the window
-	 * below left it. A named one needs no cursor theme. */
-	if (cursor == NULL && cursor_shapes != NULL) {
-		cursor = wp_cursor_shape_manager_v1_get_pointer(cursor_shapes, wl_pointer);
-	}
-	if (cursor != NULL) {
-		wp_cursor_shape_device_v1_set_shape(cursor, serial, WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
+static void button(int x, int y, uint32_t which, bool pressed) {
+	if (which == BTN_LEFT && pressed && app->click != NULL) {
+		app->click(x, y);
 	}
 }
 
-static void pointer_leave(void *data, struct wl_pointer *wl_pointer, uint32_t serial,
-		struct wl_surface *left) {
-}
-
-static void pointer_motion(void *data, struct wl_pointer *wl_pointer, uint32_t time,
-		wl_fixed_t x, wl_fixed_t y) {
-	pointer_x = x;
-	pointer_y = y;
-}
-
-static void pointer_button(void *data, struct wl_pointer *wl_pointer, uint32_t serial,
-		uint32_t time, uint32_t button, uint32_t state) {
-	if (button == BTN_LEFT && state == WL_POINTER_BUTTON_STATE_PRESSED && app->click != NULL) {
-		last_serial = serial;
-		app->click(wl_fixed_to_int(pointer_x), wl_fixed_to_int(pointer_y));
+static void scroll(int x, int y, int steps, bool wheel) {
+	if (app->scroll != NULL) {
+		app->scroll(x, y, steps);
 	}
 }
 
-static void pointer_axis(void *data, struct wl_pointer *wl_pointer, uint32_t time,
-		uint32_t axis, wl_fixed_t value) {
-	if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL && value != 0 && app->scroll != NULL) {
-		app->scroll(wl_fixed_to_int(pointer_x), wl_fixed_to_int(pointer_y), value > 0 ? 1 : -1);
-	}
-}
-
-static const struct wl_pointer_listener pointer_listener = {
-	.enter = pointer_enter,
-	.leave = pointer_leave,
-	.motion = pointer_motion,
-	.button = pointer_button,
-	.axis = pointer_axis,
+static const struct seat_app seat = {
+	.keyboard = keys_listen,
+	.button = button,
+	.scroll = scroll,
+	/* A step for each of these a finger goes: a little under a row. */
+	.finger_step = 24,
 };
 
 /* --- Activation tokens ------------------------------------------------------- */
@@ -364,31 +238,12 @@ void box_token(void (*done)(const char *token)) {
 	}
 	struct xdg_activation_token_v1 *token = xdg_activation_v1_get_activation_token(activation);
 	xdg_activation_token_v1_add_listener(token, &token_listener, (void *)done);
-	xdg_activation_token_v1_set_serial(token, last_serial, seat);
+	xdg_activation_token_v1_set_serial(token, seat_serial(), seat_get());
 	xdg_activation_token_v1_set_surface(token, surface);
 	xdg_activation_token_v1_commit(token);
 }
 
 /* --- The connection ---------------------------------------------------------- */
-
-static void seat_capabilities(void *data, struct wl_seat *wl_seat, uint32_t capabilities) {
-	if ((capabilities & WL_SEAT_CAPABILITY_KEYBOARD) != 0 && keyboard == NULL) {
-		keyboard = wl_seat_get_keyboard(wl_seat);
-		wl_keyboard_add_listener(keyboard, &keyboard_listener, NULL);
-	}
-	if ((capabilities & WL_SEAT_CAPABILITY_POINTER) != 0 && pointer == NULL) {
-		pointer = wl_seat_get_pointer(wl_seat);
-		wl_pointer_add_listener(pointer, &pointer_listener, NULL);
-	}
-}
-
-static void seat_name(void *data, struct wl_seat *wl_seat, const char *name) {
-}
-
-static const struct wl_seat_listener seat_listener = {
-	.capabilities = seat_capabilities,
-	.name = seat_name,
-};
 
 static void registry_global(void *data, struct wl_registry *from, uint32_t name,
 		const char *interface, uint32_t version) {
@@ -396,10 +251,8 @@ static void registry_global(void *data, struct wl_registry *from, uint32_t name,
 		compositor = wl_registry_bind(from, name, &wl_compositor_interface, 4);
 	} else if (strcmp(interface, wl_shm_interface.name) == 0) {
 		shm = wl_registry_bind(from, name, &wl_shm_interface, 1);
-	} else if (strcmp(interface, wl_seat_interface.name) == 0 && seat == NULL && version >= 4) {
-		/* 4: the keyboard says how keys repeat. */
-		seat = wl_registry_bind(from, name, &wl_seat_interface, 4);
-		wl_seat_add_listener(seat, &seat_listener, NULL);
+	} else if (seat_global(&seat, from, name, interface, version)) {
+		return;
 	} else if (strcmp(interface, zwlr_layer_shell_v1_interface.name) == 0) {
 		layer_shell = wl_registry_bind(from, name, &zwlr_layer_shell_v1_interface, 1);
 	} else if (strcmp(interface, wp_viewporter_interface.name) == 0) {
@@ -409,9 +262,6 @@ static void registry_global(void *data, struct wl_registry *from, uint32_t name,
 			&wp_fractional_scale_manager_v1_interface, 1);
 	} else if (strcmp(interface, xdg_activation_v1_interface.name) == 0) {
 		activation = wl_registry_bind(from, name, &xdg_activation_v1_interface, 1);
-	} else if (strcmp(interface, wp_cursor_shape_manager_v1_interface.name) == 0) {
-		cursor_shapes = wl_registry_bind(from, name,
-			&wp_cursor_shape_manager_v1_interface, 1);
 	} else if (app->global != NULL) {
 		app->global(from, name, interface, version);
 	}
@@ -428,9 +278,8 @@ static const struct wl_registry_listener registry_listener = {
 bool box_connect(const struct box_app *with, bool say_more) {
 	app = with;
 	verbose = say_more;
-	xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+	bool keys_ready = keys_open(&keys);
 	timer_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
-	repeat_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
 	display = wl_display_connect(NULL);
 	if (display == NULL) {
 		fprintf(stderr, "%s: no Wayland compositor\n", program_invocation_short_name);
@@ -439,7 +288,7 @@ bool box_connect(const struct box_app *with, bool say_more) {
 	registry = wl_display_get_registry(display);
 	wl_registry_add_listener(registry, &registry_listener, NULL);
 	if (wl_display_roundtrip(display) < 0 || compositor == NULL || shm == NULL ||
-			seat == NULL || layer_shell == NULL || xkb == NULL) {
+			seat_get() == NULL || layer_shell == NULL || !keys_ready) {
 		fprintf(stderr, "%s: this compositor has no layer shell\n", program_invocation_short_name);
 		return false;
 	}
@@ -523,7 +372,7 @@ void box_run(void) {
 		}
 		struct pollfd fds[3 + LENGTH(watched)] = {
 			{wl_display_get_fd(display), POLLIN, 0},
-			{repeat_fd, POLLIN, 0},
+			{keys_fd(), POLLIN, 0},
 			{timer_fd, POLLIN, 0},
 		};
 		for (size_t i = 0; i < LENGTH(watched); i++) {
@@ -547,13 +396,8 @@ void box_run(void) {
 			}
 		}
 		uint64_t fired;
-		if ((fds[1].revents & POLLIN) != 0 &&
-				read(repeat_fd, &fired, sizeof(fired)) == sizeof(fired)) {
-			repeating = true;
-			while (fired-- > 0 && running && repeat_key != 0) {
-				key_handle(repeat_key);
-			}
-			repeating = false;
+		if ((fds[1].revents & POLLIN) != 0 && running) {
+			keys_repeat();
 		}
 		if ((fds[2].revents & POLLIN) != 0 &&
 				read(timer_fd, &fired, sizeof(fired)) == sizeof(fired) && app->timer != NULL) {
@@ -571,14 +415,14 @@ void box_disconnect(void) {
 	if (display != NULL) {
 		box_close();
 		struct wl_proxy *proxies[] = {
-			(struct wl_proxy *)cursor, (struct wl_proxy *)pointer, (struct wl_proxy *)keyboard,
-			(struct wl_proxy *)seat, (struct wl_proxy *)compositor, (struct wl_proxy *)shm,
+			(struct wl_proxy *)compositor, (struct wl_proxy *)shm,
 			(struct wl_proxy *)layer_shell, (struct wl_proxy *)viewporter,
 			(struct wl_proxy *)scale_manager, (struct wl_proxy *)activation,
-			(struct wl_proxy *)cursor_shapes, (struct wl_proxy *)registry,
+			(struct wl_proxy *)registry,
 		};
 		/* Only our side of each: the compositor drops its own with the
 		 * connection. */
+		seat_finish();
 		for (size_t i = 0; i < LENGTH(proxies); i++) {
 			if (proxies[i] != NULL) {
 				wl_proxy_destroy(proxies[i]);
@@ -588,18 +432,10 @@ void box_disconnect(void) {
 		wl_display_disconnect(display);
 		display = NULL;
 	}
-	xkb_state_unref(xkb_state);
-	xkb_keymap_unref(keymap);
-	xkb_context_unref(xkb);
-	xkb_state = NULL;
-	keymap = NULL;
-	xkb = NULL;
+	keys_close();
 	if (timer_fd >= 0) {
 		close(timer_fd);
 	}
-	if (repeat_fd >= 0) {
-		close(repeat_fd);
-	}
-	timer_fd = repeat_fd = -1;
+	timer_fd = -1;
 	font_close();
 }

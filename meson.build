@@ -397,6 +397,8 @@ endforeach
 if apps_draw
 	tw_launch = executable(
 		'tw-launch',
+		'apps/common/keys.c',
+		'apps/common/seat.c',
 		'apps/launch/launch.c',
 		'apps/common/box.c',
 		'apps/common/draw.c',
@@ -409,6 +411,8 @@ if apps_draw
 	# place; tw runs it with --apply to put back what it kept.
 	tw_monitors = executable(
 		'tw-monitors',
+		'apps/common/keys.c',
+		'apps/common/seat.c',
 		'apps/monitors/monitors.c',
 		'apps/common/box.c',
 		'apps/common/draw.c',
@@ -423,6 +427,8 @@ if apps_draw
 	# session in one box (Mod+Escape). Speaks D-Bus to iwd and BlueZ itself.
 	tw_control = executable(
 		'tw-control',
+		'apps/common/keys.c',
+		'apps/common/seat.c',
 		'apps/control/control.c',
 		'apps/control/parse.c',
 		'apps/common/box.c',
@@ -447,6 +453,8 @@ if apps_draw
 	# its own folder, thumbnail and trash handling; no daemon.
 	tw_files = executable(
 		'tw-files',
+		'apps/common/keys.c',
+		'apps/common/seat.c',
 		'apps/files/actions.c',
 		'apps/files/apps.c',
 		'apps/files/bookmarks.c',
@@ -482,7 +490,9 @@ if apps_draw
 	# on the libraries found; one that is not there only turns its format off.
 	tw_view = executable(
 		'tw-view',
-		view_libraries.has_key('mpv') ? files('apps/view/videofiles.c') : [],
+		view_libraries.has_key('mpv') ? files('apps/common/keys.c',
+		'apps/common/seat.c',
+		'apps/view/videofiles.c') : [],
 		'apps/view/main.c',
 		'apps/view/core.c',
 		'apps/view/text.c',
@@ -526,6 +536,8 @@ if apps_draw
 	pam = dependency('pam', version: '>=1.6.0')
 	tw_lock = executable(
 		'tw-lock',
+		'apps/common/keys.c',
+		'apps/common/seat.c',
 		'apps/lock/lock.c',
 		'apps/common/draw.c',
 		client_header['ext-session-lock-v1'],
@@ -534,6 +546,10 @@ if apps_draw
 		protocol_code['viewporter'],
 		client_header['fractional-scale-v1'],
 		protocol_code['fractional-scale-v1'],
+		client_header['cursor-shape-v1'],
+		protocol_code['cursor-shape-v1'],
+		# Cursor-shape's code refers to the tablet protocol's tools.
+		protocol_code['tablet-v2'],
 		include_directories: 'apps/common',
 		dependencies: [wayland_client, xkbcommon, fontconfig, freetype, pam],
 		install: true,
@@ -554,6 +570,7 @@ tw_notify = disabler()
 if build_notify
 	tw_notify = executable(
 		'tw-notify',
+		'apps/common/seat.c',
 		'apps/notify/notify.c',
 		'apps/common/bus.c',
 		'apps/common/draw.c',

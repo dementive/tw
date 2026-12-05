@@ -17,7 +17,7 @@ view() {
 	name=$1
 	shift
 	env XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 PATH="$bin_dir" HOME="$home" \
-		XDG_DATA_HOME="$home/.local/share" XDG_STATE_HOME="$home/state" \
+		XDG_DATA_HOME="$home/.local/share" XDG_STATE_HOME="$home/state" LC_CTYPE=en_US.UTF-8 \
 		"$view_bin" -d "$@" >"$run_dir/$name.log" 2>&1 &
 	view_pid=$!
 	client_pids="$client_pids $view_pid"
@@ -76,6 +76,29 @@ holds "$f" 'xyalpha\nbeta\n'
 press ctrl+z ctrl+s
 holds "$f" 'alpha\nbeta\n'
 press ctrl+shift+z ctrl+s
+holds "$f" 'xyalpha\nbeta\n'
+
+# A dead key makes one character with the next, and one that makes none with
+# it types nothing.
+press ctrl+z ctrl+s
+(
+	export XKB_DEFAULT_LAYOUT=us XKB_DEFAULT_VARIANT=intl
+	press dead_acute e dead_acute q z
+)
+press ctrl+s
+holds "$f" '\303\251zalpha\nbeta\n'
+press ctrl+z ctrl+s
+holds "$f" 'alpha\nbeta\n'
+
+# A modifier touched while a key is held does not stop it repeating.
+press during:x:Shift_L:200:1400 ctrl+s
+typed() { [ "$(head -n 1 "$f" | tr -cd x | wc -c)" -ge 4 ]; }
+wait_until "x to go on repeating after Shift was touched" typed
+press ctrl+z ctrl+s
+holds "$f" 'alpha\nbeta\n'
+press ctrl+shift+z ctrl+z ctrl+s
+holds "$f" 'alpha\nbeta\n'
+press x y ctrl+s
 holds "$f" 'xyalpha\nbeta\n'
 
 # A selection typed over: Shift+End selects to the end of the line.

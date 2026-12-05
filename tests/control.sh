@@ -141,6 +141,24 @@ wait_until "tw-power to be run" was_run "tw-power performance"
 press Up Up Up Up Up Up Right
 wait_until "tw-bluetooth to be run" was_run "tw-bluetooth on"
 
+# A key held while the box is busy with a slow command: what repeated meanwhile
+# is not all played back once it is let go.
+cp "$bin_dir/wpctl" "$run_dir/wpctl.real"
+stand_in wpctl <<EOF
+[ "\$1" != set-volume ] || /bin/sleep 0.3
+exec "$run_dir/wpctl.real" "\$@"
+EOF
+before=$(grep -c '^wpctl set-volume' "$ran")
+press Down long:Right:1500
+sleep 2
+after=$(grep -c '^wpctl set-volume' "$ran")
+[ "$((after - before))" -le 8 ] ||
+	fail "$((after - before)) volume changes for a key held 1.5 s with a slow wpctl"
+sleep 1
+[ "$(grep -c '^wpctl set-volume' "$ran")" -eq "$after" ] || fail "the box was still working through repeats"
+mv "$run_dir/wpctl.real" "$bin_dir/wpctl"
+press Up
+
 # --- The session -------------------------------------------------------------------
 # Restart asks for a second Return; Escape keeps it from happening.
 press Down Down Down Down Down Down Down Down Down Down Right Right

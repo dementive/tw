@@ -30,9 +30,9 @@
 #include <wayland-client.h>
 
 #include "bus.h"
+#include "seat.h"
 #include "config.h"
 #include "draw.h"
-#include "cursor-shape-v1-client-protocol.h"
 #include "fractional-scale-v1-client-protocol.h"
 #include "viewporter-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
@@ -655,10 +655,6 @@ static struct wl_display *display;
 static struct wl_registry *registry;
 static struct wl_compositor *compositor;
 static struct wl_shm *shm;
-static struct wl_seat *seat;
-static struct wl_pointer *pointer;
-static struct wp_cursor_shape_manager_v1 *cursor_shapes;
-static struct wp_cursor_shape_device_v1 *cursor; /* the pointer's */
 static struct zwlr_layer_shell_v1 *layer_shell;
 static struct wp_viewporter *viewporter;
 static struct wp_fractional_scale_manager_v1 *scale_manager;
@@ -672,7 +668,7 @@ static struct wl_buffer *buffer;
 static int asked_width, asked_height; /* the size last asked for, logical */
 static bool configured;               /* the compositor has answered once */
 static bool waiting;                  /* for its answer to a new size */
-static wl_fixed_t pointer_y;
+static int pointer_y; /* logical pixels, on the list */
 static struct xdg_activation_token_v1 *token; /* being made, for a click */
 static uint32_t token_for;            /* the notification it is for */
 
@@ -805,39 +801,22 @@ static const struct xdg_activation_token_v1_listener token_listener = {
 	.done = token_done,
 };
 
-static void pointer_enter(void *data, struct wl_pointer *wl_pointer, uint32_t enter,
-		struct wl_surface *entered, wl_fixed_t x, wl_fixed_t y) {
-	pointer_y = y;
-	/* The cursor is ours to set on entering, or it stays as the window
-	 * below left it: a text bar, or hidden by a game. A named one needs no
-	 * cursor theme. */
-	if (cursor == NULL && cursor_shapes != NULL) {
-		cursor = wp_cursor_shape_manager_v1_get_pointer(cursor_shapes, wl_pointer);
-	}
-	if (cursor != NULL) {
-		wp_cursor_shape_device_v1_set_shape(cursor, enter, WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
-		say("cursor default");
-	}
+static void entered(void) {
+	say("cursor default");
 }
 
-static void pointer_leave(void *data, struct wl_pointer *wl_pointer, uint32_t leave,
-		struct wl_surface *left) {
-}
-
-static void pointer_motion(void *data, struct wl_pointer *wl_pointer, uint32_t time,
-		wl_fixed_t x, wl_fixed_t y) {
+static void motion(int x, int y) {
 	pointer_y = y;
 }
 
-static void pointer_button(void *data, struct wl_pointer *wl_pointer, uint32_t press,
-		uint32_t time, uint32_t button, uint32_t state) {
+static void button(int x, int at, uint32_t which, bool pressed) {
 	/* While the list is changing, what is on screen is not what `notes`
 	 * says, and a click would land on the wrong notification. It is let
 	 * go: the picture follows within a frame. */
-	if (state != WL_POINTER_BUTTON_STATE_PRESSED || surface == NULL || waiting || dirty) {
+	if (!pressed || surface == NULL || waiting || dirty) {
 		return;
 	}
-	int y = (int)(wl_fixed_to_double(pointer_y) * scale / 120);
+	int y = pointer_y * (int)scale / 120;
 	struct note *note = NULL;
 	for (int i = 0; i < note_count; i++) {
 		if (y >= notes[i].y && y < notes[i].y + notes[i].height) {
@@ -847,7 +826,7 @@ static void pointer_button(void *data, struct wl_pointer *wl_pointer, uint32_t p
 	if (note == NULL) {
 		return;
 	}
-	if (button != BTN_LEFT || !note->has_default) {
+	if (which != BTN_LEFT || !note->has_default) {
 		note_close(note, CLOSED_DISMISSED);
 	} else if (activation == NULL || token_for != 0) {
 		note_invoke(note, NULL);
@@ -858,33 +837,17 @@ static void pointer_button(void *data, struct wl_pointer *wl_pointer, uint32_t p
 		token_for = note->id;
 		token = xdg_activation_v1_get_activation_token(activation);
 		xdg_activation_token_v1_add_listener(token, &token_listener, NULL);
-		xdg_activation_token_v1_set_serial(token, press, seat);
+		xdg_activation_token_v1_set_serial(token, seat_serial(), seat_get());
 		xdg_activation_token_v1_set_surface(token, surface);
 		xdg_activation_token_v1_commit(token);
 	}
 }
 
-static void pointer_axis(void *data, struct wl_pointer *wl_pointer, uint32_t time,
-		uint32_t axis, wl_fixed_t value) {
-}
-
-static const struct wl_pointer_listener pointer_listener = {
-	.enter = pointer_enter,
-	.leave = pointer_leave,
-	.motion = pointer_motion,
-	.button = pointer_button,
-	.axis = pointer_axis,
-};
-
-static void seat_capabilities(void *data, struct wl_seat *wl_seat, uint32_t capabilities) {
-	if ((capabilities & WL_SEAT_CAPABILITY_POINTER) != 0 && pointer == NULL) {
-		pointer = wl_seat_get_pointer(wl_seat);
-		wl_pointer_add_listener(pointer, &pointer_listener, NULL);
-	}
-}
-
-static const struct wl_seat_listener seat_listener = {
-	.capabilities = seat_capabilities,
+/* A click dismisses or follows; the keyboard stays where it is. */
+static const struct seat_app seat = {
+	.entered = entered,
+	.motion = motion,
+	.button = button,
 };
 
 static void registry_global(void *data, struct wl_registry *wl_registry, uint32_t name,
@@ -895,9 +858,8 @@ static void registry_global(void *data, struct wl_registry *wl_registry, uint32_
 		compositor = wl_registry_bind(wl_registry, name, &wl_compositor_interface, 4);
 	} else if (strcmp(interface, wl_shm_interface.name) == 0) {
 		shm = wl_registry_bind(wl_registry, name, &wl_shm_interface, 1);
-	} else if (strcmp(interface, wl_seat_interface.name) == 0 && seat == NULL) {
-		seat = wl_registry_bind(wl_registry, name, &wl_seat_interface, 1);
-		wl_seat_add_listener(seat, &seat_listener, NULL);
+	} else if (seat_global(&seat, wl_registry, name, interface, version)) {
+		return;
 	} else if (strcmp(interface, zwlr_layer_shell_v1_interface.name) == 0) {
 		layer_shell = wl_registry_bind(wl_registry, name, &zwlr_layer_shell_v1_interface, 1);
 	} else if (strcmp(interface, wp_viewporter_interface.name) == 0) {
@@ -907,9 +869,6 @@ static void registry_global(void *data, struct wl_registry *wl_registry, uint32_
 			&wp_fractional_scale_manager_v1_interface, 1);
 	} else if (strcmp(interface, xdg_activation_v1_interface.name) == 0) {
 		activation = wl_registry_bind(wl_registry, name, &xdg_activation_v1_interface, 1);
-	} else if (strcmp(interface, wp_cursor_shape_manager_v1_interface.name) == 0) {
-		cursor_shapes = wl_registry_bind(wl_registry, name,
-			&wp_cursor_shape_manager_v1_interface, 1);
 	} else if (strcmp(interface, wl_output_interface.name) == 0 && note_count > 0 &&
 			surface == NULL) {
 		/* A screen to show the list on again, after the compositor closed
@@ -931,15 +890,15 @@ static const struct wl_registry_listener registry_listener = {
 static void wayland_disconnect(void) {
 	window_close();
 	struct wl_proxy *proxies[] = {
-		(struct wl_proxy *)token, (struct wl_proxy *)cursor, (struct wl_proxy *)pointer,
-		(struct wl_proxy *)seat, (struct wl_proxy *)compositor, (struct wl_proxy *)shm,
+		(struct wl_proxy *)token, (struct wl_proxy *)compositor, (struct wl_proxy *)shm,
 		(struct wl_proxy *)layer_shell, (struct wl_proxy *)viewporter,
 		(struct wl_proxy *)scale_manager, (struct wl_proxy *)activation,
-		(struct wl_proxy *)cursor_shapes, (struct wl_proxy *)registry,
+		(struct wl_proxy *)registry,
 	};
 	/* Only our side of each: the compositor drops its own with the
 	 * connection, and a request to some of these is an error at the
 	 * versions bound. */
+	seat_finish();
 	for (size_t i = 0; i < LENGTH(proxies); i++) {
 		if (proxies[i] != NULL) {
 			wl_proxy_destroy(proxies[i]);
@@ -951,10 +910,6 @@ static void wayland_disconnect(void) {
 	registry = NULL;
 	compositor = NULL;
 	shm = NULL;
-	seat = NULL;
-	pointer = NULL;
-	cursor = NULL;
-	cursor_shapes = NULL;
 	layer_shell = NULL;
 	viewporter = NULL;
 	scale_manager = NULL;

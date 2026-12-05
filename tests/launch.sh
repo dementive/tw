@@ -110,6 +110,27 @@ press Escape
 finished "$launcher" 1
 [ "$(grep -c . "$started")" = "$count" ] || fail "Return with no match or Escape started something"
 
+# Ctrl's shortcuts with Caps Lock on, and a touchpad: sixty pixels of finger,
+# in small steps, move the selection two entries, not one for every step.
+launch pad
+mark=$(lines pad)
+press q
+wait_until "nothing to match q" said pad "matches 0:"
+mark=$(lines pad)
+cleared() { since pad "$mark" | grep -q '^matches 4: '; }
+press caps+ctrl+u
+wait_until "Ctrl+U with Caps Lock on to clear the search" cleared
+# The box is in the middle of the screen.
+press move:640,360:1280,720
+mark=$(lines pad)
+press finger:3:20
+two() { since pad "$mark" | grep -qx 'selected Godot Engine'; }
+wait_until "sixty pixels of finger to move two entries down" two
+[ "$(since pad "$mark" | grep -c '^selected ')" -le 2 ] ||
+	fail "a touchpad moved too far: $(since pad "$mark" | grep '^selected ')"
+press Escape
+finished "$launcher" 1
+
 # A program that wants the discrete GPU goes through tw-gpu, quoted
 # arguments kept whole; one that wants a terminal gets foot's.
 launch godot

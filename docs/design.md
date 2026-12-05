@@ -1128,11 +1128,22 @@ reads nothing else.
 
 **Drawing** is `tw-notify`'s (`apps/common/draw.c`): a picture in shared
 memory at the screen's own scale, text through fontconfig and FreeType. The
-box itself, its keys and its mouse are `apps/common/box.c`, which
-`tw-monitors` shows too. The box is the same size whatever matches, so it
-is configured once and never resized; each key draws one new picture. Keys
-repeat by a timer the compositor's repeat settings set, armed only while a
-key is held.
+box itself is `apps/common/box.c`, which `tw-monitors` and `tw-control` show
+too. The box is the same size whatever matches, so it is configured once and
+never resized; each key draws one new picture.
+
+**Keys and the mouse** are the same code in every app that has them
+(`apps/common/keys.c` and `seat.c`; `tw-notify`, with no keyboard, links only
+the second, and no xkbcommon with it). Keys repeat by a timer the
+compositor's repeat settings set, armed only while a key is held; a repeat
+that came due while the app was busy (a slow command) is handed on once, not
+made up for, or a key let go a second ago would go on working. Shift and the
+other keys that do not repeat leave a repeating one alone. With Ctrl or Alt
+held a letter is handed on in lower case, so that Caps Lock does not take a
+shortcut away. Dead keys and the compose key put characters together from the
+locale's table, read when the first such key is pressed and not before. A
+wheel is counted in notches; a finger, which sends many small distances, is
+added up and counted in the app's own steps.
 
 ## The file manager: tw-files
 
@@ -1146,10 +1157,8 @@ events (one `poll` with no timeout; the timers are one-shots).
 
 **The parts.** `apps/common/win.c` is an ordinary xdg-shell toplevel the
 compositor sizes, at the screen's scale (fractional scale and a viewport, as
-`box.c` does), with keys that repeat, the pointer, wheel notches told from a
-finger's distances, and the cursor set by name. `box.c` is a fixed overlay
-for one-line questions and stays as it is; the two do not share code yet,
-and the key handling is the part that is the same in both. `fs.c` reads a
+`box.c` does), with the clipboard, and keys and the mouse from `keys.c` and
+`seat.c`. `box.c` is a fixed overlay for one-line questions. `fs.c` reads a
 folder and sorts it as Thunar does (folders first even when descending;
 names without regard to case and with numbers as numbers; a link to nothing
 shown as the link it is), and writes sizes ("1.5 KiB"), dates ("Yesterday

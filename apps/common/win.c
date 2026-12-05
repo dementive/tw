@@ -13,9 +13,10 @@
 #include <wayland-client.h>
 
 #include "content-type-v1-client-protocol.h"
-#include "cursor-shape-v1-client-protocol.h"
 #include "fractional-scale-v1-client-protocol.h"
 #include "idle-inhibit-unstable-v1-client-protocol.h"
+#include "keys.h"
+#include "seat.h"
 #include "viewporter-client-protocol.h"
 #include "win.h"
 #include "xdg-shell-client-protocol.h"
@@ -40,14 +41,9 @@ static struct wl_display *display;
 static struct wl_registry *registry;
 static struct wl_compositor *compositor;
 static struct wl_shm *shm;
-static struct wl_seat *seat;
-static struct wl_keyboard *keyboard;
-static struct wl_pointer *pointer;
 static struct xdg_wm_base *wm_base;
 static struct wp_viewporter *viewporter;
 static struct wp_fractional_scale_manager_v1 *scale_manager;
-static struct wp_cursor_shape_manager_v1 *cursor_shapes;
-static struct wp_cursor_shape_device_v1 *cursor;
 static struct zwp_idle_inhibit_manager_v1 *inhibit_manager;
 static struct zwp_idle_inhibitor_v1 *inhibitor;
 static struct wp_content_type_manager_v1 *content_manager;
@@ -55,7 +51,6 @@ static struct wp_content_type_v1 *content_type;
 static bool want_inhibit, want_video, want_fullscreen;
 static struct wl_data_device_manager *data_manager;
 static struct wl_data_device *data_device;
-static uint32_t last_serial; /* of the last key or click: what taking the clipboard needs */
 
 static struct wl_surface *surface;
 static struct xdg_surface *xdg_surface;
@@ -66,7 +61,7 @@ static struct wl_buffer *buffer;
 static bool configured, dirty, running, closing;
 static int width, height; /* logical, as the compositor sized the window */
 static uint32_t scale = 120;
-static int timer_fd = -1, repeat_fd = -1;
+static int timer_fd = -1;
 
 int win_px(int logical) {
 	return (logical * (int)scale + 60) / 120;
@@ -84,18 +79,11 @@ void win_quit(void) {
 	running = false;
 }
 
-static void arm(int fd, int first_ms, int every_ms) {
-	struct itimerspec spec = {
-		.it_value = {first_ms / 1000, (long)(first_ms % 1000) * 1000000},
-		.it_interval = {every_ms / 1000, (long)(every_ms % 1000) * 1000000},
-	};
-	if (fd >= 0) {
-		timerfd_settime(fd, 0, &spec, NULL);
-	}
-}
-
 void win_timer(int ms) {
-	arm(timer_fd, ms, 0);
+	struct itimerspec spec = {.it_value = {ms / 1000, (long)(ms % 1000) * 1000000}};
+	if (timer_fd >= 0) {
+		timerfd_settime(timer_fd, 0, &spec, NULL);
+	}
 }
 
 void win_inhibit(bool on) {
@@ -267,228 +255,53 @@ void win_open(void) {
 	wl_surface_commit(surface);
 }
 
-/* --- Keys -------------------------------------------------------------------- */
+/* --- Keys and the mouse ------------------------------------------------------ */
 
-static struct xkb_context *xkb;
-static struct xkb_keymap *keymap;
-static struct xkb_state *xkb_state;
-static int repeat_rate = 25, repeat_delay = 600;
-static uint32_t repeat_key;
+_Static_assert(WIN_CTRL == (int)KEYS_CTRL && WIN_ALT == (int)KEYS_ALT &&
+	WIN_SHIFT == (int)KEYS_SHIFT, "what is held is handed on as it is");
+_Static_assert(WIN_CURSOR_DEFAULT == (int)SEAT_CURSOR_DEFAULT &&
+	WIN_CURSOR_POINTER == (int)SEAT_CURSOR_POINTER && WIN_CURSOR_TEXT == (int)SEAT_CURSOR_TEXT &&
+	WIN_CURSOR_RESIZE_COLUMN == (int)SEAT_CURSOR_RESIZE_COLUMN, "the cursors are the seat's");
 
-static unsigned mods_get(void) {
-	unsigned mods = 0;
-	if (xkb_state == NULL) {
-		return 0;
-	}
-	if (xkb_state_mod_name_is_active(xkb_state, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) > 0) {
-		mods |= WIN_CTRL;
-	}
-	if (xkb_state_mod_name_is_active(xkb_state, XKB_MOD_NAME_ALT, XKB_STATE_MODS_EFFECTIVE) > 0) {
-		mods |= WIN_ALT;
-	}
-	if (xkb_state_mod_name_is_active(xkb_state, XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE) > 0) {
-		mods |= WIN_SHIFT;
-	}
-	return mods;
-}
-
-static void key_handle(uint32_t code) {
-	char text[16];
-	int length = xkb_state_key_get_utf8(xkb_state, code, text, sizeof(text));
-	if (length <= 0 || length >= (int)sizeof(text) || (unsigned char)text[0] < 0x20 ||
-			text[0] == 0x7f) {
-		text[0] = '\0';
-	}
-	unsigned mods = mods_get();
-	xkb_keysym_t sym = xkb_state_key_get_one_sym(xkb_state, code);
-	/* Ctrl+Shift+N is the letter N to a shortcut as much as Ctrl+N is. */
-	if ((mods & (WIN_CTRL | WIN_ALT)) != 0) {
-		sym = xkb_keysym_to_lower(sym);
-	}
+static void key(xkb_keysym_t sym, const char *text, unsigned mods) {
 	app->key(sym, text, mods);
 }
 
-static void keyboard_keymap(void *data, struct wl_keyboard *wl_keyboard, uint32_t format,
-		int32_t fd, uint32_t size) {
-	char *text = format == WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 ?
-		mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0) : MAP_FAILED;
-	close(fd);
-	if (text == MAP_FAILED) {
-		return;
-	}
-	struct xkb_keymap *made = xkb_keymap_new_from_string(xkb, text,
-		XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
-	munmap(text, size);
-	if (made == NULL) {
-		return;
-	}
-	xkb_state_unref(xkb_state);
-	xkb_keymap_unref(keymap);
-	keymap = made;
-	xkb_state = xkb_state_new(keymap);
-}
-
-static void keyboard_enter(void *data, struct wl_keyboard *wl_keyboard, uint32_t serial,
-		struct wl_surface *entered, struct wl_array *keys) {
+static void keyboard_entered(void) {
 	say("keyboard");
 }
 
-static void keyboard_leave(void *data, struct wl_keyboard *wl_keyboard, uint32_t serial,
-		struct wl_surface *left) {
-	repeat_key = 0;
-	arm(repeat_fd, 0, 0);
-}
-
-static void keyboard_key(void *data, struct wl_keyboard *wl_keyboard, uint32_t serial,
-		uint32_t time, uint32_t key, uint32_t state) {
-	if (xkb_state == NULL) {
-		return;
-	}
-	uint32_t code = key + 8; /* evdev to XKB */
-	if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
-		last_serial = serial;
-		key_handle(code);
-		/* Held, it repeats by the compositor's settings, until let go. */
-		bool repeats = repeat_rate > 0 && xkb_keymap_key_repeats(keymap, code);
-		repeat_key = repeats ? code : 0;
-		arm(repeat_fd, repeats ? (repeat_delay > 0 ? repeat_delay : 1) : 0,
-			repeats ? 1000 / repeat_rate : 0);
-	} else if (code == repeat_key) {
-		repeat_key = 0;
-		arm(repeat_fd, 0, 0);
-	}
-}
-
-static void keyboard_modifiers(void *data, struct wl_keyboard *wl_keyboard, uint32_t serial,
-		uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group) {
-	if (xkb_state != NULL) {
-		xkb_state_update_mask(xkb_state, depressed, latched, locked, 0, 0, group);
-	}
-}
-
-static void keyboard_repeat_info(void *data, struct wl_keyboard *wl_keyboard,
-		int32_t rate, int32_t delay) {
-	repeat_rate = rate;
-	repeat_delay = delay;
-}
-
-static const struct wl_keyboard_listener keyboard_listener = {
-	.keymap = keyboard_keymap,
-	.enter = keyboard_enter,
-	.leave = keyboard_leave,
-	.key = keyboard_key,
-	.modifiers = keyboard_modifiers,
-	.repeat_info = keyboard_repeat_info,
+static const struct keys_app keys = {
+	.key = key,
+	.entered = keyboard_entered,
 };
 
-/* --- The mouse --------------------------------------------------------------- */
-
-static int pointer_x = -1, pointer_y = -1;
-static uint32_t pointer_serial;
-static enum win_cursor cursor_shape = WIN_CURSOR_DEFAULT;
-static bool cursor_sent; /* the shape the compositor has is cursor_shape */
-static bool finger;      /* the scroll in progress comes from a finger, not a wheel */
-static double scroll_pending;
-
-static void cursor_send(void) {
-	static const enum wp_cursor_shape_device_v1_shape shapes[] = {
-		[WIN_CURSOR_DEFAULT] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT,
-		[WIN_CURSOR_POINTER] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER,
-		[WIN_CURSOR_TEXT] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_TEXT,
-		[WIN_CURSOR_RESIZE_COLUMN] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_COL_RESIZE,
-	};
-	if (cursor == NULL && cursor_shapes != NULL && pointer != NULL) {
-		cursor = wp_cursor_shape_manager_v1_get_pointer(cursor_shapes, pointer);
-	}
-	if (cursor != NULL && pointer_serial != 0 && !cursor_sent) {
-		wp_cursor_shape_device_v1_set_shape(cursor, pointer_serial, shapes[cursor_shape]);
-		cursor_sent = true;
-	}
-}
-
 void win_cursor(enum win_cursor shape) {
-	if (shape != cursor_shape) {
-		cursor_shape = shape;
-		cursor_sent = false;
-		cursor_send();
-	}
+	seat_cursor((enum seat_cursor)shape);
 }
 
-static void pointer_enter(void *data, struct wl_pointer *wl_pointer, uint32_t serial,
-		struct wl_surface *entered, wl_fixed_t x, wl_fixed_t y) {
-	pointer_serial = serial;
-	cursor_sent = false; /* the cursor is ours to set on entering */
-	pointer_x = wl_fixed_to_int(x);
-	pointer_y = wl_fixed_to_int(y);
-	cursor_send();
-	app->motion(pointer_x, pointer_y, 0);
+static void motion(int x, int y) {
+	app->motion(x, y, keys_mods());
 }
 
-static void pointer_leave(void *data, struct wl_pointer *wl_pointer, uint32_t serial,
-		struct wl_surface *left) {
-	pointer_x = pointer_y = -1;
+static void leave(void) {
 	app->motion(-1, -1, 0);
 }
 
-static void pointer_motion(void *data, struct wl_pointer *wl_pointer, uint32_t time,
-		wl_fixed_t x, wl_fixed_t y) {
-	int new_x = wl_fixed_to_int(x), new_y = wl_fixed_to_int(y);
-	if (new_x != pointer_x || new_y != pointer_y) {
-		pointer_x = new_x;
-		pointer_y = new_y;
-		app->motion(pointer_x, pointer_y, mods_get());
-	}
+static void button(int x, int y, uint32_t which, bool pressed) {
+	app->button(x, y, which, pressed, keys_mods());
 }
 
-static void pointer_button(void *data, struct wl_pointer *wl_pointer, uint32_t serial,
-		uint32_t time, uint32_t button, uint32_t state) {
-	last_serial = serial;
-	app->button(pointer_x, pointer_y, button, state == WL_POINTER_BUTTON_STATE_PRESSED,
-		mods_get());
+static void scroll(int x, int y, int delta, bool wheel) {
+	app->scroll(x, y, delta, wheel, keys_mods());
 }
 
-/* A wheel sends whole notches (axis_discrete); a finger sends distances. */
-static void pointer_axis(void *data, struct wl_pointer *wl_pointer, uint32_t time,
-		uint32_t axis, wl_fixed_t value) {
-	if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL && finger) {
-		scroll_pending += wl_fixed_to_double(value);
-		int whole = (int)scroll_pending;
-		if (whole != 0) {
-			scroll_pending -= whole;
-			app->scroll(pointer_x, pointer_y, whole, false, mods_get());
-		}
-	}
-}
-
-static void pointer_axis_source(void *data, struct wl_pointer *wl_pointer, uint32_t source) {
-	finger = source == WL_POINTER_AXIS_SOURCE_FINGER;
-}
-
-static void pointer_axis_discrete(void *data, struct wl_pointer *wl_pointer, uint32_t axis,
-		int32_t discrete) {
-	if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL && discrete != 0) {
-		app->scroll(pointer_x, pointer_y, discrete, true, mods_get());
-	}
-}
-
-static void pointer_nothing(void *data, struct wl_pointer *wl_pointer) {
-}
-
-static void pointer_axis_stop(void *data, struct wl_pointer *wl_pointer, uint32_t time,
-		uint32_t axis) {
-	scroll_pending = 0;
-}
-
-static const struct wl_pointer_listener pointer_listener = {
-	.enter = pointer_enter,
-	.leave = pointer_leave,
-	.motion = pointer_motion,
-	.button = pointer_button,
-	.axis = pointer_axis,
-	.frame = pointer_nothing,
-	.axis_source = pointer_axis_source,
-	.axis_stop = pointer_axis_stop,
-	.axis_discrete = pointer_axis_discrete,
+static const struct seat_app seat = {
+	.keyboard = keys_listen,
+	.motion = motion,
+	.leave = leave,
+	.button = button,
+	.scroll = scroll,
 };
 
 /* --- The clipboard ------------------------------------------------------------ */
@@ -649,14 +462,14 @@ bool win_clipboard_set(const struct win_mime *types, size_t count) {
 	given = copy;
 	given_count = count;
 	source = made;
-	wl_data_device_set_selection(data_device, made, last_serial);
+	wl_data_device_set_selection(data_device, made, seat_serial());
 	wl_display_flush(display);
 	return true;
 }
 
 void win_clipboard_clear(void) {
 	if (source != NULL && data_device != NULL) {
-		wl_data_device_set_selection(data_device, NULL, last_serial);
+		wl_data_device_set_selection(data_device, NULL, seat_serial());
 		wl_data_source_destroy(source);
 		source = NULL;
 		given_free();
@@ -743,35 +556,14 @@ char *win_clipboard_get(const char *type, size_t *length) {
 
 /* --- The connection ---------------------------------------------------------- */
 
-static void seat_capabilities(void *data, struct wl_seat *wl_seat, uint32_t capabilities) {
-	if ((capabilities & WL_SEAT_CAPABILITY_KEYBOARD) != 0 && keyboard == NULL) {
-		keyboard = wl_seat_get_keyboard(wl_seat);
-		wl_keyboard_add_listener(keyboard, &keyboard_listener, NULL);
-	}
-	if ((capabilities & WL_SEAT_CAPABILITY_POINTER) != 0 && pointer == NULL) {
-		pointer = wl_seat_get_pointer(wl_seat);
-		wl_pointer_add_listener(pointer, &pointer_listener, NULL);
-	}
-}
-
-static void seat_name(void *data, struct wl_seat *wl_seat, const char *name) {
-}
-
-static const struct wl_seat_listener seat_listener = {
-	.capabilities = seat_capabilities,
-	.name = seat_name,
-};
-
 static void registry_global(void *data, struct wl_registry *from, uint32_t name,
 		const char *interface, uint32_t version) {
 	if (strcmp(interface, wl_compositor_interface.name) == 0 && version >= 4) {
 		compositor = wl_registry_bind(from, name, &wl_compositor_interface, 4);
 	} else if (strcmp(interface, wl_shm_interface.name) == 0) {
 		shm = wl_registry_bind(from, name, &wl_shm_interface, 1);
-	} else if (strcmp(interface, wl_seat_interface.name) == 0 && seat == NULL && version >= 5) {
-		/* 5: the wheel's notches, and where a scroll comes from. */
-		seat = wl_registry_bind(from, name, &wl_seat_interface, 5);
-		wl_seat_add_listener(seat, &seat_listener, NULL);
+	} else if (seat_global(&seat, from, name, interface, version)) {
+		return;
 	} else if (strcmp(interface, xdg_wm_base_interface.name) == 0) {
 		wm_base = wl_registry_bind(from, name, &xdg_wm_base_interface, 1);
 		xdg_wm_base_add_listener(wm_base, &wm_listener, NULL);
@@ -780,9 +572,6 @@ static void registry_global(void *data, struct wl_registry *from, uint32_t name,
 	} else if (strcmp(interface, wp_fractional_scale_manager_v1_interface.name) == 0) {
 		scale_manager = wl_registry_bind(from, name,
 			&wp_fractional_scale_manager_v1_interface, 1);
-	} else if (strcmp(interface, wp_cursor_shape_manager_v1_interface.name) == 0) {
-		cursor_shapes = wl_registry_bind(from, name,
-			&wp_cursor_shape_manager_v1_interface, 1);
 	} else if (strcmp(interface, zwp_idle_inhibit_manager_v1_interface.name) == 0) {
 		inhibit_manager = wl_registry_bind(from, name, &zwp_idle_inhibit_manager_v1_interface, 1);
 	} else if (strcmp(interface, wp_content_type_manager_v1_interface.name) == 0) {
@@ -805,9 +594,8 @@ static const struct wl_registry_listener registry_listener = {
 bool win_connect(const struct win_app *with, bool say_more) {
 	app = with;
 	verbose = say_more;
-	xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+	bool keys_ready = keys_open(&keys);
 	timer_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
-	repeat_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
 	display = wl_display_connect(NULL);
 	if (display == NULL) {
 		fprintf(stderr, "%s: no Wayland compositor\n", program_invocation_short_name);
@@ -816,13 +604,13 @@ bool win_connect(const struct win_app *with, bool say_more) {
 	registry = wl_display_get_registry(display);
 	wl_registry_add_listener(registry, &registry_listener, NULL);
 	if (wl_display_roundtrip(display) < 0 || compositor == NULL || shm == NULL ||
-			seat == NULL || wm_base == NULL || xkb == NULL) {
+			seat_get() == NULL || wm_base == NULL || !keys_ready) {
 		fprintf(stderr, "%s: this compositor is missing a Wayland interface\n",
 			program_invocation_short_name);
 		return false;
 	}
 	if (data_manager != NULL) {
-		data_device = wl_data_device_manager_get_data_device(data_manager, seat);
+		data_device = wl_data_device_manager_get_data_device(data_manager, seat_get());
 		wl_data_device_add_listener(data_device, &device_listener, NULL);
 	}
 	/* Seat capabilities arrive with the first roundtrip's events; the keymap
@@ -867,7 +655,7 @@ void win_run(void) {
 		}
 		struct pollfd fds[3 + LENGTH(watched)] = {
 			{wl_display_get_fd(display), POLLIN, 0},
-			{repeat_fd, POLLIN, 0},
+			{keys_fd(), POLLIN, 0},
 			{timer_fd, POLLIN, 0},
 		};
 		for (size_t i = 0; i < LENGTH(watched); i++) {
@@ -892,11 +680,8 @@ void win_run(void) {
 			}
 		}
 		uint64_t fired;
-		if ((fds[1].revents & POLLIN) != 0 &&
-				read(repeat_fd, &fired, sizeof(fired)) == sizeof(fired)) {
-			while (fired-- > 0 && running && repeat_key != 0) {
-				key_handle(repeat_key);
-			}
+		if ((fds[1].revents & POLLIN) != 0 && running) {
+			keys_repeat();
 		}
 		if ((fds[2].revents & POLLIN) != 0 &&
 				read(timer_fd, &fired, sizeof(fired)) == sizeof(fired) && app->timer != NULL) {
@@ -924,17 +709,17 @@ void win_disconnect(void) {
 		struct wl_proxy *proxies[] = {
 			(struct wl_proxy *)buffer, (struct wl_proxy *)fractional, (struct wl_proxy *)viewport,
 			(struct wl_proxy *)toplevel, (struct wl_proxy *)xdg_surface,
-			(struct wl_proxy *)surface, (struct wl_proxy *)cursor, (struct wl_proxy *)pointer,
+			(struct wl_proxy *)surface,
 			(struct wl_proxy *)inhibitor, (struct wl_proxy *)content_type, (struct wl_proxy *)inhibit_manager,
 			(struct wl_proxy *)content_manager,
-			(struct wl_proxy *)keyboard, (struct wl_proxy *)data_device, (struct wl_proxy *)data_manager,
-			(struct wl_proxy *)seat, (struct wl_proxy *)compositor,
+			(struct wl_proxy *)data_device, (struct wl_proxy *)data_manager,
+			(struct wl_proxy *)compositor,
 			(struct wl_proxy *)shm, (struct wl_proxy *)wm_base, (struct wl_proxy *)viewporter,
-			(struct wl_proxy *)scale_manager, (struct wl_proxy *)cursor_shapes,
-			(struct wl_proxy *)registry,
+			(struct wl_proxy *)scale_manager, (struct wl_proxy *)registry,
 		};
 		/* Only our side of each: the compositor drops its own with the
 		 * connection. */
+		seat_finish();
 		for (size_t i = 0; i < LENGTH(proxies); i++) {
 			if (proxies[i] != NULL) {
 				wl_proxy_destroy(proxies[i]);
@@ -944,18 +729,10 @@ void win_disconnect(void) {
 		wl_display_disconnect(display);
 		display = NULL;
 	}
-	xkb_state_unref(xkb_state);
-	xkb_keymap_unref(keymap);
-	xkb_context_unref(xkb);
-	xkb_state = NULL;
-	keymap = NULL;
-	xkb = NULL;
+	keys_close();
 	if (timer_fd >= 0) {
 		close(timer_fd);
 	}
-	if (repeat_fd >= 0) {
-		close(repeat_fd);
-	}
-	timer_fd = repeat_fd = -1;
+	timer_fd = -1;
 	font_close();
 }

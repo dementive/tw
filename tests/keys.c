@@ -7,7 +7,8 @@
  *   tw-test-keys move:100,80:1024,576 click rel:30,-5
  *
  * Each argument is carried out in turn. A key combination is pressed and
- * released: modifiers are super, alt, ctrl and shift; the key is an XKB
+ * released: modifiers are super, alt, ctrl, shift and caps (Caps Lock on);
+ * the key is an XKB
  * keysym name (h, Return, Page_Down, 1). The mouse actions are:
  *
  *   move:X,Y:W,H   put the cursor at X,Y on a screen area W wide and H high
@@ -21,6 +22,10 @@
  *   pause:MS       wait, holding what is held, as a hand does; the button
  *                  is let go before this program exits
  *   long:KEY:MS    press KEY and let it go MS later, as a key held down
+ *   during:KEY:OTHER:MS:MORE  press KEY, tap OTHER MS later, let KEY go MORE
+ *                  ms after that: a modifier touched while a key is held
+ *   finger:PX:N    a touchpad scroll: N events of PX pixels each (down; PX < 0
+ *                  up), then the fingers lifting
  *   hold:MODS      hold modifiers down (hold:super, hold:super+ctrl) through
  *                  the mouse actions that follow, until the next key
  *                  combination; hold: with none lets them go
@@ -91,13 +96,15 @@ static bool mouse_action(struct wl_display *display, const char *action) {
 	bool move = sscanf(action, "move:%d,%d:%d,%d", &x, &y, &width, &height) == 4;
 	bool rel = !move && sscanf(action, "rel:%d,%d", &x, &y) == 2;
 	bool wheel = sscanf(action, "wheel:%d", &notches) == 1;
+	int each = 0, events = 0;
+	bool finger = sscanf(action, "finger:%d:%d", &each, &events) == 2;
 	bool tilt = sscanf(action, "tilt:%d", &notches) == 1;
 	if (sscanf(action, "%7[a-z]:%u", name, &button) != 2) {
 		snprintf(name, sizeof(name), "%s", action);
 	}
 	bool click = strcmp(name, "click") == 0;
 	bool down = strcmp(name, "down") == 0, up = strcmp(name, "up") == 0;
-	if (!move && !rel && !wheel && !tilt && !click && !down && !up) {
+	if (!move && !rel && !wheel && !tilt && !finger && !click && !down && !up) {
 		return false;
 	}
 	if (pointer_manager == NULL) {
@@ -113,6 +120,15 @@ static bool mouse_action(struct wl_display *display, const char *action) {
 	} else if (rel) {
 		zwlr_virtual_pointer_v1_motion(pointer, event_time(),
 			wl_fixed_from_int(x), wl_fixed_from_int(y));
+	} else if (finger) {
+		for (int i = 0; i < events; i++) {
+			zwlr_virtual_pointer_v1_axis_source(pointer, WL_POINTER_AXIS_SOURCE_FINGER);
+			zwlr_virtual_pointer_v1_axis(pointer, event_time(), WL_POINTER_AXIS_VERTICAL_SCROLL,
+				wl_fixed_from_int(each));
+			zwlr_virtual_pointer_v1_frame(pointer);
+		}
+		zwlr_virtual_pointer_v1_axis_source(pointer, WL_POINTER_AXIS_SOURCE_FINGER);
+		zwlr_virtual_pointer_v1_axis_stop(pointer, event_time(), WL_POINTER_AXIS_VERTICAL_SCROLL);
 	} else if (wheel || tilt) {
 		/* What libinput makes of a wheel: 15 pixels a notch. */
 		zwlr_virtual_pointer_v1_axis_source(pointer, WL_POINTER_AXIS_SOURCE_WHEEL);
@@ -176,6 +192,61 @@ static xkb_keycode_t find_keycode(struct xkb_keymap *keymap, xkb_keysym_t sym) {
 	return 0;
 }
 
+/* Reads "ctrl+shift+n": the modifiers and Caps Lock into `mods` and `locked`,
+ * and the key's code; 0, having said why, if it is not one. */
+static xkb_keycode_t combination(struct xkb_keymap *keymap, char *combo, uint32_t *mods,
+		uint32_t *locked) {
+	char *key = combo;
+	for (char *plus; (plus = strchr(key, '+')) != NULL && plus[1] != '\0'; key = plus + 1) {
+		*plus = '\0';
+		bool caps = strcmp(key, "caps") == 0;
+		uint32_t mod = caps ? mod_mask(keymap, XKB_MOD_NAME_CAPS) : mod_named(keymap, key);
+		if (mod == 0) {
+			fprintf(stderr, "unknown modifier '%s'\n", key);
+			return 0;
+		}
+		*(caps ? locked : mods) |= mod;
+	}
+	xkb_keysym_t sym = xkb_keysym_from_name(key, XKB_KEYSYM_NO_FLAGS);
+	xkb_keycode_t code = sym != XKB_KEY_NoSymbol ? find_keycode(keymap, sym) : 0;
+	if (code == 0) {
+		fprintf(stderr, "no key produces '%s'\n", key);
+	}
+	return code;
+}
+
+/* Presses a key or lets it go. Wayland key codes are XKB key codes minus 8. */
+static void key_send(struct zwp_virtual_keyboard_v1 *keyboard, xkb_keycode_t code, bool pressed) {
+	zwp_virtual_keyboard_v1_key(keyboard, event_time(), code - 8,
+		pressed ? WL_KEYBOARD_KEY_STATE_PRESSED : WL_KEYBOARD_KEY_STATE_RELEASED);
+}
+
+/* during:KEY:OTHER:MS:MORE; false if `action` is not one. */
+static bool during_action(struct wl_display *display, struct xkb_keymap *keymap,
+		struct zwp_virtual_keyboard_v1 *keyboard, const char *action) {
+	char first[64], second[64];
+	int ms, more;
+	if (sscanf(action, "during:%63[^:]:%63[^:]:%d:%d", first, second, &ms, &more) != 4) {
+		return false;
+	}
+	uint32_t mods = 0, locked = 0;
+	xkb_keycode_t held = combination(keymap, first, &mods, &locked);
+	xkb_keycode_t tapped = combination(keymap, second, &mods, &locked);
+	if (held == 0 || tapped == 0) {
+		exit(1);
+	}
+	key_send(keyboard, held, true);
+	sync_display(display);
+	usleep((useconds_t)ms * 1000);
+	key_send(keyboard, tapped, true);
+	key_send(keyboard, tapped, false);
+	sync_display(display);
+	usleep((useconds_t)more * 1000);
+	key_send(keyboard, held, false);
+	sync_display(display);
+	return true;
+}
+
 int main(int argc, char *argv[]) {
 	struct wl_display *display = wl_display_connect(NULL);
 	if (display == NULL) {
@@ -215,7 +286,7 @@ int main(int argc, char *argv[]) {
 	sync_display(display);
 
 	for (int i = 1; i < argc; i++) {
-		if (mouse_action(display, argv[i])) {
+		if (mouse_action(display, argv[i]) || during_action(display, keymap, keyboard, argv[i])) {
 			continue;
 		}
 		int ms;
@@ -248,26 +319,14 @@ int main(int argc, char *argv[]) {
 			free(combo);
 			continue;
 		}
-		char *key = combo;
-		for (char *plus; (plus = strchr(key, '+')) != NULL && plus[1] != '\0'; key = plus + 1) {
-			*plus = '\0';
-			uint32_t mod = mod_named(keymap, key);
-			if (mod == 0) {
-				fprintf(stderr, "unknown modifier '%s' in '%s'\n", key, argv[i]);
-				return 1;
-			}
-			mods |= mod;
-		}
-
-		xkb_keysym_t sym = xkb_keysym_from_name(key, XKB_KEYSYM_NO_FLAGS);
-		xkb_keycode_t code = sym != XKB_KEY_NoSymbol ? find_keycode(keymap, sym) : 0;
+		uint32_t locked = 0;
+		xkb_keycode_t code = combination(keymap, combo, &mods, &locked);
 		if (code == 0) {
-			fprintf(stderr, "no key produces '%s' in '%s'\n", key, argv[i]);
 			return 1;
 		}
 
 		/* Wayland key codes are XKB key codes minus 8. */
-		zwp_virtual_keyboard_v1_modifiers(keyboard, mods, 0, 0, 0);
+		zwp_virtual_keyboard_v1_modifiers(keyboard, mods, 0, locked, 0);
 		zwp_virtual_keyboard_v1_key(keyboard, event_time(), code - 8, WL_KEYBOARD_KEY_STATE_PRESSED);
 		if (held_ms > 0) {
 			sync_display(display);
