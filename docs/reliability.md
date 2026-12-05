@@ -56,7 +56,7 @@ monitors, then keeping it that way. A batch is done when its CI run is green.
 
 ## 3. Update-proofing
 
-- [ ] mpv, libraw, libheif, libwebp and giflib are modules tw-view loads when
+- [x] mpv, libraw, libheif, libwebp and giflib are modules tw-view loads when
       a file needs one
 - [ ] A pacman hook and tw-session say which of tw's programs lost a library
 - [ ] docs/setup.md names every package, installed explicitly

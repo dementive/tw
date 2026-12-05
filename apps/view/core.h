@@ -29,6 +29,9 @@ struct renderer {
 	/* Opens a file; NULL with the reason in `error`. */
 	void *(*open)(const char *path, char *error, size_t error_length);
 	void (*close)(void *state);
+	/* For one kept in a module (module.h): loads it and gives the renderer
+	 * that does all but score; NULL with the reason in `error`. Optional. */
+	const struct renderer *(*load)(char *error, size_t error_length);
 	/* Paints the whole picture, which is `width` by `height` logical pixels. */
 	void (*draw)(void *state, int width, int height);
 	/* Each says whether it took the event. Optional. */
@@ -47,6 +50,7 @@ extern const struct renderer renderer_model;
 extern const struct renderer renderer_drawing;
 #ifdef HAVE_MPV
 extern const struct renderer renderer_video;
+extern const struct renderer tw_view_video; /* in its module */
 #endif
 /* Ends what the image renderer has running and lets go of what it holds. */
 void renderer_image_shutdown(void);

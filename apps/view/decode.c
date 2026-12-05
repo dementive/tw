@@ -13,33 +13,13 @@
 #include <unistd.h>
 
 #include "../common/image.h"
-#include "decode.h"
+#include "decode_parts.h"
+#include "module.h"
 
 #ifdef HAVE_JPEG
 #include <jpeglib.h>
 #endif
-#ifdef HAVE_WEBP
-#include <webp/decode.h>
-#include <webp/demux.h>
-#endif
-#ifdef HAVE_GIF
-#include <gif_lib.h>
-#endif
-#ifdef HAVE_HEIF
-#include <libheif/heif.h>
-#endif
-#ifdef HAVE_RAW
-#include <libraw/libraw.h>
-#endif
-
-enum {
-	pixels_max = 400 * 1000 * 1000,       /* a picture bigger than this is refused */
-	bytes_max = 1 << 30,                  /* frames and all */
-	file_max = 512 << 20,
-};
-
-static void fail(char *error, size_t length, const char *format, ...) __attribute__((format(printf, 3, 4)));
-static void fail(char *error, size_t length, const char *format, ...) {
+void decode_fail(char *error, size_t length, const char *format, ...) {
 	va_list args;
 	va_start(args, format);
 	vsnprintf(error, length, format, args);
@@ -52,17 +32,16 @@ void decoded_free(struct decoded *decoded) {
 }
 
 /* Room for the frames of a picture, which the caller fills. */
-__attribute__((unused)) /* by the codecs that are built in */
-static bool allocate(struct decoded *d, int width, int height, int frames, char *error, size_t error_length) {
+bool decode_allocate(struct decoded *d, int width, int height, int frames, char *error, size_t error_length) {
 	if (width <= 0 || height <= 0 || frames <= 0 || (long long)width * height > pixels_max ||
 			(long long)width * height * frames * 4 > bytes_max) {
-		fail(error, error_length, "The picture is too big (%d x %d, %d frame%s)", width, height, frames,
+		decode_fail(error, error_length, "The picture is too big (%d x %d, %d frame%s)", width, height, frames,
 			frames == 1 ? "" : "s");
 		return false;
 	}
 	d->pixels = malloc((size_t)width * (size_t)height * (size_t)frames * 4);
 	if (d->pixels == NULL) {
-		fail(error, error_length, "Out of memory for a picture of %d x %d", width, height);
+		decode_fail(error, error_length, "Out of memory for a picture of %d x %d", width, height);
 		return false;
 	}
 	d->width = width;
@@ -82,19 +61,18 @@ static void alpha_scan(struct decoded *d) {
 	}
 }
 
-__attribute__((unused))
-static unsigned char *read_file(const char *path, size_t *size, char *error, size_t error_length) {
+unsigned char *decode_read_file(const char *path, size_t *size, char *error, size_t error_length) {
 	int fd = open(path, O_RDONLY | O_CLOEXEC);
 	struct stat info;
 	if (fd < 0 || fstat(fd, &info) != 0) {
-		fail(error, error_length, "Cannot read it: %s", strerror(errno));
+		decode_fail(error, error_length, "Cannot read it: %s", strerror(errno));
 		if (fd >= 0) {
 			close(fd);
 		}
 		return NULL;
 	}
 	if (info.st_size <= 0 || info.st_size > file_max) {
-		fail(error, error_length, info.st_size <= 0 ? "The file is empty" : "The file is too big");
+		decode_fail(error, error_length, info.st_size <= 0 ? "The file is empty" : "The file is too big");
 		close(fd);
 		return NULL;
 	}
@@ -110,7 +88,7 @@ static unsigned char *read_file(const char *path, size_t *size, char *error, siz
 	close(fd);
 	if (data == NULL || used != (size_t)info.st_size) {
 		free(data);
-		fail(error, error_length, "Cannot read it");
+		decode_fail(error, error_length, "Cannot read it");
 		return NULL;
 	}
 	*size = used;
@@ -161,7 +139,7 @@ void decode_orient(struct decoded *d, int orientation) {
 
 static bool from_image(struct decoded *d, struct image *image, const char *format, char *error, size_t error_length) {
 	if (image == NULL) {
-		fail(error, error_length, "Not a picture it can read");
+		decode_fail(error, error_length, "Not a picture it can read");
 		return false;
 	}
 	/* The pixels are taken over; frames and delays are one. */
@@ -237,7 +215,7 @@ static bool decode_svg(const char *path, struct decoded *d, char *error, size_t 
 	/* Drawn wide, so that zooming in still has pixels to show. */
 	unsigned char *png = command_output((char *[]){"rsvg-convert", "-w", "2048", "-a", (char *)path, NULL}, &size);
 	if (png == NULL) {
-		fail(error, error_length, "Drawing an SVG needs rsvg-convert (librsvg), which did not produce a picture");
+		decode_fail(error, error_length, "Drawing an SVG needs rsvg-convert (librsvg), which did not produce a picture");
 		return false;
 	}
 	bool ok = from_image(d, image_load_memory(png, size), "SVG", error, error_length);
@@ -251,7 +229,7 @@ static bool decode_ffmpeg(const char *path, struct decoded *d, const char *forma
 	unsigned char *png = command_output((char *[]){"ffmpeg", "-v", "error", "-i", (char *)path, "-frames:v", "1",
 		"-f", "image2pipe", "-c:v", "png", "-compression_level", "1", "-", NULL}, &size);
 	if (png == NULL) {
-		fail(error, error_length, "Nothing here reads this picture (ffmpeg did not either)");
+		decode_fail(error, error_length, "Nothing here reads this picture (ffmpeg did not either)");
 		return false;
 	}
 	bool ok = from_image(d, image_load_memory(png, size), format, error, error_length);
@@ -279,7 +257,7 @@ static void jpeg_trap_quiet(j_common_ptr cinfo, int level) {
 	(void)level;
 }
 
-static bool decode_jpeg_memory(const unsigned char *data, size_t size, struct decoded *d, bool want_exif,
+bool decode_jpeg_memory(const unsigned char *data, size_t size, struct decoded *d, bool want_exif,
 		char *error, size_t error_length) {
 	struct jpeg_decompress_struct cinfo;
 	struct jpeg_trap trap;
@@ -289,7 +267,7 @@ static bool decode_jpeg_memory(const unsigned char *data, size_t size, struct de
 	trap.message[0] = '\0';
 	if (setjmp(trap.jump) != 0) {
 		jpeg_destroy_decompress(&cinfo);
-		fail(error, error_length, "Not a JPEG it can read: %s", trap.message);
+		decode_fail(error, error_length, "Not a JPEG it can read: %s", trap.message);
 		decoded_free(d);
 		return false;
 	}
@@ -306,7 +284,7 @@ static bool decode_jpeg_memory(const unsigned char *data, size_t size, struct de
 	}
 	bool cmyk = cinfo.jpeg_color_space == JCS_CMYK || cinfo.jpeg_color_space == JCS_YCCK;
 	cinfo.out_color_space = cmyk ? JCS_CMYK : JCS_EXT_BGRA;
-	if (!allocate(d, (int)cinfo.image_width, (int)cinfo.image_height, 1, error, error_length)) {
+	if (!decode_allocate(d, (int)cinfo.image_width, (int)cinfo.image_height, 1, error, error_length)) {
 		jpeg_destroy_decompress(&cinfo);
 		return false;
 	}
@@ -344,287 +322,19 @@ static bool decode_jpeg(const unsigned char *data, size_t size, struct decoded *
 }
 #endif
 
-/* --- WebP ------------------------------------------------------------------------------------------ */
-
-#ifdef HAVE_WEBP
-static bool decode_webp(const unsigned char *data, size_t size, struct decoded *d, char *error, size_t error_length) {
-	WebPBitstreamFeatures features;
-	if (WebPGetFeatures(data, size, &features) != VP8_STATUS_OK) {
-		fail(error, error_length, "Not a WebP it can read");
-		return false;
-	}
-	snprintf(d->format, sizeof(d->format), features.has_animation ? "WebP (animated)" : "WebP");
-	if (!features.has_animation) {
-		int w, h;
-		uint8_t *pixels = WebPDecodeBGRA(data, size, &w, &h);
-		if (pixels == NULL) {
-			fail(error, error_length, "The WebP is damaged");
-			return false;
-		}
-		bool ok = allocate(d, w, h, 1, error, error_length);
-		if (ok) {
-			memcpy(d->pixels, pixels, (size_t)w * (size_t)h * 4);
-		}
-		WebPFree(pixels);
-		return ok;
-	}
-	WebPAnimDecoderOptions options;
-	WebPAnimDecoderOptionsInit(&options);
-	options.color_mode = MODE_BGRA;
-	WebPData wd = {data, size};
-	WebPAnimDecoder *decoder = WebPAnimDecoderNew(&wd, &options);
-	WebPAnimInfo info;
-	if (decoder == NULL || !WebPAnimDecoderGetInfo(decoder, &info)) {
-		WebPAnimDecoderDelete(decoder);
-		fail(error, error_length, "The animated WebP is damaged");
-		return false;
-	}
-	int frames = (int)info.frame_count < decode_frames_max ? (int)info.frame_count : decode_frames_max;
-	if (!allocate(d, (int)info.canvas_width, (int)info.canvas_height, frames > 0 ? frames : 1, error, error_length)) {
-		WebPAnimDecoderDelete(decoder);
-		return false;
-	}
-	int previous = 0, count = 0;
-	uint8_t *rgba;
-	int timestamp;
-	while (count < d->frames && WebPAnimDecoderGetNext(decoder, &rgba, &timestamp)) {
-		memcpy(d->pixels + (size_t)count * (size_t)d->width * (size_t)d->height, rgba, (size_t)d->width * (size_t)d->height * 4);
-		d->delays_ms[count] = timestamp - previous > 20 ? timestamp - previous : 100;
-		previous = timestamp;
-		count++;
-	}
-	d->frames = count > 0 ? count : 1;
-	WebPAnimDecoderDelete(decoder);
-	return true;
-}
-#endif
-
-/* --- GIF -------------------------------------------------------------------------------------------- */
-
-#ifdef HAVE_GIF
-/* The row of the picture that row `n` of an interlaced one is. */
-static int gif_row(int n, int height) {
-	int rows1 = (height + 7) / 8, rows2 = (height + 3) / 8, rows3 = (height + 1) / 4;
-	if (n < rows1) {
-		return n * 8;
-	}
-	n -= rows1;
-	if (n < rows2) {
-		return 4 + n * 8;
-	}
-	n -= rows2;
-	if (n < rows3) {
-		return 2 + n * 4;
-	}
-	return 1 + (n - rows3) * 2;
-}
-
-static bool decode_gif(const char *path, struct decoded *d, char *error, size_t error_length) {
-	int code = 0;
-	GifFileType *gif = DGifOpenFileName(path, &code);
-	if (gif == NULL || DGifSlurp(gif) != GIF_OK) {
-		if (gif != NULL) {
-			DGifCloseFile(gif, &code);
-		}
-		fail(error, error_length, "Not a GIF it can read");
-		return false;
-	}
-	int w = gif->SWidth, h = gif->SHeight;
-	int frames = gif->ImageCount < decode_frames_max ? gif->ImageCount : decode_frames_max;
-	/* Frames that would not fit are left off the end. */
-	while (frames > 1 && (long long)w * h * frames * 4 > bytes_max) {
-		frames--;
-	}
-	if (frames < 1 || !allocate(d, w, h, frames, error, error_length)) {
-		DGifCloseFile(gif, &code);
-		if (frames < 1) {
-			fail(error, error_length, "The GIF has no pictures");
-		}
-		return false;
-	}
-	size_t area = (size_t)w * (size_t)h;
-	uint32_t *canvas = calloc(area, 4), *saved = malloc(area * 4);
-	if (canvas == NULL || saved == NULL) {
-		free(canvas);
-		free(saved);
-		DGifCloseFile(gif, &code);
-		decoded_free(d);
-		fail(error, error_length, "Out of memory");
-		return false;
-	}
-	for (int i = 0; i < frames; i++) {
-		SavedImage *image = &gif->SavedImages[i];
-		GraphicsControlBlock control = {.DisposalMode = DISPOSAL_UNSPECIFIED, .DelayTime = 10, .TransparentColor = NO_TRANSPARENT_COLOR};
-		DGifSavedExtensionToGCB(gif, i, &control);
-		ColorMapObject *colours = image->ImageDesc.ColorMap != NULL ? image->ImageDesc.ColorMap : gif->SColorMap;
-		int left = image->ImageDesc.Left, top = image->ImageDesc.Top;
-		int iw = image->ImageDesc.Width, ih = image->ImageDesc.Height;
-		if (control.DisposalMode == DISPOSE_PREVIOUS) {
-			memcpy(saved, canvas, area * 4);
-		}
-		for (int y = 0; y < ih && image->RasterBits != NULL && colours != NULL; y++) {
-			int row = image->ImageDesc.Interlace ? gif_row(y, ih) : y;
-			if (top + row < 0 || top + row >= h) {
-				continue;
-			}
-			for (int x = 0; x < iw; x++) {
-				int index = image->RasterBits[(size_t)y * (size_t)iw + (size_t)x];
-				if (index == control.TransparentColor || left + x < 0 || left + x >= w || index >= colours->ColorCount) {
-					continue;
-				}
-				GifColorType c = colours->Colors[index];
-				canvas[(size_t)(top + row) * (size_t)w + (size_t)(left + x)] = 0xffu << 24 | (uint32_t)c.Red << 16 | (uint32_t)c.Green << 8 | c.Blue;
-			}
-		}
-		memcpy(d->pixels + (size_t)i * area, canvas, area * 4);
-		int delay = control.DelayTime * 10;
-		d->delays_ms[i] = delay < 20 ? 100 : delay;
-		if (control.DisposalMode == DISPOSE_BACKGROUND) {
-			for (int y = top; y < top + ih && y < h; y++) {
-				for (int x = left; x < left + iw && x < w; x++) {
-					if (y >= 0 && x >= 0) {
-						canvas[(size_t)y * (size_t)w + (size_t)x] = 0;
-					}
-				}
-			}
-		} else if (control.DisposalMode == DISPOSE_PREVIOUS) {
-			memcpy(canvas, saved, area * 4);
-		}
-	}
-	free(canvas);
-	free(saved);
-	DGifCloseFile(gif, &code);
-	snprintf(d->format, sizeof(d->format), frames > 1 ? "GIF (animated)" : "GIF");
-	return true;
-}
-#endif
-
-/* --- HEIC and AVIF --------------------------------------------------------------------------------- */
-
-#ifdef HAVE_HEIF
-static bool decode_heif(const char *path, struct decoded *d, char *error, size_t error_length) {
-	heif_init(NULL);
-	struct heif_context *context = heif_context_alloc();
-	struct heif_image_handle *handle = NULL;
-	struct heif_image *image = NULL;
-	bool ok = false;
-	struct heif_error status = heif_context_read_from_file(context, path, NULL);
-	if (status.code == heif_error_Ok) {
-		status = heif_context_get_primary_image_handle(context, &handle);
-	}
-	if (status.code != heif_error_Ok) {
-		fail(error, error_length, "Not a HEIC or AVIF it can read: %s", status.message);
-		goto out;
-	}
-	struct heif_decoding_options *options = heif_decoding_options_alloc();
-	status = heif_decode_image(handle, &image, heif_colorspace_RGB, heif_chroma_interleaved_RGBA, options);
-	heif_decoding_options_free(options);
-	if (status.code != heif_error_Ok || image == NULL) {
-		fail(error, error_length, "Decoding it failed: %s", status.message);
-		goto out;
-	}
-	int w = heif_image_get_width(image, heif_channel_interleaved), h = heif_image_get_height(image, heif_channel_interleaved);
-	int stride;
-	const uint8_t *plane = heif_image_get_plane_readonly(image, heif_channel_interleaved, &stride);
-	if (plane == NULL || !allocate(d, w, h, 1, error, error_length)) {
-		goto out;
-	}
-	for (int y = 0; y < h; y++) {
-		const uint8_t *in = plane + (size_t)y * (size_t)stride;
-		uint32_t *to = d->pixels + (size_t)y * (size_t)w;
-		for (int x = 0; x < w; x++) {
-			to[x] = (uint32_t)in[x * 4 + 3] << 24 | (uint32_t)in[x * 4] << 16 | (uint32_t)in[x * 4 + 1] << 8 | in[x * 4 + 2];
-		}
-	}
-	int bits = heif_image_handle_get_luma_bits_per_pixel(handle);
-	snprintf(d->depth, sizeof(d->depth), "%d bits", bits);
-	heif_item_id ids[1];
-	if (heif_image_handle_get_list_of_metadata_block_IDs(handle, "Exif", ids, 1) == 1) {
-		size_t size = heif_image_handle_get_metadata_size(handle, ids[0]);
-		unsigned char *block = size > 0 && size < (1 << 20) ? malloc(size) : NULL;
-		if (block != NULL && heif_image_handle_get_metadata(handle, ids[0], block).code == heif_error_Ok) {
-			exif_parse_block(block, size, &d->exif);
-			d->exif.orientation = 1; /* the decoder has turned it */
-		}
-		free(block);
-	}
-	snprintf(d->format, sizeof(d->format), "HEIF");
-	ok = true;
-out:
-	heif_image_release(image);
-	heif_image_handle_release(handle);
-	heif_context_free(context);
-	return ok;
-}
-#endif
-
-/* --- Camera RAW -------------------------------------------------------------------------------------- */
-
-#ifdef HAVE_RAW
-static bool decode_raw(const char *path, struct decoded *d, char *error, size_t error_length) {
-	libraw_data_t *raw = libraw_init(0);
-	bool ok = false;
-	if (raw == NULL) {
-		fail(error, error_length, "Out of memory");
-		return false;
-	}
-	if (libraw_open_file(raw, path) != LIBRAW_SUCCESS) {
-		fail(error, error_length, "Not a camera file it can read");
-		goto out;
-	}
-#ifdef HAVE_JPEG
-	/* The picture the camera made of it, if it kept one that is not small. */
-	if (libraw_unpack_thumb(raw) == LIBRAW_SUCCESS && raw->thumbnail.tformat == LIBRAW_THUMBNAIL_JPEG &&
-			raw->thumbnail.twidth * raw->thumbnail.theight >= 1000000 &&
-			decode_jpeg_memory((const unsigned char *)raw->thumbnail.thumb, raw->thumbnail.tlength, d, false, error, error_length)) {
-		int flip = raw->sizes.flip;
-		decode_orient(d, flip == 3 ? 3 : flip == 5 ? 8 : flip == 6 ? 6 : 1);
-		snprintf(d->format, sizeof(d->format), "RAW (preview)");
-		snprintf(d->exif.make, sizeof(d->exif.make), "%.47s", raw->idata.make);
-		snprintf(d->exif.model, sizeof(d->exif.model), "%.63s", raw->idata.model);
-		d->exif.aperture = raw->other.aperture;
-		d->exif.exposure = raw->other.shutter;
-		d->exif.focal = raw->other.focal_len;
-		d->exif.iso = (int)raw->other.iso_speed;
-		d->exif.any = true;
-		ok = true;
-		goto out;
-	}
-	error[0] = '\0';
-#endif
-	raw->params.half_size = 1;
-	raw->params.output_bps = 8;
-	if (libraw_unpack(raw) != LIBRAW_SUCCESS || libraw_dcraw_process(raw) != LIBRAW_SUCCESS) {
-		fail(error, error_length, "Developing the camera file failed");
-		goto out;
-	}
-	int status;
-	libraw_processed_image_t *image = libraw_dcraw_make_mem_image(raw, &status);
-	if (image == NULL || image->type != LIBRAW_IMAGE_BITMAP || image->colors != 3 || image->bits != 8) {
-		fail(error, error_length, "Developing the camera file gave nothing");
-		libraw_dcraw_clear_mem(image);
-		goto out;
-	}
-	if (allocate(d, image->width, image->height, 1, error, error_length)) {
-		for (size_t i = 0; i < (size_t)image->width * (size_t)image->height; i++) {
-			d->pixels[i] = 0xffu << 24 | (uint32_t)image->data[i * 3] << 16 | (uint32_t)image->data[i * 3 + 1] << 8 | image->data[i * 3 + 2];
-		}
-		snprintf(d->format, sizeof(d->format), "RAW");
-		ok = true;
-	}
-	libraw_dcraw_clear_mem(image);
-out:
-	libraw_close(raw);
-	return ok;
-}
-#endif
-
 /* --- Which --------------------------------------------------------------------------------------------- */
 
 static const char *const raw_extensions[] = {"cr2", "cr3", "crw", "nef", "nrw", "arw", "srf", "sr2", "dng", "orf",
 	"rw2", "raf", "pef", "srw", "x3f", "3fr", "erf", "kdc", "mrw", "mef", "mos", "raw", "iiq", "rwl", NULL};
 static const char *const ffmpeg_extensions[] = {"bmp", "tif", "tiff", "ico", "tga", "dds", "jp2", "j2k", "pgm", "ppm",
 	"pbm", "pam", "xpm", "qoi", "exr", "hdr", "psd", "pcx", "sgi", "xbm", "xwd", "dpx", "icns", NULL};
+
+/* A format whose library is in a module of its own. */
+__attribute__((unused)) /* by the formats that are built */
+static bool decode_with(const char *module, const char *path, struct decoded *d, char *error, size_t error_length) {
+	const struct decode_module *found = module_symbol(module, DECODE_MODULE, error, error_length);
+	return found != NULL && found->decode(path, d, error, error_length);
+}
 
 static const char *extension_of(const char *path) {
 	const char *dot = strrchr(path, '.');
@@ -657,7 +367,7 @@ bool decode_file(const char *path, struct decoded *d, char *error, size_t error_
 		close(fd);
 	}
 	if (got <= 0) {
-		fail(error, error_length, got == 0 ? "The file is empty" : "Cannot read it: %s", strerror(errno));
+		decode_fail(error, error_length, got == 0 ? "The file is empty" : "Cannot read it: %s", strerror(errno));
 		return false;
 	}
 	const char *ext = extension_of(path);
@@ -668,28 +378,25 @@ bool decode_file(const char *path, struct decoded *d, char *error, size_t error_
 	} else if (got >= 3 && head[0] == 0xff && head[1] == 0xd8 && head[2] == 0xff) {
 #ifdef HAVE_JPEG
 		size_t size;
-		unsigned char *data = read_file(path, &size, error, error_length);
+		unsigned char *data = decode_read_file(path, &size, error, error_length);
 		ok = data != NULL && decode_jpeg(data, size, d, error, error_length);
 		free(data);
 #else
-		fail(error, error_length, "This build has no JPEG support");
+		decode_fail(error, error_length, "This build has no JPEG support");
 #endif
 		tried = true;
 	} else if (got >= 12 && memcmp(head, "RIFF", 4) == 0 && memcmp(head + 8, "WEBP", 4) == 0) {
 #ifdef HAVE_WEBP
-		size_t size;
-		unsigned char *data = read_file(path, &size, error, error_length);
-		ok = data != NULL && decode_webp(data, size, d, error, error_length);
-		free(data);
+		ok = decode_with("view-webp", path, d, error, error_length);
 #else
-		fail(error, error_length, "This build has no WebP support");
+		decode_fail(error, error_length, "This build has no WebP support");
 #endif
 		tried = true;
 	} else if (got >= 6 && (memcmp(head, "GIF87a", 6) == 0 || memcmp(head, "GIF89a", 6) == 0)) {
 #ifdef HAVE_GIF
-		ok = decode_gif(path, d, error, error_length);
+		ok = decode_with("view-gif", path, d, error, error_length);
 #else
-		fail(error, error_length, "This build has no GIF support");
+		decode_fail(error, error_length, "This build has no GIF support");
 #endif
 		tried = true;
 	} else if (got >= 12 && memcmp(head + 4, "ftyp", 4) == 0 &&
@@ -697,9 +404,9 @@ bool decode_file(const char *path, struct decoded *d, char *error, size_t error_
 			memcmp(head + 8, "avif", 4) == 0 || memcmp(head + 8, "msf1", 4) == 0 || memcmp(head + 8, "heim", 4) == 0 ||
 			memcmp(head + 8, "hevc", 4) == 0 || memcmp(head + 8, "avis", 4) == 0)) {
 #ifdef HAVE_HEIF
-		ok = decode_heif(path, d, error, error_length);
+		ok = decode_with("view-heif", path, d, error, error_length);
 #else
-		fail(error, error_length, "This build has no HEIC or AVIF support");
+		decode_fail(error, error_length, "This build has no HEIC or AVIF support");
 #endif
 		tried = true;
 	} else if ((got >= 2 && head[0] == 0xff && head[1] == 0x0a) || (got >= 12 && memcmp(head, "\0\0\0\fJXL \r\n\x87\n", 12) == 0)) {
@@ -711,9 +418,9 @@ bool decode_file(const char *path, struct decoded *d, char *error, size_t error_
 	if (!tried) {
 		if (in_list(raw_extensions, ext)) {
 #ifdef HAVE_RAW
-			ok = decode_raw(path, d, error, error_length);
+			ok = decode_with("view-raw", path, d, error, error_length);
 #else
-			fail(error, error_length, "This build has no camera RAW support");
+			decode_fail(error, error_length, "This build has no camera RAW support");
 #endif
 		} else if (strcasecmp(ext, "svg") == 0 || strcasecmp(ext, "svgz") == 0) {
 			ok = decode_svg(path, d, error, error_length);
@@ -729,7 +436,7 @@ bool decode_file(const char *path, struct decoded *d, char *error, size_t error_
 	if (!ok) {
 		decoded_free(d);
 		if (error[0] == '\0') {
-			fail(error, error_length, "Not a picture it can read");
+			decode_fail(error, error_length, "Not a picture it can read");
 		}
 		return false;
 	}

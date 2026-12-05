@@ -187,7 +187,7 @@ static void open_current(void) {
 	}
 	if (best == NULL) {
 		snprintf(error, sizeof(error), "Nothing here shows %s", mime);
-	} else {
+	} else if (best->load == NULL || (best = best->load(error, sizeof(error))) != NULL) {
 		state = best->open(path, error, sizeof(error));
 		if (state != NULL) {
 			renderer = best;
@@ -196,6 +196,9 @@ static void open_current(void) {
 	}
 	if (verbose) {
 		fprintf(stderr, "show %s %s\n", path, renderer != NULL ? renderer->name : "error");
+		if (renderer == NULL) {
+			fprintf(stderr, "because %s\n", error);
+		}
 	}
 	title_update();
 	core_redraw();

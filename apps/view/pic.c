@@ -41,7 +41,7 @@ struct result {
 	int32_t width, height, frames;
 	int32_t alpha;
 	char format[24], depth[16];
-	char error[160];
+	char error[256];
 	char details[640];
 	int32_t delays[decode_frames_max];
 };
@@ -65,7 +65,7 @@ struct slot {
 	enum slot_state state;
 	pid_t pid;
 	int socket;
-	char error[160];
+	char error[256];
 	int width, height, frames;
 	bool alpha;
 	uint32_t *pixels;
@@ -85,7 +85,7 @@ static unsigned long clock_tick;
 static void child_work(const char *path, int socket) {
 	struct decoded decoded;
 	struct result result = {0};
-	char error[160];
+	char error[256];
 	int fd = -1;
 	if (!decode_file(path, &decoded, error, sizeof(error))) {
 		snprintf(result.error, sizeof(result.error), "%s", error);
@@ -402,6 +402,7 @@ static void report(const struct slot *slot) {
 		core_say("picture %s %dx%d %s", path_base(slot->path), slot->width, slot->height, slot->format);
 	} else if (slot->state == SLOT_FAILED) {
 		core_say("picture %s failed", path_base(slot->path));
+		core_say("because %s", slot->error);
 	}
 }
 

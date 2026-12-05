@@ -1616,11 +1616,26 @@ drawn 2048 wide so zooming in has pixels), and what ffmpeg reads of the rest
 (JPEG XL, the first frame; BMP, TIFF, ICO, TGA, DDS, EXR, PSD, JPEG 2000...).
 Each library is a build option, on unless it is turned off
 (`meson.options`; `HAVE_*` in the code), and one that is missing stops the
-build. One that changes its name afterwards keeps the
-whole viewer from starting, until tw is built again; libjxl does with every
-release, so JPEG XL goes through the `ffmpeg` program, which the system
-rebuilds along with it. The picture is always turned upright by its Exif (or
-the format's own flip) and handed on as frames of `0xAARRGGBB`.
+build. The picture is always turned upright by its Exif (or the format's own
+flip) and handed on as frames of `0xAARRGGBB`.
+
+**Formats in modules** (`module.c`, `modules/`). libmpv, libraw, libheif,
+libwebp and giflib are not linked into `tw-view`: each format is a small
+shared module (`view-video`, `view-raw`, `view-heif`, `view-webp`,
+`view-gif`, under `<libdir>/tw/view/`) that is `dlopen`ed when the first such
+file is opened, a picture's in the decoder child. A library's file name
+carries its version, and a system update that moves one on keeps whatever
+links it from starting: linked in, any of these took the whole viewer with it
+(libjxl did, which is why JPEG XL goes through the `ffmpeg` program, rebuilt
+by the system along with it). As a module it costs its own format alone, which
+says "This format needs tw rebuilt" and the loader's reason. It is also what
+keeps the viewer small: showing a text file it maps 16 libraries and not 214,
+and its private memory is 1.9 MB instead of 18.5. A module is looked for
+beside the program (the build tree), then where it is installed; the viewer
+exports its symbols for the modules to call (`export_dynamic`). libraw's
+structures are read directly, so `view-raw` also refuses a libraw of another
+release than the one it was built from. libpng and libjpeg-turbo keep their
+names from release to release and are linked.
 
 **A decoder runs in a child**, a fork of the viewer that closes every
 descriptor but its end of a socketpair and dies with its parent
@@ -1661,7 +1676,8 @@ decoding a reduced size first (JPEG can at 1/2, 1/4 and 1/8) and the full one
 when zoomed in is the way to make it smaller, and has not been done. Nothing
 runs while idle (0 context switches in 3 s).
 
-**Video and sound** (`video.c`) are libmpv's software renderer drawing into the
+**Video and sound** (`video.c`, a module; `videofiles.c` says which files are
+its) are libmpv's software renderer drawing into the
 viewer's own picture (`bgr0`, straight into the shared memory in Quick
 Look), so one path serves a window and the file manager. mpv decodes (`hwdec`
 `auto-copy` in `config.h`: by the graphics chip when it can, the frames

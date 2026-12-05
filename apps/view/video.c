@@ -4,17 +4,16 @@
  * Quick Look are shown by the same code. Frames are made only while the
  * video plays: mpv tells a thread-safe callback that a frame or an event is
  * waiting, which writes to an eventfd the viewer's loop waits on, and with the
- * video paused nothing runs.
+ * video paused nothing runs. A module (module.h): videofiles.c says which
+ * files are videos, and this is loaded for the first of them.
  */
 #define _GNU_SOURCE
-#ifdef HAVE_MPV
 #include <math.h>
 #include <mpv/client.h>
 #include <mpv/render.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
 #include <sys/eventfd.h>
 #include <time.h>
 #include <unistd.h>
@@ -52,38 +51,6 @@ static void wake_up(void *data) {
 	if (wake_fd >= 0 && write(wake_fd, &one, sizeof(one)) < 0) {
 		/* the loop is gone */
 	}
-}
-
-/* --- Which files ----------------------------------------------------------------------------------- */
-
-static const char *const video_extensions[] = {"mp4", "m4v", "mkv", "webm", "mov", "avi", "ogv", "flv", "wmv", "mpg",
-	"mpeg", "ts", "m2ts", "mts", "3gp", "3g2", "vob", "divx", "asf", "rm", "rmvb", "f4v", "gifv", NULL};
-static const char *const audio_extensions[] = {"mp3", "flac", "ogg", "oga", "opus", "wav", "m4a", "aac", "wma", "aiff",
-	"aif", "ape", "wv", "mka", "mid", "midi", "ac3", "dts", NULL};
-
-static bool has_extension(const char *path, const char *const *list) {
-	const char *dot = strrchr(path, '.');
-	if (dot == NULL || strchr(dot, '/') != NULL) {
-		return false;
-	}
-	for (size_t i = 0; list[i] != NULL; i++) {
-		if (strcasecmp(dot + 1, list[i]) == 0) {
-			return true;
-		}
-	}
-	return false;
-}
-
-static int score(const char *path, const char *mime, const unsigned char *head, size_t head_length) {
-	(void)head;
-	(void)head_length;
-	if (strncmp(mime, "video/", 6) == 0 || has_extension(path, video_extensions)) {
-		return 100;
-	}
-	if (strncmp(mime, "audio/", 6) == 0 || has_extension(path, audio_extensions)) {
-		return 95;
-	}
-	return 0;
 }
 
 /* --- Properties and events --------------------------------------------------------------------------- */
@@ -519,9 +486,8 @@ static void video_info(void *state, struct infobuf *out) {
 	mpv_free(hwdec);
 }
 
-const struct renderer renderer_video = {
+const struct renderer tw_view_video = {
 	.name = "video",
-	.score = score,
 	.open = video_open,
 	.close = video_close,
 	.draw = video_draw,
@@ -531,5 +497,3 @@ const struct renderer renderer_video = {
 	.scroll = video_scroll,
 	.info = video_info,
 };
-
-#endif /* HAVE_MPV */

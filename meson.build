@@ -287,6 +287,7 @@ endforeach
 fontconfig = dependency('fontconfig', required: get_option('notify').enabled())
 freetype = dependency('freetype2', required: get_option('notify').enabled())
 libpng = dependency('libpng', version: '>=1.6')
+libdl = cc.find_library('dl', required: false)
 apps_draw = fontconfig.found() and freetype.found()
 build_notify = apps_draw and not get_option('notify').disabled()
 app_protocols = [
@@ -322,6 +323,7 @@ tw_view = disabler()
 # turned off (meson.options): a library that is missing stops the build and
 # is named, rather than leaving a viewer that has quietly lost a format.
 view_codecs = []
+view_libraries = {}
 view_args = []
 if apps_draw
 	view_formats = {
@@ -341,16 +343,45 @@ if apps_draw
 		endforeach
 		if all_found
 			view_args += '-DHAVE_' + format.to_upper()
-			view_codecs += found
+			view_libraries += {format: found}
 		endif
 	endforeach
 	# giflib ships no pkg-config file.
 	giflib = cc.find_library('gif', has_headers: 'gif_lib.h', required: get_option('gif'))
 	if giflib.found()
 		view_args += '-DHAVE_GIF'
-		view_codecs += giflib
+		view_libraries += {'gif': [giflib]}
 	endif
+	# libpng and libjpeg keep their names from release to release and are
+	# linked. The rest are each in a module of their own (apps/view/module.h).
+	view_codecs += view_libraries.get('jpeg', [])
 endif
+view_module_dir = get_option('prefix') / get_option('libdir') / 'tw/view'
+view_args_modules = view_args + ['-DVIEW_MODULE_DIR="' + view_module_dir + '"']
+view_modules = []
+view_modules_left = []
+foreach format, parts : {
+	'webp': ['view-webp', 'apps/view/modules/webp.c'],
+	'gif': ['view-gif', 'apps/view/modules/gif.c'],
+	'heif': ['view-heif', 'apps/view/modules/heif.c'],
+	'raw': ['view-raw', 'apps/view/modules/raw.c'],
+	'mpv': ['view-video', 'apps/view/video.c'],
+}
+	if view_libraries.has_key(format)
+		view_modules += shared_module(
+			parts[0],
+			parts[1],
+			include_directories: ['apps/view', 'apps/common'],
+			c_args: view_args,
+			dependencies: view_libraries[format] + [xkbcommon.partial_dependency(compile_args: true, includes: true)],
+			name_prefix: '',
+			install: true,
+			install_dir: view_module_dir,
+		)
+	else
+		view_modules_left += view_module_dir / parts[0] + '.so'
+	endif
+endforeach
 
 if apps_draw
 	tw_launch = executable(
@@ -439,6 +470,7 @@ if apps_draw
 	# on the libraries found; one that is not there only turns its format off.
 	tw_view = executable(
 		'tw-view',
+		view_libraries.has_key('mpv') ? files('apps/view/videofiles.c') : [],
 		'apps/view/main.c',
 		'apps/view/core.c',
 		'apps/view/text.c',
@@ -446,7 +478,7 @@ if apps_draw
 		'apps/view/mdlive.c',
 		'apps/view/mdview.c',
 		'apps/view/pic.c',
-		'apps/view/video.c',
+		'apps/view/module.c',
 		'apps/view/thumb.c',
 		'apps/view/model.c',
 		'apps/view/drawing.c',
@@ -470,8 +502,10 @@ if apps_draw
 		app_protocols,
 		client_header['xdg-shell'],
 		include_directories: 'apps/common',
-		c_args: view_args,
-		dependencies: [wayland_client, xkbcommon, fontconfig, freetype, libpng, libm, md4c] + view_codecs,
+		c_args: view_args_modules,
+		dependencies: [wayland_client, xkbcommon, fontconfig, freetype, libpng, libm, libdl, md4c] + view_codecs,
+		# The modules call back into the viewer.
+		export_dynamic: true,
 		install: true,
 	)
 	# tw-lock: the lock screen, a client of ext-session-lock-v1. One lock
@@ -566,6 +600,7 @@ if not apps_draw
 		prefix / bindir / 'tw-lock',
 	]
 endif
+left_over += view_modules_left
 if not build_notify
 	left_over += [
 		prefix / bindir / 'tw-notify',
@@ -611,6 +646,7 @@ test('files-fs', executable(
 test('view-parts', executable(
 	'view-test',
 	'tests/view_test.c',
+	'apps/view/module.c',
 	'apps/view/highlight.c',
 	'apps/view/proto.c',
 	'apps/view/decode.c',
@@ -623,9 +659,10 @@ test('view-parts', executable(
 	'apps/common/image.c',
 	'apps/common/path.c',
 	include_directories: ['apps/view', 'apps/common', 'tests'],
-	c_args: view_args,
-	dependencies: [libpng, libm, md4c] + view_codecs,
-))
+	c_args: view_args_modules,
+	dependencies: [libpng, libm, libdl, md4c] + view_codecs,
+	export_dynamic: true,
+), depends: view_modules)
 
 # The text buffer of the viewer's editor: edits, undo, lines, line endings.
 test('buffer', executable(
@@ -765,6 +802,7 @@ foreach name, args : headless_tests
 		args: args,
 		# Which formats tw-view was built with, for the tests of those.
 		env: {'TW_VIEW_FORMATS': ' '.join(view_args)},
+		depends: view_modules,
 		is_parallel: name != 'x11',
 		timeout: 120,
 	)

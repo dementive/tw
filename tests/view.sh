@@ -139,6 +139,43 @@ if grep -q 'Sanitizer\|runtime error' "$run_dir/pic.log"; then
 	fail "sanitizer report in tw-view on pictures"
 fi
 
+# The formats whose libraries are modules of their own: tw-view links none of
+# them, and one that will not load (a library renamed by an update) says so and
+# costs that format alone.
+ldd "$view_bin" | grep -E 'lib(mpv|raw|heif|webp|webpdemux|gif)\.so' &&
+	fail "tw-view links a library that is to be a module"
+if case " $TW_VIEW_FORMATS " in *" -DHAVE_WEBP "*) true ;; *) false ;; esac &&
+		case " $TW_VIEW_FORMATS " in *" -DHAVE_MPV "*) true ;; *) false ;; esac; then
+	stale=$run_dir/stale
+	mkdir -p "$stale" "$run_dir/formats"
+	cp "$view_bin" "$stale/tw-view"
+	printf 'not a library' >"$stale/view-webp.so"
+	printf 'not a library' >"$stale/view-video.so"
+	printf 'RIFF\000\000\000\000WEBPVP8 ' >"$run_dir/formats/a.webp"
+	printf "$png" >"$run_dir/formats/b.png"
+	printf 'no film' >"$run_dir/formats/c.mp4"
+	built=$view_bin
+	view_bin=$stale/tw-view
+	view stale "$run_dir/formats/a.webp"
+	expect_said stale "picture a.webp failed" "a picture whose module will not load to be refused"
+	grep -q '^because This format needs tw rebuilt: .*view-webp.so' "$run_dir/stale.log" ||
+		fail "tw-view did not say which module would not load"
+	press Right
+	expect_said stale "picture b.png 2x2 PNG" "a PNG to be shown when another module will not load"
+	press Right
+	expect_said stale "show $run_dir/formats/c.mp4 error" "a video whose module will not load to be refused"
+	grep -q '^because This format needs tw rebuilt: .*view-video.so' "$run_dir/stale.log" ||
+		fail "tw-view did not say that the video module would not load"
+	press Left
+	wait_until "the PNG again" sh -c "[ \"\$(grep -c '^show $run_dir/formats/b.png image' '$run_dir/stale.log')\" -ge 2 ]"
+	press Escape
+	wait "$view_pid" || fail "tw-view did not exit cleanly with modules that would not load"
+	if grep -q 'Sanitizer\|runtime error' "$run_dir/stale.log"; then
+		fail "sanitizer report in tw-view with modules that would not load"
+	fi
+	view_bin=$built
+fi
+
 # Video, by libmpv drawn into the picture: it plays, pauses with nothing drawn
 # while paused, seeks, ends, starts again, and the sound's volume keys do not
 # end the viewer. Only where ffmpeg can make a clip to play.
