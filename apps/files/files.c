@@ -26,6 +26,7 @@
 #include "fs.h"
 #include "jump.h"
 #include "look.h"
+#include "proc.h"
 #include "quick.h"
 #include "trash.h"
 #include "ui.h"
@@ -257,24 +258,8 @@ void reload(void) {
 
 /* Starts a program that outlives this one and is not waited for. */
 void spawn(char *const argv[]) {
-	pid_t child = fork();
-	if (child == 0) {
-		setsid();
-		pid_t again = fork();
-		if (again == 0) {
-			int null = open("/dev/null", O_RDWR);
-			if (null >= 0) {
-				dup2(null, 0);
-				dup2(null, 1);
-				dup2(null, 2);
-			}
-			execvp(argv[0], argv);
-			_exit(127);
-		}
-		_exit(again < 0 ? 1 : 0);
-	}
-	if (child > 0) {
-		waitpid(child, NULL, 0);
+	if (!proc_spawn((const char *const *)argv, NULL)) {
+		say("cannot start %s: %s", argv[0], strerror(errno));
 	}
 }
 

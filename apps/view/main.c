@@ -26,6 +26,7 @@
 #include "../common/path.h"
 #include "config.h"
 #include "core.h"
+#include "proc.h"
 #include "proto.h"
 #include "thumb.h"
 
@@ -89,25 +90,12 @@ static char **siblings(const char *path, size_t *count, size_t *index) {
 }
 
 /* Starts a program that outlives this one, and is not waited for. */
-static void spawn(char *const argv[]) {
-	pid_t child = fork();
-	if (child == 0) {
-		setsid();
-		if (fork() == 0) {
-			int null = open("/dev/null", O_RDWR);
-			if (null >= 0) {
-				dup2(null, 0);
-				dup2(null, 1);
-				dup2(null, 2);
-			}
-			execvp(argv[0], argv);
-			_exit(127);
-		}
-		_exit(0);
+static bool spawn(char *const argv[]) {
+	if (proc_spawn((const char *const *)argv, NULL)) {
+		return true;
 	}
-	if (child > 0) {
-		waitpid(child, NULL, 0);
-	}
+	fprintf(stderr, "tw-view: cannot start %s: %s\n", argv[0], strerror(errno));
+	return false;
 }
 
 void core_spawn(char *const argv[]) {
@@ -115,8 +103,9 @@ void core_spawn(char *const argv[]) {
 }
 
 void core_open_window(const char *path) {
-	spawn((char *[]){"tw-view", (char *)path, NULL});
-	core_quit();
+	if (spawn((char *[]){"tw-view", (char *)path, NULL})) {
+		core_quit();
+	}
 }
 
 /* --- Own window ------------------------------------------------------------------------------------- */

@@ -17,8 +17,6 @@ void runner_init(void (*watch)(int fd, void (*ready)(void)));
  * called with whether it ended with status 0, and is never called if the
  * job is dropped. The strings are copied. False if it cannot be queued. */
 bool runner_start(const char *const *argv, void (*done)(bool ok, void *data), void *data);
-/* True if `name` is a program in $PATH. */
-bool runner_has(const char *name);
 /* Ends what is running and forgets what is waiting; their `done` is not
  * called. */
 void runner_cancel(void);

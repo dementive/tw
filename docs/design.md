@@ -1138,6 +1138,12 @@ box itself is `apps/common/box.c`, which `tw-monitors` and `tw-control` show
 too. The box is the same size whatever matches, so it is configured once and
 never resized; each key draws one new picture.
 
+**Programs** are looked for and started by `apps/common/proc.c`. One that is
+to outlive the app is started in a session of its own, with nothing of the
+app's: SIGPIPE back to what programs expect (`tw-view` ignores it, and a
+program inherits that), no file left open, and no zombie. The app learns
+whether it started at all.
+
 **Keys and the mouse** are the same code in every app that has them
 (`apps/common/keys.c` and `seat.c`; `tw-notify`, with no keyboard, links only
 the second, and no xkbcommon with it). Keys repeat by a timer the

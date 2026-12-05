@@ -9,6 +9,7 @@
 
 #include "fs.h"
 #include "icons.h"
+#include "proc.h"
 #include "runner.h"
 #include "thumbs.h"
 
@@ -494,7 +495,7 @@ static const struct image *picture(const char *file, int px) {
 		free(cached);
 		return slot->image;
 	}
-	if (!slot->pending && runner_has("rsvg-convert") && make_path(dir)) {
+	if (!slot->pending && proc_found("rsvg-convert") && make_path(dir)) {
 		struct drawing *drawing = calloc(1, sizeof(*drawing));
 		char size[16];
 		snprintf(size, sizeof(size), "%d", px);
@@ -513,7 +514,7 @@ static const struct image *picture(const char *file, int px) {
 			free(drawing);
 			slot->failed = true;
 		}
-	} else if (!slot->pending && !runner_has("rsvg-convert")) {
+	} else if (!slot->pending && !proc_found("rsvg-convert")) {
 		slot->failed = true; /* nothing draws SVGs here */
 	}
 	free(dir);

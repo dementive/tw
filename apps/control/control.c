@@ -46,6 +46,7 @@
 #include "parse.h"
 #include "dbus.h"
 #include "draw.h"
+#include "proc.h"
 #include "tw-windows-v1-client-protocol.h"
 
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
@@ -107,24 +108,11 @@ static bool command_run(const char *format, ...) {
 	return command_read(command, ignored, sizeof(ignored));
 }
 
-/* Whether a program is installed: on PATH, or a path. */
+/* Whether a command's program is installed. */
 static bool installed(const char *command) {
 	char program[256];
 	snprintf(program, sizeof(program), "%.*s", (int)strcspn(command, " "), command);
-	if (strchr(program, '/') != NULL) {
-		return access(program, X_OK) == 0;
-	}
-	const char *dirs = getenv("PATH");
-	char path[4096];
-	while (dirs != NULL && *dirs != '\0') {
-		size_t length = strcspn(dirs, ":");
-		if (length > 0 && snprintf(path, sizeof(path), "%.*s/%s", (int)length, dirs, program) <
-				(int)sizeof(path) && access(path, X_OK) == 0) {
-			return true;
-		}
-		dirs += length + (dirs[length] == ':');
-	}
-	return false;
+	return proc_found(program);
 }
 
 static void child_start(void) {
@@ -140,19 +128,9 @@ static void child_start(void) {
  * locker, a restart. */
 static void command_leave(const char *command) {
 	say("start %s", command);
-	pid_t pid = fork();
-	if (pid == 0) {
-		child_start();
-		setsid();
-		if (fork() == 0) {
-			execl("/bin/sh", "sh", "-c", command, (char *)NULL);
-			_exit(127);
-		}
-		_exit(0);
-	}
-	if (pid > 0) {
-		while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {
-		}
+	static const struct proc_start how = {.output = true};
+	if (!proc_spawn((const char *const[]){"/bin/sh", "-c", command, NULL}, &how)) {
+		say("cannot start a shell: %s", strerror(errno));
 	}
 }
 

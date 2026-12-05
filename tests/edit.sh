@@ -64,6 +64,14 @@ view v "$f"
 v_pid=$view_pid
 expect_said v "show $f text" "the file to be shown"
 
+# `E` runs the editor on the file, as a program is started from anywhere: with
+# SIGPIPE as it expects it, which tw-view itself ignores.
+fake_program foot "/bin/grep SigIgn /proc/self/status >'$run_dir/foot.sig'"
+press shift+e
+wait_until "the editor to be started" test -s "$run_dir/foot.sig"
+ignored=$(awk '{ print substr($2, 9) }' "$run_dir/foot.sig")
+[ $((0x$ignored & 0x1000)) -eq 0 ] || fail "the editor was started with SIGPIPE ignored"
+
 # `e` makes it editable. The caret is at the start of the first line shown.
 edit
 press x y

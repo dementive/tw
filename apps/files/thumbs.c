@@ -11,6 +11,7 @@
 
 #include "fs.h"
 #include "mime.h"
+#include "proc.h"
 #include "runner.h"
 #include "thumbs.h"
 
@@ -330,7 +331,7 @@ static const struct thumbnailer *thumbnailer_for(const char *mime) {
 		const struct thumbnailer *entry = &thumbnailers[i];
 		for (size_t m = 0; m < entry->mime_count; m++) {
 			if (strcmp(entry->mimes[m], mime) == 0) {
-				if (entry->try_exec != NULL && !runner_has(entry->try_exec)) {
+				if (entry->try_exec != NULL && !proc_found(entry->try_exec)) {
 					break;
 				}
 				return entry;

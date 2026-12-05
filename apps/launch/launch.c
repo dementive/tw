@@ -38,6 +38,7 @@
 #include "box.h"
 #include "config.h"
 #include "draw.h"
+#include "proc.h"
 
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 
@@ -146,24 +147,6 @@ static bool names_this_desktop(const char *list) {
 	return false;
 }
 
-/* Whether a program is there to run: a path, or a name found on PATH. */
-static bool installed(const char *program) {
-	if (strchr(program, '/') != NULL) {
-		return access(program, X_OK) == 0;
-	}
-	const char *dirs = getenv("PATH");
-	char path[4096];
-	while (dirs != NULL && *dirs != '\0') {
-		size_t length = strcspn(dirs, ":");
-		if (length > 0 && snprintf(path, sizeof(path), "%.*s/%s", (int)length, dirs, program) <
-				(int)sizeof(path) && access(path, X_OK) == 0) {
-			return true;
-		}
-		dirs += length + (dirs[length] == ':');
-	}
-	return false;
-}
-
 /* Reads one desktop entry. Only its [Desktop Entry] group counts, and only
  * keys without a language: names are shown as the entry gives them. */
 static void entry_read(const char *file, const char *id) {
@@ -228,7 +211,7 @@ static void entry_read(const char *file, const char *id) {
 	free(line);
 	fclose(stream);
 	entry->shown = application && !hidden && !elsewhere && entry->name != NULL &&
-		entry->exec != NULL && (try_exec == NULL || installed(try_exec));
+		entry->exec != NULL && (try_exec == NULL || proc_found(try_exec));
 	free(try_exec);
 }
 
@@ -600,31 +583,20 @@ static void entry_start(struct entry *entry, const char *token) {
 	}
 	uses_write(entry);
 
-	pid_t pid = fork();
-	if (pid == 0) {
-		setsid();
-		signal(SIGPIPE, SIG_DFL);
-		int null = open("/dev/null", O_RDONLY);
-		if (null > STDIN_FILENO) {
-			dup2(null, STDIN_FILENO);
-			close(null);
-		}
-		if (token != NULL) {
-			setenv("XDG_ACTIVATION_TOKEN", token, 1);
-			setenv("DESKTOP_STARTUP_ID", token, 1);
-		}
-		if (entry->path != NULL && chdir(entry->path) != 0) {
-			fprintf(stderr, "tw-launch: %s: no directory %s\n", entry->id, entry->path);
-		}
-		if (through_gpu != NULL && installed(through_gpu[0])) {
-			execvp(through_gpu[0], through_gpu);
-		}
-		execvp(command[0], command);
-		fprintf(stderr, "tw-launch: cannot start %s: %s\n", command[0], strerror(errno));
-		_exit(127);
+	char activation[2][512];
+	const char *env[3] = {NULL};
+	if (token != NULL) {
+		snprintf(activation[0], sizeof(activation[0]), "XDG_ACTIVATION_TOKEN=%s", token);
+		snprintf(activation[1], sizeof(activation[1]), "DESKTOP_STARTUP_ID=%s", token);
+		env[0] = activation[0];
+		env[1] = activation[1];
 	}
-	if (pid < 0) {
-		fprintf(stderr, "tw-launch: cannot start %s: %s\n", entry->id, strerror(errno));
+	const struct proc_start how = {.directory = entry->path, .env = env, .output = true};
+	/* Without the GPU's wrapper where it is not installed, or will not start. */
+	bool started = through_gpu != NULL && proc_found(through_gpu[0]) &&
+		proc_spawn((const char *const *)through_gpu, &how);
+	if (!started && !proc_spawn((const char *const *)command, &how)) {
+		fprintf(stderr, "tw-launch: cannot start %s: %s\n", command[0], strerror(errno));
 	}
 	free(through_gpu);
 	free(command);

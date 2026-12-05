@@ -45,28 +45,6 @@ static void argv_free(char **argv) {
 	free(argv);
 }
 
-bool runner_has(const char *name) {
-	if (strchr(name, '/') != NULL) {
-		return access(name, X_OK) == 0;
-	}
-	const char *path = getenv("PATH");
-	char *copy = strdup(path != NULL ? path : "/usr/bin:/bin");
-	bool found = false;
-	for (char *at = copy, *next; copy != NULL && at != NULL && !found; at = next) {
-		next = strchr(at, ':');
-		if (next != NULL) {
-			*next++ = '\0';
-		}
-		char *full = NULL;
-		if (asprintf(&full, "%s/%s", at[0] != '\0' ? at : ".", name) >= 0) {
-			found = access(full, X_OK) == 0;
-			free(full);
-		}
-	}
-	free(copy);
-	return found;
-}
-
 void runner_init(void (*watch)(int fd, void (*ready)(void))) {
 	watch_fd = watch;
 }

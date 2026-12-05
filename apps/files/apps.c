@@ -11,6 +11,7 @@
 #include "../common/path.h"
 #include "../common/trash.h"
 #include "apps.h"
+#include "proc.h"
 
 /* --- Reading an entry -------------------------------------------------------------------- */
 
@@ -63,25 +64,6 @@ static bool shown_here(const char *only, const char *not_in) {
 	return !listed_not && (only == NULL || only[0] == '\0' || listed_only);
 }
 
-/* Is `program` (a name or a path) there to run? */
-static bool program_exists(const char *program) {
-	if (program[0] == '/') {
-		return access(program, X_OK) == 0;
-	}
-	const char *path = getenv("PATH");
-	char copy[4096];
-	snprintf(copy, sizeof(copy), "%s", path != NULL ? path : "/usr/bin:/bin");
-	for (char *dir = strtok(copy, ":"); dir != NULL; dir = strtok(NULL, ":")) {
-		char *full = path_join(dir, program);
-		bool ok = full != NULL && access(full, X_OK) == 0;
-		free(full);
-		if (ok) {
-			return true;
-		}
-	}
-	return false;
-}
-
 static char *read_all(const char *path) {
 	FILE *file = fopen(path, "r");
 	if (file == NULL) {
@@ -128,7 +110,7 @@ static void add_entry(struct apps *apps, const char *file, const char *id) {
 	char *try_exec = entry_value(text, "TryExec"), *mimes = entry_value(text, "MimeType"), *terminal = entry_value(text, "Terminal");
 	bool ok = type != NULL && strcmp(type, "Application") == 0 && name != NULL && exec != NULL &&
 		!is_true(hidden) && !is_true(no_display) && shown_here(only, not_in) &&
-		(try_exec == NULL || program_exists(try_exec));
+		(try_exec == NULL || proc_found(try_exec));
 	struct app *grown = ok ? realloc(apps->list, (apps->count + 1) * sizeof(*grown)) : NULL;
 	if (grown != NULL) {
 		apps->list = grown;

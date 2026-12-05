@@ -397,6 +397,7 @@ endforeach
 if apps_draw
 	tw_launch = executable(
 		'tw-launch',
+		'apps/common/proc.c',
 		'apps/common/keys.c',
 		'apps/common/seat.c',
 		'apps/common/surface.c',
@@ -429,6 +430,7 @@ if apps_draw
 	# session in one box (Mod+Escape). Speaks D-Bus to iwd and BlueZ itself.
 	tw_control = executable(
 		'tw-control',
+		'apps/common/proc.c',
 		'apps/common/keys.c',
 		'apps/common/seat.c',
 		'apps/common/surface.c',
@@ -456,6 +458,7 @@ if apps_draw
 	# its own folder, thumbnail and trash handling; no daemon.
 	tw_files = executable(
 		'tw-files',
+		'apps/common/proc.c',
 		'apps/common/keys.c',
 		'apps/common/seat.c',
 		'apps/common/surface.c',
@@ -495,6 +498,7 @@ if apps_draw
 	tw_view = executable(
 		'tw-view',
 		view_libraries.has_key('mpv') ? files('apps/view/videofiles.c') : [],
+		'apps/common/proc.c',
 		'apps/common/keys.c',
 		'apps/common/seat.c',
 		'apps/common/surface.c',
@@ -660,6 +664,7 @@ test('layout', executable(
 test('files-fs', executable(
 	'files-fs-test',
 	'tests/files_test.c',
+	'apps/common/proc.c',
 	'apps/files/apps.c',
 	'apps/files/bookmarks.c',
 	'apps/files/jump.c',
