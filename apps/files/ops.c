@@ -2,7 +2,6 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <ftw.h>
 #include <limits.h>
 #include <linux/fs.h>
 #include <signal.h>
@@ -17,6 +16,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "file.h"
 #include "fs.h"
 #include "ops.h"
 #include "trash.h"
@@ -151,28 +151,6 @@ static void failed(const char *what, int error) {
 	tell('E', what, strerror(error), NULL);
 }
 
-static bool remove_tree(const char *path);
-
-static int remove_one(const char *path, const struct stat *info, int flag, struct FTW *ftw) {
-	if (flag == FTW_DP || flag == FTW_D) {
-		chmod(path, 0700);
-		return rmdir(path);
-	}
-	return unlink(path);
-}
-
-static bool remove_tree(const char *path) {
-	struct stat info;
-	if (lstat(path, &info) != 0) {
-		return errno == ENOENT;
-	}
-	if (!S_ISDIR(info.st_mode)) {
-		return unlink(path) == 0;
-	}
-	chmod(path, 0700);
-	return nftw(path, remove_one, 32, FTW_DEPTH | FTW_PHYS | FTW_MOUNT) == 0;
-}
-
 /* What a move left where it was, because its name was taken and it was skipped. */
 static char **spared;
 static size_t spared_count;
@@ -207,7 +185,7 @@ static int compare_paths(const void *a, const void *b) {
  * and the folders that hold that. `spared` is sorted. */
 static bool remove_moved(const char *path) {
 	if (spared_count == 0) {
-		return remove_tree(path);
+		return file_remove_tree(path);
 	}
 	if (bsearch(&path, spared, spared_count, sizeof(*spared), compare_paths) != NULL) {
 		return true;
@@ -451,7 +429,7 @@ static bool replace_prepare(const char *source, const struct stat *src, const ch
 	if (S_ISREG(src->st_mode) && S_ISREG(existing.st_mode)) {
 		return true;
 	}
-	if (!remove_tree(target)) {
+	if (!file_remove_tree(target)) {
 		failed(target, errno);
 		return false;
 	}
@@ -633,7 +611,7 @@ static void step_trash(const struct step *step) {
 
 static void step_delete(const struct step *step) {
 	report(path_base(step->a), true);
-	if (!remove_tree(step->a)) {
+	if (!file_remove_tree(step->a)) {
 		failed(step->a, errno);
 	}
 }

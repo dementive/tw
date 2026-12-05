@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "file.h"
 #include "fs.h"
 #include "icons.h"
 #include "proc.h"
@@ -404,24 +405,6 @@ static char *cache_dir(void) {
 	return dir;
 }
 
-static bool make_path(const char *path) {
-	char *copy = strdup(path);
-	bool ok = copy != NULL;
-	for (char *at = copy != NULL ? copy + 1 : NULL; ok && at != NULL; at++) {
-		char saved = *at;
-		if (saved == '/' || saved == '\0') {
-			*at = '\0';
-			ok = mkdir(copy, 0700) == 0 || errno == EEXIST;
-			*at = saved;
-		}
-		if (saved == '\0') {
-			break;
-		}
-	}
-	free(copy);
-	return ok;
-}
-
 enum { drawing_limit_ms = 30000 }; /* rsvg-convert, drawing one icon */
 
 struct drawing {
@@ -496,7 +479,7 @@ static const struct image *picture(const char *file, int px) {
 		free(cached);
 		return slot->image;
 	}
-	if (!slot->pending && proc_found("rsvg-convert") && make_path(dir)) {
+	if (!slot->pending && proc_found("rsvg-convert") && file_make_path(dir, 0700)) {
 		struct drawing *drawing = calloc(1, sizeof(*drawing));
 		char size[16];
 		snprintf(size, sizeof(size), "%d", px);

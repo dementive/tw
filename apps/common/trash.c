@@ -2,7 +2,6 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <ftw.h>
 #include <limits.h>
 #include <pwd.h>
 #include <stdio.h>
@@ -12,6 +11,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include "file.h"
 #include "path.h"
 #include "trash.h"
 
@@ -87,38 +87,10 @@ char *trash_home(void) {
 	return home_trash();
 }
 
-/* Makes a directory and those above it, as the owner alone sees them. */
-static bool make_path(const char *path, mode_t mode) {
-	char *copy = strdup(path);
-	if (copy == NULL) {
-		return false;
-	}
-	bool ok = true;
-	for (char *at = copy + 1; ok; at++) {
-		char saved = *at;
-		if (saved == '/' || saved == '\0') {
-			*at = '\0';
-			if (mkdir(copy, mode) != 0 && errno != EEXIST) {
-				ok = false;
-			}
-			*at = saved;
-		}
-		if (saved == '\0') {
-			break;
-		}
-	}
-	free(copy);
-	if (ok) {
-		struct stat info;
-		ok = stat(path, &info) == 0 && S_ISDIR(info.st_mode);
-	}
-	return ok;
-}
-
 /* Makes <trash>/files and <trash>/info. */
 static bool trash_prepare(const char *trash) {
 	char *files = path_join(trash, "files"), *info = path_join(trash, "info");
-	bool ok = files != NULL && info != NULL && make_path(files, 0700) && make_path(info, 0700);
+	bool ok = files != NULL && info != NULL && file_make_path(files, 0700) && file_make_path(info, 0700);
 	free(files);
 	free(info);
 	return ok;
@@ -209,7 +181,7 @@ static char *trash_for(const char *path, char **topdir) {
 			(shared_info.st_mode & S_ISVTX) != 0) {
 		snprintf(name, sizeof(name), "%u", (unsigned)getuid());
 		char *own = path_join(shared, name);
-		if (own != NULL && make_path(own, 0700) && trash_prepare(own)) {
+		if (own != NULL && file_make_path(own, 0700) && trash_prepare(own)) {
 			free(shared);
 			*topdir = top;
 			return own;
@@ -219,7 +191,7 @@ static char *trash_for(const char *path, char **topdir) {
 	free(shared);
 	snprintf(name, sizeof(name), ".Trash-%u", (unsigned)getuid());
 	char *own = path_join(top, name);
-	if (own != NULL && make_path(own, 0700) && trash_prepare(own)) {
+	if (own != NULL && file_make_path(own, 0700) && trash_prepare(own)) {
 		*topdir = top;
 		return own;
 	}
@@ -572,7 +544,7 @@ bool trash_restore(const struct trashed *entry) {
 		errno = EEXIST;
 	} else {
 		char *parent = path_parent(entry->original);
-		if (parent != NULL && make_path(parent, 0755) && rename(from, entry->original) == 0) {
+		if (parent != NULL && file_make_path(parent, 0755) && rename(from, entry->original) == 0) {
 			unlink(info);
 			ok = true;
 		}
@@ -585,30 +557,9 @@ bool trash_restore(const struct trashed *entry) {
 	return ok;
 }
 
-static int remove_one(const char *path, const struct stat *info, int flag, struct FTW *ftw) {
-	if (flag == FTW_DP || flag == FTW_D) {
-		chmod(path, 0700);
-		return rmdir(path);
-	}
-	return unlink(path);
-}
-
-/* Removes a file or a folder and all in it, not following links. */
-static bool remove_tree(const char *path) {
-	struct stat info;
-	if (lstat(path, &info) != 0) {
-		return errno == ENOENT;
-	}
-	if (!S_ISDIR(info.st_mode)) {
-		return unlink(path) == 0;
-	}
-	chmod(path, 0700);
-	return nftw(path, remove_one, 32, FTW_DEPTH | FTW_PHYS | FTW_MOUNT) == 0;
-}
-
 bool trash_delete(const struct trashed *entry) {
 	char *file = entry_file(entry), *info = entry_info(entry);
-	bool ok = file != NULL && info != NULL && remove_tree(file);
+	bool ok = file != NULL && info != NULL && file_remove_tree(file);
 	if (ok) {
 		unlink(info);
 	}
@@ -627,7 +578,7 @@ static size_t empty_directory(const char *directory) {
 			continue;
 		}
 		char *path = path_join(directory, item->d_name);
-		if (path != NULL && remove_tree(path)) {
+		if (path != NULL && file_remove_tree(path)) {
 			gone++;
 		}
 		free(path);

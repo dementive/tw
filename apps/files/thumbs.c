@@ -9,6 +9,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "file.h"
 #include "fs.h"
 #include "mime.h"
 #include "proc.h"
@@ -159,24 +160,6 @@ static char *cache_root(void) {
 	char *root = base != NULL ? path_join(base, "thumbnails") : NULL;
 	free(base);
 	return root;
-}
-
-static bool make_path(const char *path) {
-	char *copy = strdup(path);
-	bool ok = copy != NULL;
-	for (char *at = copy != NULL ? copy + 1 : NULL; ok && at != NULL; at++) {
-		char saved = *at;
-		if (saved == '/' || saved == '\0') {
-			*at = '\0';
-			ok = (mkdir(copy, 0700) == 0 || errno == EEXIST);
-			*at = saved;
-		}
-		if (saved == '\0') {
-			break;
-		}
-	}
-	free(copy);
-	return ok;
 }
 
 /* --- The thumbnailers --------------------------------------------------------------- */
@@ -523,7 +506,7 @@ static struct image *lookup(const char *path, const char *mime, time_t mtime, of
 			goto out;
 		}
 	}
-	if (!make_path(class_dir) || fail_dir == NULL || !make_path(fail_dir)) {
+	if (!file_make_path(class_dir, 0700) || fail_dir == NULL || !file_make_path(fail_dir, 0700)) {
 		free(fail_dir);
 		free(fail);
 		goto out;
