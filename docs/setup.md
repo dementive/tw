@@ -38,9 +38,10 @@ there); without `pam` the build stops at `tw-lock`. A format of `tw-view`
 can be left out: `-Draw=disabled`, and likewise `jpeg`, `webp`, `gif`,
 `heif` and `mpv`; otherwise a missing library stops the build and is named.
 
-Mark the viewer's libraries as installed on purpose. Some are on a system
-only because another program wanted them, and would be removed along with
-it:
+`pacman -S --needed` leaves alone what is there; either way, mark the
+viewer's libraries as installed on purpose afterwards. Some are on a system
+only because another program wanted them, and removing that program as an
+orphan would take them with it:
 
 ```sh
 sudo pacman -D --asexplicit libjpeg-turbo libwebp giflib libheif libraw mpv
@@ -52,7 +53,9 @@ or feature does nothing without its program:
 ```sh
 sudo pacman -S foot xwayland-satellite \
     grim slurp brightnessctl wl-clipboard wireplumber libnotify \
-    xdg-desktop-portal xdg-desktop-portal-gtk xdg-desktop-portal-wlr librsvg
+    xdg-desktop-portal xdg-desktop-portal-gtk xdg-desktop-portal-wlr librsvg \
+    ffmpeg micro xdg-utils breeze-icons
+sudo pacman -D --asexplicit librsvg ffmpeg micro xdg-utils breeze-icons
 ```
 
 | Program | What it is for |
@@ -62,7 +65,11 @@ sudo pacman -S foot xwayland-satellite \
 | grim, slurp | screenshots (Print, Shift+Print) |
 | wl-clipboard | `wl-copy` and `wl-paste`, the clipboard from a terminal |
 | brightnessctl, wireplumber | brightness, keyboard-light and volume keys |
-| librsvg | `rsvg-convert`, which `tw-files` runs to draw an icon's SVG the first time (Breeze's are all SVG); without it only PNG icons show |
+| librsvg | `rsvg-convert`, which `tw-files` runs to draw an icon's SVG the first time (Breeze's are all SVG; without it only PNG icons show), and `tw-view` to show an SVG |
+| ffmpeg | the pictures `tw-view` has no library for: JPEG XL, BMP, TIFF, ICO and the rest |
+| micro | the editor `tw-view` hands a file to (`editor_command` in `apps/view/config.h`) |
+| xdg-utils | `xdg-open`, for the links in a Markdown page |
+| breeze-icons | the icons `tw-files` falls back to |
 | libnotify | `notify-send`, for the low-battery warning and the level the volume and brightness keys set. What shows it is `tw-notify`, which comes with tw |
 | xdg-desktop-portal, -gtk, -wlr | file dialogs and screen capture (OBS, browsers) |
 
@@ -386,7 +393,9 @@ date) are in `apps/files/config.h`.
 selected file inside its window (arrows go through the folder, Escape or
 Space closes, Enter opens a window of its own), and `tw-view file` is the
 window on its own, with the other files of the folder one arrow key away. The
-libraries it reads pictures, video and sound with are in part 1's build list.
+libraries it reads pictures, video and sound with are in part 1's build list;
+WebP, GIF, HEIC, camera RAW and video are each a module of their own, in
+`lib/tw/view/` under the prefix, loaded when such a file is opened.
 SVG needs `librsvg` (`rsvg-convert`), and JPEG XL and the other formats ffmpeg reads (BMP, TIFF,
 ICO...) need `ffmpeg`, both at run time. To make it open pictures and text
 (it takes them from Firefox):
@@ -557,17 +566,26 @@ can go.
 
 ## 4. After a system update, and when something is wrong
 
-**tw does not start after a system update.** tw is built against the
-system's libraries, and an update can replace one with a version of another
-name. The two under tw that change with every release, wlroots and
-libdisplay-info, are built into tw for that reason, and so is md4c under
-`tw-view`; the rest (Wayland, libinput, xkbcommon,
-Mesa, libdrm, pixman, udev, libseat) have kept their names for years. A
-CachyOS that moves to a new wlroots changes nothing for tw: it never uses
-the system's. If
-one ever does change, `tw-session` says so and the loader names the
-library. Log in on a text console and build tw again from clean, in its
-source directory:
+**After a system update.** tw is built against the system's libraries, and
+an update can replace one with a version of another name. The two under tw
+that change with every release, wlroots and libdisplay-info, are built into
+tw for that reason, and so is md4c under `tw-view`; the rest (Wayland,
+libinput, xkbcommon, Mesa, libdrm, pixman, udev, libseat) have kept their
+names for years. A CachyOS that moves to a new wlroots changes nothing for
+tw: it never uses the system's.
+
+You are told when something did break. A pacman hook
+(`/etc/pacman.d/hooks/90-tw.hook`, installed with tw) runs `tw-check` after
+packages are upgraded or removed, `tw-session` runs it at login, and you can
+run it whenever you like: it says nothing when all is well, and otherwise
+names each of tw's programs and format modules that cannot find a library,
+with the library. If `tw-lock` is among them, do not lock the session, or
+leave it long enough to lock by itself, before tw is built again. A format
+module (`view-raw.so` and the like) costs that one format in `tw-view`,
+which says "This format needs tw rebuilt"; the rest works meanwhile.
+
+To build tw again from clean, in its source directory (from a text console if
+tw itself no longer starts):
 
 ```sh
 meson setup --wipe build-release
@@ -606,7 +624,7 @@ same command silences it.
 | tw exits or will not start | run `tw-session` from a text console: what it prints stays on screen. `tw -d` logs everything |
 | a key does nothing | its program is not installed (the table in part 1); `tw -d` logs "not installed" |
 | the session is locked and no lock screen comes | any key starts the locker again. If none comes, `tw-lock` is failing: what it says is on the console tw was started from. To get back in, go to another console (Ctrl+Alt+F3), log in and run `XDG_RUNTIME_DIR="/run/user/$(id -u)" WAYLAND_DISPLAY=wayland-1 tw-lock` (the socket tw logged at start, `ls $XDG_RUNTIME_DIR`), then go back and type your password: any working locker can take over a lock that has none |
-| after a system update, Space in `tw-files` says "Quick Look could not start tw-view", or another of tw's programs does not start | a library it was built against changed its name: running the program from a terminal names it (`error while loading shared libraries`). Build again (`meson compile -C build-release`; if that does not reconfigure by itself, `meson setup --wipe build-release`) and install |
+| after a system update, one of tw's programs does not start, or `tw-view` says "This format needs tw rebuilt" | `tw-check` names the program or module and the library it misses; build tw again as above |
 | the lock screen says "Cannot authenticate" | PAM refused for a reason other than a wrong password; the modules' messages are on the console tw was started from and in the journal. The stack is `/etc/pam.d/login`, as for a console login |
 | Xwayland keeps running | [Keep the shell from starting Xwayland](system.md#keep-the-shell-from-starting-xwayland) |
 | the NVIDIA GPU will not go off | `tw-gpu`, then `journalctl -b -u tw-gpu@off` names who has it open |

@@ -1,0 +1,12 @@
+# pacman: after packages are upgraded or removed, say which of tw's programs
+# no longer find a library they were built against (tw-check).
+[Trigger]
+Operation = Upgrade
+Operation = Remove
+Type = Package
+Target = *
+
+[Action]
+Description = Checking that tw still finds its libraries...
+When = PostTransaction
+Exec = @bindir@/tw-check

@@ -198,6 +198,17 @@ paths = {
 
 # The session: what the login screen lists, and what a console login types.
 install_data('data/tw-session', install_dir: bindir, install_mode: 'rwxr-xr-x')
+# Says which of tw's programs a system update left without a library: at
+# login (tw-session), and after pacman has upgraded or removed packages. The
+# hook is outside the prefix, where pacman reads them.
+install_data('data/tw-check', install_dir: bindir, install_mode: 'rwxr-xr-x')
+configure_file(
+	input: 'data/tw.hook.in',
+	output: '90-tw.hook',
+	configuration: {'bindir': get_option('prefix') / bindir},
+	install: true,
+	install_dir: '/etc/pacman.d/hooks',
+)
 configure_file(
 	input: 'data/tw.desktop.in',
 	output: 'tw.desktop',
@@ -528,7 +539,7 @@ if apps_draw
 	)
 	# The screen-sharing portal picks a screen or a window through it. The
 	# portal reads its settings only from /etc/xdg and ~/.config, so this is
-	# the one file tw installs outside its prefix.
+	# installed outside tw's prefix, as the pacman hook is.
 	install_data(
 		'data/tw-portal-wlr.conf',
 		rename: 'tw',
@@ -817,6 +828,7 @@ script_tests = {
 	'thunderbolt': 'the Thunderbolt udev rule',
 	'keyboard': 'the built-in keyboard udev rule',
 	'install': 'the step that runs after `meson install`',
+	'check': 'tw-check, which names what a system update broke',
 }
 foreach name, what : script_tests
 	test(

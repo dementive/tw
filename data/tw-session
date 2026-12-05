@@ -220,24 +220,13 @@ fi
 tw=$(dirname "$0")/tw
 [ -x "$tw" ] || tw=tw
 
-# A system update can take away a library tw was built against (the file's
-# name carries a version), and tw then cannot start until it is built again.
-# The loader names the library and nothing else; at a text console, with no
-# desktop to look things up on, say what to do about it.
-if command -v "$tw" >/dev/null 2>&1; then
-	"$tw" -h >/dev/null 2>&1
-	if [ $? = 127 ]; then
-		cat >&2 <<EOF
-tw-session: tw cannot start. A library it was built against is gone, most
-likely replaced by a newer version in a system update. Build tw again, in
-its source directory:
-    meson setup --wipe build-release
-    meson compile -C build-release
-    sudo meson install -C build-release --no-rebuild --skip-subprojects
-What the loader says:
-EOF
-	fi
-fi
+# A system update can take away a library tw or one of its programs was built
+# against, and it then cannot start until tw is built again. The loader names
+# the library and nothing else; tw-check says what is broken and what to do,
+# here on the console, where there is no desktop to look things up on.
+check=$(dirname "$0")/tw-check
+[ -f "$check" ] || check=$(command -v tw-check)
+[ -z "$check" ] || sh "$check" >&2
 [ -z "$wake_step" ] || eval "$wake_step"
 
 # When tw exits, take back from systemd what the startup command handed on.

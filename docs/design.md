@@ -759,7 +759,8 @@ the locker arrives: a click reaches it without the mouse moving first.
 
 A locker that is installed but cannot start (a library missing, PAM
 refusing to load) leaves the session locked with nobody to unlock
-it. tw does not unlock by itself; any ext-session-lock client may take the
+it; `tw-check` warns of a missing library as the update that took it
+finishes ([the session script](#the-session-script)). tw does not unlock by itself; any ext-session-lock client may take the
 lock over and unlock it, so the way out is from a text console: start a
 locker that works as the same user, with `XDG_RUNTIME_DIR` and
 `WAYLAND_DISPLAY` pointing at tw's socket.
@@ -2078,8 +2079,15 @@ What it does besides starting tw:
   shell until tw is gone when the session is ended from outside. D-Bus's
   own copy cannot be unset and stays; it reaches only the services D-Bus
   starts without systemd.
-- **Says what to do when tw cannot start** because a library it was built
-  against is gone after a system update (the loader's exit status, 127).
+- **Says what a system update broke**, by running `tw-check`
+  (`data/tw-check`): each of tw's programs and `tw-view`'s modules is put to
+  `ldd`, and any that misses a library, a library version or, for the
+  programs, a symbol is named with it, along with how to build tw again. A
+  broken `tw-lock` gets a warning of its own: tw still finds it installed and
+  would lock to a curtain nobody can open. pacman runs the same script after
+  upgrading or removing packages (`data/tw.hook.in`, installed in
+  `/etc/pacman.d/hooks`), which is when the owner can still act on it with
+  the session up; nothing watches for it in between.
 - **Runs `~/.config/tw/autostart`**, if there is one, once tw is up.
 
 If seatd or logind goes away while tw runs, wlroots loses the seat and

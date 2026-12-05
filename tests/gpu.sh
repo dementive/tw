@@ -14,7 +14,7 @@ tmp=$(mktemp -d "$PWD/gpu-test.XXXXXX")
 # same test run from another build directory at the same time.
 data=$tmp/data
 mkdir "$data"
-cp "$1/tw-gpu" "$1/tw-gpu-root" "$1/tw-session" "$1/tw-a11y.conf" "$data"
+cp "$1/tw-gpu" "$1/tw-gpu-root" "$1/tw-session" "$1/tw-check" "$1/tw-a11y.conf" "$data"
 kernel_pid=
 cleanup() {
 	pkill -f "$data/tw-gpu (settle|retry|try)" 2>/dev/null || true
@@ -898,7 +898,7 @@ expect_session "the accessibility bus asked for" '' "$panel" '' '' '' TW_A11Y=1
 # a stand-in for the program that passes the environment on to D-Bus and
 # systemd and nothing else to find: no tw-gpu, no autostart script.
 mkdir -p "$tmp/session" "$tmp/session-bin"
-cp "$data/tw-session" "$tmp/session/tw-session"
+cp "$data/tw-session" "$data/tw-check" "$tmp/session/"
 cat >"$tmp/session/tw" <<EOF
 #!/bin/sh
 [ ! -e '$tmp/no-library' ] || exit 127 # what the loader leaves when a library is missing
@@ -917,6 +917,12 @@ EOF
 # What tw-session itself runs once tw has exited: never the real systemctl,
 # which would take the variables from the systemd of whoever runs the tests.
 mkdir -p "$tmp/exit-bin"
+# The loader, as tw-check asks it: all is found, unless a library is gone.
+cat >"$tmp/exit-bin/ldd" <<EOF
+#!/bin/sh
+[ ! -e '$tmp/no-library' ] || echo '	libsomething.so.7 => not found'
+EOF
+chmod +x "$tmp/exit-bin/ldd"
 cat >"$tmp/exit-bin/systemctl" <<EOF
 #!/bin/sh
 echo "\$*" >>'$tmp/took-back-at-exit'
@@ -1015,8 +1021,9 @@ session_says() { # what tw-session prints to the console
 }
 [ -z "$(session_says)" ] || fail "tw-session had something to say although tw started: $(session_says)"
 : >"$tmp/no-library"
-session_says | grep -q 'meson setup --wipe build-release' ||
-	fail "tw-session did not say how to build a tw again that cannot start: $(session_says)"
+said=$(session_says) || true # tw-session ends as tw did
+echo "$said" | grep -q 'libsomething.so.7' && echo "$said" | grep -q 'meson setup --wipe build-release' ||
+	fail "tw-session did not name the missing library and say how to build tw again: $said"
 rm "$tmp/no-library"
 
 # The accessibility bus's unit starts only where systemd has not been told

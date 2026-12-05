@@ -1,0 +1,55 @@
+#!/bin/sh
+# Says which of tw's programs have lost a library they were built against, as
+# a system update can do (a library's file name carries its version), and what
+# to do about it. Run by pacman once packages are upgraded or removed
+# (tw.hook), by tw-session at login, and by hand. Silent when all is well;
+# exits 1 when something is broken.
+#
+# It looks at the tw it is installed with: the programs beside it and the
+# modules of tw-view under the library directory next to that.
+set -u
+
+command -v ldd >/dev/null 2>&1 || exit 0
+bin=$(dirname "$0")
+
+broken=
+found=
+# look <file> [<ldd option>]: adds the file to the report if the loader
+# cannot find all it needs.
+look() {
+	[ -f "$1" ] || return 0
+	said=$(ldd ${2:+"$2"} "$1" 2>&1 | grep -E 'not found|undefined symbol') || return 0
+	broken="$broken ${1##*/}"
+	found="$found  $1
+$(printf '%s\n' "$said" | sed 's/^[[:space:]]*/      /' | head -n 5)
+"
+}
+
+# The programs are asked about symbols too (-r): a library may lose one and
+# keep its name. The modules are not: what they take from tw-view would count
+# as missing.
+for name in tw tw-launch tw-notify tw-monitors tw-control tw-files tw-view tw-lock; do
+	look "$bin/$name" -r
+done
+for module in "$bin"/../lib*/tw/view/*.so "$bin"/../lib/*/tw/view/*.so; do
+	look "$module"
+done
+
+[ -n "$broken" ] || exit 0
+
+echo "tw: these no longer find all they were built against, most likely since"
+echo "a system update replaced a library with a newer version:"
+printf '%s' "$found"
+has() { case "$broken " in *" $1 "*) true ;; *) false ;; esac; }
+if has tw; then
+	echo "tw itself cannot start: build it again from a text console."
+fi
+if has tw-lock; then
+	echo "tw-lock cannot start: DO NOT LOCK THE SESSION until tw is built again, and"
+	echo "do not leave it for 15 minutes, after which it locks by itself."
+fi
+echo "Build tw again, in its source directory:"
+echo "    meson setup --wipe build-release"
+echo "    meson compile -C build-release"
+echo "    sudo meson install -C build-release --no-rebuild --skip-subprojects"
+exit 1
