@@ -424,6 +424,7 @@ if apps_draw
 	tw_control = executable(
 		'tw-control',
 		'apps/control/control.c',
+		'apps/control/parse.c',
 		'apps/common/box.c',
 		'apps/common/bus.c',
 		'apps/common/dbus.c',
@@ -681,6 +682,14 @@ test('buffer', executable(
 	'tests/buffer_test.c',
 	'apps/common/buffer.c',
 	include_directories: 'apps/common',
+))
+
+# What tw-control reads of wpctl's and brightnessctl's output.
+test('control-parse', executable(
+	'control-parse-test',
+	'tests/control_test.c',
+	'apps/control/parse.c',
+	include_directories: 'apps/control',
 ))
 
 # The D-Bus messages of tw-notify: reading ones that are cut short or wrong.

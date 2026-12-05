@@ -243,6 +243,36 @@ press super+q
 expect_line two closed "Mod+Q to close the other"
 press super+1
 
+# --- Programs that say what it cannot read ---------------------------------------
+# A release of wpctl or brightnessctl that prints something else: the row says
+# so instead of going. A source that prints nothing is no microphone.
+cp "$bin_dir/wpctl" "$run_dir/wpctl.real"
+cp "$bin_dir/brightnessctl" "$run_dir/brightnessctl.real"
+stand_in wpctl <<'EOF'
+case "$1 ${2-}" in
+"get-volume @DEFAULT_AUDIO_SINK@") echo 'Level: forty percent' ;;
+esac
+EOF
+stand_in brightnessctl <<'EOF'
+echo 'Device intel_backlight: 40%'
+EOF
+control unread
+expect_row unread "Volume: cannot read wpctl"
+expect_row unread "Brightness: cannot read brightnessctl"
+! grep -q '^row Microphone' "$run_dir/unread.log" || fail "a row for a microphone that is not there"
+press Escape
+wait_until "the box to go" gone "$box"
+# wpctl failing altogether, as with PipeWire gone.
+stand_in wpctl <<'EOF'
+exit 1
+EOF
+control silent
+expect_row silent "Volume: cannot read wpctl"
+press Escape
+wait_until "the box to go" gone "$box"
+mv "$run_dir/wpctl.real" "$bin_dir/wpctl"
+mv "$run_dir/brightnessctl.real" "$bin_dir/brightnessctl"
+
 # Logging out stops tw, as Mod+Shift+E does.
 control f
 for n in 1 2 3 4 5 6 7 8 9 10; do press Down; done

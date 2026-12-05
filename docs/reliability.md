@@ -60,8 +60,8 @@ monitors, then keeping it that way. A batch is done when its CI run is green.
       a file needs one
 - [x] A pacman hook and tw-session say which of tw's programs lost a library
 - [x] docs/setup.md names every package, installed explicitly
-- [ ] `wpctl` and `brightnessctl` output is parsed by tested functions, and a
-      row that cannot be read says so (`control.c:237-330`)
+- [x] `wpctl` and `brightnessctl` output is parsed by tested functions, and a
+      row that cannot be read says so
 
 ## 4. Shared app foundations
 

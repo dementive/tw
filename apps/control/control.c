@@ -43,6 +43,7 @@
 
 #include "box.h"
 #include "config.h"
+#include "parse.h"
 #include "dbus.h"
 #include "draw.h"
 #include "tw-windows-v1-client-protocol.h"
@@ -216,130 +217,57 @@ static bool command_job(void (*done)(bool ok), const char *format, ...) {
 
 /* --- Sound and light --------------------------------------------------------- */
 
+/* Whether a program that was asked about something answered, had nothing to
+ * say of it (no microphone, no backlight), or is there and said what could not
+ * be read: then the row says so, and does not silently go. */
+enum answer { ANSWER_NONE, ANSWER_READ, ANSWER_UNREAD };
+
 static struct {
-	bool there;   /* wpctl answers */
+	enum answer speakers, mic;
 	int volume;   /* percent */
-	bool muted, mic_there, mic_muted;
-	struct {
-		int id;
-		char name[96];
-		bool chosen;
-	} outputs[8];
+	bool muted, mic_muted;
+	struct sound_output outputs[8];
 	size_t output_count;
 } sound;
 
 static struct {
-	bool there;
+	enum answer state;
 	int percent;
 } screen;
 
-/* "Volume: 0.40 [MUTED]" */
-static bool volume_parse(const char *text, int *percent, bool *muted) {
-	double value;
-	if (sscanf(text, "Volume: %lf", &value) != 1) {
-		return false;
+/* Reads a volume: nothing printed, or no wpctl, is no such device. */
+static enum answer volume_read(const char *device, int *percent, bool *muted) {
+	char command[128], text[256];
+	snprintf(command, sizeof(command), "wpctl get-volume %s 2>/dev/null", device);
+	if (!command_read(command, text, sizeof(text)) || text[0] == '\0') {
+		return ANSWER_NONE;
 	}
-	*percent = (int)(value * 100 + 0.5);
-	*muted = strstr(text, "MUTED") != NULL;
-	return true;
-}
-
-/*
- * The outputs as `wpctl status` lists them under Audio, Sinks:
- *   │  *   48. Built-in Audio Analog Stereo        [vol: 0.40]
- * The star is the one in use.
- */
-static void outputs_parse(const char *text) {
-	sound.output_count = 0;
-	bool in_audio = false, in_sinks = false;
-	for (const char *line = text; *line != '\0';) {
-		const char *end = strchrnul(line, '\n');
-		char copy_line[256];
-		snprintf(copy_line, sizeof(copy_line), "%.*s", (int)(end - line), line);
-		line = *end != '\0' ? end + 1 : end;
-		if (strncmp(copy_line, "Audio", 5) == 0) {
-			in_audio = true;
-			continue;
-		}
-		if (copy_line[0] != ' ' && copy_line[0] != '\0' && strncmp(copy_line, "Audio", 5) != 0 &&
-				(unsigned char)copy_line[0] < 0x80) {
-			in_audio = false; /* Video, Settings */
-		}
-		if (!in_audio) {
-			continue;
-		}
-		if (strstr(copy_line, "Sinks:") != NULL) {
-			in_sinks = true;
-			continue;
-		}
-		if (strstr(copy_line, ":") != NULL && strstr(copy_line, "[vol:") == NULL) {
-			in_sinks = false; /* the next part: Sources, Filters */
-		}
-		if (!in_sinks || sound.output_count == LENGTH(sound.outputs)) {
-			continue;
-		}
-		/* Past the tree's lines and the star to the number. */
-		const char *at = copy_line;
-		bool chosen = false;
-		while (*at != '\0' && !(*at >= '0' && *at <= '9')) {
-			chosen = chosen || *at == '*';
-			at++;
-		}
-		int id, used = 0;
-		if (sscanf(at, "%d. %n", &id, &used) != 1 || used == 0) {
-			continue;
-		}
-		const char *name = at + used, *name_end = strstr(name, "[vol:");
-		size_t length = name_end != NULL ? (size_t)(name_end - name) : strlen(name);
-		while (length > 0 && name[length - 1] == ' ') {
-			length--;
-		}
-		sound.outputs[sound.output_count].id = id;
-		sound.outputs[sound.output_count].chosen = chosen;
-		snprintf(sound.outputs[sound.output_count].name, sizeof(sound.outputs[0].name), "%.*s",
-			(int)length, name);
-		sound.output_count++;
-	}
+	return volume_parse(text, percent, muted) ? ANSWER_READ : ANSWER_UNREAD;
 }
 
 static void sound_read(void) {
 	char text[8192];
-	sound.there = command_read("wpctl get-volume " SPEAKERS " 2>/dev/null", text, sizeof(text)) &&
-		volume_parse(text, &sound.volume, &sound.muted);
+	sound.speakers = volume_read(SPEAKERS, &sound.volume, &sound.muted);
+	/* The speakers not answering at all, with wpctl there, is PipeWire gone:
+	 * worth a row, where a machine with no microphone is not. */
+	if (sound.speakers == ANSWER_NONE && installed("wpctl")) {
+		sound.speakers = ANSWER_UNREAD;
+	}
 	int ignored;
-	sound.mic_there = command_read("wpctl get-volume " MICROPHONE " 2>/dev/null", text,
-		sizeof(text)) && volume_parse(text, &ignored, &sound.mic_muted);
-	if (sound.there && command_read("wpctl status 2>/dev/null", text, sizeof(text))) {
-		outputs_parse(text);
-	} else {
-		sound.output_count = 0;
+	sound.mic = volume_read(MICROPHONE, &ignored, &sound.mic_muted);
+	sound.output_count = 0;
+	if (sound.speakers == ANSWER_READ && command_read("wpctl status 2>/dev/null", text, sizeof(text))) {
+		sound.output_count = outputs_parse(text, sound.outputs, LENGTH(sound.outputs));
 	}
-}
-
-/* brightnessctl -m: "intel_backlight,backlight,400,40%,1000" */
-static bool light_parse(const char *text, int *now, int *percent, int *most) {
-	const char *field = text;
-	int values[5] = {0}, i = 0;
-	for (; i < 5 && field != NULL; i++) {
-		values[i] = atoi(field);
-		field = strchr(field, ',');
-		field = field != NULL ? field + 1 : NULL;
-	}
-	if (i < 5 || text[0] == '\0') {
-		return false;
-	}
-	*now = values[2];
-	*percent = values[3];
-	*most = values[4];
-	return true;
 }
 
 static void light_read(void) {
 	char text[512], command[256];
 	int now, most;
 	snprintf(command, sizeof(command), "brightnessctl -m %s info 2>/dev/null", screen_light);
-	screen.there = command_read(command, text, sizeof(text)) &&
-		light_parse(text, &now, &screen.percent, &most);
+	/* A machine with no backlight: brightnessctl fails, or says nothing. */
+	screen.state = !command_read(command, text, sizeof(text)) || text[0] == '\0' ? ANSWER_NONE :
+		light_parse(text, &now, &screen.percent, &most) ? ANSWER_READ : ANSWER_UNREAD;
 }
 
 /* --- Battery and power mode -------------------------------------------------- */
@@ -1202,13 +1130,13 @@ static bool item_shown(enum item item) {
 	case ITEM_BLUETOOTH:
 		return bt.driver || installed(bluetooth_command);
 	case ITEM_VOLUME:
-		return sound.there;
+		return sound.speakers != ANSWER_NONE;
 	case ITEM_OUTPUT:
 		return sound.output_count > 1;
 	case ITEM_MIC:
-		return sound.mic_there;
+		return sound.mic != ANSWER_NONE;
 	case ITEM_BRIGHTNESS:
-		return screen.there;
+		return screen.state != ANSWER_NONE;
 	case ITEM_BATTERY:
 		return battery[0] != '\0';
 	case ITEM_PROFILE:
@@ -1297,6 +1225,10 @@ static void item_line(enum item item, struct line *line) {
 	}
 	case ITEM_VOLUME:
 		line->changes = true;
+		if (sound.speakers == ANSWER_UNREAD) {
+			copy(line->value, sizeof(line->value), "cannot read wpctl");
+			break;
+		}
 		snprintf(line->value, sizeof(line->value), "%d%%%s", sound.volume,
 			sound.muted ? ", muted" : "");
 		break;
@@ -1310,10 +1242,15 @@ static void item_line(enum item item, struct line *line) {
 		break;
 	case ITEM_MIC:
 		line->changes = true;
-		copy(line->value, sizeof(line->value), sound.mic_muted ? "muted" : "on");
+		copy(line->value, sizeof(line->value), sound.mic == ANSWER_UNREAD ? "cannot read wpctl" :
+			sound.mic_muted ? "muted" : "on");
 		break;
 	case ITEM_BRIGHTNESS:
 		line->changes = true;
+		if (screen.state == ANSWER_UNREAD) {
+			copy(line->value, sizeof(line->value), "cannot read brightnessctl");
+			break;
+		}
 		snprintf(line->value, sizeof(line->value), "%d%%", screen.percent);
 		break;
 	case ITEM_BATTERY:

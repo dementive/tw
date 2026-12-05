@@ -1864,6 +1864,13 @@ something changes: `wpctl` for sound (the outputs from `wpctl status`),
 a job beside the box, since it waits for a system unit), and the battery
 from `/sys/class/power_supply` (time left from energy and power, or charge
 and current). Changing a row runs the command that tw's own keys run.
+`wpctl` and `brightnessctl` write for people, and a release may write
+something else: their output is read by pure functions
+(`apps/control/parse.c`) tested against what they print, and a program that
+is there but says what cannot be read keeps its row, which says "cannot
+read wpctl" or "cannot read brightnessctl". A row goes only where there is
+nothing to show: no program, no microphone (`wpctl` prints nothing), no
+backlight (`brightnessctl` fails).
 Bluetooth goes on and off through `tw-bluetooth`, also as a job, and BlueZ
 is not asked anything while no adapter is in `/sys/class/bluetooth`: with
 the driver unloaded, a call would only start the Bluetooth service.
