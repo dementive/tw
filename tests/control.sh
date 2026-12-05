@@ -5,14 +5,17 @@
 # shows, Left, Right and Return on each, the session actions and the second
 # Return they ask for, one box at a time, and logging out.
 #
-# No system bus is given, so Wi-Fi is "not available" and BlueZ is never
-# asked; iwd and BlueZ themselves are not covered (docs/testing.md).
+# Mostly no system bus is given, so Wi-Fi is "not available" and BlueZ is
+# never asked. Where dbus-daemon is there, tests/radios.c stands in for iwd
+# and BlueZ on a bus of the test's own; the real ones are not covered
+# (docs/testing.md).
 #
-# $3 = tw-test-keys, $4 = tw-control.
+# $3 = tw-test-keys, $4 = tw-control, $5 = tw-test-radios.
 set -eu
 . "$(dirname "$0")/lib.sh"
 keys_bin=$3
 control_bin=$(cd "$(dirname "$4")" && pwd)/$(basename "$4")
+radios_bin=$(cd "$(dirname "$5")" && pwd)/$(basename "$5")
 
 state=$run_dir/state
 ran=$run_dir/ran
@@ -51,8 +54,9 @@ get-volume)
 			"$([ "$muted" = 1 ] && echo ' [MUTED]')"
 	fi ;;
 set-volume)
-	step=${5%%%*}
-	case $5 in *+) volume=$((volume + step)) ;; *) volume=$((volume - step)) ;; esac
+	eval "to=\${$#}" # the last word: a step, with or without a limit before it
+	step=${to%%%*}
+	case $to in *+) volume=$((volume + step)) ;; *) volume=$((volume - step)) ;; esac
 	[ $volume -gt 100 ] && volume=100; [ $volume -lt 0 ] && volume=0
 	echo $volume >"$state/volume" ;;
 set-mute)
@@ -120,6 +124,17 @@ for line in "Windows: none" "Wi-Fi: not available" "Bluetooth: off" "Volume: 40%
 		"Battery: 74%, 4 h 0 min left" "Power mode: balanced" "Monitors: open" "Session: Lock"; do
 	row a "$line" || fail "no row '$line': $(grep '^row' "$run_dir/a.log")"
 done
+
+# The volume and light keys, which tw handles, while the box is up: it reads the
+# levels again once tw's command has ended.
+press XF86AudioRaiseVolume
+expect_row a "Volume: 45%"
+press XF86AudioLowerVolume
+expect_row a "Volume: 40%"
+press XF86MonBrightnessUp
+expect_row a "Brightness: 55%"
+press XF86MonBrightnessDown
+expect_row a "Brightness: 50%"
 
 # --- Changing it -------------------------------------------------------------------
 # Down past Wi-Fi and Bluetooth to Volume; Right raises it, Return mutes.
@@ -407,6 +422,83 @@ EOF
 	spent=$(($(ticks) - before))
 	[ "$spent" -lt 20 ] || fail "the box spent $spent ticks of a quiet second after the bus went"
 	press Escape
+	wait_until "the box to go" gone "$box"
+
+	# --- Wi-Fi and Bluetooth ------------------------------------------------
+	rm -f "$run_dir/system-bus"
+	dbus-daemon --config-file="$run_dir/bus.conf" --nofork >"$run_dir/radio-bus.log" 2>&1 &
+	client_pids="$client_pids $!"
+	wait_until "the bus again" test -S "$run_dir/system-bus"
+	cat >"$run_dir/iwd" <<EOF
+powered 1
+network alpha Alpha psk -50 0 1
+network beta Beta psk -60 0 0
+EOF
+	cat >"$run_dir/bluez" <<EOF
+powered 1
+device one Mouse -40 1 0
+device two Keys -60 1 0
+EOF
+	for radio in iwd bluez; do
+		DBUS_SYSTEM_BUS_ADDRESS="unix:path=$run_dir/system-bus" \
+			"$radios_bin" "$radio" "$run_dir/$radio" >"$run_dir/radios-$radio.log" 2>&1 &
+		client_pids="$client_pids $!"
+		wait_until "the stand-in for $radio" grep -qx ready "$run_dir/radios-$radio.log"
+	done
+	radio() { # <destination> <member>
+		busctl --address="unix:path=$run_dir/system-bus" call "$1" / test.Radios "$2" >/dev/null
+	}
+	asked() { grep -qx "call $2" "$run_dir/radios-$1.log"; }
+	hint() { [ "$(grep '^hint ' "$run_dir/$1.log" | tail -n 1)" = "hint $2" ]; }
+	: >"$sys/class/bluetooth/hci0"
+	system_bus=$run_dir/system-bus control radio
+	expect_row radio "Wi-Fi: not connected"
+	press Down Return
+	expect_row radio "▂▄▆: Beta secured"
+	press Down Down # Beta
+	# A stronger network turns up, and the weaker one gains: the rows stay
+	# where they are, the new one under them, and the cursor on Beta.
+	cat >"$run_dir/iwd" <<EOF
+powered 1
+network gamma Gamma psk -40 0 0
+network alpha Alpha psk -45 0 1
+network beta Beta psk -50 0 0
+EOF
+	radio net.connman.iwd Changed
+	wait_until "the new network" grep -q '^row .*: Gamma secured$' "$run_dir/radio.log"
+	press Return
+	wait_until "Beta, still under the cursor, to be asked for" asked iwd 'Connect /net/connman/iwd/0/3/beta'
+	wait_until "its password to be asked for" grep -qx "password asked" "$run_dir/radio.log"
+	press p w Return
+	wait_until "the password to be given" grep -qx "secret pw" "$run_dir/radios-iwd.log"
+	wait_until "the box to go on saying it is connecting" hint radio "Connecting to Beta…"
+	radio net.connman.iwd Finish
+	wait_until "to hear that it connected" hint radio "Connected to Beta."
+	press Escape
+	# Bluetooth: it looks for devices while the list is open, again after being
+	# off, and its rows keep their places too.
+	press Down Down Return
+	wait_until "looking for devices" asked bluez 'StartDiscovery /org/bluez/hci0'
+	expect_row radio ": Keys paired"
+	press Down Down # Keys
+	cat >"$run_dir/bluez" <<EOF
+powered 1
+device pad Pad -20 1 0
+device two Keys -30 1 0
+device one Mouse -70 1 0
+EOF
+	radio org.bluez Changed
+	wait_until "the new device" grep -q '^row .*: Pad paired$' "$run_dir/radio.log"
+	press Return
+	wait_until "Keys, still under the cursor, to be asked for" asked bluez 'Connect /org/bluez/hci0/two'
+	sed -i 's/^powered 1/powered 0/' "$run_dir/bluez"
+	radio org.bluez Changed
+	expect_row radio "Bluetooth: off"
+	sed -i 's/^powered 0/powered 1/' "$run_dir/bluez"
+	radio org.bluez Changed
+	looked_twice() { [ "$(grep -c '^call StartDiscovery ' "$run_dir/radios-bluez.log")" -ge 2 ]; }
+	wait_until "looking for devices again once Bluetooth is back" looked_twice
+	press Escape Escape
 	wait_until "the box to go" gone "$box"
 fi
 

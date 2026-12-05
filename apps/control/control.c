@@ -481,13 +481,80 @@ static void profile_change(int by) {
 	}
 }
 
+/* --- Which page, and lists that change while looked at ------------------------ */
+
+enum page { PAGE_MAIN, PAGE_WIFI, PAGE_BLUETOOTH, PAGE_WINDOWS };
+static enum page page;
+static size_t cursor, first; /* the row picked on this page, the one at the top */
+
+/*
+ * A list read again while it is on screen: what was in it keeps its place, what
+ * is new goes under it, and the cursor stays on what it was on. A list that
+ * sorted itself anew would put another network or device under the cursor, or
+ * the pointer, as it was about to be picked.
+ */
+enum { path_room = 160, list_room = 64 };
+struct places {
+	char paths[list_room][path_room]; /* of the rows, as they were */
+	size_t count;
+	char picked[path_room];           /* the one under the cursor, "" if none */
+};
+
+/* Item `i` of a list: what begins every one is its object's path. */
+static const char *path_of(const void *items, size_t size, size_t i) {
+	return (const char *)items + i * size;
+}
+
+/* Notes the rows of `list`, if that is the page shown. Row 0 is its switch. */
+static void places_note(struct places *places, enum page list, const void *items, size_t size,
+		const size_t *order, size_t count) {
+	places->count = page == list ? count : 0;
+	places->picked[0] = '\0';
+	for (size_t i = 0; i < places->count; i++) {
+		memcpy(places->paths[i], path_of(items, size, order[i]), path_room);
+	}
+	if (page == list && cursor > 0 && cursor - 1 < places->count) {
+		memcpy(places->picked, places->paths[cursor - 1], path_room);
+	}
+}
+
+/* Puts the new order of the list back into the places noted. */
+static void places_keep(const struct places *places, const void *items, size_t size,
+		size_t *order, size_t count) {
+	size_t kept[list_room], n = 0;
+	bool used[list_room] = {false};
+	for (size_t i = 0; i < places->count; i++) {
+		for (size_t j = 0; j < count; j++) {
+			if (!used[j] && strcmp(path_of(items, size, order[j]), places->paths[i]) == 0) {
+				kept[n++] = order[j];
+				used[j] = true;
+				break;
+			}
+		}
+	}
+	for (size_t j = 0; j < count; j++) {
+		if (!used[j]) {
+			kept[n++] = order[j];
+		}
+	}
+	memcpy(order, kept, n * sizeof(*order));
+	for (size_t i = 0; places->picked[0] != '\0' && i < count; i++) {
+		if (strcmp(path_of(items, size, order[i]), places->picked) == 0) {
+			/* Rows above it have gone: the view goes with the cursor. */
+			long at_top = (long)first + (long)(i + 1) - (long)cursor;
+			first = at_top > 0 ? (size_t)at_top : 0;
+			cursor = i + 1;
+		}
+	}
+}
+
 /* --- Wi-Fi: iwd -------------------------------------------------------------- */
 
 #define IWD "net.connman.iwd"
 #define AGENT_PATH "/tw/control"
 
 struct network {
-	char path[160];
+	char path[path_room]; /* first: see path_of() */
 	char name[64];
 	char type[16];   /* "open", "psk", "8021x" */
 	bool connected, known;
@@ -523,16 +590,24 @@ struct object_look {
 	struct network *network;
 };
 
+/* A look under way: what it finds is put aside until it is complete, so that
+ * the list on screen is whole all the while. */
+static struct network *looked;
+static size_t looked_count;
+
 static struct network *network_at(const char *path) {
-	for (size_t i = 0; i < wifi.network_count; i++) {
-		if (strcmp(wifi.networks[i].path, path) == 0) {
-			return &wifi.networks[i];
-		}
-	}
-	if (wifi.network_count == LENGTH(wifi.networks)) {
+	if (looked == NULL) {
 		return NULL;
 	}
-	struct network *network = &wifi.networks[wifi.network_count++];
+	for (size_t i = 0; i < looked_count; i++) {
+		if (strcmp(looked[i].path, path) == 0) {
+			return &looked[i];
+		}
+	}
+	if (looked_count == LENGTH(wifi.networks)) {
+		return NULL;
+	}
+	struct network *network = &looked[looked_count++];
 	*network = (struct network){0};
 	copy(network->path, sizeof(network->path), path);
 	return network;
@@ -613,26 +688,44 @@ static void iwd_finished(void) {
 	box_redraw();
 }
 
+/* The look is complete: the list is what it found, with the networks in
+ * range in the order given, but for the places those on screen already have. */
+static void wifi_take(size_t *order, size_t count) {
+	struct places places;
+	places_note(&places, PAGE_WIFI, wifi.networks, sizeof(wifi.networks[0]), wifi.order,
+		wifi.order_count);
+	if (looked != NULL) {
+		memcpy(wifi.networks, looked, looked_count * sizeof(*looked));
+	}
+	wifi.network_count = looked != NULL ? looked_count : 0;
+	free(looked);
+	looked = NULL;
+	places_keep(&places, wifi.networks, sizeof(wifi.networks[0]), order, count);
+	memcpy(wifi.order, order, count * sizeof(*order));
+	wifi.order_count = count;
+	iwd_finished();
+}
+
 /* GetOrderedNetworks' answer: a(on), the networks in range, strongest first. */
 static void iwd_ordered(const struct bus_message *reply, void *data) {
-	wifi.order_count = 0;
+	size_t order[LENGTH(wifi.order)], count = 0;
 	if (reply != NULL && reply->type == BUS_RETURN) {
 		struct bus_reader reader = reply->body;
 		size_t end = bus_read_array(&reader, 8);
-		while (!reader.failed && reader.pos < end && wifi.order_count < LENGTH(wifi.order)) {
+		while (!reader.failed && reader.pos < end && count < LENGTH(order)) {
 			bus_read_align(&reader, 8);
 			const char *path = bus_read_string(&reader);
 			int strength = bus_read_i16(&reader);
-			for (size_t i = 0; i < wifi.network_count && !reader.failed; i++) {
-				if (strcmp(wifi.networks[i].path, path) == 0) {
-					wifi.networks[i].strength = strength;
-					wifi.networks[i].in_range = true;
-					wifi.order[wifi.order_count++] = i;
+			for (size_t i = 0; looked != NULL && i < looked_count && !reader.failed; i++) {
+				if (strcmp(looked[i].path, path) == 0) {
+					looked[i].strength = strength;
+					looked[i].in_range = true;
+					order[count++] = i;
 				}
 			}
 		}
 	}
-	iwd_finished();
+	wifi_take(order, count);
 }
 
 static void iwd_objects(const struct bus_message *reply, void *data) {
@@ -640,7 +733,9 @@ static void iwd_objects(const struct bus_message *reply, void *data) {
 	wifi.there = reply != NULL && reply->type == BUS_RETURN;
 	wifi.powered = false;
 	wifi.device[0] = wifi.station[0] = wifi.state[0] = '\0';
-	wifi.network_count = 0;
+	free(looked);
+	looked = calloc(LENGTH(wifi.networks), sizeof(*looked));
+	looked_count = 0;
 	if (wifi.there) {
 		struct bus_reader reader = reply->body;
 		objects_read(&reader, iwd_property, iwd_wanted);
@@ -652,8 +747,8 @@ static void iwd_objects(const struct bus_message *reply, void *data) {
 		dbus_call(IWD, wifi.station, IWD ".Station", "GetOrderedNetworks", NULL);
 		dbus_send(iwd_ordered, NULL);
 	} else {
-		wifi.order_count = 0;
-		iwd_finished();
+		size_t none[1];
+		wifi_take(none, 0);
 	}
 }
 
@@ -754,7 +849,8 @@ static void secret_answer(bool give) {
 	if (!secret.asked) {
 		return;
 	}
-	struct bus_message call = {.serial = secret.serial, .sender = secret.sender};
+	/* The call, as much of it as an answer needs. */
+	struct bus_message call = {.serial = secret.serial, .sender = secret.sender, .wants_reply = true};
 	if (give) {
 		bus_write_string(dbus_answer(&call, "s"), secret.typed);
 		dbus_send(NULL, NULL);
@@ -763,8 +859,7 @@ static void secret_answer(bool give) {
 	}
 	explicit_bzero(secret.typed, sizeof(secret.typed));
 	secret.asked = false;
-	status[0] = '\0';
-	box_redraw();
+	box_redraw(); /* what the last line said before the question is said again */
 }
 
 /* --- Bluetooth: BlueZ -------------------------------------------------------- */
@@ -773,7 +868,7 @@ static void secret_answer(bool give) {
 #define BLUEZ_AGENT_PATH "/tw/control/bluetooth"
 
 struct device {
-	char path[160];
+	char path[path_room]; /* first: see path_of() */
 	char name[64];
 	bool named;      /* it gave a name, not only its address */
 	bool paired, connected;
@@ -881,8 +976,12 @@ static int device_order(const void *a, const void *b) {
 }
 
 static void bluez_refresh(void);
+static void bluetooth_look(bool look);
 
 static void bluez_objects(const struct bus_message *reply, void *data) {
+	struct places places;
+	places_note(&places, PAGE_BLUETOOTH, bt.devices, sizeof(bt.devices[0]), bt.order,
+		bt.order_count);
 	bt.there = reply != NULL && reply->type == BUS_RETURN;
 	bt.powered = bt.discovering = false;
 	bt.adapter[0] = '\0';
@@ -898,6 +997,14 @@ static void bluez_objects(const struct bus_message *reply, void *data) {
 		}
 	}
 	qsort(bt.order, bt.order_count, sizeof(bt.order[0]), device_order);
+	places_keep(&places, bt.devices, sizeof(bt.devices[0]), bt.order, bt.order_count);
+	/* Looking stops with the radio, and our agent with BlueZ: with the list
+	 * still open, both are asked for again when they can be. */
+	bt.agent = bt.agent && bt.there;
+	bt.looking = bt.looking && bt.there && bt.powered;
+	if (page == PAGE_BLUETOOTH) {
+		bluetooth_look(true);
+	}
 	bt.asking = false;
 	if (bt.again) {
 		bt.again = false;
@@ -910,7 +1017,7 @@ static void bluez_refresh(void) {
 	bt.driver = bluetooth_driver();
 	/* With the driver gone BlueZ is not asked: the call would start it. */
 	if (!bt.driver || dbus_fd() < 0) {
-		bt.there = bt.powered = false;
+		bt.there = bt.powered = bt.looking = bt.agent = false;
 		bt.device_count = bt.order_count = 0;
 		return;
 	}
@@ -1115,7 +1222,7 @@ static void windows_rows(void) {
 	window_row_count = 0;
 	for (size_t m = 0; m < monitor_count; m++) {
 		for (unsigned number = 1; number <= 10; number++) {
-			size_t first = window_row_count;
+			size_t heading = window_row_count;
 			window_rows[window_row_count++] = (struct window_row){
 				.workspace = true, .monitor = m, .number = number};
 			for (size_t w = 0; w < window_count; w++) {
@@ -1125,7 +1232,7 @@ static void windows_rows(void) {
 				}
 			}
 			/* A workspace nobody is on, and that is not shown, is left out. */
-			if (window_row_count == first + 1 && monitors[m].shown != number) {
+			if (window_row_count == heading + 1 && monitors[m].shown != number) {
 				window_row_count--;
 			}
 		}
@@ -1171,10 +1278,18 @@ static void windows_done(void *data, struct tw_windows_v1 *proxy) {
 	box_redraw();
 }
 
+/* A volume or brightness key: tw handled it, and its command has ended. */
+static void windows_levels_changed(void *data, struct tw_windows_v1 *proxy) {
+	say("levels changed");
+	sound_read();
+	light_read();
+}
+
 static const struct tw_windows_v1_listener windows_listener = {
 	.monitor = windows_monitor,
 	.window = windows_window,
 	.done = windows_done,
+	.levels_changed = windows_levels_changed,
 };
 
 static void windows_ask(void) {
@@ -1186,7 +1301,8 @@ static void windows_ask(void) {
 static void global(struct wl_registry *registry, uint32_t name, const char *interface,
 		uint32_t version) {
 	if (strcmp(interface, tw_windows_v1_interface.name) == 0) {
-		windows_proxy = wl_registry_bind(registry, name, &tw_windows_v1_interface, 1);
+		windows_proxy = wl_registry_bind(registry, name, &tw_windows_v1_interface,
+			version < 2 ? version : 2);
 		tw_windows_v1_add_listener(windows_proxy, &windows_listener, NULL);
 	}
 }
@@ -1199,9 +1315,6 @@ static const char *app_name(const char *app_id) {
 
 /* --- The pages --------------------------------------------------------------- */
 
-enum page { PAGE_MAIN, PAGE_WIFI, PAGE_BLUETOOTH, PAGE_WINDOWS };
-static enum page page;
-static size_t cursor, first; /* the row picked on this page, the one at the top */
 
 enum item {
 	ITEM_WINDOWS, ITEM_WIFI, ITEM_BLUETOOTH, ITEM_VOLUME, ITEM_OUTPUT, ITEM_MIC, ITEM_BRIGHTNESS,
@@ -1534,6 +1647,11 @@ static void draw(struct picture *picture) {
 	}
 	text_line(picture, inside, right, picture->height - inside - line_height + lift, hint,
 		secret.asked ? colour_selected_text : colour_hint);
+	static char hint_said[sizeof(hint)];
+	if (verbose && strcmp(hint_said, hint) != 0) {
+		copy(hint_said, sizeof(hint_said), hint);
+		say("hint %s", hint);
+	}
 }
 
 /* The clock moves on at the start of each minute. */

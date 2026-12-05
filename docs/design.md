@@ -1969,8 +1969,9 @@ workspaces either, so tw has a protocol of its own for this
 (`protocols/tw-windows-v1.xml`, `tw_windows_v1`, in `window.c`). A `list`
 request is answered with a snapshot (a `monitor` event for each, a `window`
 event for each, `done`) built from `strip_each_window()`, the same walk that
-Mod+B uses, and nothing is kept for the client: no listener per window, no
-event as a title changes. The box asks as it opens and each time the page is
+Mod+B uses, and nothing is kept for the client but its place in a list, for
+`levels_changed` (below): no listener per window, no event as a title
+changes. The box asks as it opens and each time the page is
 opened, so a window that opens while it is up shows the next time. `focus`
 and `show` are honoured only from the client that has the keyboard, and not
 while locked (`windows_may_go()`): the proof of a user's hand that
@@ -2027,6 +2028,19 @@ to the compositor, whose process the Wayland socket names
 Return, or a click, a second time. Return held down does not count as the
 second, and the question is dropped as soon as anything else is turned to:
 another key, a click on another row, the wheel.
+
+**Lists that change while looked at** (Wi-Fi networks, Bluetooth devices)
+keep the rows they have where they are, put what is new under them, and keep
+the cursor on what it was on: sorted anew, another network would be under it
+as it was about to be picked. A look at iwd is put aside until it is whole,
+so the list on screen never has half an answer in it. With the Bluetooth
+list open, looking for devices starts again when the radio comes back.
+
+**The volume and light keys** are tw's (`action_set_level()`). While
+something is bound to `tw_windows_v1`, tw watches the command and says
+`levels_changed` when it ends, and the box asks `wpctl` and `brightnessctl`
+again. With the box closed nothing is watched: it costs nothing. A level
+another program changes while the box is up is not followed.
 
 **The wheel** goes down a list. On the first page it changes what is under
 the pointer, as Left and Right do, but switches nothing on or off (Wi-Fi,

@@ -5,13 +5,14 @@
        window is) and wlr-foreign-toplevel-management cannot be asked to
        say. A snapshot on request: tw keeps nothing for a client between
        one request and the next. -->
-  <interface name="tw_windows_v1" version="1">
+  <interface name="tw_windows_v1" version="2">
     <description summary="the windows and workspaces, and going to one">
       A snapshot of every monitor, its workspaces and the windows on them,
       and requests to go to a window or a workspace. A request to go
       somewhere is honoured only from the client that has the keyboard, and
       never while the session is locked, as a request for the focus
-      (xdg-activation) is.
+      (xdg-activation) is. And a word, unasked, when a key has changed the
+      volume or a backlight, which tw-control also shows.
     </description>
 
     <request name="destroy" type="destructor"/>
@@ -67,5 +68,12 @@
       <arg name="monitor" type="string"/>
       <arg name="workspace" type="uint"/>
     </request>
+
+    <event name="levels_changed" since="2">
+      <description summary="a key has set a level">
+        The command a key runs to change the volume, the microphone or a
+        backlight has ended: whoever shows these should read them again.
+      </description>
+    </event>
   </interface>
 </protocol>

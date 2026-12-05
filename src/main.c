@@ -225,6 +225,56 @@ void action_spawn(struct tw_server *server, const union tw_arg *arg) {
 	spawn(arg->s);
 }
 
+static int handle_level_exit(int fd, uint32_t mask, void *data) {
+	struct tw_level *level = data;
+	while (waitpid(level->pid, NULL, 0) < 0 && errno == EINTR) {
+	}
+	wl_event_source_remove(level->exit);
+	level->exit = NULL;
+	window_levels_changed(level->server);
+	return 0;
+}
+
+void action_set_level(struct tw_server *server, const union tw_arg *arg) {
+	struct tw_level *level = NULL;
+	for (size_t i = 0; i < LENGTH(server->levels) && level == NULL; i++) {
+		level = server->levels[i].exit == NULL ? &server->levels[i] : NULL;
+	}
+	/* Nobody to tell, or keys faster than their commands: there is no end to
+	 * wait for, and one of those watched ends later. */
+	if (wl_list_empty(&server->window_listers) || level == NULL) {
+		spawn(arg->s);
+		return;
+	}
+	pid_t pid = fork();
+	if (pid < 0) {
+		wlr_log_errno(WLR_ERROR, "fork failed");
+		return;
+	}
+	if (pid == 0) {
+		child_reset();
+		setsid();
+		execl("/bin/sh", "sh", "-c", arg->s, (char *)NULL);
+		_exit(127);
+	}
+	struct wl_event_source *source = child_watch(server, pid, handle_level_exit, level);
+	if (source == NULL) {
+		spawn(arg->s); /* it was stopped: it runs unwatched instead */
+		return;
+	}
+	*level = (struct tw_level){server, pid, source};
+}
+
+void levels_finish(struct tw_server *server) {
+	/* What still runs finishes on its own; init reaps it. */
+	for (size_t i = 0; i < LENGTH(server->levels); i++) {
+		if (server->levels[i].exit != NULL) {
+			wl_event_source_remove(server->levels[i].exit);
+			server->levels[i].exit = NULL;
+		}
+	}
+}
+
 void action_quit(struct tw_server *server, const union tw_arg *arg) {
 	wl_display_terminate(server->display);
 }
@@ -523,6 +573,7 @@ teardown:
 	/* wlroots asserts that every listener was removed before the object it
 	 * listens on is destroyed, so the order here matters. */
 	wl_display_destroy_clients(server.display);
+	levels_finish(&server);
 	x11_finish(&server);
 	power_finish(&server);
 	lock_finish(&server);

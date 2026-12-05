@@ -166,10 +166,12 @@ Bugs:
 
 - [x] The wheel over the Wi-Fi or Bluetooth row switches the radio off, and
       never scrolls a list (`control.c:1780`)
-- [ ] Lists re-sort under the cursor (`control.c:600`, `853`)
-- [ ] "Connecting to…" is erased at once (`control.c:748`, `1708`)
-- [ ] Bluetooth discovery does not start again (`control.c:910`)
-- [ ] Volume and light changed by the media keys are not shown
+- [x] Lists re-sort under the cursor (`control.c:600`, `853`)
+- [x] "Connecting to…" is erased at once (`control.c:748`, `1708`)
+- [x] Bluetooth discovery does not start again (`control.c:910`)
+- [x] Volume and light changed by the media keys are not shown
+- [x] Found by the new test: a typed Wi-Fi password never reached iwd (the
+      answer to it was dropped since batch 4's shared D-Bus connection)
 - [x] A long `wpctl status` loses the Output row (`control.c:95`)
 - [x] tw-launch loses the use counts after an id with a space
       (`launch.c:328`) (read)

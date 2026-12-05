@@ -532,14 +532,14 @@ static const struct tw_binding bindings[] = {
 	WORKSPACE(XKB_KEY_9, 8),
 
 	/* Laptop keys. */
-	{0,             XKB_KEY_XF86AudioRaiseVolume,  action_spawn,            {.s = volume_up}},
-	{0,             XKB_KEY_XF86AudioLowerVolume,  action_spawn,            {.s = volume_down}},
-	{0,             XKB_KEY_XF86AudioMute,         action_spawn,            {.s = volume_mute}},
-	{0,             XKB_KEY_XF86AudioMicMute,      action_spawn,            {.s = mic_mute}},
-	{0,             XKB_KEY_XF86MonBrightnessUp,   action_spawn,            {.s = brightness_up}},
-	{0,             XKB_KEY_XF86MonBrightnessDown, action_spawn,            {.s = brightness_down}},
-	{0,             XKB_KEY_XF86KbdBrightnessUp,   action_spawn,            {.s = keyboard_light_up}},
-	{0,             XKB_KEY_XF86KbdBrightnessDown, action_spawn,            {.s = keyboard_light_down}},
+	{0,             XKB_KEY_XF86AudioRaiseVolume,  action_set_level,        {.s = volume_up}},
+	{0,             XKB_KEY_XF86AudioLowerVolume,  action_set_level,        {.s = volume_down}},
+	{0,             XKB_KEY_XF86AudioMute,         action_set_level,        {.s = volume_mute}},
+	{0,             XKB_KEY_XF86AudioMicMute,      action_set_level,        {.s = mic_mute}},
+	{0,             XKB_KEY_XF86MonBrightnessUp,   action_set_level,        {.s = brightness_up}},
+	{0,             XKB_KEY_XF86MonBrightnessDown, action_set_level,        {.s = brightness_down}},
+	{0,             XKB_KEY_XF86KbdBrightnessUp,   action_set_level,        {.s = keyboard_light_up}},
+	{0,             XKB_KEY_XF86KbdBrightnessDown, action_set_level,        {.s = keyboard_light_down}},
 };
 
 /* --- Mouse bindings ---------------------------------------------------------- */

@@ -339,6 +339,13 @@ struct tw_server {
 	struct wlr_ext_foreign_toplevel_image_capture_source_manager_v1 *toplevel_capture;
 	struct wl_list captured; /* tw_window.capture_link */
 	struct wl_global *windows; /* tw_windows_v1 (window.c) */
+	struct wl_list window_listers; /* its resources, one per client that bound it */
+	/* main.c: commands of action_set_level() that are watched. */
+	struct tw_level {
+		struct tw_server *server;
+		pid_t pid;
+		struct wl_event_source *exit; /* NULL: the place is free */
+	} levels[4];
 	uint32_t window_ids;       /* the last window id given out */
 	struct wl_listener new_capture_request;
 	struct wl_listener new_capture_session;
@@ -658,6 +665,11 @@ void runner_run(struct tw_runner *runner);
 /* Stops watching a command still running; it finishes on its own. */
 void runner_finish(struct tw_runner *runner);
 void action_spawn(struct tw_server *server, const union tw_arg *arg);
+/* action_spawn() for a command that sets a level (the volume, a backlight):
+ * whoever has bound tw_windows_v1 is told when it has ended. */
+void action_set_level(struct tw_server *server, const union tw_arg *arg);
+/* Stops watching those still running. */
+void levels_finish(struct tw_server *server);
 void action_quit(struct tw_server *server, const union tw_arg *arg);
 
 /* output.c */
@@ -714,6 +726,8 @@ bool layer_popup_box(struct tw_server *server, struct wlr_xdg_popup *popup, stru
 /* window.c */
 void window_init(struct tw_server *server);
 void window_finish(struct tw_server *server);
+/* A key has set a level (action_set_level()): says so over tw_windows_v1. */
+void window_levels_changed(struct tw_server *server);
 /*
  * Window under the layout coordinates, or NULL. *surface is set whenever a
  * client surface is under the point, including layer surfaces and popups.

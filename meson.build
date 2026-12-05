@@ -810,6 +810,15 @@ test_capture = executable(
 	dependencies: wayland_client,
 )
 # Copies and pastes the way a clipboard tool does.
+# iwd and BlueZ, as much of them as tw-control asks, on a test's own bus.
+test_radios = executable(
+	'tw-test-radios',
+	'tests/radios.c',
+	'apps/common/bus.c',
+	'apps/common/dbus.c',
+	'apps/common/say.c',
+	include_directories: 'apps/common',
+)
 test_clip = executable(
 	'tw-test-clip',
 	'tests/clip.c',
@@ -869,7 +878,7 @@ headless_tests = {
 	# setting the screens from a program, and tw-monitors
 	'monitors': [tw, test_client, test_keys, tw_monitors],
 	# tw-control against stand-ins for what it runs
-	'control': [tw, test_client, test_keys, tw_control],
+	'control': [tw, test_client, test_keys, tw_control, test_radios],
 	# tw-files: keys, the mouse and folders, against a made-up tree
 	'files': [tw, test_client, test_keys, tw_files, tw_view, test_clip],
 	# tw-view in a window of its own: files, arrows, search, information

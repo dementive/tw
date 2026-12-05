@@ -923,13 +923,29 @@ static const struct tw_windows_v1_interface windows_impl = {
 	.show = windows_show,
 };
 
+static void windows_gone(struct wl_resource *resource) {
+	wl_list_remove(wl_resource_get_link(resource));
+}
+
 static void windows_bind(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
-	struct wl_resource *resource = wl_resource_create(client, &tw_windows_v1_interface, 1, id);
+	struct tw_server *server = data;
+	struct wl_resource *resource =
+		wl_resource_create(client, &tw_windows_v1_interface, (int)version, id);
 	if (resource == NULL) {
 		wl_client_post_no_memory(client);
 		return;
 	}
-	wl_resource_set_implementation(resource, &windows_impl, data, NULL);
+	wl_resource_set_implementation(resource, &windows_impl, data, windows_gone);
+	wl_list_insert(&server->window_listers, wl_resource_get_link(resource));
+}
+
+void window_levels_changed(struct tw_server *server) {
+	struct wl_resource *resource;
+	wl_resource_for_each(resource, &server->window_listers) {
+		if (wl_resource_get_version(resource) >= TW_WINDOWS_V1_LEVELS_CHANGED_SINCE_VERSION) {
+			tw_windows_v1_send_levels_changed(resource);
+		}
+	}
 }
 
 /* --- Decorations ------------------------------------------------------------ */
@@ -1107,7 +1123,8 @@ void window_init(struct tw_server *server) {
 	server->request_activate.notify = handle_request_activate;
 	wl_signal_add(&server->activation->events.request_activate, &server->request_activate);
 
-	server->windows = wl_global_create(server->display, &tw_windows_v1_interface, 1, server,
+	wl_list_init(&server->window_listers);
+	server->windows = wl_global_create(server->display, &tw_windows_v1_interface, 2, server,
 		windows_bind);
 	wl_list_init(&server->captured);
 	server->toplevel_list = wlr_ext_foreign_toplevel_list_v1_create(server->display, 1);
