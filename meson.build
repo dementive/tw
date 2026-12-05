@@ -490,9 +490,9 @@ if apps_draw
 	# on the libraries found; one that is not there only turns its format off.
 	tw_view = executable(
 		'tw-view',
-		view_libraries.has_key('mpv') ? files('apps/common/keys.c',
+		view_libraries.has_key('mpv') ? files('apps/view/videofiles.c') : [],
+		'apps/common/keys.c',
 		'apps/common/seat.c',
-		'apps/view/videofiles.c') : [],
 		'apps/view/main.c',
 		'apps/view/core.c',
 		'apps/view/text.c',
