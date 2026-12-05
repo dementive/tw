@@ -12,7 +12,7 @@ struct vp_msg vp_make(enum vp_type type, int a, int b, int c, int d, int e) {
 }
 
 void vp_text(struct vp_msg *message, const char *text) {
-	size_t length = strlen(text);
+	size_t length = strnlen(text, vp_text_max);
 	if (length >= vp_text_max) {
 		length = vp_text_max - 1;
 		/* Not in the middle of a character. */
