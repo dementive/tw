@@ -647,6 +647,13 @@ pointer_to 60 85
 click
 sleep 0.4
 ! tail -n +"$(($at + 1))" "$run_dir/ops.log" | grep -qx "quick closed" || fail "a click closed the viewer that has changes not saved"
+# Nor does closing the window: the viewer asks, and Escape goes on editing.
+at=$(mark ops)
+press super+q
+expect_after ops "$at" "closing asks" "closing the window to be asked about by the viewer"
+press Escape
+sleep 0.3
+kill -0 "$files_pid" 2>/dev/null || fail "tw-files closed with changes not saved in Quick Look"
 press ctrl+s Escape
 at=$(mark ops)
 press Escape

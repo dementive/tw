@@ -286,11 +286,24 @@ point d 100 40
 press click click
 expect_after d "$at" "edit on" "a double click to start editing"
 
-# Closing the window with changes not saved loses nothing: the text is kept.
+# Closing the window with changes not saved asks, as leaving the editor does;
+# D throws them away and the window goes.
+d_pid=$view_pid
 press x y z
+at=$(mark d)
 press super+q
-wait_until "the unsaved text to be kept" sh -c "ls '$home/state/tw-view/recovered'/edit.txt.* >/dev/null 2>&1"
-grep -q xyz "$home"/state/tw-view/recovered/edit.txt.* || fail "the kept text is not what was typed"
+expect_after d "$at" "closing asks" "closing with changes to be asked about"
+press Escape
+sleep 0.3
+kill -0 "$d_pid" 2>/dev/null || fail "the viewer closed with changes not saved"
+at=$(mark d)
+press super+q
+expect_after d "$at" "closing asks" "closing to be asked about again"
+press d
+status=0
+wait "$d_pid" || status=$?
+[ "$status" -eq 0 ] || fail "tw-view ended with status $status after the changes were thrown away"
+holds "$f" 'double click\n'
 
 # Markdown: a list goes on when Return is pressed in it (a number one more, a box not ticked, a quote's mark),
 # and ends on Return in an empty item; Tab moves a list line in and Shift+Tab out; Ctrl+B and Ctrl+I put marks
@@ -425,3 +438,19 @@ holds "$m" 'one\nx\n\ny\ntwo\n'
 press Escape
 press q
 wait "$view_pid" 2>/dev/null || true
+
+# Should tw itself go with changes not saved, they are kept.
+printf 'text\n' >"$f"
+view last "$f"
+at=$(mark last)
+press e
+expect_after last "$at" "edit on" "e to edit once more"
+at=$(mark last)
+press x y z
+expect_after last "$at" "draw 640x720" "the typing to be shown"
+sleep 0.3
+kill -TERM "$tw_pid"
+wait "$tw_pid" || fail "tw did not end cleanly"
+tw_pid=
+wait_until "the unsaved text to be kept" sh -c "ls '$home/state/tw-view/recovered'/edit.txt.* >/dev/null 2>&1"
+grep -q xyz "$home"/state/tw-view/recovered/edit.txt.* || fail "the kept text is not what was typed"

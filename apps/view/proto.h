@@ -35,6 +35,8 @@ enum vp_type {
 	VP_CLIP_SET,    /* fd: a memfd of text for the clipboard; a = its length */
 	VP_CLIP_GET,    /* wants what the clipboard has: answered with VP_CLIP_DATA */
 	VP_MODIFIED,    /* a = 1 while there are changes not saved, 0 after: the file manager keeps the viewer open */
+	/* To the viewer. (Down here, so that the numbers above stay as they were.) */
+	VP_ASK_CLOSE,   /* the window it is in is being closed: it asks what it must, and says VP_QUIT when it may go */
 };
 
 enum {

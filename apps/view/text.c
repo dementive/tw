@@ -2425,6 +2425,22 @@ static void edit_leave(struct text *t, bool quit) {
 	edit_finish(t, quit);
 }
 
+/* The window is being closed with changes not saved: the same question as for
+ * leaving the editor, and the viewer ends with it. */
+static bool text_closing(void *state) {
+	struct text *t = state;
+	if (t->buf == NULL || !buffer_modified(t->buf)) {
+		return false;
+	}
+	t->prompt = PROMPT_NONE;
+	t->leave_pending = false;
+	t->confirm = CONFIRM_LEAVE;
+	t->leave_quits = true;
+	say("closing asks");
+	core_redraw();
+	return true;
+}
+
 static bool confirm_key(struct text *t, xkb_keysym_t sym) {
 	if (t->confirm == CONFIRM_LEAVE) {
 		if (sym == XKB_KEY_s || sym == XKB_KEY_S || sym == XKB_KEY_Return) {
@@ -3174,4 +3190,5 @@ const struct renderer renderer_text = {
 	.motion = text_motion,
 	.scroll = text_scroll,
 	.info = text_info,
+	.closing = text_closing,
 };

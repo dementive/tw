@@ -19,6 +19,8 @@ bool quick_open(void);
 bool quick_is_open(void);
 /* The viewer has changes that are not saved: it is not closed by a click elsewhere. */
 bool quick_modified(void);
+/* The window is being closed over such changes: the viewer asks about them. */
+void quick_ask_close(void);
 void quick_close(void);
 /* Tells the viewer the room it has, if that changed. Call after a layout. */
 void quick_layout(void);

@@ -145,7 +145,7 @@ Bugs:
 - [x] A FIFO hangs the viewer
 - [x] A file removed and made again never comes back
 - [x] A picture that cannot be deleted says nothing
-- [ ] Closing the window with changes should ask
+- [x] Closing the window with changes should ask
 - [ ] Searching or going to the end of a huge file blocks (`text.c:1191`)
 - [x] Window states are ignored: fullscreen gets out of step
 - [x] In a folder of two, reading ahead can free the picture shown (no

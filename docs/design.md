@@ -1529,7 +1529,8 @@ picture you gave is free again"; from it "this picture is ready", a title, a
 cursor, "the file now shown is the Nth" (tw-files moves its selection), "I am
 done", the text for the clipboard and a request for what it has (answered with
 a memfd of it, as the viewer has no connection of its own to take it from),
-and whether there are changes not saved. "The Nth" counts in the list as it
+and whether there are changes not saved; to the viewer, too, that its window
+is being closed over them. "The Nth" counts in the list as it
 was sent: tw-files keeps those entries' ids and finds each by it, since
 either side's list may have changed since (a folder read again, a picture
 deleted). Wayland cannot share a surface between processes, so this is
@@ -1667,8 +1668,9 @@ say, leaves it as it was. The byte order mark, CR LF, and a missing final line
 break are kept. If the file has changed on disk since it was read, Ctrl+S asks (Y
 overwrites). Leaving with changes asks (S saves, D throws them away, Esc goes
 on). While there are changes the title has a bullet, tw-files does not close
-the viewer when a click lands elsewhere, and **if the viewer ends all the same
-(the window closed, tw-files gone) the text is written to
+the viewer when a click lands elsewhere, closing the window asks the same
+question (over Quick Look too: the viewer asks, and tw-files stays), and **if
+the viewer ends all the same (tw or tw-files gone) the text is written to
 `$XDG_STATE_HOME/tw-view/recovered/<name>.<time>`**, so nothing typed is lost.
 Not done: a second caret, a split, line wrap while editing a very long line
 (a line over 64 KB is refused), tab stops of other widths, spelling, anything

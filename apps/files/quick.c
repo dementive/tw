@@ -42,6 +42,13 @@ bool quick_modified(void) {
 	return child != 0 && modified;
 }
 
+void quick_ask_close(void) {
+	if (child != 0 && socket_fd >= 0) {
+		struct vp_msg message = vp_make(VP_ASK_CLOSE, 0, 0, 0, 0, 0);
+		vp_send(socket_fd, &message, NULL, 0);
+	}
+}
+
 static void buffers_drop(void) {
 	for (size_t i = 0; i < LENGTH(buffers); i++) {
 		if (buffers[i].pixels != NULL) {

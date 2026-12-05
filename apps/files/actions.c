@@ -24,6 +24,7 @@
 #include "mime.h"
 #include "ops.h"
 #include "popup.h"
+#include "quick.h"
 #include "trash.h"
 #include "ui.h"
 
@@ -346,6 +347,10 @@ static void close_answered(int button, const char *text, void *data) {
 }
 
 void actions_close(void) {
+	if (quick_modified()) {
+		quick_ask_close(); /* the window stays; closing it again is then the person's */
+		return;
+	}
 	if (!job_busy()) {
 		win_quit();
 		return;

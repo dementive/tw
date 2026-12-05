@@ -42,6 +42,9 @@ struct renderer {
 	void (*timer)(void *state);
 	/* Lines for the information panel. */
 	void (*info)(void *state, struct infobuf *out);
+	/* The window is being closed: true if it asks about that first, and ends
+	 * the viewer itself if the answer says so. Optional. */
+	bool (*closing)(void *state);
 };
 
 extern const struct renderer renderer_text;
@@ -102,6 +105,9 @@ void core_button(int x, int y, unsigned button, bool pressed, unsigned mods);
 void core_motion(int x, int y, unsigned mods);
 void core_scroll(int x, int y, int delta, bool wheel, unsigned mods);
 void core_timer_fired(void);
+/* The window, or the one the viewer is inside, is to close: the viewer ends,
+ * now or once what has to be asked is answered. */
+void core_close(void);
 const char *core_current_path(void);
 int core_width(void);
 int core_height(void);

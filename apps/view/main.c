@@ -144,6 +144,7 @@ static const struct win_app window_app = {
 	.motion = win_motion_cb,
 	.scroll = win_scroll_cb,
 	.timer = core_timer_fired,
+	.closed = core_close,
 };
 
 /* --- Embedded ----------------------------------------------------------------------------------------- */
@@ -278,6 +279,9 @@ static void embedded_message(const struct vp_msg *message, int *fds, int fd_coun
 		break;
 	case VP_CLOSE:
 		running = false;
+		break;
+	case VP_ASK_CLOSE:
+		core_close();
 		break;
 	default:
 		break;

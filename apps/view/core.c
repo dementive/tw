@@ -365,6 +365,13 @@ void core_scroll(int x, int y, int delta, bool wheel, unsigned mods) {
 	}
 }
 
+void core_close(void) {
+	if (renderer != NULL && state != NULL && renderer->closing != NULL && renderer->closing(state)) {
+		return;
+	}
+	core_quit();
+}
+
 void core_timer_fired(void) {
 	if (renderer != NULL && state != NULL && renderer->timer != NULL) {
 		renderer->timer(state);

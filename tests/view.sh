@@ -293,6 +293,8 @@ if command -v ffmpeg >/dev/null 2>&1 && case " $TW_VIEW_FORMATS " in *" -DHAVE_M
 	at=$(mark video)
 	press f
 	expect_after video "$at" "fullscreen off" "f to leave full screen"
+	press Home # back to the start, where the drag took it from
+	sleep 0.3
 	press comma period shift+Right shift+Left Up Down m m bracketright bracketleft Home p
 	at=$(mark video)
 	expect_after video "$at" "video ended" "the clip to play to its end"
