@@ -595,6 +595,7 @@ if build_notify
 		'apps/common/surface.c',
 		'apps/notify/notify.c',
 		'apps/common/bus.c',
+		'apps/common/dbus.c',
 		'apps/common/draw.c',
 		app_protocols,
 		include_directories: 'apps/common',
@@ -737,6 +738,16 @@ test('bus', executable(
 	'bus-test',
 	'tests/bus_test.c',
 	'apps/common/bus.c',
+	include_directories: 'apps/common',
+))
+
+# The connection that carries them, against a made-up bus.
+test('dbus', executable(
+	'dbus-test',
+	'tests/dbus_test.c',
+	'apps/common/bus.c',
+	'apps/common/dbus.c',
+	'apps/common/say.c',
 	include_directories: 'apps/common',
 ))
 

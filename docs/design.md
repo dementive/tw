@@ -1920,7 +1920,9 @@ the driver unloaded, a call would only start the Bluetooth service.
 
 **Wi-Fi and Bluetooth devices** come from iwd and BlueZ over the system bus,
 through `apps/common/dbus.c`: one connection, calls matched to their
-replies, and the signals both send when anything changes. Each change asks
+replies, and the signals both send when anything changes. A bus that goes,
+as in a restart, leaves those rows saying there is nothing, and the box
+otherwise as it was. Each change asks
 again for all of it (`GetManagedObjects`, and iwd's `GetOrderedNetworks`
 for the networks in range, strongest first), one question at a time with
 one more if more changed meanwhile, so a burst of signals while BlueZ looks
@@ -1977,7 +1979,8 @@ replaces the one with the same tag; the level keys use it (**Levels**
 under [The strip](#the-strip)). A tag longer than 63 bytes counts as none,
 since two cut to the same length could replace each other.
 
-**It speaks D-Bus by itself.** The messages are read and written by
+**It speaks D-Bus by itself.** The connection is `apps/common/dbus.c`, the
+one `tw-control` uses, and the messages are read and written by
 `apps/common/bus.c`, with no D-Bus library: the login line, `Hello`,
 `RequestName`, the four methods of `org.freedesktop.Notifications`, `Ping`
 (with or without its interface named), an empty `GetAll`, `Introspect`, and
@@ -1989,7 +1992,9 @@ reads it with the code that runs. `tests/bus_test.c` is mostly about
 messages that are cut short or damaged. A message that cannot be read is
 passed over: a call among them gets `InvalidArgs` back if its header got as
 far as its sender, and a big-endian one, which is not read, is passed over
-by its length. Only a message whose length cannot be told (another version
+by its length. The connection never waits for an answer: a reply goes to the
+function that asked, however many are waiting, and a bus that goes is told to
+the app while its socket can still be taken out of the app's loop. Only a message whose length cannot be told (another version
 of the protocol) ends `tw-notify`; that and every other failure it cannot
 go on from (no memory, no picture) close its notifications first, so their
 programs are told. A protocol error from the compositor is written to

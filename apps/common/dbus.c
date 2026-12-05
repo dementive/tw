@@ -9,24 +9,28 @@
 #include <unistd.h>
 
 #include "dbus.h"
-
-#define PENDING_MAX 32
+#include "say.h"
 
 static int fd = -1;
 static bool authenticated;
 static void (*incoming_handler)(const struct bus_message *message);
+static void (*lost_handler)(int fd);
 static uint32_t serial; /* of the last message sent */
+static bool unwanted;   /* the answer being written is to a call that wants none */
+static bool reading;    /* `in` is being gone through, and stays until done */
 static uint8_t out[8192];
 static struct bus_writer writer;
 static uint8_t *in;
 static size_t in_size, in_capacity;
 
-/* Calls waiting for their replies. */
-static struct {
+/* Calls waiting for their replies, as many as there are. */
+struct pending {
 	uint32_t serial;
 	dbus_reply reply;
 	void *data;
-} pending[PENDING_MAX];
+};
+static struct pending *pending;
+static size_t pending_count, pending_room;
 
 static int hex(char digit) {
 	return digit >= '0' && digit <= '9' ? digit - '0' :
@@ -34,36 +38,70 @@ static int hex(char digit) {
 		digit >= 'A' && digit <= 'F' ? digit - 'A' + 10 : -1;
 }
 
-/* Where the system bus listens: "unix:path=..." in DBUS_SYSTEM_BUS_ADDRESS,
- * else the usual socket. Returns the address's length, 0 if there is none. */
-static socklen_t bus_address(struct sockaddr_un *address) {
-	const char *env = getenv("DBUS_SYSTEM_BUS_ADDRESS");
-	const char *value = "/run/dbus/system_bus_socket";
+/*
+ * Where a bus listens: the address its variable gives, "unix:path=..." or
+ * "unix:abstract=..." with perhaps more after a comma, else the usual socket.
+ * Returns the address's length, 0 if there is none.
+ */
+static socklen_t bus_address(enum dbus_bus bus, struct sockaddr_un *address) {
+	const char *env = getenv(bus == DBUS_SYSTEM ? "DBUS_SYSTEM_BUS_ADDRESS" :
+		"DBUS_SESSION_BUS_ADDRESS");
+	const char *value = NULL;
 	char *path = address->sun_path;
 	size_t room = sizeof(address->sun_path) - 1, length = 0;
+	bool abstract = false;
+
 	*address = (struct sockaddr_un){.sun_family = AF_UNIX};
-	if (env != NULL) {
-		const char *found = strstr(env, "path=");
-		if (found == NULL) {
+	for (const char *pair = env; pair != NULL && value == NULL;) {
+		pair += strncmp(pair, "unix:", 5) == 0 ? 5 : 0;
+		if (strncmp(pair, "path=", 5) == 0) {
+			value = pair + 5;
+		} else if (strncmp(pair, "abstract=", 9) == 0) {
+			value = pair + 9;
+			abstract = true;
+		}
+		pair = strchr(pair, ',');
+		pair = pair != NULL ? pair + 1 : NULL;
+	}
+	if (value != NULL) {
+		length = abstract ? 1 : 0; /* an abstract name starts with a NUL */
+		for (; *value != '\0' && *value != ',' && *value != ';' && length < room; value++) {
+			if (*value == '%' && hex(value[1]) >= 0 && hex(value[2]) >= 0) {
+				path[length++] = (char)(hex(value[1]) * 16 + hex(value[2]));
+				value += 2;
+			} else {
+				path[length++] = *value;
+			}
+		}
+	} else if (env != NULL) {
+		return 0; /* one that is given and cannot be used is not replaced */
+	} else if (bus == DBUS_SYSTEM) {
+		length = (size_t)snprintf(path, room, "/run/dbus/system_bus_socket");
+	} else {
+		const char *runtime = getenv("XDG_RUNTIME_DIR");
+		if (runtime == NULL || strlen(runtime) + 4 >= room) {
 			return 0;
 		}
-		value = found + 5;
+		length = (size_t)snprintf(path, room, "%s/bus", runtime);
 	}
-	for (; *value != '\0' && *value != ',' && *value != ';' && length < room; value++) {
-		if (*value == '%' && hex(value[1]) >= 0 && hex(value[2]) >= 0) {
-			path[length++] = (char)(hex(value[1]) * 16 + hex(value[2]));
-			value += 2;
-		} else {
-			path[length++] = *value;
-		}
+	return (socklen_t)(offsetof(struct sockaddr_un, sun_path) + length + (abstract ? 0 : 1));
+}
+
+/* The connection has failed, or the bus has gone. */
+static void drop(void) {
+	if (fd >= 0 && lost_handler != NULL) {
+		void (*lost)(int) = lost_handler;
+		lost_handler = NULL;
+		lost(fd);
 	}
-	return (socklen_t)(offsetof(struct sockaddr_un, sun_path) + length + 1);
+	dbus_close();
 }
 
 static void send_out(void) {
 	size_t size = bus_write_end(&writer), sent = 0;
 	if (size == 0) {
-		fprintf(stderr, "%s: a D-Bus message did not fit\n", program_invocation_short_name);
+		fprintf(stderr, "%s: a D-Bus message did not fit and was not sent\n",
+			program_invocation_short_name);
 		return;
 	}
 	while (fd >= 0 && sent < size) {
@@ -72,47 +110,74 @@ static void send_out(void) {
 			continue;
 		}
 		if (count <= 0) {
-			dbus_close();
+			drop();
 			return;
 		}
 		sent += (size_t)count;
 	}
 }
 
-struct bus_writer *dbus_call(const char *destination, const char *path,
-		const char *interface, const char *member, const char *signature) {
-	bus_write_begin(&writer, out, sizeof(out), &(struct bus_header){
-		.type = BUS_CALL, .serial = ++serial, .destination = destination, .path = path,
-		.interface = interface, .member = member, .signature = signature});
+static struct bus_writer *begin(const struct bus_header *header) {
+	unwanted = false;
+	bus_write_begin(&writer, out, sizeof(out), header);
 	return &writer;
 }
 
+struct bus_writer *dbus_call(const char *destination, const char *path,
+		const char *interface, const char *member, const char *signature) {
+	return begin(&(struct bus_header){
+		.type = BUS_CALL, .serial = ++serial, .destination = destination, .path = path,
+		.interface = interface, .member = member, .signature = signature});
+}
+
 void dbus_send(dbus_reply reply, void *data) {
-	if (reply != NULL) {
-		for (size_t i = 0; i < PENDING_MAX; i++) {
-			if (pending[i].reply == NULL) {
-				pending[i].serial = serial;
-				pending[i].reply = reply;
-				pending[i].data = data;
-				break;
+	if (unwanted) {
+		return;
+	}
+	if (reply != NULL && fd >= 0) {
+		if (pending_count == pending_room) {
+			size_t room = pending_room > 0 ? pending_room * 2 : 8;
+			struct pending *grown = realloc(pending, room * sizeof(*grown));
+			if (grown == NULL) {
+				reply(NULL, data); /* it could not be waited for */
+				return;
 			}
+			pending = grown;
+			pending_room = room;
 		}
+		pending[pending_count++] = (struct pending){serial, reply, data};
 	}
 	send_out();
 }
 
 struct bus_writer *dbus_answer(const struct bus_message *call, const char *signature) {
-	bus_write_begin(&writer, out, sizeof(out), &(struct bus_header){
+	struct bus_writer *answer = begin(&(struct bus_header){
 		.type = BUS_RETURN, .serial = ++serial, .reply_serial = call->serial,
-		.destination = call->sender, .signature = signature});
-	return &writer;
+		.destination = call->sender[0] != '\0' ? call->sender : NULL,
+		.signature = signature});
+	unwanted = !call->wants_reply;
+	return answer;
 }
 
-void dbus_answer_error(const struct bus_message *call, const char *error) {
-	bus_write_begin(&writer, out, sizeof(out), &(struct bus_header){
+void dbus_answer_error(const struct bus_message *call, const char *error, const char *text) {
+	if (!call->wants_reply) {
+		return;
+	}
+	begin(&(struct bus_header){
 		.type = BUS_ERROR, .serial = ++serial, .reply_serial = call->serial,
-		.destination = call->sender, .error = error});
+		.destination = call->sender[0] != '\0' ? call->sender : NULL,
+		.error = error, .signature = text != NULL ? "s" : NULL});
+	if (text != NULL) {
+		bus_write_string(&writer, text);
+	}
 	send_out();
+}
+
+struct bus_writer *dbus_signal(const char *destination, const char *path,
+		const char *interface, const char *member, const char *signature) {
+	return begin(&(struct bus_header){
+		.type = BUS_SIGNAL, .serial = ++serial, .destination = destination, .path = path,
+		.interface = interface, .member = member, .signature = signature});
 }
 
 void dbus_match(const char *rule) {
@@ -121,17 +186,20 @@ void dbus_match(const char *rule) {
 	dbus_send(NULL, NULL);
 }
 
-bool dbus_open(void (*incoming)(const struct bus_message *message)) {
+bool dbus_open(enum dbus_bus bus, void (*incoming)(const struct bus_message *message),
+		void (*lost)(int fd)) {
 	incoming_handler = incoming;
+	lost_handler = NULL;
 	struct sockaddr_un address;
-	socklen_t length = bus_address(&address);
+	socklen_t length = bus_address(bus, &address);
 	fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
 	if (length == 0 || fd < 0 || connect(fd, (struct sockaddr *)&address, length) < 0) {
 		dbus_close();
 		return false;
 	}
-	/* The login: a NUL, then our user id as text, in hexadecimal. What
-	 * follows does not wait for the answer, which dbus_read() takes. */
+	/* The login: a NUL, then our user id as text, in hexadecimal. The bus
+	 * checks it against who the kernel says is on the socket. What follows
+	 * does not wait for the answer, which dbus_read() takes. */
 	char uid[16], login[96];
 	int at = 0;
 	snprintf(uid, sizeof(uid), "%u", (unsigned)getuid());
@@ -148,6 +216,9 @@ bool dbus_open(void (*incoming)(const struct bus_message *message)) {
 	dbus_call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
 		"Hello", NULL);
 	dbus_send(NULL, NULL);
+	if (fd >= 0) {
+		lost_handler = lost;
+	}
 	return fd >= 0;
 }
 
@@ -157,11 +228,11 @@ int dbus_fd(void) {
 
 static void handle(const struct bus_message *message) {
 	if (message->type == BUS_RETURN || message->type == BUS_ERROR) {
-		for (size_t i = 0; i < PENDING_MAX; i++) {
-			if (pending[i].reply != NULL && pending[i].serial == message->reply_serial) {
-				dbus_reply reply = pending[i].reply;
-				pending[i].reply = NULL;
-				reply(message, pending[i].data);
+		for (size_t i = 0; i < pending_count; i++) {
+			if (pending[i].serial == message->reply_serial) {
+				struct pending waiting = pending[i];
+				pending[i] = pending[--pending_count];
+				waiting.reply(message, waiting.data);
 				return;
 			}
 		}
@@ -170,11 +241,52 @@ static void handle(const struct bus_message *message) {
 	}
 }
 
+static void in_free(void) {
+	free(in);
+	in = NULL;
+	in_size = in_capacity = 0;
+}
+
+/* Hands on the whole messages in `in` from `pos`, and returns where the first
+ * that is not whole starts. */
+static size_t handle_from(size_t pos) {
+	while (fd >= 0) {
+		long whole = bus_message_size(in + pos, in_size - pos);
+		if (whole < 0) {
+			/* Not even where this message ends can be told, so nothing
+			 * after it can be read either. The bus does not send such a
+			 * thing. */
+			fprintf(stderr, "%s: cannot read what the bus sent\n",
+				program_invocation_short_name);
+			drop();
+			break;
+		}
+		if (whole == 0 || (size_t)whole > in_size - pos) {
+			break;
+		}
+		struct bus_message message;
+		if (bus_message_parse(in + pos, (size_t)whole, &message)) {
+			handle(&message);
+		} else {
+			/* Passed over. A call still gets an answer if it can be
+			 * addressed, or its program waits half a minute for one. */
+			say("cannot read a message of %ld bytes", whole);
+			if (message.type == BUS_CALL && message.serial != 0 &&
+					message.sender[0] != '\0') {
+				dbus_answer_error(&message, "org.freedesktop.DBus.Error.InvalidArgs",
+					"cannot read this message");
+			}
+		}
+		pos += (size_t)whole;
+	}
+	return pos;
+}
+
 bool dbus_read(void) {
 	if (fd < 0) {
 		return false;
 	}
-	size_t room = 65536;
+	size_t room = 4096;
 	long whole = authenticated ? bus_message_size(in, in_size) : 0;
 	if (whole > 0 && (size_t)whole > in_size + room) {
 		room = (size_t)whole - in_size;
@@ -182,7 +294,7 @@ bool dbus_read(void) {
 	if (in_capacity - in_size < room) {
 		uint8_t *grown = realloc(in, in_size + room);
 		if (grown == NULL) {
-			dbus_close();
+			drop();
 			return false;
 		}
 		in = grown;
@@ -193,7 +305,7 @@ bool dbus_read(void) {
 		return true;
 	}
 	if (count <= 0) {
-		dbus_close();
+		drop();
 		return false;
 	}
 	in_size += (size_t)count;
@@ -205,32 +317,28 @@ bool dbus_read(void) {
 			return true;
 		}
 		if (in_size < 2 || memcmp(in, "OK", 2) != 0) {
-			dbus_close();
+			fprintf(stderr, "%s: the bus did not let us in\n",
+				program_invocation_short_name);
+			drop();
 			return false;
 		}
 		authenticated = true;
 		pos = (size_t)(line_end - in) + 1;
 	}
-	while (fd >= 0) {
-		whole = bus_message_size(in + pos, in_size - pos);
-		if (whole < 0) {
-			dbus_close();
-			return false;
-		}
-		if (whole == 0 || (size_t)whole > in_size - pos) {
-			break;
-		}
-		struct bus_message message;
-		if (bus_message_parse(in + pos, (size_t)whole, &message)) {
-			handle(&message);
-		}
-		pos += (size_t)whole;
-	}
+	reading = true;
+	pos = handle_from(pos);
+	reading = false;
 	if (fd < 0) {
+		in_free();
 		return false;
 	}
 	memmove(in, in + pos, in_size - pos);
 	in_size -= pos;
+	/* A notification can carry a picture of megabytes. Do not keep the room
+	 * it took. */
+	if (in_size == 0 && in_capacity > 65536) {
+		in_free();
+	}
 	return true;
 }
 
@@ -240,17 +348,19 @@ void dbus_close(void) {
 	}
 	fd = -1;
 	authenticated = false;
-	free(in);
-	in = NULL;
-	in_size = in_capacity = 0;
-	/* Whoever waits for a reply hears that none will come. */
-	for (size_t i = 0; i < PENDING_MAX; i++) {
-		dbus_reply reply = pending[i].reply;
-		pending[i].reply = NULL;
-		if (reply != NULL) {
-			reply(NULL, pending[i].data);
-		}
+	lost_handler = NULL;
+	if (!reading) {
+		in_free();
 	}
+	/* Whoever waits for a reply hears that none will come. */
+	struct pending *waiting = pending;
+	size_t count = pending_count;
+	pending = NULL;
+	pending_count = pending_room = 0;
+	for (size_t i = 0; i < count; i++) {
+		waiting[i].reply(NULL, waiting[i].data);
+	}
+	free(waiting);
 }
 
 void dbus_properties(struct bus_reader *reader,

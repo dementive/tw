@@ -99,7 +99,7 @@ done
 # control <name>: the box, saying what it does in $run_dir/<name>.log.
 control() {
 	env XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 PATH="$bin_dir" TW_SYS="$sys" \
-		DBUS_SYSTEM_BUS_ADDRESS="unix:path=$run_dir/no-bus" \
+		DBUS_SYSTEM_BUS_ADDRESS="unix:path=${system_bus:-$run_dir/no-bus}" \
 		"$control_bin" -d 2>"$run_dir/$1.log" &
 	box=$!
 	client_pids="$client_pids $box"
@@ -330,6 +330,41 @@ wait_until "the box to go" gone "$box"
 wait_until "Bluetooth to be switched after the box has gone" test -e "$state/switched"
 mv "$run_dir/tw-bluetooth.real" "$bin_dir/tw-bluetooth"
 mv "$run_dir/wpctl.real" "$bin_dir/wpctl"
+
+# --- A bus that goes ------------------------------------------------------------
+# The system bus restarting, as with an update: the box says what it can no
+# longer reach and goes back to waiting, rather than spinning on the dead
+# connection.
+if command -v dbus-daemon >/dev/null 2>&1; then
+	cat >"$run_dir/bus.conf" <<EOF
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <listen>unix:path=$run_dir/system-bus</listen>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+EOF
+	dbus-daemon --config-file="$run_dir/bus.conf" --nofork >"$run_dir/system-bus.log" 2>&1 &
+	bus_pid=$!
+	client_pids="$client_pids $bus_pid"
+	wait_until "the bus" test -S "$run_dir/system-bus"
+	system_bus=$run_dir/system-bus control bus
+	kill "$bus_pid"
+	wait_until "the box to hear that the bus has gone" grep -qx "the system bus has gone" "$run_dir/bus.log"
+	# Its time on the processor, in ticks, over a second of nothing to do.
+	ticks() { awk '{ print $14 + $15 }' "/proc/$box/stat"; }
+	before=$(ticks)
+	sleep 1
+	spent=$(($(ticks) - before))
+	[ "$spent" -lt 20 ] || fail "the box spent $spent ticks of a quiet second after the bus went"
+	press Escape
+	wait_until "the box to go" gone "$box"
+fi
 
 # Logging out stops tw, as Mod+Shift+E does.
 control f

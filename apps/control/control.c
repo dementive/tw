@@ -758,7 +758,7 @@ static void secret_answer(bool give) {
 		bus_write_string(dbus_answer(&call, "s"), secret.typed);
 		dbus_send(NULL, NULL);
 	} else {
-		dbus_answer_error(&call, IWD ".Agent.Error.Canceled");
+		dbus_answer_error(&call, IWD ".Agent.Error.Canceled", NULL);
 	}
 	explicit_bzero(secret.typed, sizeof(secret.typed));
 	secret.asked = false;
@@ -1055,7 +1055,7 @@ static void incoming(const struct bus_message *message) {
 	if (strcmp(message->path, BLUEZ_AGENT_PATH) == 0 &&
 			(strcmp(message->member, "RequestPinCode") == 0 ||
 			strcmp(message->member, "RequestPasskey") == 0)) {
-		dbus_answer_error(message, BLUEZ ".Error.Rejected");
+		dbus_answer_error(message, BLUEZ ".Error.Rejected", NULL);
 		return;
 	}
 	/* Release, Cancel, and BlueZ's questions that need no typing: yes. */
@@ -1064,15 +1064,18 @@ static void incoming(const struct bus_message *message) {
 		dbus_send(NULL, NULL);
 		return;
 	}
-	dbus_answer_error(message, "org.freedesktop.DBus.Error.UnknownMethod");
+	dbus_answer_error(message, "org.freedesktop.DBus.Error.UnknownMethod", NULL);
 }
 
 static void bus_ready(void) {
-	if (!dbus_read()) {
-		box_watch(dbus_fd(), NULL);
-		wifi.there = bt.there = false;
-		box_redraw();
-	}
+	dbus_read();
+}
+
+static void bus_lost(int fd) {
+	say("the system bus has gone");
+	box_watch(fd, NULL);
+	wifi.there = bt.there = false;
+	box_redraw();
 }
 
 /* --- Windows and workspaces -------------------------------------------------- */
@@ -1856,7 +1859,7 @@ int main(int argc, char *argv[]) {
 	if (box_connect(&app)) {
 		box_watch(proc_fd(), proc_ready);
 		windows_ask();
-		if (dbus_open(incoming)) {
+		if (dbus_open(DBUS_SYSTEM, incoming, bus_lost)) {
 			box_watch(dbus_fd(), bus_ready);
 			dbus_match("type='signal',sender='" IWD "'");
 			dbus_match("type='signal',sender='" BLUEZ "'");

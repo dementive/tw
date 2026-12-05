@@ -9,7 +9,7 @@
  * up its name on the bus and waits for the answer: whatever was sent before
  * that has arrived by then, and whatever is sent after starts a new one.
  *
- * The D-Bus messages are read and written by bus.c, with no library; the
+ * The D-Bus connection is dbus.c's, its messages bus.c's, with no library; the
  * text is drawn with fontconfig and FreeType. No icons, no buttons, no
  * markup, no sound: a title, a few lines of text, a click.
  */
@@ -19,17 +19,14 @@
 #include <linux/input-event-codes.h>
 #include <poll.h>
 #include <stdarg.h>
-#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
-#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
 
-#include "bus.h"
+#include "dbus.h"
 #include "seat.h"
 #include "surface.h"
 #include "config.h"
@@ -76,96 +73,63 @@ static int64_t now_ms(void) {
 
 /* --- The bus ---------------------------------------------------------------- */
 
-static int bus_fd = -1;
-static uint8_t *in; /* what has arrived and is not a whole message yet */
-static size_t in_size, in_capacity;
-static bool authenticated;
-static uint8_t out[2048];
-static uint32_t serial; /* of the last message sent */
-static uint32_t name_serial, release_serial;
+#define BUS "org.freedesktop.DBus"
+#define BUS_PATH "/org/freedesktop/DBus"
+
 static bool have_name;
 static bool leaving;    /* gave the name up and is waiting for the answer */
 static int64_t idle_at; /* when to leave, if nothing is showing by then */
 
-static void bus_send(struct bus_writer *writer) {
-	size_t size = bus_write_end(writer), sent = 0;
-	if (size == 0) {
-		fprintf(stderr, "tw-notify: a message did not fit and was not sent\n");
+static void name_requested(const struct bus_message *reply, void *data) {
+	if (reply == NULL) {
 		return;
 	}
-	while (sent < size) {
-		ssize_t count = send(bus_fd, writer->data + sent, size - sent, MSG_NOSIGNAL);
-		if (count < 0 && errno == EINTR) {
-			continue;
-		}
-		if (count <= 0) {
-			quit(0); /* the bus is gone, and the session with it */
-		}
-		sent += (size_t)count;
+	/* 1: the name is ours. 4: it already was. */
+	struct bus_reader reader = reply->body;
+	uint32_t result = reply->type == BUS_RETURN ? bus_read_u32(&reader) : 0;
+	have_name = result == 1 || result == 4;
+	if (!have_name && note_count == 0) {
+		fprintf(stderr, "tw-notify: another notification service is running\n");
+		quit(1);
 	}
-}
-
-/* A call to the bus itself. */
-static struct bus_writer call_begin(const char *member, const char *signature) {
-	struct bus_writer writer;
-	bus_write_begin(&writer, out, sizeof(out), &(struct bus_header){
-		.type = BUS_CALL, .serial = ++serial,
-		.destination = "org.freedesktop.DBus", .path = "/org/freedesktop/DBus",
-		.interface = "org.freedesktop.DBus", .member = member, .signature = signature});
-	return writer;
+	/* Without the name but with something to show: one that was on its way
+	 * as this one was leaving. It is shown, and then this one goes. */
 }
 
 static void name_request(void) {
-	struct bus_writer writer = call_begin("RequestName", "su");
-	bus_write_string(&writer, NAME);
-	bus_write_u32(&writer, 4); /* do not wait in line behind another owner */
-	name_serial = serial;
-	bus_send(&writer);
+	struct bus_writer *writer = dbus_call(BUS, BUS_PATH, BUS, "RequestName", "su");
+	bus_write_string(writer, NAME);
+	bus_write_u32(writer, 4); /* do not wait in line behind another owner */
+	dbus_send(name_requested, NULL);
 }
 
-static void name_release(void) {
-	struct bus_writer writer = call_begin("ReleaseName", "s");
-	bus_write_string(&writer, NAME);
-	release_serial = serial;
-	leaving = true;
-	bus_send(&writer);
-}
-
-/* A signal about one notification, to the program that sent it. */
-static struct bus_writer signal_begin(const struct note *note, const char *member,
-		const char *signature) {
-	struct bus_writer writer;
-	bus_write_begin(&writer, out, sizeof(out), &(struct bus_header){
-		.type = BUS_SIGNAL, .serial = ++serial,
-		.destination = note->sender[0] != '\0' ? note->sender : NULL,
-		.path = PATH, .interface = NAME, .member = member, .signature = signature});
-	bus_write_u32(&writer, note->id);
-	return writer;
-}
-
-static struct bus_writer reply_begin(const struct bus_message *call, const char *signature) {
-	struct bus_writer writer;
-	bus_write_begin(&writer, out, sizeof(out), &(struct bus_header){
-		.type = BUS_RETURN, .serial = ++serial, .reply_serial = call->serial,
-		.destination = call->sender[0] != '\0' ? call->sender : NULL,
-		.signature = signature});
-	return writer;
-}
-
-static void reply_send(const struct bus_message *call, struct bus_writer *writer) {
-	if (call->wants_reply) {
-		bus_send(writer);
+static void name_released(const struct bus_message *reply, void *data) {
+	if (reply == NULL) {
+		return;
+	}
+	/* What is left of this read is still answered before leaving (main()):
+	 * a program that had our unique name may have sent it after the bus
+	 * took the well-known one away. */
+	leaving = false;
+	have_name = false;
+	if (note_count > 0) {
+		name_request();
 	}
 }
 
-static void reply_error(const struct bus_message *call, const char *error, const char *text) {
-	struct bus_writer writer;
-	bus_write_begin(&writer, out, sizeof(out), &(struct bus_header){
-		.type = BUS_ERROR, .serial = ++serial, .reply_serial = call->serial,
-		.destination = call->sender[0] != '\0' ? call->sender : NULL,
-		.error = error, .signature = "s"});
-	bus_write_string(&writer, text);
-	reply_send(call, &writer);
+static void name_release(void) {
+	bus_write_string(dbus_call(BUS, BUS_PATH, BUS, "ReleaseName", "s"), NAME);
+	leaving = true;
+	dbus_send(name_released, NULL);
+}
+
+/* A signal about one notification, to the program that sent it. */
+static struct bus_writer *signal_begin(const struct note *note, const char *member,
+		const char *signature) {
+	struct bus_writer *writer = dbus_signal(note->sender[0] != '\0' ? note->sender : NULL,
+		PATH, NAME, member, signature);
+	bus_write_u32(writer, note->id);
+	return writer;
 }
 
 /* --- Notifications ---------------------------------------------------------- */
@@ -192,9 +156,8 @@ static struct note *note_find_tag(const char *tag) {
 
 static void note_close(struct note *note, uint32_t reason) {
 	say("close %u reason %u", note->id, reason);
-	struct bus_writer writer = signal_begin(note, "NotificationClosed", "uu");
-	bus_write_u32(&writer, reason);
-	bus_send(&writer);
+	bus_write_u32(signal_begin(note, "NotificationClosed", "uu"), reason);
+	dbus_send(NULL, NULL);
 	memmove(note, note + 1, (size_t)(&notes[note_count] - (note + 1)) * sizeof(*note));
 	note_count--;
 	dirty = true;
@@ -213,15 +176,12 @@ static void notes_close_all(void) {
  * window forward if the compositor gave one, and the notification goes. */
 static void note_invoke(struct note *note, const char *token) {
 	say("action %u default%s", note->id, token != NULL ? " with a token" : "");
-	struct bus_writer writer;
 	if (token != NULL) {
-		writer = signal_begin(note, "ActivationToken", "us");
-		bus_write_string(&writer, token);
-		bus_send(&writer);
+		bus_write_string(signal_begin(note, "ActivationToken", "us"), token);
+		dbus_send(NULL, NULL);
 	}
-	writer = signal_begin(note, "ActionInvoked", "us");
-	bus_write_string(&writer, "default");
-	bus_send(&writer);
+	bus_write_string(signal_begin(note, "ActionInvoked", "us"), "default");
+	dbus_send(NULL, NULL);
 	note_close(note, CLOSED_DISMISSED);
 }
 
@@ -241,7 +201,8 @@ static void copy(char *to, size_t size, const char *from) {
 static void method_notify(const struct bus_message *call) {
 	struct bus_notify read;
 	if (!bus_notify_read(call, &read)) {
-		reply_error(call, "org.freedesktop.DBus.Error.InvalidArgs", "cannot read this notification");
+		dbus_answer_error(call, "org.freedesktop.DBus.Error.InvalidArgs",
+			"cannot read this notification");
 		return;
 	}
 
@@ -291,9 +252,8 @@ static void method_notify(const struct bus_message *call) {
 	dirty = true;
 	say("show %u '%s' for %d ms", note->id, note->summary, stay);
 
-	struct bus_writer writer = reply_begin(call, "u");
-	bus_write_u32(&writer, note->id);
-	reply_send(call, &writer);
+	bus_write_u32(dbus_answer(call, "u"), note->id);
+	dbus_send(NULL, NULL);
 }
 
 static const char introspection[] =
@@ -317,7 +277,7 @@ static const char introspection[] =
 	"</interface></node>\n";
 
 static void handle_call(const struct bus_message *call) {
-	struct bus_writer writer;
+	struct bus_writer *writer;
 	bool ours = strcmp(call->interface, NAME) == 0 || call->interface[0] == '\0';
 	idle_at = now_ms() + linger_ms;
 
@@ -330,222 +290,56 @@ static void handle_call(const struct bus_message *call) {
 		if (note != NULL) {
 			note_close(note, CLOSED_BY_CALL);
 		}
-		writer = reply_begin(call, NULL);
-		reply_send(call, &writer);
+		writer = dbus_answer(call, NULL);
+		dbus_send(NULL, NULL);
 	} else if (ours && strcmp(call->member, "GetCapabilities") == 0) {
 		/* "actions" although no buttons are drawn: a click is the action
 		 * called "default", and Chromium shows notifications of its own
 		 * making when a service does not list it. */
-		writer = reply_begin(call, "as");
-		size_t mark = bus_write_array_begin(&writer, 4);
-		bus_write_string(&writer, "body");
-		bus_write_string(&writer, "actions");
-		bus_write_array_end(&writer, mark, 4);
-		reply_send(call, &writer);
+		writer = dbus_answer(call, "as");
+		size_t mark = bus_write_array_begin(writer, 4);
+		bus_write_string(writer, "body");
+		bus_write_string(writer, "actions");
+		bus_write_array_end(writer, mark, 4);
+		dbus_send(NULL, NULL);
 	} else if (ours && strcmp(call->member, "GetServerInformation") == 0) {
-		writer = reply_begin(call, "ssss");
-		bus_write_string(&writer, "tw-notify");
-		bus_write_string(&writer, "tw");
-		bus_write_string(&writer, "1");
-		bus_write_string(&writer, "1.2"); /* of the specification */
-		reply_send(call, &writer);
+		writer = dbus_answer(call, "ssss");
+		bus_write_string(writer, "tw-notify");
+		bus_write_string(writer, "tw");
+		bus_write_string(writer, "1");
+		bus_write_string(writer, "1.2"); /* of the specification */
+		dbus_send(NULL, NULL);
 	} else if ((strcmp(call->interface, "org.freedesktop.DBus.Peer") == 0 ||
 			call->interface[0] == '\0') && strcmp(call->member, "Ping") == 0) {
 		/* The interface is optional in a call, and no other has a Ping. */
-		writer = reply_begin(call, NULL);
-		reply_send(call, &writer);
+		writer = dbus_answer(call, NULL);
+		dbus_send(NULL, NULL);
 	} else if (strcmp(call->interface, "org.freedesktop.DBus.Properties") == 0 &&
 			strcmp(call->member, "GetAll") == 0) {
 		/* There are none, which some libraries want to hear. */
-		writer = reply_begin(call, "a{sv}");
-		bus_write_array_end(&writer, bus_write_array_begin(&writer, 8), 8);
-		reply_send(call, &writer);
+		writer = dbus_answer(call, "a{sv}");
+		bus_write_array_end(writer, bus_write_array_begin(writer, 8), 8);
+		dbus_send(NULL, NULL);
 	} else if (strcmp(call->interface, "org.freedesktop.DBus.Introspectable") == 0 &&
 			strcmp(call->member, "Introspect") == 0) {
-		writer = reply_begin(call, "s");
-		bus_write_string(&writer, introspection);
-		reply_send(call, &writer);
+		writer = dbus_answer(call, "s");
+		bus_write_string(writer, introspection);
+		dbus_send(NULL, NULL);
 	} else {
-		reply_error(call, "org.freedesktop.DBus.Error.UnknownMethod", "no such method");
+		dbus_answer_error(call, "org.freedesktop.DBus.Error.UnknownMethod", "no such method");
 	}
 }
 
-static void handle_message(const struct bus_message *message) {
-	bool answer = message->type == BUS_RETURN || message->type == BUS_ERROR;
-	if (answer && message->reply_serial == name_serial) {
-		/* 1: the name is ours. 4: it already was. */
-		struct bus_reader reader = message->body;
-		uint32_t result = message->type == BUS_RETURN ? bus_read_u32(&reader) : 0;
-		have_name = result == 1 || result == 4;
-		if (!have_name && note_count == 0) {
-			fprintf(stderr, "tw-notify: another notification service is running\n");
-			quit(1);
-		}
-		/* Without the name but with something to show: one that was on its
-		 * way as this one was leaving. It is shown, and then this one goes. */
-	} else if (answer && leaving && message->reply_serial == release_serial) {
-		/* What is left of this read is still answered before leaving
-		 * (main()): a program that had our unique name may have sent it
-		 * after the bus took the well-known one away. */
-		leaving = false;
-		have_name = false;
-		if (note_count > 0) {
-			name_request();
-		}
-	} else if (message->type == BUS_CALL) {
+static void incoming(const struct bus_message *message) {
+	/* The rest: the bus's signals about our name. */
+	if (message->type == BUS_CALL) {
 		handle_call(message);
 	}
-	/* The rest: the bus's answer to Hello and its signals about our name.
-	 * Signals we send say that they want no reply, so none comes back. */
 }
 
-static void bus_read(void) {
-	size_t room = 4096;
-	long whole = authenticated ? bus_message_size(in, in_size) : 0;
-	if (whole > 0 && (size_t)whole > in_size + room) {
-		room = (size_t)whole - in_size;
-	}
-	if (in_capacity - in_size < room) {
-		uint8_t *grown = realloc(in, in_size + room);
-		if (grown == NULL) {
-			die("no memory for what the bus sent");
-		}
-		in = grown;
-		in_capacity = in_size + room;
-	}
-	ssize_t count = recv(bus_fd, in + in_size, in_capacity - in_size, 0);
-	if (count < 0 && errno == EINTR) {
-		return;
-	}
-	if (count <= 0) {
-		quit(0); /* the bus is gone, and the session with it */
-	}
-	in_size += (size_t)count;
-
-	size_t pos = 0;
-	if (!authenticated) {
-		/* The answer to the login is one line of text. */
-		uint8_t *line_end = memchr(in, '\n', in_size);
-		if (line_end == NULL) {
-			return;
-		}
-		if (in_size < 2 || memcmp(in, "OK", 2) != 0) {
-			fprintf(stderr, "tw-notify: the bus did not let us in\n");
-			quit(1);
-		}
-		authenticated = true;
-		pos = (size_t)(line_end - in) + 1;
-	}
-	for (;;) {
-		whole = bus_message_size(in + pos, in_size - pos);
-		if (whole < 0) {
-			/* Not even where this message ends can be told, so nothing
-			 * after it can be read either. The bus does not send such a
-			 * thing. */
-			die("cannot read what the bus sent");
-		}
-		if (whole == 0 || (size_t)whole > in_size - pos) {
-			break;
-		}
-		struct bus_message message;
-		if (bus_message_parse(in + pos, (size_t)whole, &message)) {
-			handle_message(&message);
-		} else {
-			/* Passed over. A call still gets an answer if it can be
-			 * addressed, or its program waits half a minute for one. */
-			say("cannot read a message of %ld bytes", whole);
-			if (message.type == BUS_CALL && message.serial != 0 && message.sender[0] != '\0') {
-				reply_error(&message, "org.freedesktop.DBus.Error.InvalidArgs",
-					"cannot read this message");
-			}
-		}
-		pos += (size_t)whole;
-	}
-	memmove(in, in + pos, in_size - pos);
-	in_size -= pos;
-	/* A notification can carry a picture of megabytes. Do not keep the room
-	 * it took. */
-	if (in_size == 0 && in_capacity > 65536) {
-		free(in);
-		in = NULL;
-		in_capacity = 0;
-	}
-}
-
-static int hex(char digit) {
-	return digit >= '0' && digit <= '9' ? digit - '0' :
-		digit >= 'a' && digit <= 'f' ? digit - 'a' + 10 :
-		digit >= 'A' && digit <= 'F' ? digit - 'A' + 10 : -1;
-}
-
-/*
- * Where the session bus listens: DBUS_SESSION_BUS_ADDRESS, which reads
- * "unix:path=/run/user/1000/bus" with perhaps more after a comma, or the
- * usual place. Returns the address's length, 0 if there is none.
- */
-static socklen_t bus_address(struct sockaddr_un *address) {
-	const char *env = getenv("DBUS_SESSION_BUS_ADDRESS"), *runtime = getenv("XDG_RUNTIME_DIR");
-	const char *value = NULL;
-	char *path = address->sun_path;
-	size_t room = sizeof(address->sun_path) - 1, length = 0;
-	bool abstract = false;
-
-	*address = (struct sockaddr_un){.sun_family = AF_UNIX};
-	for (const char *pair = env; pair != NULL && value == NULL;) {
-		pair += strncmp(pair, "unix:", 5) == 0 ? 5 : 0;
-		if (strncmp(pair, "path=", 5) == 0) {
-			value = pair + 5;
-		} else if (strncmp(pair, "abstract=", 9) == 0) {
-			value = pair + 9;
-			abstract = true;
-		}
-		pair = strchr(pair, ',');
-		pair = pair != NULL ? pair + 1 : NULL;
-	}
-	if (value != NULL) {
-		length = abstract ? 1 : 0; /* an abstract name starts with a NUL */
-		for (; *value != '\0' && *value != ',' && *value != ';' && length < room; value++) {
-			if (*value == '%' && hex(value[1]) >= 0 && hex(value[2]) >= 0) {
-				path[length++] = (char)(hex(value[1]) * 16 + hex(value[2]));
-				value += 2;
-			} else {
-				path[length++] = *value;
-			}
-		}
-	} else if (runtime != NULL && strlen(runtime) + 4 < room) {
-		length = (size_t)sprintf(path, "%s/bus", runtime);
-	} else {
-		return 0;
-	}
-	return (socklen_t)(offsetof(struct sockaddr_un, sun_path) + length + (abstract ? 0 : 1));
-}
-
-static bool bus_connect(void) {
-	struct sockaddr_un address;
-	socklen_t length = bus_address(&address);
-	bus_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-	if (length == 0 || bus_fd < 0 || connect(bus_fd, (struct sockaddr *)&address, length) < 0) {
-		return false;
-	}
-	/* The login: a NUL, then our user id as text, in hexadecimal. The bus
-	 * checks it against who the kernel says is on the socket. What follows
-	 * does not wait for the answer, which bus_read() takes when it comes. */
-	char uid[16], login[96];
-	int at = 0;
-	snprintf(uid, sizeof(uid), "%u", (unsigned)getuid());
-	login[at++] = '\0';
-	at += sprintf(login + at, "AUTH EXTERNAL ");
-	for (const char *digit = uid; *digit != '\0'; digit++) {
-		at += sprintf(login + at, "%02x", (unsigned)*digit);
-	}
-	at += sprintf(login + at, "\r\nBEGIN\r\n");
-	if (send(bus_fd, login, (size_t)at, MSG_NOSIGNAL) != at) {
-		return false;
-	}
-	struct bus_writer writer = call_begin("Hello", NULL);
-	bus_send(&writer);
-	name_request();
-	return true;
+/* The bus is gone, and the session with it. */
+static void bus_lost(int fd) {
+	quit(0);
 }
 
 /* --- Drawing ---------------------------------------------------------------- */
@@ -905,8 +699,7 @@ static void window_update(void) {
 /* --- Main ------------------------------------------------------------------- */
 
 _Noreturn static void quit(int status) {
-	free(in);
-	in = NULL;
+	dbus_close();
 	font_close();
 	if (display != NULL) {
 		wayland_disconnect();
@@ -970,10 +763,11 @@ int main(int argc, char *argv[]) {
 	clock_gettime(CLOCK_REALTIME, &wall);
 	last_id = (uint32_t)(((uint64_t)wall.tv_sec * 1000 + (uint64_t)wall.tv_nsec / 1000000) %
 		INT32_MAX);
-	if (!bus_connect()) {
+	if (!dbus_open(DBUS_SESSION, incoming, bus_lost)) {
 		fprintf(stderr, "tw-notify: cannot reach the session's D-Bus\n");
 		return 1;
 	}
+	name_request();
 	idle_at = now_ms() + linger_ms;
 
 	for (;;) {
@@ -1009,7 +803,7 @@ int main(int argc, char *argv[]) {
 			}
 		}
 		struct pollfd fds[2] = {
-			{bus_fd, POLLIN, 0},
+			{dbus_fd(), POLLIN, 0},
 			{display != NULL ? wl_display_get_fd(display) : -1,
 				(short)(POLLIN | (unsent ? POLLOUT : 0)), 0},
 		};
@@ -1018,7 +812,7 @@ int main(int argc, char *argv[]) {
 			die("cannot wait for the bus and the compositor");
 		}
 		if (fds[0].revents != 0) {
-			bus_read();
+			dbus_read();
 		}
 		/* Room to send alone is not something to read: the flush at the
 		 * top of the loop sends it. */

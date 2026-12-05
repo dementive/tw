@@ -1,7 +1,8 @@
 /*
  * One connection to a D-Bus bus, for tw's apps: calls with their replies
  * handed to a function, signals and calls from others handed to another, and
- * answers to those. Messages through bus.c; no library.
+ * answers and signals of our own. Messages through bus.c; no library. Nothing
+ * waits for the bus to answer.
  */
 #ifndef TW_DBUS_H
 #define TW_DBUS_H
@@ -14,10 +15,20 @@
 /* A reply (or error) to a call, NULL if the connection went before it came. */
 typedef void (*dbus_reply)(const struct bus_message *reply, void *data);
 
-/* Connects to the system bus ($DBUS_SYSTEM_BUS_ADDRESS, else the usual
- * socket) and says Hello. False if it cannot. Signals and calls to us go to
- * `incoming`. */
-bool dbus_open(void (*incoming)(const struct bus_message *message));
+enum dbus_bus {
+	DBUS_SYSTEM,  /* $DBUS_SYSTEM_BUS_ADDRESS, else the usual socket */
+	DBUS_SESSION, /* $DBUS_SESSION_BUS_ADDRESS, else $XDG_RUNTIME_DIR/bus */
+};
+
+/*
+ * Connects and says Hello. False if it cannot. Signals and calls to us go to
+ * `incoming`; the message is its until it returns. A call that cannot be read
+ * is answered with an error. `lost` (may be NULL) is called when the
+ * connection goes other than by dbus_close(), with its socket's number while it
+ * is still open, so that it can be stopped being waited on.
+ */
+bool dbus_open(enum dbus_bus bus, void (*incoming)(const struct bus_message *message),
+	void (*lost)(int fd));
 /* The socket, to wait on; -1 when not open. */
 int dbus_fd(void);
 /* Reads what has come and hands it on. False once the bus is gone. */
@@ -31,10 +42,15 @@ struct bus_writer *dbus_call(const char *destination, const char *path,
 /* Sends the call; `reply` (if not NULL) gets the answer. */
 void dbus_send(dbus_reply reply, void *data);
 /* An answer to a call someone made to us, with a body of this signature
- * (NULL for none); then dbus_send(NULL, NULL). */
+ * (NULL for none); then dbus_send(NULL, NULL). Not sent if none is wanted. */
 struct bus_writer *dbus_answer(const struct bus_message *call, const char *signature);
-/* An error in answer to a call; sent at once. */
-void dbus_answer_error(const struct bus_message *call, const char *error);
+/* An error in answer to a call, with `text` for a person (or NULL); sent at
+ * once. */
+void dbus_answer_error(const struct bus_message *call, const char *error, const char *text);
+/* A signal of ours, to one program (`destination`) or to all who ask (NULL);
+ * then dbus_send(NULL, NULL). */
+struct bus_writer *dbus_signal(const char *destination, const char *path,
+	const char *interface, const char *member, const char *signature);
 /* Asks the bus for the signals matching `rule` ("type='signal',sender=..."). */
 void dbus_match(const char *rule);
 

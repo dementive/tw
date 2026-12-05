@@ -77,9 +77,9 @@ monitors, then keeping it that way. A batch is done when its CI run is green.
       `remove_tree`; one `say()`
 - [x] A trash with a folder in it that may not be written to could not be
       emptied
-- [ ] tw-notify uses `common/dbus.c` (with `abstract=`); a full table of
-      pending replies drops none; a dropped bus is unwatched
-      (`control.c:1052`)
+- [x] tw-notify uses `common/dbus.c` (with `abstract=`); a full table of
+      pending replies drops none; a dropped bus is unwatched (it made
+      tw-control spin); a handler sending as the bus went read freed memory
 
 ## 5. tw-files
 
