@@ -11,22 +11,34 @@
  * a quarter larger in real pixels, the text too. */
 enum {
 	box_width = 420,   /* the box in the middle of each screen */
+	box_height = 150,
 	padding = 20,
 	border = 1,
-	dot_size = 3,      /* of one dot of the animal */
-	dot_pitch = 4,     /* from one dot to the next, so the gap is the difference */
-	/* Characters that draw a whole animal, until tw-lock has learned how long
-	 * the password is: it keeps the length of one that unlocked the session
-	 * (in $XDG_STATE_HOME/tw-lock, readable by the user only) and uses that. */
-	animal_keys = 12,
+	font_size = 15,    /* of the text under the dots */
+	dot_size = 7,      /* of one character of the password */
+	dot_gap = 7,
 	max_password = 256, /* bytes; what does not fit is not taken */
 };
+
+/* The font, as fontconfig names one ("DejaVu Sans", "monospace:bold").
+ * Characters it lacks come from whichever font fontconfig picks next. */
+static const char font[] = "sans-serif";
+
+/* What the box says under the dots. */
+static const char message_empty[] = "Type your password";
+static const char message_ready[] = "Return to unlock";
+static const char message_checking[] = "Checking…";
+static const char message_wrong[] = "Wrong password";
+static const char message_error[] = "Cannot authenticate";
+static const char message_caps[] = "Caps Lock is on";
 
 /* Colours, as 0xRRGGBB; the box is tw-control's. */
 static const uint32_t colour_screen = 0x000000;
 static const uint32_t colour_background = 0x1d1f21;
 static const uint32_t colour_border = 0x5c6370;
 static const uint32_t colour_text = 0xc5c8c6;
+static const uint32_t colour_hint = 0x5c6370;
+static const uint32_t colour_error = 0xe06c75;
 
 /*
  * How a password is checked: the name of a file in /etc/pam.d. "login" is

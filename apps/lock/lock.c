@@ -16,10 +16,8 @@
  * Session row; it is not meant to be started by hand.
  */
 #define _GNU_SOURCE
-#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <limits.h>
 #include <poll.h>
 #include <pwd.h>
 #include <security/pam_appl.h>
@@ -31,8 +29,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
-#include <sys/random.h>
-#include <sys/stat.h>
 #include <sys/timerfd.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -40,7 +36,6 @@
 #include <wayland-client.h>
 #include <xkbcommon/xkbcommon.h>
 
-#include "animals.h"
 #include "config.h"
 #include "draw.h"
 #include "ext-session-lock-v1-client-protocol.h"
@@ -94,13 +89,18 @@ static bool locked;   /* the compositor sent the locked event */
 static bool running;
 static bool refused;  /* the compositor said finished before locking */
 
-/* The password is with PAM, and keys wait for its answer. */
-static bool checking;
+/* What the box shows. */
+enum {
+	STATE_HINT,
+	STATE_CHECKING,
+	STATE_WRONG,
+	STATE_ERROR,
+};
+static int state;
 
 static char password[max_password + 1];
 static size_t password_length;
-static size_t whole = animal_keys; /* characters that draw a whole animal */
-static size_t animal = LENGTH(animals); /* which of animals[] the box draws; none yet */
+static bool caps_lock;
 
 /* The check under way, one child per attempt. */
 static int auth_fd = -1;
@@ -126,172 +126,42 @@ static size_t password_characters(void) {
 	return count;
 }
 
-/*
- * What tw-lock keeps between two locks, in the user's state directory
- * ($XDG_STATE_HOME, else ~/.local/state), each a small file only the user can
- * read: `tw-lock` holds the length of the password, and `tw-lock-seen` which
- * animals have been shown since all of them were. A missing or unreadable
- * file is not an error; tw-lock goes without.
- */
-static bool state_path(char *path, size_t size, const char *name) {
-	const char *state = getenv("XDG_STATE_HOME");
-	const char *home = getenv("HOME");
-	int length;
-	if (state != NULL && state[0] == '/') {
-		length = snprintf(path, size, "%s/%s", state, name);
-	} else if (home != NULL && home[0] == '/') {
-		length = snprintf(path, size, "%s/.local/state/%s", home, name);
+static void message(const char **text, uint32_t *colour) {
+	switch (state) {
+	case STATE_CHECKING:
+		*text = message_checking;
+		*colour = colour_hint;
+		return;
+	case STATE_WRONG:
+		*text = message_wrong;
+		*colour = colour_error;
+		return;
+	case STATE_ERROR:
+		*text = message_error;
+		*colour = colour_error;
+		return;
+	}
+	if (caps_lock) {
+		*text = message_caps;
+		*colour = colour_error;
+	} else if (password_length == 0) {
+		*text = message_empty;
+		*colour = colour_hint;
 	} else {
-		return false;
-	}
-	return length > 0 && (size_t)length < size;
-}
-
-/* What is in the file, as text; false if there is none. */
-static bool state_read(const char *name, char *text, size_t size) {
-	char path[PATH_MAX];
-	if (!state_path(path, sizeof(path), name)) {
-		return false;
-	}
-	int fd = open(path, O_RDONLY | O_CLOEXEC);
-	if (fd < 0) {
-		return false;
-	}
-	ssize_t got = read(fd, text, size - 1);
-	close(fd);
-	if (got <= 0) {
-		return false;
-	}
-	text[got] = '\0';
-	return true;
-}
-
-static void state_write(const char *name, const char *text) {
-	char path[PATH_MAX];
-	if (!state_path(path, sizeof(path), name)) {
-		return;
-	}
-	/* The directory, and the ones above it that a fresh home lacks. */
-	for (char *at = strchr(path + 1, '/'); at != NULL; at = strchr(at + 1, '/')) {
-		*at = '\0';
-		mkdir(path, 0700);
-		*at = '/';
-	}
-	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-	if (fd < 0) {
-		say("cannot keep %s: %s", name, strerror(errno));
-		return;
-	}
-	size_t length = strlen(text);
-	if (fchmod(fd, 0600) != 0 || write(fd, text, length) != (ssize_t)length) {
-		say("cannot keep %s", name);
-	}
-	close(fd);
-}
-
-/*
- * The length of the password, learned: tw-lock cannot tell which character is
- * the last, but it knows the length of one that has just unlocked the
- * session, and keeps it for the next lock. Until there is one, and when it is
- * not a sensible number, `animal_keys` is used.
- */
-static void whole_load(void) {
-	char text[32];
-	if (state_read("tw-lock", text, sizeof(text))) {
-		unsigned long value = strtoul(text, NULL, 10);
-		if (value >= 1 && value <= max_password) {
-			whole = value;
-		}
+		*text = message_ready;
+		*colour = colour_hint;
 	}
 }
 
-static void whole_save(size_t typed) {
-	if (typed != whole && typed >= 1 && typed <= max_password) {
-		char text[32];
-		whole = typed;
-		snprintf(text, sizeof(text), "%zu\n", typed);
-		state_write("tw-lock", text);
-		say("kept the length %zu", typed);
+static int text_width(const char *text) {
+	int pen = 0;
+	for (const char *at = text; *at != '\0';) {
+		pen += text_advance(text_character(&at));
 	}
+	return (pen + 32) >> 6;
 }
 
-/*
- * A new animal: one that has not been shown since every animal was, so that
- * none comes round again before the others have. Which have been shown is a
- * bit for each, kept between locks as hexadecimal bytes. A file from before
- * there were more animals, or one that is nonsense, only means some are
- * counted as not shown.
- */
-static unsigned char seen[(LENGTH(animals) + 7) / 8];
-
-static bool animal_seen(size_t i) {
-	return (seen[i / 8] >> (i % 8) & 1) != 0;
-}
-
-static void seen_load(void) {
-	char text[2 * sizeof(seen) + 2];
-	if (!state_read("tw-lock-seen", text, sizeof(text))) {
-		return;
-	}
-	for (size_t i = 0; i < sizeof(seen) && isxdigit((unsigned char)text[2 * i]) &&
-			isxdigit((unsigned char)text[2 * i + 1]); i++) {
-		char pair[3] = {text[2 * i], text[2 * i + 1], '\0'};
-		seen[i] = (unsigned char)strtoul(pair, NULL, 16);
-	}
-}
-
-static void seen_save(void) {
-	char text[2 * sizeof(seen) + 2];
-	for (size_t i = 0; i < sizeof(seen); i++) {
-		snprintf(text + 2 * i, 3, "%02x", seen[i]);
-	}
-	strcat(text, "\n");
-	state_write("tw-lock-seen", text);
-}
-
-static void animal_pick(void) {
-	size_t left = 0;
-	for (size_t i = 0; i < LENGTH(animals); i++) {
-		left += !animal_seen(i);
-	}
-	if (left == 0) {
-		/* All have been; start over, not with the one on the screen. */
-		memset(seen, 0, sizeof(seen));
-		if (animal < LENGTH(animals)) {
-			seen[animal / 8] |= (unsigned char)(1u << (animal % 8));
-			left = LENGTH(animals) - 1;
-		} else {
-			left = LENGTH(animals);
-		}
-	}
-	uint32_t random = 0;
-	if (getrandom(&random, sizeof(random), 0) != (ssize_t)sizeof(random)) {
-		random = (uint32_t)getpid() * 2654435761u;
-	}
-	size_t skip = left > 1 ? random % left : 0;
-	size_t pick = 0;
-	for (size_t i = 0; i < LENGTH(animals); i++) {
-		if (!animal_seen(i) && skip-- == 0) {
-			pick = i;
-			break;
-		}
-	}
-	animal = pick;
-	seen[pick / 8] |= (unsigned char)(1u << (pick % 8));
-	if (left == 1) {
-		/* That was the last: the next round starts with it counted. */
-		memset(seen, 0, sizeof(seen));
-		seen[pick / 8] |= (unsigned char)(1u << (pick % 8));
-	}
-	seen_save();
-}
-
-static unsigned cell_dots(const char **at) {
-	uint32_t code = text_character(at);
-	return code >= 0x2800 && code <= 0x28ff ? code - 0x2800 : 0;
-}
-
-/* Paints the whole screen: black, and the box with the animal in it. */
+/* Paints the whole screen: black, the box, the dots, the message. */
 static void draw_screen(struct screen *screen) {
 	if (!screen->configured) {
 		return;
@@ -309,28 +179,8 @@ static void draw_screen(struct screen *screen) {
 	}
 	picture_fill(&picture, 0, 0, width, height, colour_screen);
 
-	/* The animal: the more is typed the more of it is there, all of it from
-	 * `whole` characters on. It is made of braille cells, two dots wide
-	 * and four high (animals.h), and each dot is a square here. The dots
-	 * appear a line of dots at a time from the top. */
-	const char *art = animals[animal];
-	size_t dots = 0, rows = 0, columns = 0;
-	for (const char *row = art; *row != '\0'; row++, rows++) {
-		size_t cells = 0;
-		while (*row != '\n') {
-			dots += (size_t)__builtin_popcount(cell_dots(&row));
-			cells++;
-		}
-		columns = cells > columns ? cells : columns;
-	}
-	size_t characters = password_characters();
-	size_t shown = characters >= whole ? dots : dots * characters / whole;
-
-	int dot = screen_px(screen, dot_size);
-	int pitch = screen_px(screen, dot_pitch);
-	int pad = screen_px(screen, padding);
 	int box_w = screen_px(screen, box_width);
-	int box_h = 2 * pad + (int)rows * 4 * pitch;
+	int box_h = screen_px(screen, box_height);
 	int box_x = (width - box_w) / 2;
 	int box_y = (height - box_h) / 2;
 	int edge = screen_px(screen, border);
@@ -338,26 +188,32 @@ static void draw_screen(struct screen *screen) {
 	picture_fill(&picture, box_x + edge, box_y + edge, box_w - 2 * edge, box_h - 2 * edge,
 		colour_background);
 
-	static const unsigned char bit[2][4] = {{1, 2, 4, 64}, {8, 16, 32, 128}};
-	int x0 = box_x + (box_w - (int)columns * 2 * pitch) / 2;
-	int y0 = box_y + pad;
-	size_t left = shown;
-	const char *row = art;
-	for (int line = 0; left > 0 && *row != '\0'; line++, row += strcspn(row, "\n") + 1) {
-		for (int dy = 0; dy < 4 && left > 0; dy++) {
-			const char *at = row;
-			for (int column = 0; *at != '\n' && left > 0; column += 2) {
-				unsigned cell = cell_dots(&at);
-				for (int dx = 0; dx < 2 && left > 0; dx++) {
-					if ((cell & bit[dx][dy]) != 0) {
-						picture_fill(&picture, x0 + (column + dx) * pitch,
-							y0 + (line * 4 + dy) * pitch, dot, dot, colour_text);
-						left--;
-					}
-				}
-			}
-		}
+	/* The dots: one per character, the newest that fit. */
+	size_t characters = password_characters();
+	int dot = screen_px(screen, dot_size);
+	int gap = screen_px(screen, dot_gap);
+	int room = box_w - 2 * screen_px(screen, padding);
+	size_t fit = (size_t)(room > 0 ? room / (dot + gap) : 0);
+	size_t first = characters > fit ? characters - fit : 0;
+	size_t shown = characters - first;
+	int dots_width = (int)shown * dot + (shown > 0 ? (int)(shown - 1) * gap : 0);
+	int x = box_x + (box_w - dots_width) / 2;
+	int y = box_y + box_h * 38 / 100;
+	for (size_t i = 0; i < shown; i++) {
+		picture_fill(&picture, x, y, dot, dot, colour_text);
+		x += dot + gap;
 	}
+
+	/* The line under them. */
+	const char *text;
+	uint32_t text_colour;
+	message(&text, &text_colour);
+	font_open(font, verbose); /* once */
+	font_size_set(screen_px(screen, font_size));
+	int baseline = box_y + box_h * 68 / 100 +
+		(2 * font_ascent() - font_line_height()) / 2;
+	text_draw(&picture, box_x + (box_w - text_width(text)) / 2, baseline, text,
+		strlen(text), false, text_colour);
 
 	struct wl_buffer *drawn = picture_close(&picture, shm);
 	wl_surface_attach(screen->surface, drawn, 0, 0);
@@ -370,7 +226,7 @@ static void draw_screen(struct screen *screen) {
 		wl_buffer_destroy(screen->buffer);
 	}
 	screen->buffer = drawn;
-	say("draw %dx%d animal %zu marks %zu/%zu", width, height, animal, shown, dots);
+	say("draw %dx%d", width, height);
 }
 
 static void redraw(void) {
@@ -577,6 +433,8 @@ static void auth_start(void) {
 	int fds[2];
 	if (pipe2(fds, O_CLOEXEC) != 0) {
 		fprintf(stderr, "%s: pipe: %s\n", program_invocation_short_name, strerror(errno));
+		state = STATE_ERROR;
+		redraw();
 		return;
 	}
 	pid_t pid = fork();
@@ -584,6 +442,8 @@ static void auth_start(void) {
 		fprintf(stderr, "%s: fork: %s\n", program_invocation_short_name, strerror(errno));
 		close(fds[0]);
 		close(fds[1]);
+		state = STATE_ERROR;
+		redraw();
 		return;
 	}
 	if (pid == 0) {
@@ -600,8 +460,9 @@ static void auth_start(void) {
 	close(fds[1]);
 	auth_fd = fds[0];
 	auth_pid = pid;
-	checking = true;
+	state = STATE_CHECKING;
 	say("checking");
+	redraw();
 }
 
 static void auth_ready(void) {
@@ -622,20 +483,17 @@ static void auth_ready(void) {
 	while (waitpid(auth_pid, NULL, 0) < 0 && errno == EINTR) {
 	}
 	auth_pid = -1;
-	size_t typed = password_characters();
 	explicit_bzero(password, sizeof(password));
 	password_length = 0;
 
 	if (got == sizeof(status) && status == PAM_SUCCESS) {
-		whole_save(typed);
 		say("unlocked");
 		unlock();
 		return;
 	}
 	say("authentication failed: %d", status);
-	/* Wrong or not, the animal is gone: that is how the screen says so. */
-	checking = false;
-	animal_pick();
+	state = status == PAM_AUTH_ERR || status == PAM_PERM_DENIED ||
+		status == PAM_MAXTRIES ? STATE_WRONG : STATE_ERROR;
 	redraw();
 }
 
@@ -684,7 +542,7 @@ static void password_clear(void) {
 }
 
 static void key_handle(xkb_keysym_t sym, const char *text, bool ctrl) {
-	if (checking) {
+	if (state == STATE_CHECKING) {
 		/* The check has the password; nothing more until it answers. */
 		return;
 	}
@@ -697,6 +555,7 @@ static void key_handle(xkb_keysym_t sym, const char *text, bool ctrl) {
 		return;
 	case XKB_KEY_Escape:
 		password_clear();
+		state = STATE_HINT;
 		redraw();
 		return;
 	case XKB_KEY_BackSpace:
@@ -705,6 +564,7 @@ static void key_handle(xkb_keysym_t sym, const char *text, bool ctrl) {
 		} else {
 			password_erase_character();
 		}
+		state = STATE_HINT;
 		redraw();
 		return;
 	default:
@@ -712,6 +572,7 @@ static void key_handle(xkb_keysym_t sym, const char *text, bool ctrl) {
 	}
 	if (ctrl && (sym == XKB_KEY_u || sym == XKB_KEY_U)) {
 		password_clear();
+		state = STATE_HINT;
 		redraw();
 		return;
 	}
@@ -719,6 +580,7 @@ static void key_handle(xkb_keysym_t sym, const char *text, bool ctrl) {
 		memcpy(password + password_length, text, strlen(text));
 		password_length += strlen(text);
 		password[password_length] = '\0';
+		state = STATE_HINT;
 		redraw();
 	}
 }
@@ -793,6 +655,12 @@ static void keyboard_modifiers(void *data, struct wl_keyboard *wl_keyboard, uint
 		return;
 	}
 	xkb_state_update_mask(xkb_state, depressed, latched, locked_mods, 0, 0, group);
+	bool caps = xkb_state_mod_name_is_active(xkb_state, XKB_MOD_NAME_CAPS,
+		XKB_STATE_MODS_LOCKED) > 0;
+	if (caps != caps_lock) {
+		caps_lock = caps;
+		redraw();
+	}
 }
 
 static void keyboard_repeat_info(void *data, struct wl_keyboard *wl_keyboard,
@@ -991,9 +859,6 @@ int main(int argc, char *argv[]) {
 		return 1;
 	}
 
-	whole_load();
-	seen_load();
-	animal_pick();
 	xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
 	repeat_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
 	display = wl_display_connect(NULL);
@@ -1088,5 +953,6 @@ out:
 	if (repeat_fd >= 0) {
 		close(repeat_fd);
 	}
+	font_close();
 	return status == 0 && !refused ? 0 : 1;
 }
