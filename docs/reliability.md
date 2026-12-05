@@ -188,7 +188,12 @@ Bugs:
       loaded for ever; numbers in a PLY or glTF converted out of range; a
       glTF with no scene showed children twice; `qsort(NULL)` with no
       desktop entries
-- [ ] A pass of `gcc -fanalyzer` and `scan-build`
+- [x] A pass of `gcc -fanalyzer` and `scan-build`. Fixed: a defaults list
+      that could not be read was replaced by one line; bookmarks leaked a
+      "file:" line with no path; `qsort(NULL)` in a launcher with nothing to
+      offer; and, only when memory runs out, a use after free taking the
+      clipboard's types, a CMYK JPEG that never finished and null step
+      lists in tw-files
 - [ ] Test sleeps become waits for a log line (edit, idle, overview first)
 - [x] Compositor tests that failed now and then under load. `outputs`: a
       real bug, a column gliding into view was drawn on the monitor beside

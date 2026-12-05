@@ -313,12 +313,14 @@ static void given_free(void) {
 static void offer_mime(void *data, struct wl_data_offer *from, const char *type) {
 	struct offer *offer = data;
 	char **grown = realloc(offer->types, (offer->count + 1) * sizeof(*grown));
-	char *copy = strdup(type);
-	if (grown == NULL || copy == NULL) {
-		free(copy);
+	if (grown == NULL) {
 		return;
 	}
-	offer->types = grown;
+	offer->types = grown; /* the old place is gone, whatever comes next */
+	char *copy = strdup(type);
+	if (copy == NULL) {
+		return;
+	}
 	offer->types[offer->count++] = copy;
 }
 

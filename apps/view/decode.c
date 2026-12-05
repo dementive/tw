@@ -293,12 +293,18 @@ bool decode_jpeg_memory(const unsigned char *data, size_t size, struct decoded *
 	jpeg_start_decompress(&cinfo);
 	snprintf(d->depth, sizeof(d->depth), "%d bits", cinfo.data_precision);
 	unsigned char *row = cmyk ? malloc((size_t)cinfo.output_width * 4) : NULL;
+	if (cmyk && row == NULL) {
+		jpeg_destroy_decompress(&cinfo);
+		decoded_free(d);
+		decode_fail(error, error_length, "Out of memory");
+		return false;
+	}
 	while (cinfo.output_scanline < cinfo.output_height) {
 		uint32_t *line = d->pixels + (size_t)cinfo.output_scanline * (size_t)d->width;
 		if (!cmyk) {
 			JSAMPROW rows[1] = {(JSAMPROW)line};
 			jpeg_read_scanlines(&cinfo, rows, 1);
-		} else if (row != NULL) {
+		} else {
 			JSAMPROW rows[1] = {row};
 			jpeg_read_scanlines(&cinfo, rows, 1);
 			for (int x = 0; x < d->width; x++) {

@@ -183,6 +183,17 @@ press Escape
 finished "$launcher" 1
 unset cache
 
+# Nothing installed that could be offered.
+mkdir -p "$run_dir/bare"
+env XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 PATH="$bin_dir" HOME="$run_dir" \
+	XDG_DATA_HOME="$run_dir/bare" XDG_DATA_DIRS="$run_dir/bare" XDG_CACHE_HOME="$run_dir/cache" \
+	"$launch_bin" -d 2>"$run_dir/bare.log" </dev/null &
+launcher=$!
+client_pids="$client_pids $launcher"
+wait_until "the launcher with nothing to offer" said bare keyboard
+press Escape
+finished "$launcher" 1
+
 stop_tw
 for log in "$run_dir"/*.log; do
 	! grep -q 'Sanitizer\|runtime error' "$log" || fail "sanitizer report in $(basename "$log")"

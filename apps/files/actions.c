@@ -308,7 +308,7 @@ void actions_exit(void) {
 
 /* Starts a job; the steps are taken over. */
 static void start(struct step *steps, size_t count, const char *title, enum origin from) {
-	if (count == 0) {
+	if (steps == NULL || count == 0) { /* nothing, or no memory to say what */
 		free(steps);
 		return;
 	}
@@ -599,9 +599,11 @@ static void rename_commit(void) {
 			message_set("The name \"%s\" is already used in this folder. Please use a different name.", name);
 		} else if (from != NULL && to != NULL) {
 			struct step *steps = steps_new(1);
-			steps[0] = step_make(STEP_MOVE, from, to, NULL);
-			say("renamed %s", name);
-			start(steps, 1, "Renaming", ORIGIN_ACTION);
+			if (steps != NULL) {
+				steps[0] = step_make(STEP_MOVE, from, to, NULL);
+				say("renamed %s", name);
+				start(steps, 1, "Renaming", ORIGIN_ACTION);
+			}
 		}
 		free(from);
 		free(to);
@@ -680,6 +682,11 @@ static void delete_done(int button, const char *text, void *data) {
 static void confirm(const char *title, const char *text, const char *yes, struct step *steps,
 		size_t count) {
 	struct delete_data *data = calloc(1, sizeof(*data));
+	if (data == NULL || steps == NULL) {
+		steps_free(steps, count);
+		free(data);
+		return;
+	}
 	data->steps = steps;
 	data->count = count;
 	struct dialog dialog = {
@@ -747,7 +754,9 @@ static void restore_selected(void) {
 
 static void empty_trash(void) {
 	struct step *steps = steps_new(1);
-	steps[0] = step_make(STEP_EMPTY, NULL, NULL, NULL);
+	if (steps != NULL) {
+		steps[0] = step_make(STEP_EMPTY, NULL, NULL, NULL);
+	}
 	confirm("Empty Trash", "Do you want to permanently delete all the items in the Trash?\nIf you "
 		"choose to empty the Trash, all items in it will be permanently lost.", "Empty Trash", steps, 1);
 }

@@ -64,7 +64,13 @@ static bool line_parse(const char *line, char **path, char **label) {
 	*path = escaped != NULL ? trash_unescape(escaped) : NULL;
 	free(escaped);
 	*label = space != NULL && space[1] != '\0' ? strdup(space + 1) : NULL;
-	return *path != NULL && (*path)[0] == '/';
+	if (*path != NULL && (*path)[0] == '/') {
+		return true;
+	}
+	free(*path);
+	free(*label);
+	*path = *label = NULL;
+	return false;
 }
 
 size_t bookmarks_read(const char *file, struct bookmark **list) {

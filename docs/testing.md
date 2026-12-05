@@ -119,6 +119,11 @@ the mesh readers, and a null pointer given to `qsort()` for no desktop
 entries. A drawing can take a second or two under the sanitizers and
 700 MB, up to the segments it may hold.
 
+`gcc -fanalyzer` (`meson setup build-fa -Dc_args=-fanalyzer`) and
+`scan-build` over the same two commands' build were gone through on
+2026-12-05; what either still reports then was read and found harmless
+(allocation failures, and paths the code does not allow).
+
 ## The budgets
 
 The three numbers at the bottom of `meson.build`, checked on the release

@@ -1551,6 +1551,16 @@ static void openers(void) {
 	CHECK(stat(list, &info) == 0 && (info.st_mode & 0777) == 0600);
 	snprintf(list, sizeof(list), "%s/kept/mimeapps.list", root);
 	CHECK(strstr(slurp(list), "text/plain=a.desktop;") != NULL);
+	/* One that is there and cannot be read is not written over with a list of
+	 * one line. (Root reads anything: nothing to try then.) */
+	write_entry(root, "closed.list", "[Default Applications]\nimage/png=y.desktop;\n");
+	snprintf(list, sizeof(list), "%s/closed.list", root);
+	CHECK(chmod(list, 0) == 0);
+	if (access(list, R_OK) != 0) {
+		CHECK(!apps_set_default(list, "text/plain", "a.desktop"));
+		CHECK(chmod(list, 0600) == 0);
+		CHECK(strcmp(slurp(list), "[Default Applications]\nimage/png=y.desktop;\n") == 0);
+	}
 	/* No folder for it yet, nor the one above. */
 	snprintf(list, sizeof(list), "%s/fresh/config/mimeapps.list", root);
 	CHECK(apps_set_default(list, "text/plain", "a.desktop"));
@@ -1591,6 +1601,14 @@ static void pinned(void) {
 	CHECK(count == 2 && strcmp(list[1].label, "Code") == 0);
 	bookmarks_free(list, count);
 	CHECK(strstr(slurp(file), "file:///home/dm/dev Code\n") != NULL);
+	/* A "file:" line that names no folder here is passed over (the sanitizer
+	 * sees that nothing of it is kept). */
+	out = fopen(file, "a");
+	fputs("file://elsewhere/folder Away\n", out);
+	fclose(out);
+	count = bookmarks_read(file, &list);
+	CHECK(count == 2);
+	bookmarks_free(list, count);
 	CHECK(bookmarks_rename(file, "/home/dm/dev", ""));
 	CHECK(strstr(slurp(file), "file:///home/dm/dev\n") != NULL);
 	CHECK(bookmarks_remove(file, "/home/dm/my files"));

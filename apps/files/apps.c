@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include <ctype.h>
+#include <errno.h>
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -89,7 +90,13 @@ static char *read_all(const char *path) {
 			text = grown;
 		}
 	}
+	bool failed = ferror(file) != 0;
 	fclose(file);
+	if (text != NULL && failed) {
+		free(text);
+		errno = EIO; /* part of a file is not the file */
+		return NULL;
+	}
 	if (text != NULL) {
 		text[used] = '\0';
 	}
@@ -361,12 +368,12 @@ static char *mimeapps_path(void) {
 bool apps_set_default(const char *file, const char *type, const char *id) {
 	char *own = file == NULL ? mimeapps_path() : NULL;
 	const char *path = file != NULL ? file : own;
-	char *text = path != NULL ? read_all(path) : NULL;
 	if (path == NULL) {
 		return false;
 	}
-	if (text == NULL) {
-		text = strdup("");
+	char *text = read_all(path);
+	if (text == NULL && errno == ENOENT) {
+		text = strdup(""); /* there is none yet: any other failing leaves it be */
 	}
 	char *out = text != NULL ? malloc(strlen(text) + strlen(type) + strlen(id) + 64) : NULL;
 	if (out == NULL) {

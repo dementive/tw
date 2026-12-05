@@ -428,7 +428,9 @@ static void matches_update(void) {
 	}
 	/* --dmenu keeps the order it was given. */
 	if (!dmenu) {
-		qsort(matches, match_count, sizeof(*matches), match_order);
+		if (match_count > 0) { /* nothing installed leaves no list at all */
+			qsort(matches, match_count, sizeof(*matches), match_order);
+		}
 	} else if (query_length > 0) {
 		for (size_t i = 1; i < match_count; i++) {
 			size_t moved = matches[i], at = i;
