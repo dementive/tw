@@ -1187,7 +1187,12 @@ events (one `poll` with no timeout; the timers are one-shots).
 
 **The parts.** `apps/common/win.c` is an ordinary xdg-shell toplevel the
 compositor sizes, with its surface from `surface.c`, the clipboard, and keys
-and the mouse from `keys.c` and `seat.c`. `box.c` is a fixed overlay for one-line questions. `fs.c` reads a
+and the mouse from `keys.c` and `seat.c`. What it has on the clipboard is
+written to each program that asks as that one takes it, from the same `poll`
+(four at once at most), so one that stops reading holds nothing up and one
+that leaves is a write that fails (`SIGPIPE` is ignored; what is started gets
+it back). A paste is waited for, and is had whole or not at all: its owner
+may say nothing for a second, take three in all, and give 16 MiB. `box.c` is a fixed overlay for one-line questions. `fs.c` reads a
 folder and sorts it as Thunar does (folders first even when descending;
 names without regard to case and with numbers as numbers; a link to nothing
 shown as the link it is), and writes sizes ("1.5 KiB"), dates ("Yesterday

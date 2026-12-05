@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <setjmp.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -165,6 +166,7 @@ static unsigned char *command_output(char *const argv[], size_t *size) {
 		return NULL;
 	}
 	if (pid == 0) {
+		signal(SIGPIPE, SIG_DFL);
 		int null = open("/dev/null", O_RDWR);
 		dup2(null, 0);
 		dup2(null, 2);

@@ -858,11 +858,11 @@ headless_tests = {
 	# tw-control against stand-ins for what it runs
 	'control': [tw, test_client, test_keys, tw_control],
 	# tw-files: keys, the mouse and folders, against a made-up tree
-	'files': [tw, test_client, test_keys, tw_files, tw_view],
+	'files': [tw, test_client, test_keys, tw_files, tw_view, test_clip],
 	# tw-view in a window of its own: files, arrows, search, information
 	'view': [tw, test_client, test_keys, tw_view],
 	# tw-view as an editor: typing, undo, clipboard, saving, what it must not touch
-	'edit': [tw, test_client, test_keys, tw_view],
+	'edit': [tw, test_client, test_keys, tw_view, test_clip],
 	# the lock screen: tw-lock against a PAM stack of the test's own
 	'lock': [tw, test_client, test_keys, tw_lock],
 }

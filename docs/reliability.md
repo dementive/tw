@@ -104,8 +104,9 @@ Bugs:
       bookmarks at startup (`files.c:329`)
 - [ ] No Ctrl+C, X, V, word motion or click to place the caret in any field
       (`common/ui.c:335`)
-- [ ] The clipboard: a receiver that stops reading blocks or kills tw-files
-      (`win.c:588`); paste blocks and truncates silently (`win.c:699`)
+- [x] The clipboard: a receiver that stops reading blocks or kills tw-files;
+      paste blocks and truncates silently (a paste is still waited for, three
+      seconds at most)
 - [x] Rubber band: over-reads after a reload
 - [ ] Rubber band: loses what scrolls away, no scrolling at the edge
       (`files.c:1428`, `view.c:482`)

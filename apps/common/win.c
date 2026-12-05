@@ -2,6 +2,7 @@
 #include <errno.h>
 #include <linux/input-event-codes.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -9,6 +10,7 @@
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/timerfd.h>
+#include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
 
@@ -301,6 +303,11 @@ static const struct wl_data_offer_listener offer_listener = {
 	.offer = offer_mime,
 };
 
+/* A paste: how long the program that has the clipboard may say nothing and
+ * take in all, and the most that is taken. */
+enum { paste_silence_ms = 1000, paste_ms = 3000 };
+static const size_t paste_max = (size_t)16 << 20;
+
 static void offer_drop(struct wl_data_offer *from) {
 	struct offer *offer = wl_data_offer_get_user_data(from);
 	for (size_t i = 0; offer != NULL && i < offer->count; i++) {
@@ -357,19 +364,81 @@ static const struct wl_data_device_listener device_listener = {
 static void source_target(void *data, struct wl_data_source *from, const char *type) {
 }
 
+/* What is being handed to programs that asked for the clipboard: written as
+ * each takes it, beside everything else, so that one that stops reading holds
+ * nothing up. Past these, the one waiting longest is given up. */
+static struct sending {
+	int fd;
+	char *data; /* NULL for a free place */
+	size_t length, at;
+	unsigned long since;
+} sending[4];
+static unsigned long sent;
+
+static void sending_end(struct sending *one) {
+	close(one->fd);
+	free(one->data);
+	one->data = NULL;
+}
+
+/* Writes what the reader takes now; over when it has all or has gone. */
+static void sending_write(struct sending *one) {
+	while (one->at < one->length) {
+		ssize_t wrote = write(one->fd, one->data + one->at, one->length - one->at);
+		if (wrote < 0 && errno == EINTR) {
+			continue;
+		}
+		if (wrote < 0 && errno == EAGAIN) {
+			return;
+		}
+		if (wrote <= 0) {
+			break;
+		}
+		one->at += (size_t)wrote;
+	}
+	sending_end(one);
+}
+
+static void send_to(int fd, const char *text) {
+	char *copy = strdup(text);
+	if (copy == NULL || fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK) != 0) {
+		free(copy);
+		close(fd);
+		return;
+	}
+	struct sending *place = &sending[0];
+	for (size_t i = 0; i < LENGTH(sending) && place->data != NULL; i++) {
+		if (sending[i].data == NULL || sending[i].since < place->since) {
+			place = &sending[i];
+		}
+	}
+	if (place->data != NULL) {
+		sending_end(place);
+	}
+	*place = (struct sending){fd, copy, strlen(copy), 0, ++sent};
+	sending_write(place);
+}
+
+/* Before leaving: what is still being read is finished, and a reader that
+ * takes nothing for half a second is left. */
+static void sending_finish(void) {
+	for (size_t i = 0; i < LENGTH(sending); i++) {
+		while (sending[i].data != NULL) {
+			struct pollfd wait = {sending[i].fd, POLLOUT, 0};
+			if (poll(&wait, 1, 500) <= 0) {
+				sending_end(&sending[i]);
+			} else {
+				sending_write(&sending[i]);
+			}
+		}
+	}
+}
+
 static void source_send(void *data, struct wl_data_source *from, const char *type, int32_t fd) {
 	for (size_t i = 0; i < given_count; i++) {
 		if (strcmp(given[i].type, type) == 0) {
-			const char *at = given[i].data;
-			size_t left = strlen(at);
-			while (left > 0) {
-				ssize_t wrote = write(fd, at, left);
-				if (wrote <= 0) {
-					break;
-				}
-				at += wrote;
-				left -= (size_t)wrote;
-			}
+			send_to(fd, given[i].data);
+			return;
 		}
 	}
 	close(fd);
@@ -477,39 +546,46 @@ char *win_clipboard_get(const char *type, size_t *length) {
 	wl_display_flush(display);
 	char *text = NULL;
 	size_t used = 0, room = 0;
+	bool whole = false;
+	struct timespec started;
+	clock_gettime(CLOCK_MONOTONIC, &started);
 	for (;;) {
+		struct timespec now;
+		clock_gettime(CLOCK_MONOTONIC, &now);
+		long left = paste_ms - (now.tv_sec - started.tv_sec) * 1000 -
+			(now.tv_nsec - started.tv_nsec) / 1000000;
 		struct pollfd wait = {fds[0], POLLIN, 0};
-		/* The owner has a second to answer: a program that does not is not
+		/* A program that does not answer, or hands it over too slowly, is not
 		 * waited for. */
-		if (poll(&wait, 1, 1000) <= 0) {
-			free(text);
-			text = NULL;
+		if (left <= 0 || poll(&wait, 1, (int)(left < paste_silence_ms ? left : paste_silence_ms)) <= 0) {
 			break;
 		}
 		if (used + 4096 + 1 > room) {
 			room = room == 0 ? 8192 : room * 2;
 			char *grown = realloc(text, room);
 			if (grown == NULL) {
-				free(text);
-				text = NULL;
 				break;
 			}
 			text = grown;
 		}
 		ssize_t got = read(fds[0], text + used, room - used - 1);
 		if (got <= 0) {
+			whole = got == 0;
 			break;
 		}
 		used += (size_t)got;
-		if (used > (size_t)16 << 20) {
-			break; /* a list of files is never this long */
+		if (used > paste_max) {
+			break;
 		}
 	}
 	close(fds[0]);
-	if (text != NULL) {
-		text[used] = '\0';
-		*length = used;
+	if (!whole || text == NULL) {
+		say("the clipboard could not be read");
+		free(text); /* never a part of it */
+		return NULL;
 	}
+	text[used] = '\0';
+	*length = used;
 	return text;
 }
 
@@ -544,6 +620,9 @@ static const struct wl_registry_listener registry_listener = {
 };
 
 bool win_connect(const struct win_app *with) {
+	/* A program that stops reading the clipboard is a write that fails, not
+	 * the end of this one. Those started from here get the signal back. */
+	signal(SIGPIPE, SIG_IGN);
 	app = with;
 	bool keys_ready = keys_open(&keys);
 	timer_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
@@ -604,13 +683,17 @@ void win_run(void) {
 		if (wl_display_flush(display) < 0 && errno != EAGAIN) {
 			break;
 		}
-		struct pollfd fds[3 + LENGTH(watched)] = {
+		struct pollfd fds[3 + LENGTH(watched) + LENGTH(sending)] = {
 			{wl_display_get_fd(display), POLLIN, 0},
 			{keys_fd(), POLLIN, 0},
 			{timer_fd, POLLIN, 0},
 		};
 		for (size_t i = 0; i < LENGTH(watched); i++) {
 			fds[3 + i] = (struct pollfd){watched[i].ready != NULL ? watched[i].fd : -1, POLLIN, 0};
+		}
+		struct pollfd *readers = &fds[3 + LENGTH(watched)];
+		for (size_t i = 0; i < LENGTH(sending); i++) {
+			readers[i] = (struct pollfd){sending[i].data != NULL ? sending[i].fd : -1, POLLOUT, 0};
 		}
 		/* Idle is a poll with no timeout: zero wakeups. */
 		if (poll(fds, LENGTH(fds), -1) < 0) {
@@ -641,6 +724,11 @@ void win_run(void) {
 		for (size_t i = 0; i < LENGTH(watched); i++) {
 			if (fds[3 + i].revents != 0 && watched[i].ready != NULL && running) {
 				watched[i].ready();
+			}
+		}
+		for (size_t i = 0; i < LENGTH(sending); i++) {
+			if (readers[i].revents != 0 && sending[i].data != NULL) {
+				sending_write(&sending[i]);
 			}
 		}
 	}
@@ -691,6 +779,7 @@ void win_disconnect(void) {
 		wl_display_disconnect(display);
 		display = NULL;
 	}
+	sending_finish();
 	keys_close();
 	if (timer_fd >= 0) {
 		close(timer_fd);

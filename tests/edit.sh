@@ -3,11 +3,21 @@
 # deleted, cut, pasted, undone and saved ends up in the file as it should, with
 # the file as it was in every other way (line endings, no final break, its mode).
 #
-# $3 = tw-test-keys, $4 = tw-view.
+# $3 = tw-test-keys, $4 = tw-view, $5 = tw-test-clip.
 set -eu
 . "$(dirname "$0")/lib.sh"
 keys_bin=$3
 view_bin=$(cd "$(dirname "$4")" && pwd)/$(basename "$4")
+clip_bin=$(cd "$(dirname "$5")" && pwd)/$(basename "$5")
+clip() { env XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 "$clip_bin" "$@"; }
+# clip_beside <name> <arguments>: tw-test-clip left running.
+clip_beside() {
+	name=$1
+	shift
+	env XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 "$clip_bin" "$@" >"$run_dir/$name.log" 2>&1 &
+	client_pids="$client_pids $!"
+	beside_pid=$!
+}
 
 dir=$run_dir/files
 home=$run_dir/home
@@ -133,6 +143,46 @@ holds "$f" 'one\ntwo\n'
 # Cut a line and put it at the end.
 press ctrl+Home shift+Down ctrl+x ctrl+End ctrl+v ctrl+s
 holds "$f" 'two\none\n'
+
+# A program that asks for what was copied and then leaves, or never reads it,
+# does not take the editor with it: more than a pipe holds is copied.
+awk 'BEGIN { for (i = 0; i < 5000; i++) print "a line of forty characters, or about so" }' >"$f"
+press Escape
+edit
+press ctrl+a ctrl+c
+clip_beside stall paste-stall 'text/plain;charset=utf-8'
+stall_pid=$beside_pid
+expect_said stall stalled "a program to ask for the copy and not read it"
+at=$(mark v)
+press ctrl+End z ctrl+s
+expect_after v "$at" "saved $f" "the editor to go on beside a program that does not read"
+clip paste-none 'text/plain;charset=utf-8' >/dev/null
+clip paste-part 'text/plain;charset=utf-8' >/dev/null
+got=$(clip paste 'text/plain;charset=utf-8' | tail -n 1)
+case $got in
+*"200000 bytes"*) ;;
+*) fail "another program got: $got" ;;
+esac
+kill "$stall_pid" 2>/dev/null || true
+# A clipboard too long to take is refused whole, not cut short.
+clip_beside long copy 'text/plain;charset=utf-8=@17000000'
+long_pid=$beside_pid
+expect_said long ready "another program to copy a lot"
+at=$(mark v)
+press ctrl+v
+expect_after v "$at" "paste failed" "a paste too long to be refused"
+kill "$long_pid" 2>/dev/null || true
+# Nor is a program waited for that hands it over a byte at a time.
+clip_beside trickle copy 'text/plain;charset=utf-8=%trickle'
+trickle_pid=$beside_pid
+expect_said trickle ready "another program to copy slowly"
+at=$(mark v)
+press ctrl+v
+expect_after v "$at" "paste failed" "a paste that trickles to be given up"
+kill "$trickle_pid" 2>/dev/null || true
+printf 'two\none\n' >"$f"
+press Escape
+edit
 
 # Leaving with changes asks; D throws them away and the file is untouched.
 press x

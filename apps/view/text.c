@@ -1614,6 +1614,7 @@ static void paste_done(const char *text, size_t length) {
 		return;
 	}
 	if (text == NULL || length == 0) {
+		say("paste failed");
 		notice(t, "Nothing to paste");
 		return;
 	}

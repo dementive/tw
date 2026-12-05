@@ -101,7 +101,8 @@ void win_clipboard_clear(void);
 /* True if the clipboard has something in `type`. */
 bool win_clipboard_has(const char *type);
 /* What the clipboard has in `type`, in a new string `*length` long (and ending
- * in a null), or NULL if it has none or its owner does not answer. */
+ * in a null), or NULL if it has none, or if it cannot be had whole: its owner
+ * says nothing for a second, takes more than three, or has more than 16 MiB. */
 char *win_clipboard_get(const char *type, size_t *length);
 
 /* Waits for the compositor's answers to everything sent so far. */

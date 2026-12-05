@@ -13,6 +13,7 @@
  *
  *   @N       N bytes, the alphabet over and over
  *   %hang    never answered: whoever reads it is kept waiting ("asked")
+ *   %trickle  a byte at a time, one every 400 ms, for as long as it is taken
  *   %die:N   N bytes are written and then the program exits at once, as one
  *            that crashes halfway does
  *   %die0:N  the same, with the pipe at a lower number than the connection
@@ -27,6 +28,7 @@
  *   paste-slow <format>   waits a second before it reads
  *   paste-part <format>   reads the first bytes and closes ("left after ...")
  *   paste-none <format>   closes before anything can be written ("left")
+ *   paste-stall <format>  never reads and never leaves ("stalled")
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -114,6 +116,17 @@ static void source_send(void *data, struct zwlr_data_control_source_v1 *source,
 		snprintf(line, sizeof(line), "asked %s", mime);
 		say(line);
 		return; /* and the pipe stays open */
+	}
+	if (strcmp(content, "%trickle") == 0) {
+		/* In a process of its own: more than one may be reading. */
+		if (fork() == 0) {
+			while (write(fd, "x", 1) == 1) {
+				nanosleep(&(struct timespec){.tv_nsec = 400 * 1000 * 1000}, NULL);
+			}
+			_exit(0);
+		}
+		close(fd);
+		return;
 	}
 	if (strncmp(content, "%die0:", 6) == 0) {
 		dup2(fd, STDIN_FILENO);
@@ -250,6 +263,12 @@ static int paste(const char *mode, const char *mime) {
 		return 0;
 	}
 	wl_display_roundtrip(display);
+	if (strcmp(mode, "paste-stall") == 0) {
+		say("stalled");
+		for (;;) {
+			pause();
+		}
+	}
 	if (strcmp(mode, "paste-slow") == 0) {
 		nanosleep(&(struct timespec){.tv_sec = 1}, NULL);
 	}

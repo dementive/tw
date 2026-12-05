@@ -3,11 +3,12 @@
 # folder tree made for the purpose. It says what it did on stderr with -d,
 # and the test reads that.
 #
-# $3 = tw-test-keys, $4 = tw-files, $5 = tw-view.
+# $3 = tw-test-keys, $4 = tw-files, $5 = tw-view, $6 = tw-test-clip.
 set -eu
 . "$(dirname "$0")/lib.sh"
 keys_bin=$3
 files_bin=$(cd "$(dirname "$4")" && pwd)/$(basename "$4")
+clip_bin=$(cd "$(dirname "$6")" && pwd)/$(basename "$6")
 # Quick Look runs tw-view, which tw-files finds in its PATH.
 ln -s "$(cd "$(dirname "$5")" && pwd)/$(basename "$5")" "$bin_dir/tw-view"
 
@@ -277,6 +278,11 @@ select_file() {
 select_file a.txt a period
 press ctrl+c
 expect_said ops "copy 1" "Ctrl+C to copy one item"
+# A program that asks for what was copied and leaves at once does not take
+# tw-files with it.
+env XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 "$clip_bin" paste-none text/uri-list >/dev/null
+sleep 0.2
+kill -0 "$files_pid" 2>/dev/null || fail "tw-files was killed by a program that did not read the clipboard"
 at=$(mark ops)
 press ctrl+v
 expect_after ops "$at" "paste 1" "Ctrl+V to paste it"
