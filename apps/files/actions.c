@@ -482,6 +482,13 @@ static void rename_start(void) {
 	win_redraw();
 }
 
+void actions_reloaded(void) {
+	if (renaming && view->edit < 0) {
+		say("rename gone"); /* what was being renamed is */
+		rename_end();
+	}
+}
+
 static void rename_commit(void) {
 	char *old = rename_from != NULL ? strdup(rename_from) : NULL;
 	char *name = strdup(rename_field.text);

@@ -83,8 +83,8 @@ enum drag {
 static enum drag dragging;
 int pointer_x = -1, pointer_y = -1;
 static int band_x, band_y;     /* where the band began, in the view's whole length */
-static bool *band_base;        /* what was selected when it began, if Ctrl was held */
-static long click_index = -1;  /* the entry last clicked, for a double click */
+static bool band_keeps;        /* what was selected when it began stays so: Ctrl was held */
+static uint32_t click_id;      /* the entry last clicked, for a double click; 0: none */
 static long long click_time;
 
 
@@ -145,8 +145,14 @@ static void watch_folder(void) {
 static void watch_ready(void) {
 	char buffer[4096] __attribute__((aligned(8)));
 	bool any = false;
-	while (read(watch_fd, buffer, sizeof(buffer)) > 0) {
-		any = true;
+	for (ssize_t got; (got = read(watch_fd, buffer, sizeof(buffer))) > 0;) {
+		const struct inotify_event *event;
+		for (char *at = buffer; at < buffer + got; at += sizeof(*event) + event->len) {
+			event = (const struct inotify_event *)at;
+			/* Not what is still said of a folder shown before, the end of
+			 * its watch among it. */
+			any = any || event->wd == watch_id || (event->mask & IN_Q_OVERFLOW) != 0;
+		}
 	}
 	/* A burst of changes is one reload, a moment after the first. */
 	if (any && due[TIMER_RELOAD] == 0) {
@@ -230,8 +236,15 @@ void reload(void) {
 		}
 		free(up);
 	}
+	actions_reloaded();
 	say("reload");
 	say("kept %ld", view_selected_count(view));
+	if (view->cursor >= 0) {
+		say("reload cursor %s", view->folder.entries[view->cursor].name);
+	}
+	if (view->edit >= 0) {
+		say("reload editing %s", view->folder.entries[view->edit].name);
+	}
 	win_redraw();
 }
 
@@ -1387,8 +1400,7 @@ static void key(xkb_keysym_t sym, const char *text, unsigned mods) {
 /* --- The mouse --------------------------------------------------------------- */
 
 static void band_end(void) {
-	free(band_base);
-	band_base = NULL;
+	band_keeps = false;
 	dragging = DRAG_NONE;
 }
 
@@ -1397,7 +1409,7 @@ static void band_update(void) {
 	int x0 = band_x - (across ? view->scroll : 0), y0 = band_y - (across ? 0 : view->scroll);
 	int x1 = pointer_x - view_area.x, y1 = pointer_y - view_area.y;
 	for (size_t i = 0; i < view->folder.count; i++) {
-		view->folder.entries[i].selected = band_base != NULL && band_base[i];
+		view->folder.entries[i].selected = band_keeps && view->folder.entries[i].banded;
 	}
 	view_select_rect(view, x0, y0, x1, y1, true);
 }
@@ -1417,19 +1429,17 @@ static void click_view(int x, int y, unsigned mods) {
 	typeahead_end();
 	if (hit < 0) {
 		/* Empty space: a band begins; without Ctrl the selection is dropped. */
-		if ((mods & WIN_CTRL) == 0) {
+		band_keeps = (mods & WIN_CTRL) != 0;
+		if (!band_keeps) {
 			view_select_none(view);
-		} else {
-			free(band_base);
-			band_base = malloc(view->folder.count * sizeof(*band_base) + 1);
-			for (size_t i = 0; band_base != NULL && i < view->folder.count; i++) {
-				band_base[i] = view->folder.entries[i].selected;
-			}
+		}
+		for (size_t i = 0; i < view->folder.count; i++) {
+			view->folder.entries[i].banded = view->folder.entries[i].selected;
 		}
 		dragging = DRAG_BAND;
 		band_x = rx + (view->mode == VIEW_COMPACT ? view->scroll : 0);
 		band_y = ry + (view->mode == VIEW_COMPACT ? 0 : view->scroll);
-		click_index = -1;
+		click_id = 0;
 		selection_changed();
 		return;
 	}
@@ -1438,9 +1448,9 @@ static void click_view(int x, int y, unsigned mods) {
 		view_select_toggle(view, hit);
 	} else if ((mods & WIN_SHIFT) != 0) {
 		view_select_range(view, view->anchor, hit, false);
-	} else if (hit == click_index && now - click_time < 400) {
+	} else if (view->folder.entries[hit].id == click_id && now - click_time < 400) {
 		view_select_only(view, hit);
-		click_index = -1;
+		click_id = 0;
 		open_selected();
 		return;
 	} else {
@@ -1448,7 +1458,7 @@ static void click_view(int x, int y, unsigned mods) {
 		 * dragged, so the others need not be kept for a drag.) */
 		view_select_only(view, hit);
 	}
-	click_index = hit;
+	click_id = view->folder.entries[hit].id;
 	click_time = now;
 	say("clicked %s selected %ld", view->folder.entries[hit].name, view_selected_count(view));
 	selection_changed();
@@ -1793,7 +1803,6 @@ int main(int argc, char **argv) {
 		free(location_found[i]);
 	}
 	jump_free(&location_index);
-	free(band_base);
 	free(title_shown);
 	free(start_decoded);
 	free(home);

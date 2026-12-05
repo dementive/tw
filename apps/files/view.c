@@ -88,11 +88,10 @@ static bool push(char ***list, size_t *count, const char *path) {
 	return true;
 }
 
-/* Replaces the folder shown, without touching the history. */
-static bool load(struct view *view, const char *path, const char *select) {
-	struct folder next;
+/* Reads what `path` shows, sorted as the view sorts. */
+static bool read_sorted(const struct view *view, const char *path, struct folder *folder) {
 	if (strcmp(path, TRASH_PATH) == 0) {
-		if (!folder_read_trash(&next)) {
+		if (!folder_read_trash(folder)) {
 			return false;
 		}
 	} else {
@@ -100,7 +99,7 @@ static bool load(struct view *view, const char *path, const char *select) {
 		if (real == NULL) {
 			return false;
 		}
-		if (!folder_read(&next, real, view->show_hidden)) {
+		if (!folder_read(folder, real, view->show_hidden)) {
 			int saved = errno;
 			free(real);
 			errno = saved;
@@ -108,7 +107,16 @@ static bool load(struct view *view, const char *path, const char *select) {
 		}
 		free(real);
 	}
-	folder_sort(&next, view->sort, view->descending);
+	folder_sort(folder, view->sort, view->descending);
+	return true;
+}
+
+/* Replaces the folder shown, without touching the history. */
+static bool load(struct view *view, const char *path, const char *select) {
+	struct folder next;
+	if (!read_sorted(view, path, &next)) {
+		return false;
+	}
 	folder_free(&view->folder);
 	view->folder = next;
 	view->scroll = 0;
@@ -171,83 +179,46 @@ bool view_forward(struct view *view) {
 	return walk(view, &view->forward, &view->forward_count, &view->back, &view->back_count);
 }
 
-static int strcmp_pointers(const void *a, const void *b) {
-	return strcmp(*(char *const *)a, *(char *const *)b);
-}
-
-/* What an entry is known by from one reading of its folder to the next: its
- * name, and in the trash, where many things may have had one name, the name it
- * is stored under and the trash it is in. In a new string. */
-static char *entry_key(const struct folder *folder, const struct entry *entry) {
-	if (!folder->trash) {
-		return strdup(entry->name);
-	}
-	char *key = NULL;
-	return asprintf(&key, "%s/%s", entry->trash, entry->stored) >= 0 ? key : NULL;
+/* The id of the entry at `index`, or 0. */
+static uint32_t id_at(const struct view *view, long index) {
+	return index >= 0 && (size_t)index < view->folder.count ? view->folder.entries[index].id : 0;
 }
 
 bool view_reload(struct view *view) {
-	if (view->folder.path == NULL) {
+	struct folder next;
+	if (view->folder.path == NULL || !read_sorted(view, view->folder.path, &next)) {
 		return false;
 	}
-	/* What was selected, to be selected again. */
-	size_t count = (size_t)view_selected_count(view), used = 0;
-	char **keys = count > 0 ? calloc(count, sizeof(*keys)) : NULL;
-	for (size_t i = 0; keys != NULL && i < view->folder.count && used < count; i++) {
-		if (view->folder.entries[i].selected) {
-			char *key = entry_key(&view->folder, &view->folder.entries[i]);
-			if (key != NULL) {
-				keys[used++] = key;
-			}
-		}
+	long at = view->cursor;
+	uint32_t cursor = id_at(view, view->cursor), anchor = id_at(view, view->anchor),
+		hover = id_at(view, view->hover), edit = id_at(view, view->edit);
+	folder_merge(&next, &view->folder);
+	folder_free(&view->folder);
+	view->folder = next;
+	view->cursor = folder_find_id(&view->folder, cursor);
+	if (cursor != 0 && view->cursor < 0) {
+		/* Gone: the keyboard stays where it was, on what has taken its place. */
+		view->cursor = MIN(at, (long)view->folder.count - 1);
 	}
-	char *cursor = view->cursor >= 0 && (size_t)view->cursor < view->folder.count ?
-		entry_key(&view->folder, &view->folder.entries[view->cursor]) : NULL;
-	char *path = strdup(view->folder.path);
-	int scroll = view->scroll;
-	bool shown = path != NULL && load(view, path, NULL);
-	if (shown) {
-		view->scroll = scroll;
-		if (used > 0) {
-			qsort(keys, used, sizeof(*keys), strcmp_pointers);
-		}
-		view->cursor = -1;
-		for (size_t i = 0; i < view->folder.count && (used > 0 || cursor != NULL); i++) {
-			struct entry *entry = &view->folder.entries[i];
-			char *key = entry_key(&view->folder, entry);
-			entry->selected = key != NULL && used > 0 &&
-				bsearch(&key, keys, used, sizeof(*keys), strcmp_pointers) != NULL;
-			if (key != NULL && cursor != NULL && strcmp(key, cursor) == 0) {
-				view->cursor = (long)i;
-			}
-			free(key);
-		}
+	view->anchor = folder_find_id(&view->folder, anchor);
+	if (view->anchor < 0) {
 		view->anchor = view->cursor;
 	}
-	for (size_t i = 0; i < used; i++) {
-		free(keys[i]);
-	}
-	free(keys);
-	free(cursor);
-	free(path);
-	return shown;
+	view->hover = folder_find_id(&view->folder, hover);
+	view->edit = folder_find_id(&view->folder, edit);
+	view->name_width = -1;
+	view->reveal = -1;
+	return true;
 }
 
 void view_resort(struct view *view, enum sort_column column, bool descending) {
-	/* The entry the cursor is on, by its own name string, which sorting moves
-	 * with it: two in the trash may be called the same. */
-	const char *cursor = view->cursor >= 0 && (size_t)view->cursor < view->folder.count ?
-		view->folder.entries[view->cursor].name : NULL;
+	uint32_t cursor = id_at(view, view->cursor), edit = id_at(view, view->edit);
 	view->sort = column;
 	view->descending = descending;
 	folder_sort(&view->folder, column, descending);
-	view->cursor = -1;
-	for (size_t i = 0; cursor != NULL && i < view->folder.count; i++) {
-		if (view->folder.entries[i].name == cursor) {
-			view->cursor = (long)i;
-		}
-	}
+	view->cursor = folder_find_id(&view->folder, cursor);
 	view->anchor = view->cursor;
+	view->edit = folder_find_id(&view->folder, edit);
 	view->hover = -1;
 	if (view->cursor >= 0) {
 		view->reveal = view->cursor;

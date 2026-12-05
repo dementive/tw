@@ -169,6 +169,47 @@ static void folders(void) {
 	CHECK(dot >= 0 && folder.entries[dot].hidden);
 	folder_free(&folder);
 
+	/* Read again, an entry that was there is the same entry: its id, whether
+	 * it was selected, and what was worked out of a file still as it was. */
+	CHECK(folder_read(&folder, root, false));
+	folder_sort(&folder, SORT_NAME, false);
+	long same = folder_find(&folder, "a2.txt"), changed = folder_find(&folder, "b.txt");
+	CHECK(same >= 0 && changed >= 0);
+	long either[] = {same, changed};
+	for (int i = 0; i < 2; i++) {
+		struct entry *entry = &folder.entries[either[i]];
+		entry->selected = entry->banded = true;
+		entry->mime = "text/plain";
+		entry->thumb = calloc(1, sizeof(*entry->thumb));
+		entry->thumb->pixels = calloc(1, sizeof(*entry->thumb->pixels));
+		entry->thumb->width = entry->thumb->height = 1;
+		entry->thumb_state = 3;
+		entry->thumb_px = 64;
+	}
+	uint32_t same_id = folder.entries[same].id, changed_id = folder.entries[changed].id;
+	CHECK(same_id != 0 && changed_id != 0 && same_id != changed_id);
+	touch(root, "b.txt", "longer than it was");
+	touch(root, "0.txt", "");
+	struct folder again;
+	CHECK(folder_read(&again, root, false));
+	folder_sort(&again, SORT_NAME, false);
+	folder_merge(&again, &folder);
+	folder_free(&folder);
+	same = folder_find_id(&again, same_id);
+	changed = folder_find_id(&again, changed_id);
+	CHECK(same >= 0 && strcmp(again.entries[same].name, "a2.txt") == 0);
+	CHECK(changed >= 0 && strcmp(again.entries[changed].name, "b.txt") == 0);
+	CHECK(again.entries[same].selected && again.entries[same].banded);
+	CHECK(again.entries[same].thumb != NULL && again.entries[same].thumb_state == 3 &&
+		again.entries[same].thumb_px == 64 && again.entries[same].mime != NULL);
+	CHECK(again.entries[changed].selected && again.entries[changed].thumb == NULL &&
+		again.entries[changed].thumb_state == 0 && again.entries[changed].mime == NULL);
+	long new_one = folder_find(&again, "0.txt");
+	CHECK(new_one >= 0 && !again.entries[new_one].selected && again.entries[new_one].id != same_id &&
+		again.entries[new_one].id != changed_id);
+	CHECK(folder_find_id(&again, 0) == -1);
+	folder_free(&again);
+
 	snprintf(path, sizeof(path), "%s/adir", root);
 	CHECK(folder_count(path, false) == 1);
 	CHECK(folder_count("/nowhere/at/all", false) == -1);
@@ -273,6 +314,21 @@ static void trash(void) {
 		}
 	}
 	CHECK(first >= 0);
+	/* In the trash, two of a name stay each itself from reading to reading. */
+	struct folder before, after;
+	CHECK(folder_read_trash(&before) && folder_read_trash(&after));
+	uint32_t were[8] = {0};
+	for (size_t i = 0; i < before.count && i < 8; i++) {
+		were[i] = before.entries[i].id;
+	}
+	folder_sort(&after, SORT_NAME, true);
+	folder_merge(&after, &before);
+	for (size_t i = 0; i < before.count && i < 8; i++) {
+		long at = folder_find_id(&after, were[i]);
+		CHECK(at >= 0 && strcmp(after.entries[at].stored, before.entries[i].stored) == 0);
+	}
+	folder_free(&before);
+	folder_free(&after);
 
 	/* Restoring puts it back, and does not replace what is there. */
 	CHECK(trash_restore(&list[first]));

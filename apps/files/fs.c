@@ -33,6 +33,11 @@ int folder_count(const char *path, bool hidden) {
 	return count;
 }
 
+static uint32_t new_id(void) {
+	static uint32_t last;
+	return ++last != 0 ? last : ++last;
+}
+
 bool folder_read(struct folder *folder, const char *path, bool show_hidden) {
 	*folder = (struct folder){0};
 	DIR *dir = opendir(path);
@@ -84,6 +89,7 @@ bool folder_read(struct folder *folder, const char *path, bool show_hidden) {
 			.link = link,
 			.hidden = hidden,
 			.children = -1,
+			.id = new_id(),
 		};
 	}
 	closedir(dir);
@@ -146,6 +152,7 @@ bool folder_read_trash(struct folder *folder) {
 			.original = strdup(list[i].original),
 			.trash = strdup(list[i].trash),
 			.stored = strdup(list[i].name),
+			.id = new_id(),
 		};
 		if (entry->name == NULL || entry->original == NULL || entry->trash == NULL || entry->stored == NULL) {
 			free(entry->name);
@@ -177,6 +184,65 @@ long folder_find(const struct folder *folder, const char *name) {
 		}
 	}
 	return -1;
+}
+
+long folder_find_id(const struct folder *folder, uint32_t id) {
+	for (size_t i = 0; id != 0 && i < folder->count; i++) {
+		if (folder->entries[i].id == id) {
+			return (long)i;
+		}
+	}
+	return -1;
+}
+
+/* What an entry is known by from one reading of its folder to the next: its
+ * name, and in the trash, where many things may have had one name, the name it
+ * is stored under and the trash it is in. */
+static int key_compare(const struct entry *a, const struct entry *b) {
+	if (a->stored == NULL || b->stored == NULL) {
+		return strcmp(a->name, b->name);
+	}
+	int order = strcmp(a->stored, b->stored);
+	return order != 0 ? order : strcmp(a->trash, b->trash);
+}
+
+static int key_compare_pointers(const void *a, const void *b) {
+	return key_compare(*(struct entry *const *)a, *(struct entry *const *)b);
+}
+
+void folder_merge(struct folder *next, struct folder *old) {
+	struct entry **before = old->count > 0 ? malloc(old->count * sizeof(*before)) : NULL;
+	if (before == NULL) {
+		return;
+	}
+	for (size_t i = 0; i < old->count; i++) {
+		before[i] = &old->entries[i];
+	}
+	qsort(before, old->count, sizeof(*before), key_compare_pointers);
+	for (size_t i = 0; i < next->count; i++) {
+		struct entry *entry = &next->entries[i], *key = entry;
+		struct entry **found = bsearch(&key, before, old->count, sizeof(*before),
+			key_compare_pointers);
+		if (found == NULL) {
+			continue;
+		}
+		struct entry *was = *found;
+		entry->id = was->id;
+		entry->selected = was->selected;
+		entry->banded = was->banded;
+		if (was->mode != entry->mode || was->size != entry->size ||
+				was->mtime != entry->mtime || was->link != entry->link) {
+			continue;
+		}
+		entry->mime = was->mime;
+		entry->icon_hint = was->icon_hint;
+		entry->thumb = was->thumb;
+		was->thumb = NULL;
+		entry->thumb_state = was->thumb_state;
+		entry->thumb_px = was->thumb_px;
+		entry->prefetch_px = was->prefetch_px;
+	}
+	free(before);
 }
 
 /* --- Order ------------------------------------------------------------------- */

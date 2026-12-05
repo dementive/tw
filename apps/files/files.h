@@ -61,6 +61,8 @@ extern int pointer_x, pointer_y;
 
 void actions_init(void);
 void actions_exit(void);
+/* The folder shown has been read again. */
+void actions_reloaded(void);
 /* True while a menu, a dialog or a rename takes the keys and the mouse. */
 bool actions_modal(void);
 /* Each says whether it took the event. */

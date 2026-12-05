@@ -85,7 +85,7 @@ monitors, then keeping it that way. A batch is done when its CI run is green.
 
 Refactors:
 
-- [ ] Entries keep an identity: a reload is a merge that keeps selection,
+- [x] Entries keep an identity: a reload is a merge that keeps selection,
       cursor, anchor, rename, rubber band, thumbnails and Quick Look's list
 - [ ] A job is an object owning its pipes, title, origin, card and questions
 - [ ] Trash, `statvfs`, counts and bookmarks are probed off the main loop
@@ -93,9 +93,9 @@ Refactors:
 
 Bugs:
 
-- [ ] A reload breaks renaming in place: the field goes, keys still reach it
-- [ ] Every folder entered is read twice (`IN_IGNORED`, `files.c:139`)
-- [ ] The cursor is lost after a delete
+- [x] A reload breaks renaming in place: the field goes, keys still reach it
+- [x] Every folder entered is read twice (`IN_IGNORED`, `files.c:139`)
+- [x] The cursor is lost after a delete
 - [ ] Queued jobs are invisible, and take the running one's title and origin
       (`actions.c:205-298`)
 - [ ] Closing the window cancels a copy without asking (`actions.c:262`)
@@ -106,8 +106,9 @@ Bugs:
       (`common/ui.c:335`)
 - [ ] The clipboard: a receiver that stops reading blocks or kills tw-files
       (`win.c:588`); paste blocks and truncates silently (`win.c:699`)
-- [ ] Rubber band: over-reads after a reload, loses what scrolls away, no
-      scrolling at the edge (`files.c:1428`, `view.c:482`)
+- [x] Rubber band: over-reads after a reload
+- [ ] Rubber band: loses what scrolls away, no scrolling at the edge
+      (`files.c:1428`, `view.c:482`)
 - [ ] Back or Forward to a deleted folder sticks (`view.c:143`); a reload
       climbs only one parent
 - [ ] Up from a followed link goes to the target's parent (`view.c:99`)

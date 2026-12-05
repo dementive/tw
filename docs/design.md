@@ -1204,7 +1204,13 @@ a click does.
 
 **Idle.** Nothing is polled. A folder is watched with one inotify descriptor
 on the folder shown; a burst of changes is one reload 150 ms after the first
-(`reload_ms`), keeping the selection by name and the place scrolled to. The
+(`reload_ms`). A reload is a merge (`folder_merge()`): an entry that was there
+before, by its name, or in the trash by what it is stored as, keeps its id,
+whether it is selected and, if its file is as it was, its thumbnail and type;
+whatever points at an entry (the cursor, a name being edited, the last click,
+Quick Look's list) holds the id and finds it again however the order changed.
+A name being edited whose file went is let be, and a cursor whose entry went
+stays where it was, on what took its place. The place scrolled to is kept. The
 window draws only when something changed: the pointer moving to another
 entry, a key, a change in the folder. Only the entries in view are worked
 out, and a folder's item count (the Size column) only when its row is drawn.
@@ -1465,7 +1471,7 @@ cursor, "the file now shown is the Nth" (tw-files moves its selection), "I am
 done", the text for the clipboard and a request for what it has (answered with
 a memfd of it, as the viewer has no connection of its own to take it from),
 and whether there are changes not saved. "The Nth" counts in the list as it
-was sent: tw-files keeps those names and finds the entry by name, since
+was sent: tw-files keeps those entries' ids and finds each by it, since
 either side's list may have changed since (a folder read again, a picture
 deleted). Wayland cannot share a surface between processes, so this is
 what embedded has to be; tw-view's memory (decoders, a text mapped into

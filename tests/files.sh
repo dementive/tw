@@ -81,6 +81,9 @@ expect_after fm "$at" "select sub" "typing sub to find it"
 at=$(mark fm)
 press Return
 expect_after fm "$at" "go $tree/sub" "Return to enter the folder"
+# Once entered, a folder in which nothing changes is not read again.
+sleep 0.8
+! since fm "$at" | grep -qx reload || fail "a folder just entered was read twice"
 
 # History, and up. Backspace and Alt+Left go back, Alt+Right forward.
 at=$(mark fm)
@@ -352,6 +355,62 @@ press m a d e
 press Return
 expect_after ops "$at" "mkdir made" "a new folder to be made"
 wait_until "the new folder" exists "$work/made"
+
+# A folder read again, as when anything in it changes, keeps what was being
+# done in it, though what comes or goes moves the entries about.
+mkdir "$work/merge"
+for f in b c d; do : >"$work/merge/$f.txt"; done
+at=$(mark ops)
+press ctrl+r
+expect_after ops "$at" "reload" "Ctrl+R to find the new folder"
+select_file merge m e r
+at=$(mark ops)
+press Return
+expect_after ops "$at" "go $work/merge" "the folder to be entered"
+# Renaming goes on.
+select_file c.txt c period
+press F2
+expect_said ops "rename c.txt" "F2 to begin renaming c.txt"
+at=$(mark ops)
+: >"$work/merge/a.txt"
+expect_after ops "$at" "reload editing c.txt" "renaming to go on through a reload"
+press ctrl+a e e period t x t
+at=$(mark ops)
+press Return
+expect_after ops "$at" "renamed ee.txt" "Return to rename it"
+wait_until "it to be renamed" exists "$work/merge/ee.txt"
+# Unless what was being renamed is gone.
+sleep 0.5
+select_file b.txt b period
+press F2
+expect_said ops "rename b.txt" "F2 to begin renaming b.txt"
+at=$(mark ops)
+rm "$work/merge/b.txt"
+expect_after ops "$at" "rename gone" "renaming to end when the file goes"
+# The cursor goes to what took the place of one that is gone.
+sleep 0.5
+select_file d.txt d period
+at=$(mark ops)
+rm "$work/merge/d.txt"
+expect_after ops "$at" "reload cursor ee.txt" "the cursor to move to the next"
+# A rubber band held with Ctrl keeps what was selected before it, which a
+# reload in the middle of the drag has moved.
+sleep 0.5
+select_file ee.txt e e
+at=$(mark ops)
+press hold:ctrl "move:400,600:$screen_size" down pause:1500 "move:420,620:$screen_size" up hold: &
+drag=$!
+sleep 0.5
+: >"$work/merge/0.txt"
+expect_after ops "$at" "reload" "the folder to be read during the drag"
+wait "$drag"
+at=$(mark ops)
+press F2
+expect_after ops "$at" "rename ee.txt" "ee.txt, and it alone, to be selected still"
+press Escape
+at=$(mark ops)
+press alt+Left
+expect_after ops "$at" "go $work" "back to the work folder"
 
 # The trash as a place: its files listed as they were named, Restore from its
 # menu, and Empty Trash asking first.

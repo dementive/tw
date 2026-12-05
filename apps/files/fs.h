@@ -7,6 +7,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <time.h>
@@ -24,7 +25,11 @@ struct entry {
 	bool link;       /* the name is a symbolic link */
 	bool hidden;     /* begins with a dot */
 	int children;    /* of a folder: how many entries it has; -1 until asked for */
+	/* Its own: no entry of any reading has the same, and folder_merge() hands
+	 * it on, so that what points at an entry finds it again. */
+	uint32_t id;
 	bool selected;
+	bool banded;     /* was selected as the rubber band now drawn began */
 	/* In the trash only: where it was, the trash it is in, and its name there. */
 	char *original, *trash, *stored;
 	/* What it looks like, worked out when it is first drawn: its type, a
@@ -70,6 +75,15 @@ char *entry_path(const struct folder *folder, const struct entry *entry);
 void folder_sort(struct folder *folder, enum sort_column column, bool descending);
 /* Where `name` is in the folder, or -1. */
 long folder_find(const struct folder *folder, const char *name);
+/* Where the entry with this id is, or -1 (also for 0, which none has). */
+long folder_find_id(const struct folder *folder, uint32_t id);
+/*
+ * `next` is a new reading of the folder `old` is: an entry that was there
+ * before, known by its name, or in the trash by what it is stored as and where,
+ * takes over its id and whether it was selected, and, if the file is as it was,
+ * what had been worked out of its looks, thumbnail included.
+ */
+void folder_merge(struct folder *next, struct folder *old);
 
 bool entry_is_dir(const struct entry *entry);
 /* How many entries a folder has, counting hidden ones only if asked; -1 if

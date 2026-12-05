@@ -27,9 +27,9 @@ static struct {
 static int buffer_width, buffer_height;
 static int shown = -1;                 /* the buffer on show, which the viewer may not draw on */
 static int sent_width, sent_height, sent_scale;
-/* The names of the files in the list the viewer was given: it says which it
+/* The files in the list the viewer was given, by their ids: it says which it
  * shows by its place there, and the folder may be read again meanwhile. */
-static char **listed;
+static uint32_t *listed;
 static size_t listed_count;
 static enum win_cursor viewer_cursor;   /* what the viewer asked the pointer to look like over it */
 static bool modified;                  /* the viewer is editing and has changes not saved */
@@ -53,9 +53,6 @@ static void buffers_drop(void) {
 }
 
 static void list_drop(void) {
-	for (size_t i = 0; i < listed_count; i++) {
-		free(listed[i]);
-	}
 	free(listed);
 	listed = NULL;
 	listed_count = 0;
@@ -102,11 +99,11 @@ static void select_entry(int index) {
 	if (index < 0 || (size_t)index >= listed_count) {
 		return;
 	}
-	long entry = folder_find(&view->folder, listed[index]);
+	long entry = folder_find_id(&view->folder, listed[index]);
 	if (entry < 0) {
 		return; /* it is not there any more */
 	}
-	say("quick select %s", listed[index]);
+	say("quick select %s", view->folder.entries[entry].name);
 	view_select_only(view, entry);
 	relayout();
 	view_reveal(view, entry);
@@ -231,9 +228,7 @@ static int list_make(long entry, int *fd, int *count) {
 			continue;
 		}
 		char *path = entry_path(&view->folder, item);
-		char *name = path != NULL ? strdup(item->name) : NULL;
-		if (name == NULL) {
-			free(path);
+		if (path == NULL) {
 			continue;
 		}
 		size_t length = strlen(path) + 1;
@@ -242,7 +237,6 @@ static int list_make(long entry, int *fd, int *count) {
 			char *grown = realloc(text, room);
 			if (grown == NULL) {
 				free(path);
-				free(name);
 				break;
 			}
 			text = grown;
@@ -253,7 +247,7 @@ static int list_make(long entry, int *fd, int *count) {
 		if ((long)i == entry) {
 			index = (int)listed_count;
 		}
-		listed[listed_count++] = name;
+		listed[listed_count++] = item->id;
 	}
 	*fd = -1;
 	*count = (int)listed_count;
