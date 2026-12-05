@@ -857,7 +857,9 @@ static bool outputs_configure(struct tw_server *server,
 	/* Those going off first, so that a workspace on one finds an heir. */
 	wl_list_for_each(head, &config->heads, link) {
 		struct tw_output *output = head->state.output->data;
-		if (!head->state.enabled && !output->chosen.off) {
+		/* One behind the closed lid is published as off, so a program
+		 * sending that back chooses nothing about it. */
+		if (!head->state.enabled && !output->chosen.off && !output->lid_off) {
 			wlr_log(WLR_DEBUG, "output %s: turned off", head->state.output->name);
 			if (output_in_use(output)) {
 				output_leave(output, &output->chosen.off);

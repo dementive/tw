@@ -84,6 +84,37 @@ wait_until "the last screen kept on" said one "status: One screen stays on."
 press Escape
 wait_until "the box to leave" sh -c "! kill -0 $box_pid 2>/dev/null"
 
+# A screen that was off already as the box opened, which has said no scale of
+# it, is turned on.
+box two
+press Tab Down Right Return
+wait_until "a screen off from the start to be turned on" said two applied
+wait_until "it to be on" sh -c "env XDG_RUNTIME_DIR='$run_dir' WAYLAND_DISPLAY=wayland-0 '$monitors_bin' --list | grep -q '^HEADLESS-2	HEADLESS-2	on	.*	1\\.00	'"
+press Return
+wait_until "that to be kept" said two kept
+press Escape
+wait_until "the box to leave" sh -c "! kill -0 $box_pid 2>/dev/null"
+
+# A screen turned off by something else (a laptop's lid does it to its own) is
+# not what a change to another keeps: its line stays as it was.
+other=$run_dir/other
+mkdir -p "$other"
+keep "HEADLESS-1 on 1280x720@0 1.00 1280,0" "HEADLESS-2 on 1280x720@0 1.00 0,0"
+monitors --apply || fail "tw refused both screens on"
+printf 'HEADLESS-1\toff\nHEADLESS-2\ton\t1280x720@0\t1.00\t0,0\n' >"$other/tw-monitors"
+env XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 XDG_CONFIG_HOME="$other" "$monitors_bin" --apply ||
+	fail "tw refused turning a screen off"
+box three
+press Tab Down Down Down Right Return
+wait_until "the change to the screen left to be applied" said three applied
+press Return
+wait_until "it to be kept" said three kept
+grep -q "$(printf '^HEADLESS-2\ton\t.*\t1\\.25\t')" "$kept" || fail "the change was not kept: $(cat "$kept")"
+grep -qx "$(printf 'HEADLESS-1\ton\t1280x720@0\t1.00\t1280,0')" "$kept" ||
+	fail "a screen turned off by something else was kept as off: $(cat "$kept")"
+press Escape
+wait_until "the box to leave" sh -c "! kill -0 $box_pid 2>/dev/null"
+
 # --- A screen that goes away, and comes back ------------------------------------
 # Each screen has nine workspaces of its own. Turned off with the monitors
 # tool, a screen goes as an unplugged one does: its windows wait for it while

@@ -1770,12 +1770,14 @@ lid. An output turned off is out of use just as the laptop's own screen is
 behind a closed lid (`output_in_use()`): out of the layout, its desk out
 of sight as when a monitor is unplugged, its layer surfaces closed (`output_leave()` takes the reason).
 It does not count for the lid either, and if it is all that is left, it
-comes back on (`outputs_lid()`): there is always a screen.
+comes back on (`outputs_lid()`): there is always a screen. The laptop's own
+screen behind a closed lid is published as off too, and a program sending
+that back chooses nothing about it.
 
 tw saves none of it. As the session starts and whenever an output comes or
-goes, it runs `monitors_command` (`tw-monitors --apply`) once, on an idle
-callback, so that a dock bringing two monitors at once runs it once
-(`outputs_restore()`). That program is gone again a moment later; nothing
+goes, and as the lid opens, it runs `monitors_command`
+(`tw-monitors --apply`) once, on an idle callback, so that a dock bringing
+two monitors at once runs it once (`outputs_restore()`). That program is gone again a moment later; nothing
 of it runs in between.
 
 **The program** (`apps/monitors/`) shows the box: the screens drawn as they
@@ -1784,7 +1786,11 @@ mode, scale and place. A place is a side (right, left, below, above) of
 another screen that is on; a new mode or scale keeps the screen on the same
 side. Return sends the whole configuration; the screens then go back as
 they were unless Return keeps it within `keep_seconds` (10), since a mode a
-screen cannot show leaves nothing to read on it. A key that comes before
+screen cannot show leaves nothing to read on it. A change taken only in part
+goes back too, and so does one still unanswered when a screen is plugged in
+or unplugged, for the screens that remain. A screen that was off as the box
+opened has said no scale or mode, and is turned on at scale 1 in the mode it
+asks for. A key that comes before
 tw has answered waits for the answer: a configuration sent before it would
 carry an old serial and be cancelled. If tw closes the box (its screen was
 turned off), it opens again on another.
@@ -1798,7 +1804,9 @@ and model by its connector. `--apply` finds the block whose screens are
 exactly those plugged in and sends it if the screens differ from it; a mode
 the screen no longer offers keeps the one it has. Keeping a change writes
 that block anew and leaves the others; the file is replaced whole (a new
-file renamed over it). A desktop entry, `Monitors`, lets the launcher
+file renamed over it). A screen that is off and was not turned off by the
+change being kept keeps the line it had (`-`, nothing said of it, if it had
+none): a laptop's own is off behind its lid without anyone having chosen so. A desktop entry, `Monitors`, lets the launcher
 start the box.
 
 ## What a bar would show: tw-control

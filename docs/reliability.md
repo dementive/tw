@@ -39,18 +39,19 @@ monitors, then keeping it that way. A batch is done when its CI run is green.
       Delete purges them (`view.c:178-219`, `fs.c:138`)
 - [x] tw-files: replacing a folder with a same-named file inside it removes
       the source; "into itself" compares strings only (`ops.c:348-420`)
-- [ ] tw-lock: spins and cannot unlock if the PAM child dies without an
+- [x] tw-lock: spins and cannot unlock if the PAM child dies without an
       answer (`lock.c:968`) (read)
-- [ ] tw-control: power off and restart without a real confirmation: Return
+- [x] tw-control: power off and restart without a real confirmation: Return
       held down, or a click or the wheel leaves the question armed
       (`control.c:1647-1790`) (read)
-- [ ] tw-monitors: a screen that is off cannot be turned on: a disabled head
+- [x] tw-monitors: a screen that is off cannot be turned on: a disabled head
       has scale 0, a protocol error (`monitors.c:353`) (read)
-- [ ] Applying with the lid closed keeps the laptop's screen as "off"
+- [x] Applying with the lid closed keeps the laptop's screen as "off"
       (`output.c:807-866`, `monitors.c:344`)
-- [ ] tw-monitors: "Keep this?" stops reverting on a hotplug, and does not
-      revert a configuration applied in part (`monitors.c:866-931`)
-- [ ] tw-lock: the right password may kill it if `locked` never arrived
+- [x] tw-monitors: "Keep this?" stops reverting on a hotplug, and does not
+      revert a configuration applied in part (`monitors.c:866-931`). No test
+      can cause either; fixed by reading
+- [x] tw-lock: the right password may kill it if `locked` never arrived
       (`lock.c:452`, `src/lock.c:80`)
 
 ## 3. Update-proofing

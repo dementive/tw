@@ -562,8 +562,11 @@ static void lid_moved(struct tw_server *server, bool closed) {
 	 * locks, depends on what else is plugged in: output.c decides. */
 	outputs_lid(server, closed);
 	if (!closed) {
-		/* Opened: turn the screens back on if they were off. */
+		/* Opened: turn the screens back on if they were off, and put back
+		 * what is kept for the laptop's own, which could not be while it
+		 * was out of use. */
 		idle_activity(server);
+		outputs_restore(server);
 	}
 }
 

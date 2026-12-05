@@ -59,6 +59,7 @@ static void say(const char *format, ...) {
 struct mode {
 	struct zwlr_output_mode_v1 *object;
 	int width, height, refresh; /* refresh in mHz */
+	bool preferred;             /* the one the screen asks for */
 };
 
 /* How a screen is set: as it is, as the box will set it, as it was. */
@@ -76,6 +77,7 @@ struct screen {
 	struct mode *modes[64];
 	size_t mode_count;
 	struct setting now, wanted, before;
+	bool seen; /* the box has it already */
 	bool gone;
 };
 
@@ -93,6 +95,25 @@ static void screen_id(const struct screen *screen, char *id, size_t size) {
 			screen->serial[0] != '\0' ? " " : "", screen->serial);
 	} else {
 		snprintf(id, size, "%s", screen->name);
+	}
+}
+
+/* A screen that was off when tw-monitors started has told it neither a scale
+ * nor a mode: to be on it needs both, scale 1 and the mode it asks for. */
+static void setting_complete(const struct screen *screen, struct setting *setting) {
+	if (!setting->on) {
+		return;
+	}
+	if (setting->scale <= 0) {
+		setting->scale = 1;
+	}
+	for (size_t i = 0; setting->mode == NULL && i < screen->mode_count; i++) {
+		if (screen->modes[i]->preferred) {
+			setting->mode = screen->modes[i];
+		}
+	}
+	if (setting->mode == NULL && screen->mode_count > 0) {
+		setting->mode = screen->modes[0];
 	}
 }
 
@@ -118,6 +139,8 @@ static void mode_refresh(void *data, struct zwlr_output_mode_v1 *object, int32_t
 }
 
 static void mode_preferred(void *data, struct zwlr_output_mode_v1 *object) {
+	struct mode *mode = data;
+	mode->preferred = true;
 }
 
 static void mode_finished(void *data, struct zwlr_output_mode_v1 *object) {
@@ -339,7 +362,8 @@ static void screens_apply(void) {
 		zwlr_output_manager_v1_create_configuration(manager, serial);
 	zwlr_output_configuration_v1_add_listener(config, &config_listener, NULL);
 	for (size_t i = 0; i < screen_count; i++) {
-		const struct screen *screen = &screens[i];
+		struct screen *screen = &screens[i];
+		setting_complete(screen, &screen->wanted);
 		const struct setting *wanted = &screen->wanted;
 		if (!wanted->on) {
 			zwlr_output_configuration_v1_disable_head(config, screen->object);
@@ -432,8 +456,8 @@ static const char *kept_block(const char *text, const char **end) {
 	return NULL;
 }
 
-/* Sets `wanted` from a block's lines: "<id>\ton\t<w>x<h>@<mHz>\t<scale>\t<x>,<y>"
- * or "<id>\toff". A mode the screen no longer has keeps the one it has. */
+/* Sets `wanted` from a block's lines: "<id>\ton\t<w>x<h>@<mHz>\t<scale>\t<x>,<y>",
+ * "<id>\toff", or "<id>\t-" for as it is. A mode the screen no longer has keeps the one it has. */
 static void kept_take(const char *block, const char *end) {
 	for (const char *at = block; at < end;) {
 		const char *line_end = strchrnul(at, '\n');
@@ -442,7 +466,7 @@ static void kept_take(const char *block, const char *end) {
 		at = *line_end == '\n' ? line_end + 1 : line_end;
 		char *id = strtok(line, "\t"), *state = strtok(NULL, "\t");
 		struct screen *screen = id != NULL && id[0] != '#' ? screen_by_id(id) : NULL;
-		if (screen == NULL || state == NULL) {
+		if (screen == NULL || state == NULL || strcmp(state, "-") == 0) {
 			continue;
 		}
 		struct setting *wanted = &screen->wanted;
@@ -468,8 +492,25 @@ static void kept_take(const char *block, const char *end) {
 	}
 }
 
-/* Keeps how the screens are now for this set of screens: its block in the
- * file is written anew, the others are left as they were. */
+/* The line for `id` in a block, without its newline, or NULL. */
+static const char *kept_line(const char *block, const char *end, const char *id, size_t *length) {
+	size_t id_length = strlen(id);
+	for (const char *at = block; at != NULL && at < end;) {
+		const char *line_end = strchrnul(at, '\n');
+		if (strncmp(at, id, id_length) == 0 && at[id_length] == '\t') {
+			*length = (size_t)(line_end - at);
+			return at;
+		}
+		at = *line_end == '\n' ? line_end + 1 : line_end;
+	}
+	return NULL;
+}
+
+/* Keeps how the screens are for this set of screens: its block in the file is
+ * written anew, the others are left as they were. A screen that is off and was
+ * not turned off by the change being kept may be off for a reason of the
+ * moment (a laptop's own behind its closed lid), so what was kept for it
+ * stays; with nothing kept, "-" says nothing of it. */
 static void kept_write(void) {
 	char path[4096], temporary[4200];
 	if (!kept_path(path, sizeof(path))) {
@@ -501,14 +542,26 @@ static void kept_write(void) {
 		const struct screen *screen = &screens[i];
 		char id[300];
 		screen_id(screen, id, sizeof(id));
-		if (!screen->now.on) {
+		const struct setting *as = &screen->now;
+		if (!as->on && screen->wanted.on) {
+			as = &screen->wanted; /* asked on, and kept off for now */
+		} else if (!as->on && screen->before.on) {
 			fprintf(stream, "%s\toff\n", id);
 			continue;
+		} else if (!as->on) {
+			size_t length = 0;
+			const char *line = block != NULL ? kept_line(block, block_end, id, &length) : NULL;
+			if (line != NULL) {
+				fprintf(stream, "%.*s\n", (int)length, line);
+			} else {
+				fprintf(stream, "%s\t-\n", id);
+			}
+			continue;
 		}
-		const struct mode *mode = screen->now.mode;
+		const struct mode *mode = as->mode;
 		fprintf(stream, "%s\ton\t%dx%d@%d\t%.2f\t%d,%d\n", id, mode != NULL ? mode->width : 0,
 			mode != NULL ? mode->height : 0, mode != NULL ? mode->refresh : 0,
-			screen->now.scale, screen->now.x, screen->now.y);
+			as->scale, as->x, as->y);
 	}
 	if (block != NULL) {
 		fputs(block_end, stream);
@@ -620,6 +673,7 @@ static void row_change(int by) {
 			return;
 		}
 		wanted->on = !wanted->on;
+		setting_complete(screen, wanted);
 		if (wanted->on && place_count() > 0) {
 			/* Back on, beside the first of the others, on its right. */
 			place_at(0, &wanted->x, &wanted->y);
@@ -864,12 +918,10 @@ static void applied(bool taken) {
 	void (*then)(void) = after_answer;
 	after_answer = NULL;
 	if (!taken && confirming) {
-		/* The change did not take: the screens are as they were. */
-		confirming = false;
-		box_timer(0);
-		for (size_t i = 0; i < screen_count; i++) {
-			screens[i].wanted = screens[i].now;
-		}
+		/* Not all of it was taken, but some may have been: back to how it
+		 * was, once the compositor has said how the screens are now. */
+		box_roundtrip();
+		back();
 		say_status("The screens would not take that.");
 		return;
 	}
@@ -915,8 +967,9 @@ static void tick(void) {
 	box_redraw();
 }
 
-/* What the box shows follows the screens: one plugged in or out drops what
- * was being changed. */
+/* What the box shows follows the screens. One plugged in or out drops what was
+ * being changed, but not a change waiting to be kept: unanswered, that still
+ * goes back, for the screens that are still there. */
 static void screens_changed(void) {
 	if (!running) {
 		return;
@@ -924,10 +977,11 @@ static void screens_changed(void) {
 	if (screen_count != shown_count) {
 		shown_count = screen_count;
 		for (size_t i = 0; i < screen_count; i++) {
-			screens[i].wanted = screens[i].now;
+			if (!confirming || !screens[i].seen) {
+				screens[i].wanted = screens[i].before = screens[i].now;
+			}
+			screens[i].seen = true;
 		}
-		confirming = false;
-		box_timer(0);
 		picked = picked < screen_count ? picked : 0;
 	}
 	box_redraw();
@@ -1115,6 +1169,7 @@ int main(int argc, char *argv[]) {
 		}
 		for (size_t i = 0; i < screen_count; i++) {
 			screens[i].wanted = screens[i].now;
+			screens[i].seen = true;
 		}
 		if (do_apply) {
 			result = restore();
