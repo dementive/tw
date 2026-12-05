@@ -164,19 +164,19 @@ Bugs:
 
 ## 8. Control, launch, monitors
 
-- [ ] The wheel over the Wi-Fi or Bluetooth row switches the radio off, and
+- [x] The wheel over the Wi-Fi or Bluetooth row switches the radio off, and
       never scrolls a list (`control.c:1780`)
 - [ ] Lists re-sort under the cursor (`control.c:600`, `853`)
 - [ ] "Connecting to…" is erased at once (`control.c:748`, `1708`)
 - [ ] Bluetooth discovery does not start again (`control.c:910`)
 - [ ] Volume and light changed by the media keys are not shown
-- [ ] A long `wpctl status` loses the Output row (`control.c:95`)
-- [ ] tw-launch loses the use counts after an id with a space
+- [x] A long `wpctl status` loses the Output row (`control.c:95`)
+- [x] tw-launch loses the use counts after an id with a space
       (`launch.c:328`) (read)
-- [ ] Two identical monitors with no serial share a saved entry
-      (`monitors.c:90`)
-- [ ] tw-monitors divides by zero if every screen goes while it is open
-      (`monitors.c:615`)
+- [x] Two identical monitors with no serial share a saved entry
+      (`monitors.c:90`). Unit tested: no headless screen has a make
+- [x] tw-monitors divides by zero if every screen goes while it is open
+      (`monitors.c:615`). Fixed by reading: no test can take a screen away
 
 ## 9. Keeping it that way
 

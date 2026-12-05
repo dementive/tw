@@ -170,6 +170,19 @@ press Escape
 finished "$launcher" 1
 [ ! -s "$run_dir/decline.out" ] || fail "Escape printed '$(cat "$run_dir/decline.out")'"
 
+# An entry whose file has a space in its name keeps its count, and so does
+# everything counted after it.
+entry "$data/zz space.desktop" 'Name=Spaced' 'Exec=tool spaced'
+cache=$run_dir/spaced
+mkdir -p "$cache"
+printf '3 zz space.desktop\n5 htop.desktop\n' >"$cache/tw-launch"
+launch spaced
+said spaced "matches 5: Htop|Spaced|Firefox|Godot Engine|Tool" ||
+	fail "counts after an ID with a space were lost: $(grep '^matches' "$run_dir/spaced.log")"
+press Escape
+finished "$launcher" 1
+unset cache
+
 stop_tw
 for log in "$run_dir"/*.log; do
 	! grep -q 'Sanitizer\|runtime error' "$log" || fail "sanitizer report in $(basename "$log")"

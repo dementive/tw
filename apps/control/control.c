@@ -212,7 +212,8 @@ static void sound_read(void) {
 	static const char *const status_of[] = {"wpctl", "status", NULL};
 	sound.asking += proc_run(speakers, ask_limit_ms, 255, volume_answer, NULL);
 	sound.asking += proc_run(mic, ask_limit_ms, 255, volume_answer, &sound);
-	sound.asking += proc_run(status_of, ask_limit_ms, 8191, outputs_answer, NULL);
+	/* All of it: the programs come first and can be many, the outputs after. */
+	sound.asking += proc_run(status_of, ask_limit_ms, 65535, outputs_answer, NULL);
 }
 
 /* A machine with no backlight: brightnessctl fails, or says nothing. */
@@ -1797,19 +1798,36 @@ static void click(int x, int y) {
 	}
 }
 
+/* On or off, and nothing between: not for a wheel, which goes past. */
+static bool switch_item(enum item item) {
+	return item == ITEM_WIFI || item == ITEM_BLUETOOTH || item == ITEM_MIC;
+}
+
+/* Over a list the wheel goes down it. On the first page it changes what is
+ * under the pointer, as Left and Right do, but switches nothing. */
 static void scroll(int x, int y, int steps) {
 	int top = border + padding + row_height;
 	if (secret.asked || y < top || y >= top + rows * row_height) {
 		return;
 	}
+	if (page != PAGE_MAIN) {
+		long to = (long)cursor + steps, last = (long)page_length() - 1;
+		cursor = to < 0 || last < 0 ? 0 : (size_t)(to > last ? last : to);
+		status[0] = '\0';
+		box_redraw();
+		return;
+	}
+	enum item items[ITEMS];
 	size_t row = first + (size_t)((y - top) / row_height);
-	if (row < page_length()) {
+	if (row < items_shown(items)) {
 		if (confirming) {
 			confirming = false; /* the question was about what the wheel leaves */
 			status[0] = '\0';
 		}
 		cursor = row;
-		row_change(-steps); /* the wheel up raises */
+		if (!switch_item(items[row])) {
+			row_change(-steps); /* the wheel up raises */
+		}
 		box_redraw();
 	}
 }

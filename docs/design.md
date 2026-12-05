@@ -1935,7 +1935,9 @@ not read by tw: a block per set of screens plugged in together, a line per
 screen (name, on or off, mode, scale, place, between tabs). A screen goes by
 `<make> <model> <serial>`, as `monitors` in `machines.h` names it, so a
 monitor is known at any connector and through a dock; one without a make
-and model by its connector. `--apply` finds the block whose screens are
+and model by its connector, and of two plugged in that would be called the
+same (a model that gives no serial) each has its connector added
+(`ids.c`). `--apply` finds the block whose screens are
 exactly those plugged in and sends it if the screens differ from it; a mode
 the screen no longer offers keeps the one it has. Keeping a change writes
 that block anew and leaves the others; the file is replaced whole
@@ -2025,6 +2027,10 @@ to the compositor, whose process the Wayland socket names
 Return, or a click, a second time. Return held down does not count as the
 second, and the question is dropped as soon as anything else is turned to:
 another key, a click on another row, the wheel.
+
+**The wheel** goes down a list. On the first page it changes what is under
+the pointer, as Left and Right do, but switches nothing on or off (Wi-Fi,
+Bluetooth, the microphone): a wheel passes over rows it does not mean.
 
 ## Notifications: tw-notify
 

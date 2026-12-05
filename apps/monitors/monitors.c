@@ -36,6 +36,7 @@
 #include "file.h"
 #include "box.h"
 #include "config.h"
+#include "ids.h"
 #include "draw.h"
 #include "say.h"
 #include "wlr-output-management-unstable-v1-client-protocol.h"
@@ -77,15 +78,15 @@ static size_t screen_count;
 static uint32_t serial; /* of the compositor's last word on the screens */
 static bool heard;      /* it has said how they all are, once */
 
-/* How the screen is saved: "<make> <model> <serial>", the same as tw names it
- * in machines.h, or its connector if it gives no make and model. */
+/* How the screen is saved (ids.h). */
 static void screen_id(const struct screen *screen, char *id, size_t size) {
-	if (screen->make[0] != '\0' && screen->model[0] != '\0') {
-		snprintf(id, size, "%s %s%s%s", screen->make, screen->model,
-			screen->serial[0] != '\0' ? " " : "", screen->serial);
-	} else {
-		snprintf(id, size, "%s", screen->name);
+	bool twin = false;
+	for (size_t i = 0; i < screen_count; i++) {
+		const struct screen *other = &screens[i];
+		twin = twin || (other != screen && !other->gone && strcmp(other->make, screen->make) == 0 &&
+			strcmp(other->model, screen->model) == 0 && strcmp(other->serial, screen->serial) == 0);
 	}
+	monitor_id(id, size, screen->make, screen->model, screen->serial, screen->name, twin);
 }
 
 /* A screen that was off when tw-monitors started has told it neither a scale
@@ -650,6 +651,9 @@ static int mode_order(const void *a, const void *b) {
 
 /* Changes the picked screen's setting on the current row by `by`. */
 static void row_change(int by) {
+	if (screen_count == 0) {
+		return; /* every screen has gone while the box was up */
+	}
 	struct screen *screen = &screens[picked];
 	struct setting *wanted = &screen->wanted;
 	long place = place_now();

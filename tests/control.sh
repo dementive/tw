@@ -193,6 +193,20 @@ press Return Return
 wait_until "systemctl reboot to be run" was_run "systemctl reboot"
 wait_until "the box to go" gone "$box"
 
+# The wheel over what is only on or off does not switch it: a list scrolled
+# past Bluetooth must not turn it off, nor mute the microphone.
+control w
+expect_row w "Microphone: muted"
+pointer_to 640 276 # Bluetooth, the third row
+press wheel:1 wheel:1
+pointer_to 640 360 # the microphone, the sixth
+press wheel:1
+sleep 0.3
+! was_run "tw-bluetooth off" || fail "the wheel switched Bluetooth off"
+row w "Microphone: muted" || fail "the wheel unmuted the microphone"
+press Escape
+wait_until "the box to go" gone "$box"
+
 # Lock needs one Return and locks through the locker.
 control b
 press Up Up Up Up Up Up Up Up Up Up Up Up
@@ -248,6 +262,15 @@ wait_until "the box to go" gone "$box"
 expect_state two "$on" "Return on a window to go to it, on its workspace"
 expect_state one "suspended=1" "the workspace it was on to be left"
 expect_keyboard two enter "the window to have the keyboard once the box is gone"
+# The wheel over a list goes down it, wherever the pointer is.
+control scrolled
+press Return Up Up Up
+pointer_to 640 220 # the first row of the list
+press wheel:1 wheel:1 wheel:1 Return
+wait_until "the box to go" gone "$box"
+expect_state two "$on" "the wheel to have gone down the list to the window on workspace 2"
+press super+1
+expect_state one "$on" "back on workspace 1"
 # A workspace row shows that workspace: workspace 1, which is two rows up.
 control h
 press Return Up Up Up Return
@@ -290,6 +313,27 @@ press Escape
 wait_until "the box to go" gone "$box"
 mv "$run_dir/wpctl.real" "$bin_dir/wpctl"
 mv "$run_dir/brightnessctl.real" "$bin_dir/brightnessctl"
+
+# A status as long as a desktop full of programs makes it: the outputs, which
+# come after the programs, are still found.
+cp "$bin_dir/wpctl" "$run_dir/wpctl.real"
+stand_in wpctl <<EOF
+if [ "\$1" = status ]; then
+	echo 'PipeWire'
+	echo ' └─ Clients:'
+	n=0
+	while [ \$n -lt 400 ]; do
+		echo "        \$n. some program with a long enough name         [1.4.0, user@host, pid:1000]"
+		n=\$((n + 1))
+	done
+fi
+exec "$run_dir/wpctl.real" "\$@"
+EOF
+control long
+wait_until "the outputs to be found in a long status" grep -q '^row Output: ' "$run_dir/long.log"
+press Escape
+wait_until "the box to go" gone "$box"
+mv "$run_dir/wpctl.real" "$bin_dir/wpctl"
 
 # --- Programs that hang -------------------------------------------------------
 cp "$bin_dir/wpctl" "$run_dir/wpctl.real"

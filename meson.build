@@ -421,6 +421,7 @@ if apps_draw
 		'apps/common/seat.c',
 		'apps/common/surface.c',
 		'apps/monitors/monitors.c',
+		'apps/monitors/ids.c',
 		'apps/common/box.c',
 		'apps/common/draw.c',
 		app_protocols,
@@ -735,6 +736,14 @@ test('control-parse', executable(
 	'tests/control_test.c',
 	'apps/control/parse.c',
 	include_directories: 'apps/control',
+))
+
+# What tw-monitors calls a screen in the file it keeps.
+test('monitors-ids', executable(
+	'monitors-ids-test',
+	'tests/monitors_test.c',
+	'apps/monitors/ids.c',
+	include_directories: 'apps/monitors',
 ))
 
 # The D-Bus messages of tw-notify: reading ones that are cut short or wrong.

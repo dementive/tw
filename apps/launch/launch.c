@@ -25,6 +25,7 @@
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>
+#include <limits.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -297,14 +298,21 @@ static void uses_read(void) {
 	if (stream == NULL) {
 		return;
 	}
-	int uses;
-	char id[1024];
-	while (fscanf(stream, "%d %1023s", &uses, id) == 2) {
-		struct entry *entry = entry_find(id);
-		if (entry != NULL && uses > 0) {
-			entry->uses = uses;
+	char *line = NULL;
+	size_t size = 0;
+	while (getline(&line, &size, stream) >= 0) {
+		line[strcspn(line, "\n")] = '\0';
+		char *id;
+		long uses = strtol(line, &id, 10);
+		if (id == line || *id != ' ' || uses <= 0 || uses > INT_MAX) {
+			continue;
+		}
+		struct entry *entry = entry_find(id + 1); /* the rest of the line: a name may have spaces */
+		if (entry != NULL) {
+			entry->uses = (int)uses;
 		}
 	}
+	free(line);
 	fclose(stream);
 }
 
