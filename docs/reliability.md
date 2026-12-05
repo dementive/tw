@@ -156,10 +156,11 @@ Bugs:
 
 ## 7. Lock and notify
 
-- [ ] Keys typed while PAM checks are lost, and a hung check cannot be given
+- [x] Keys typed while PAM checks are lost, and a hung check cannot be given
       up (`lock.c:687`)
-- [ ] A notification does not wake the screen while another is up
-      (`layer.c:181`)
+- [x] A notification does not wake the screen while another is up
+      (`layer.c:181`). Seen by its list growing; with `max_shown` up and one
+      of the same height replacing the oldest, it does not
 
 ## 8. Control, launch, monitors
 

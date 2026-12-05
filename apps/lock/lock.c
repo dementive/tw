@@ -2,7 +2,8 @@
  * tw-lock: the lock screen, a client of ext-session-lock-v1 (tw's half is in
  * src/lock.c). It covers every screen with a black picture and a box in the
  * middle, takes the password, and asks PAM to check it. Nothing else runs:
- * no timer, no animation, no helper but a child that waits for PAM's answer.
+ * no animation, no helper but a child that waits for PAM's answer, and no
+ * timer but the one that limits how long that answer is waited for.
  *
  * The password is checked against a PAM service by name (config.h): the
  * machine's own stack, the same one a console login uses. It runs in a child
@@ -34,6 +35,7 @@
 #include <sys/random.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/timerfd.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <wayland-client.h>
@@ -73,8 +75,11 @@ static bool locked;   /* the compositor sent the locked event */
 static bool running;
 static bool refused;  /* the compositor said finished before locking */
 
-/* The password is with PAM, and keys wait for its answer. */
+/* A password is with PAM. What is typed meanwhile is the next attempt, kept
+ * until the answer: nothing of it is lost, and the box does not change. */
 static bool checking;
+static size_t checked_characters; /* of the password being checked */
+static bool entered_ahead;        /* ...and Return has been pressed on the next one */
 static bool granted;  /* the password was right before tw had said "locked" */
 
 static char password[max_password + 1];
@@ -85,9 +90,11 @@ static size_t animal = LENGTH(animals); /* which of animals[] the box draws; non
 /* The check under way, one child per attempt. */
 static int auth_fd = -1;
 static pid_t auth_pid = -1;
+static int check_timer = -1; /* made for the first check, armed only during one */
 
 static void redraw(void);
 static void auth_start(void);
+static void password_clear(void);
 
 /* --- The picture ------------------------------------------------------------- */
 
@@ -295,7 +302,7 @@ static void draw_screen(struct screen *screen) {
 		}
 		columns = cells > columns ? cells : columns;
 	}
-	size_t characters = password_characters();
+	size_t characters = checking ? checked_characters : password_characters();
 	size_t shown = characters >= whole ? dots : dots * characters / whole;
 
 	int dot = screen_px(screen, dot_size);
@@ -510,6 +517,22 @@ static int pam_check(const char *typed) {
 	return status;
 }
 
+static void check_timer_set(int seconds) {
+	if (check_timer < 0) {
+		check_timer = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC);
+	}
+	if (check_timer >= 0) {
+		const struct itimerspec spec = {.it_value = {.tv_sec = seconds}};
+		timerfd_settime(check_timer, 0, &spec, NULL);
+	}
+}
+
+static int check_limit(void) {
+	/* Shorter for the tests, which have a PAM stack of their own. */
+	const char *test = getenv("TW_LOCK_PAM_CONFDIR") != NULL ? getenv("TW_LOCK_CHECK_SECONDS") : NULL;
+	return test != NULL && atoi(test) > 0 ? atoi(test) : check_seconds;
+}
+
 static void auth_start(void) {
 	int fds[2];
 	if (pipe2(fds, O_CLOEXEC) != 0) {
@@ -525,6 +548,7 @@ static void auth_start(void) {
 	}
 	if (pid == 0) {
 		close(fds[0]);
+		setpgid(0, 0); /* what PAM starts goes with it, should it be given up */
 		/* The password is a copy from the fork; it does not leave this
 		 * process, and it goes before the process does. */
 		int status = pam_check(password);
@@ -534,16 +558,43 @@ static void auth_start(void) {
 		explicit_bzero(password, sizeof(password));
 		_exit(0);
 	}
+	setpgid(pid, pid); /* by whichever gets there first */
 	close(fds[1]);
 	auth_fd = fds[0];
 	auth_pid = pid;
+	checked_characters = password_characters();
 	checking = true;
+	entered_ahead = false;
+	password_clear(); /* the child has it; from here on, the next one */
+	check_timer_set(check_limit());
 	say("checking");
 }
 
 static void password_accepted(void) {
 	say("unlocked");
 	unlock();
+}
+
+/* The child is done with, answered or not. */
+static void auth_end(void) {
+	close(auth_fd);
+	auth_fd = -1;
+	while (waitpid(auth_pid, NULL, 0) < 0 && errno == EINTR) {
+	}
+	auth_pid = -1;
+	check_timer_set(0);
+}
+
+static void auth_refused(int status) {
+	say("authentication failed: %d", status);
+	/* Wrong or not, the animal is gone: that is how the screen says so. */
+	checking = false;
+	animal_pick();
+	redraw();
+	if (entered_ahead && password_length > 0) {
+		auth_start();
+		redraw();
+	}
 }
 
 static void auth_ready(void) {
@@ -559,31 +610,34 @@ static void auth_ready(void) {
 		}
 		got += (size_t)n;
 	}
-	close(auth_fd);
-	auth_fd = -1;
-	while (waitpid(auth_pid, NULL, 0) < 0 && errno == EINTR) {
-	}
-	auth_pid = -1;
-	size_t typed = password_characters();
-	explicit_bzero(password, sizeof(password));
-	password_length = 0;
+	auth_end();
 
 	if (got == sizeof(status) && status == PAM_SUCCESS) {
-		whole_save(typed);
+		password_clear();
+		whole_save(checked_characters);
 		/* Unlocking what tw has not yet called locked is a protocol
 		 * error, which would leave the session locked: run() does it once
-		 * tw has. Still "checking" meanwhile, so no more keys are taken. */
+		 * tw has. Still "checking" meanwhile, and no more keys are taken. */
 		granted = true;
 		if (locked) {
 			password_accepted();
 		}
 		return;
 	}
-	say("authentication failed: %d", status);
-	/* Wrong or not, the animal is gone: that is how the screen says so. */
-	checking = false;
-	animal_pick();
-	redraw();
+	auth_refused(got == sizeof(status) ? status : -1);
+}
+
+/* It has taken too long: ended, with whatever it had started. */
+static void auth_timeout(void) {
+	uint64_t fired;
+	if (read(check_timer, &fired, sizeof(fired)) != sizeof(fired) || auth_pid <= 0) {
+		return;
+	}
+	say("check timed out");
+	kill(-auth_pid, SIGKILL);
+	kill(auth_pid, SIGKILL);
+	auth_end();
+	auth_refused(-1);
 }
 
 /* --- Keys -------------------------------------------------------------------- */
@@ -613,21 +667,32 @@ static void password_clear(void) {
 	password_length = 0;
 }
 
+/* The box shows what is typed, unless a check has its attention. */
+static void typed_changed(void) {
+	if (!checking) {
+		redraw();
+	}
+}
+
 static void key_handle(xkb_keysym_t sym, const char *text, bool ctrl) {
-	if (checking) {
-		/* The check has the password; nothing more until it answers. */
-		return;
+	if (granted || (entered_ahead && sym != XKB_KEY_Escape)) {
+		return; /* it is unlocking, or the next attempt is complete */
 	}
 	switch (sym) {
 	case XKB_KEY_Return:
 	case XKB_KEY_KP_Enter:
 		if (password_length > 0) {
-			auth_start();
+			if (checking) {
+				entered_ahead = true;
+			} else {
+				auth_start();
+			}
 		}
 		return;
 	case XKB_KEY_Escape:
 		password_clear();
-		redraw();
+		entered_ahead = false;
+		typed_changed();
 		return;
 	case XKB_KEY_BackSpace:
 		if (ctrl) {
@@ -635,21 +700,21 @@ static void key_handle(xkb_keysym_t sym, const char *text, bool ctrl) {
 		} else {
 			password_erase_character();
 		}
-		redraw();
+		typed_changed();
 		return;
 	default:
 		break;
 	}
 	if (ctrl && (sym == XKB_KEY_u || sym == XKB_KEY_U)) {
 		password_clear();
-		redraw();
+		typed_changed();
 		return;
 	}
 	if (!ctrl && text[0] != '\0' && password_length + strlen(text) <= max_password) {
 		memcpy(password + password_length, text, strlen(text));
 		password_length += strlen(text);
 		password[password_length] = '\0';
-		redraw();
+		typed_changed();
 	}
 }
 
@@ -757,6 +822,7 @@ static int run(void) {
 			{wl_display_get_fd(display), POLLIN, 0},
 			{keys_fd(), POLLIN, 0},
 			{auth_fd, POLLIN, 0},
+			{check_timer, POLLIN, 0},
 		};
 		if (poll(fds, LENGTH(fds), -1) < 0) {
 			if (errno == EINTR) {
@@ -777,6 +843,8 @@ static int run(void) {
 		/* A check that died without an answer closes the pipe: no POLLIN. */
 		if (fds[2].revents != 0 && auth_fd >= 0) {
 			auth_ready();
+		} else if ((fds[3].revents & POLLIN) != 0 && auth_fd >= 0) {
+			auth_timeout();
 		}
 	}
 	return 0;
@@ -865,9 +933,13 @@ out:
 	}
 	if (auth_pid > 0) {
 		/* Waiting for PAM would hold a session that is already leaving. */
+		kill(-auth_pid, SIGKILL);
 		kill(auth_pid, SIGKILL);
 		while (waitpid(auth_pid, NULL, 0) < 0 && errno == EINTR) {
 		}
+	}
+	if (check_timer >= 0) {
+		close(check_timer);
 	}
 	explicit_bzero(password, sizeof(password));
 	if (session_lock != NULL) {

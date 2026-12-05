@@ -30,6 +30,9 @@ pw=
 read -r pw || true
 # "die": the process asking PAM goes without an answer, as a crash would.
 [ "$pw" != "die" ] || kill -9 "$PPID"
+# "slow": refused, after a while; "hang": no answer in any time a test waits.
+[ "$pw" != "slow" ] || sleep 1
+[ "$pw" != "hang" ] || exec sleep 60
 [ "$pw" = "secret" ]
 EOF
 chmod +x "$check"
@@ -167,6 +170,39 @@ wait "$locker_pid" || fail "tw-lock did not exit cleanly after unlocking early"
 screens 60000
 kill "$last_client_pid_b"
 expect_state a "activated=1 suspended=0" "the window to come back after an early password"
+
+# --- Keys while a check is under way --------------------------------------------
+# They are the next attempt, Return and all, not lost: here the password typed
+# over a slow refusal unlocks as soon as that is in. Esc forgets what was typed
+# meanwhile.
+start_locker meanwhile
+wait_until "tw-lock to lock" grep -qx locked "$run_dir/meanwhile.log"
+expect_line meanwhile keyboard "tw-lock to have the keyboard"
+press s l o w Return
+expect_line meanwhile checking "the slow password to be checked"
+press x x Escape s e c r e t Return
+expect_line meanwhile unlocked "what was typed during the check to unlock"
+[ "$(grep -c '^authentication failed' "$run_dir/meanwhile.log")" = 1 ] ||
+	fail "not one refusal before it unlocked: $(cat "$run_dir/meanwhile.log")"
+wait_until "tw-lock to go" locker_gone "$locker_pid"
+expect_state a "activated=1 suspended=0" "the window to come back"
+
+# --- A check that never answers --------------------------------------------------
+# It is given up after a while (30 s; two in this test), and the next password
+# is checked as usual.
+export TW_LOCK_CHECK_SECONDS=2
+start_locker hung
+unset TW_LOCK_CHECK_SECONDS
+wait_until "tw-lock to lock" grep -qx locked "$run_dir/hung.log"
+expect_line hung keyboard "tw-lock to have the keyboard"
+press h a n g Return
+expect_line hung "check timed out" "a check with no answer to be given up"
+expect_line hung "authentication failed: -1" "it to count as refused"
+press s e c r e t Return
+expect_line hung unlocked "the password to unlock after a check that hung"
+wait_until "tw-lock to go" locker_gone "$locker_pid"
+wait "$locker_pid" || fail "tw-lock did not exit cleanly after a check that hung"
+expect_state a "activated=1 suspended=0" "the window to come back"
 
 # --- A second locker -----------------------------------------------------------
 # The test client holds the lock, so tw-lock is refused; it leaves without

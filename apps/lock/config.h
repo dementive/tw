@@ -20,6 +20,9 @@ enum {
 	 * (in $XDG_STATE_HOME/tw-lock, readable by the user only) and uses that. */
 	animal_keys = 12,
 	max_password = 256, /* bytes; what does not fit is not taken */
+	/* A check that has not answered by then (a network login with no network,
+	 * a module waiting for hardware) is given up, and the next one made. */
+	check_seconds = 30,
 };
 
 /* Colours, as 0xRRGGBB; the box is tw-control's. */

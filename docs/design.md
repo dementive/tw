@@ -667,7 +667,9 @@ timestamp, and when the timer fires it does what is due and sleeps until
 the next thing is. A notification turns the screen back on for another
 `blank_after_seconds` (`idle_wake()`, from `layer.c`: a surface on the top
 or overlay layer that does not ask for the keyboard, as `tw-notify` and
-mako draw, at its first commit). It is not input: locking counts from the
+mako draw, at its first commit, and again when it asks to be taller, which
+is what another notification does to a list already up; one leaving makes it
+shorter and wakes nothing). It is not input: locking counts from the
 last input alone, so notifications never keep an empty desk
 unlocked, and the screen's own clock counts from whichever came later. A
 launcher asks for the keyboard and comes from input anyway. A locker that
@@ -1062,7 +1064,11 @@ child of its own, one child per attempt, which writes PAM's answer to a
 pipe and exits; a child that dies without writing one closes the pipe, which
 is a check that failed. That is what keeps the box drawing and reading keys through
 PAM's failure delay (`FAIL_DELAY` in `/etc/login.defs`, three seconds
-here). The password is not checked while it is empty, and both processes
+here). **What is typed meanwhile is the next attempt**, Return and all, so
+that a password typed again before the refusal is in is not half lost; the
+box does not change for it until then, and Esc forgets it. A check with no
+answer in 30 seconds (`check_seconds`: a network login with no network) is
+ended, with what it started, and counts as refused. The password is not checked while it is empty, and both processes
 wipe their copy once the answer is in; on success tw-lock sends
 `unlock_and_destroy` and waits for the server to take it, as the protocol
 asks before a client leaves. A password right before tw has said `locked`
@@ -1070,8 +1076,8 @@ asks before a client leaves. A password right before tw has said `locked`
 unlock sooner is a protocol error that would end the locker with the session
 locked.
 
-Nothing runs between keystrokes: no timer, no repaint, no process but the
-locker. A key redraws each screen with a fresh picture. That picture is the
+Nothing runs between keystrokes: no timer (the one that limits a check is
+armed only during it), no repaint, no process but the locker. A key redraws each screen with a fresh picture. That picture is the
 cost while locked: one buffer per screen as large as the screen at its
 scale, and nothing else. A screen that appears while locked gets its lock
 surface when the compositor announces it.
