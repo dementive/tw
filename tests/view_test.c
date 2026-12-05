@@ -464,9 +464,6 @@ static void pictures(void) {
 		{"a.avif", "HEIF", fixture_avif, sizeof(fixture_avif)},
 		{"a.heic", "HEIF", fixture_heic, sizeof(fixture_heic)},
 #endif
-#ifdef HAVE_JXL
-		{"a.jxl", "JPEG XL", fixture_jxl, sizeof(fixture_jxl)},
-#endif
 	};
 	for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
 		write_file(root, files[i].name, files[i].data, files[i].size);
@@ -540,7 +537,20 @@ static void pictures(void) {
 			decoded_free(&d);
 		}
 	}
-	/* SVG and the rest go through programs; only where they are. */
+	/* SVG, JPEG XL and the rest go through programs; only where they are. */
+	if (in_path("ffmpeg")) {
+		write_file(root, "a.jxl", fixture_jxl, sizeof(fixture_jxl));
+		snprintf(path, sizeof(path), "%s/a.jxl", root);
+		CHECK(decode_supported(path));
+		if (decode_file(path, &d, error, sizeof(error))) {
+			check_marker(&d, "a.jxl");
+			CHECK(d.frames == 1 && !d.alpha && strcmp(d.format, "JPEG XL") == 0);
+			decoded_free(&d);
+		} else {
+			fprintf(stderr, "a.jxl: %s\n", error);
+			failures++;
+		}
+	}
 	if (in_path("rsvg-convert")) {
 		static const char svg[] = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"10\"><rect width=\"20\" height=\"10\" fill=\"red\"/></svg>";
 		write_file(root, "a.svg", svg, strlen(svg));

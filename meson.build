@@ -317,7 +317,6 @@ view_formats = {
 	'HAVE_JPEG': ['libjpeg'],
 	'HAVE_WEBP': ['libwebp', 'libwebpdemux'],
 	'HAVE_HEIF': ['libheif'],
-	'HAVE_JXL': ['libjxl'],
 	'HAVE_RAW': ['libraw'],
 	'HAVE_MPV': ['mpv'],
 	'HAVE_MD4C': ['md4c'],

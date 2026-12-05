@@ -28,9 +28,6 @@
 #ifdef HAVE_HEIF
 #include <libheif/heif.h>
 #endif
-#ifdef HAVE_JXL
-#include <jxl/decode.h>
-#endif
 #ifdef HAVE_RAW
 #include <libraw/libraw.h>
 #endif
@@ -250,7 +247,7 @@ static bool decode_svg(const char *path, struct decoded *d, char *error, size_t 
 static bool decode_ffmpeg(const char *path, struct decoded *d, const char *format, char *error, size_t error_length) {
 	size_t size;
 	unsigned char *png = command_output((char *[]){"ffmpeg", "-v", "error", "-i", (char *)path, "-frames:v", "1",
-		"-f", "image2pipe", "-c:v", "png", "-", NULL}, &size);
+		"-f", "image2pipe", "-c:v", "png", "-compression_level", "1", "-", NULL}, &size);
 	if (png == NULL) {
 		fail(error, error_length, "Nothing here reads this picture (ffmpeg did not either)");
 		return false;
@@ -559,65 +556,6 @@ out:
 }
 #endif
 
-/* --- JPEG XL ------------------------------------------------------------------------------------------ */
-
-#ifdef HAVE_JXL
-static bool decode_jxl(const unsigned char *data, size_t size, struct decoded *d, char *error, size_t error_length) {
-	JxlDecoder *decoder = JxlDecoderCreate(NULL);
-	if (decoder == NULL) {
-		fail(error, error_length, "Out of memory");
-		return false;
-	}
-	JxlDecoderSubscribeEvents(decoder, JXL_DEC_BASIC_INFO | JXL_DEC_FULL_IMAGE);
-	JxlDecoderSetInput(decoder, data, size);
-	JxlDecoderCloseInput(decoder);
-	JxlPixelFormat format = {4, JXL_TYPE_UINT8, JXL_NATIVE_ENDIAN, 0};
-	uint8_t *rgba = NULL;
-	size_t rgba_size = 0;
-	int w = 0, h = 0;
-	bool ok = false;
-	for (;;) {
-		JxlDecoderStatus status = JxlDecoderProcessInput(decoder);
-		if (status == JXL_DEC_BASIC_INFO) {
-			JxlBasicInfo info;
-			if (JxlDecoderGetBasicInfo(decoder, &info) != JXL_DEC_SUCCESS) {
-				break;
-			}
-			w = (int)info.xsize;
-			h = (int)info.ysize;
-			snprintf(d->depth, sizeof(d->depth), "%u bits", info.bits_per_sample);
-		} else if (status == JXL_DEC_NEED_IMAGE_OUT_BUFFER) {
-			if (w <= 0 || h <= 0 || (long long)w * h > pixels_max ||
-					JxlDecoderImageOutBufferSize(decoder, &format, &rgba_size) != JXL_DEC_SUCCESS) {
-				break;
-			}
-			rgba = malloc(rgba_size);
-			if (rgba == NULL || JxlDecoderSetImageOutBuffer(decoder, &format, rgba, rgba_size) != JXL_DEC_SUCCESS) {
-				break;
-			}
-		} else if (status == JXL_DEC_FULL_IMAGE) {
-			ok = rgba != NULL && allocate(d, w, h, 1, error, error_length);
-			if (ok) {
-				for (size_t i = 0; i < (size_t)w * (size_t)h; i++) {
-					d->pixels[i] = (uint32_t)rgba[i * 4 + 3] << 24 | (uint32_t)rgba[i * 4] << 16 |
-						(uint32_t)rgba[i * 4 + 1] << 8 | rgba[i * 4 + 2];
-				}
-			}
-			break;
-		} else if (status == JXL_DEC_SUCCESS || status == JXL_DEC_ERROR || status == JXL_DEC_NEED_MORE_INPUT) {
-			break;
-		}
-	}
-	free(rgba);
-	JxlDecoderDestroy(decoder);
-	if (!ok && error[0] == '\0') {
-		fail(error, error_length, "Not a JPEG XL it can read");
-	}
-	snprintf(d->format, sizeof(d->format), "JPEG XL");
-	return ok;
-}
-#endif
-
 /* --- Camera RAW -------------------------------------------------------------------------------------- */
 
 #ifdef HAVE_RAW
@@ -763,14 +701,9 @@ bool decode_file(const char *path, struct decoded *d, char *error, size_t error_
 #endif
 		tried = true;
 	} else if ((got >= 2 && head[0] == 0xff && head[1] == 0x0a) || (got >= 12 && memcmp(head, "\0\0\0\fJXL \r\n\x87\n", 12) == 0)) {
-#ifdef HAVE_JXL
-		size_t size;
-		unsigned char *data = read_file(path, &size, error, error_length);
-		ok = data != NULL && decode_jxl(data, size, d, error, error_length);
-		free(data);
-#else
-		fail(error, error_length, "This build has no JPEG XL support");
-#endif
+		/* Through ffmpeg, not libjxl: that library changes name with every release, and
+		 * one tw-view linked would keep all of it from starting after a system update. */
+		ok = decode_ffmpeg(path, d, "JPEG XL", error, error_length);
 		tried = true;
 	}
 	if (!tried) {

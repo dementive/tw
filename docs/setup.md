@@ -373,8 +373,8 @@ selected file inside its window (arrows go through the folder, Escape or
 Space closes, Enter opens a window of its own), and `tw-view file` is the
 window on its own, with the other files of the folder one arrow key away. Each
 format needs its library at build time, and one that is not there is left out
-of the build: `libjpeg-turbo libwebp libheif libjxl libraw giflib mpv md4c` (mpv for video and sound, md4c for Markdown as a page: without it a Markdown file is shown as its source). SVG
-needs `librsvg` (`rsvg-convert`) and the formats ffmpeg reads (BMP, TIFF,
+of the build: `libjpeg-turbo libwebp libheif libraw giflib mpv md4c` (mpv for video and sound, md4c for Markdown as a page: without it a Markdown file is shown as its source). SVG
+needs `librsvg` (`rsvg-convert`), and JPEG XL and the other formats ffmpeg reads (BMP, TIFF,
 ICO...) need `ffmpeg`, both at run time. To make it open pictures and text
 (it takes them from Firefox):
 
@@ -591,6 +591,7 @@ same command silences it.
 | tw exits or will not start | run `tw-session` from a text console: what it prints stays on screen. `tw -d` logs everything |
 | a key does nothing | its program is not installed (the table in part 1); `tw -d` logs "not installed" |
 | the session is locked and no lock screen comes | any key starts the locker again. If none comes, `tw-lock` is failing: what it says is on the console tw was started from. To get back in, go to another console (Ctrl+Alt+F3), log in and run `XDG_RUNTIME_DIR="/run/user/$(id -u)" WAYLAND_DISPLAY=wayland-1 tw-lock` (the socket tw logged at start, `ls $XDG_RUNTIME_DIR`), then go back and type your password: any working locker can take over a lock that has none |
+| after a system update, Space in `tw-files` says "Quick Look could not start tw-view", or another of tw's programs does not start | a library it was built against changed its name: running the program from a terminal names it (`error while loading shared libraries`). Build again (`meson compile -C build-release`; if that does not reconfigure by itself, `meson setup --wipe build-release`) and install |
 | the lock screen says "Cannot authenticate" | PAM refused for a reason other than a wrong password; the modules' messages are on the console tw was started from and in the journal. The stack is `/etc/pam.d/login`, as for a console login |
 | Xwayland keeps running | [Keep the shell from starting Xwayland](system.md#keep-the-shell-from-starting-xwayland) |
 | the NVIDIA GPU will not go off | `tw-gpu`, then `journalctl -b -u tw-gpu@off` names who has it open |

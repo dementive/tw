@@ -1575,13 +1575,16 @@ No part of it runs while nothing happens.
 
 **Pictures** (`pic.c`, `decode.c`, `exif.c`). PNG, JPEG (libjpeg-turbo; CMYK
 too), WebP and animated WebP, GIF (frames composed with their disposal),
-HEIC and AVIF (libheif), JPEG XL (libjxl, the first frame), camera RAW
-(libraw: the preview the camera kept if it is over a megapixel, else a
-half-size development), SVG (`rsvg-convert`, drawn 2048 wide so zooming in
-has pixels), and what ffmpeg reads of the rest (BMP, TIFF, ICO, TGA, DDS,
-EXR, PSD, JPEG 2000...). A library that is not there only turns its format
-off (`HAVE_*` in `meson.build`). The picture is always turned upright by its
-Exif (or the format's own flip) and handed on as frames of `0xAARRGGBB`.
+HEIC and AVIF (libheif), camera RAW (libraw: the preview the camera kept if
+it is over a megapixel, else a half-size development), SVG (`rsvg-convert`,
+drawn 2048 wide so zooming in has pixels), and what ffmpeg reads of the rest
+(JPEG XL, the first frame; BMP, TIFF, ICO, TGA, DDS, EXR, PSD, JPEG 2000...).
+A library that is not there when tw is built only turns its format off
+(`HAVE_*` in `meson.build`). One that changes its name afterwards keeps the
+whole viewer from starting, until tw is built again; libjxl does with every
+release, so JPEG XL goes through the `ffmpeg` program, which the system
+rebuilds along with it. The picture is always turned upright by its Exif (or
+the format's own flip) and handed on as frames of `0xAARRGGBB`.
 
 **A decoder runs in a child**, a fork of the viewer that closes every
 descriptor but its end of a socketpair and dies with its parent
