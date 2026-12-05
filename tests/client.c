@@ -111,6 +111,10 @@
  *   --confine-pointer  a window that confines the pointer to its top left
  *                      100x100 pixels ("pointer confined" / "unconfined")
  *
+ * Setting screens, then exiting:
+ *   --refresh <mHz>    every screen, headless ones being 1280x720, to draw at
+ *                      that rate, 1000 being once a second
+ *
  * Without a Wayland connection, for the X11 socket tests:
  *   --x11 <path|abstract> <:N>   connects to X11 display N the way an X11
  *                      client would, by socket file or by abstract name, and
@@ -155,6 +159,7 @@
 #include "tearing-control-v1-client-protocol.h"
 #include "tw-windows-v1-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
+#include "wlr-output-management-unstable-v1-client-protocol.h"
 #include "xdg-activation-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
@@ -1158,6 +1163,92 @@ static const struct wl_registry_listener registry_listener = {
 	.global_remove = registry_global_remove,
 };
 
+/* --- Screens ------------------------------------------------------------------ */
+
+static struct zwlr_output_head_v1 *heads[8];
+static size_t head_count;
+static uint32_t heads_serial;
+static int heads_answer; /* 1 applied, -1 refused */
+
+static void heads_head(void *data, struct zwlr_output_manager_v1 *manager,
+		struct zwlr_output_head_v1 *head) {
+	if (head_count < sizeof(heads) / sizeof(heads[0])) {
+		heads[head_count++] = head;
+	}
+}
+
+static void heads_done(void *data, struct zwlr_output_manager_v1 *manager, uint32_t serial) {
+	heads_serial = serial;
+}
+
+static void heads_finished(void *data, struct zwlr_output_manager_v1 *manager) {
+}
+
+static const struct zwlr_output_manager_v1_listener heads_listener = {
+	.head = heads_head,
+	.done = heads_done,
+	.finished = heads_finished,
+};
+
+static void heads_succeeded(void *data, struct zwlr_output_configuration_v1 *configuration) {
+	heads_answer = 1;
+}
+
+static void heads_refused(void *data, struct zwlr_output_configuration_v1 *configuration) {
+	heads_answer = -1;
+}
+
+static const struct zwlr_output_configuration_v1_listener configuration_listener = {
+	.succeeded = heads_succeeded,
+	.failed = heads_refused,
+	.cancelled = heads_refused,
+};
+
+static void manager_global(void *data, struct wl_registry *registry, uint32_t name,
+		const char *interface, uint32_t version) {
+	if (strcmp(interface, zwlr_output_manager_v1_interface.name) == 0) {
+		struct zwlr_output_manager_v1 **manager = data;
+		*manager = wl_registry_bind(registry, name, &zwlr_output_manager_v1_interface, 1);
+		zwlr_output_manager_v1_add_listener(*manager, &heads_listener, NULL);
+	}
+}
+
+static void manager_global_remove(void *data, struct wl_registry *registry, uint32_t name) {
+}
+
+static const struct wl_registry_listener manager_listener = {
+	.global = manager_global,
+	.global_remove = manager_global_remove,
+};
+
+static int refresh_set(int millihertz) {
+	struct wl_display *connection = wl_display_connect(NULL);
+	if (connection == NULL) {
+		return 1;
+	}
+	struct zwlr_output_manager_v1 *manager = NULL;
+	struct wl_registry *registry = wl_display_get_registry(connection);
+	wl_registry_add_listener(registry, &manager_listener, &manager);
+	wl_display_roundtrip(connection);
+	wl_display_roundtrip(connection);
+	if (manager == NULL || head_count == 0) {
+		return 1;
+	}
+	struct zwlr_output_configuration_v1 *configuration =
+		zwlr_output_manager_v1_create_configuration(manager, heads_serial);
+	zwlr_output_configuration_v1_add_listener(configuration, &configuration_listener, NULL);
+	for (size_t i = 0; i < head_count; i++) {
+		zwlr_output_configuration_head_v1_set_custom_mode(
+			zwlr_output_configuration_v1_enable_head(configuration, heads[i]), 1280, 720, millihertz);
+	}
+	zwlr_output_configuration_v1_apply(configuration);
+	while (heads_answer == 0 && wl_display_dispatch(connection) >= 0) {
+	}
+	/* Not by returning: the heads and their modes go with the process, and
+	 * are not worth a listener each to be told apart from leaks. */
+	_exit(heads_answer == 1 ? 0 : 1);
+}
+
 /* --- X11 sockets ------------------------------------------------------------ */
 
 static int x11_client(const char *kind, const char *display_name) {
@@ -1282,6 +1373,9 @@ static const struct zwp_keyboard_shortcuts_inhibitor_v1_listener shortcuts_liste
 int main(int argc, char *argv[]) {
 	const char *mode = argc > 1 ? argv[1] : "";
 
+	if (strcmp(mode, "--refresh") == 0 && argc == 3) {
+		return refresh_set(atoi(argv[2]));
+	}
 	if (strcmp(mode, "--x11") == 0 && argc == 4) {
 		return x11_client(argv[2], argv[3]);
 	}

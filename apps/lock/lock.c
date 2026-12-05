@@ -96,6 +96,7 @@ static bool refused;  /* the compositor said finished before locking */
 
 /* The password is with PAM, and keys wait for its answer. */
 static bool checking;
+static bool granted;  /* the password was right before tw had said "locked" */
 
 static char password[max_password + 1];
 static size_t password_length;
@@ -604,6 +605,11 @@ static void auth_start(void) {
 	say("checking");
 }
 
+static void password_accepted(void) {
+	say("unlocked");
+	unlock();
+}
+
 static void auth_ready(void) {
 	int status = -1;
 	size_t got = 0;
@@ -628,8 +634,13 @@ static void auth_ready(void) {
 
 	if (got == sizeof(status) && status == PAM_SUCCESS) {
 		whole_save(typed);
-		say("unlocked");
-		unlock();
+		/* Unlocking what tw has not yet called locked is a protocol
+		 * error, which would leave the session locked: run() does it once
+		 * tw has. Still "checking" meanwhile, so no more keys are taken. */
+		granted = true;
+		if (locked) {
+			password_accepted();
+		}
 		return;
 	}
 	say("authentication failed: %d", status);
@@ -958,6 +969,9 @@ static int run(void) {
 		if ((fds[0].revents & POLLIN) != 0 && wl_display_dispatch(display) < 0) {
 			return 1;
 		}
+		if (granted && locked && running) {
+			password_accepted();
+		}
 		uint64_t fired;
 		if ((fds[1].revents & POLLIN) != 0 &&
 				read(repeat_fd, &fired, sizeof(fired)) == sizeof(fired)) {
@@ -965,7 +979,8 @@ static int run(void) {
 				key_from_code(repeat_key);
 			}
 		}
-		if ((fds[2].revents & POLLIN) != 0 && auth_fd >= 0) {
+		/* A check that died without an answer closes the pipe: no POLLIN. */
+		if (fds[2].revents != 0 && auth_fd >= 0) {
 			auth_ready();
 		}
 	}

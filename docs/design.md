@@ -1058,12 +1058,16 @@ The check is PAM's: `pam_service` in `apps/lock/config.h` names the file in
 (swaylock's own file only included it). So the password rules, the failure
 count and the keyring handover are the machine's, not tw's. It runs in a
 child of its own, one child per attempt, which writes PAM's answer to a
-pipe and exits. That is what keeps the box drawing and reading keys through
+pipe and exits; a child that dies without writing one closes the pipe, which
+is a check that failed. That is what keeps the box drawing and reading keys through
 PAM's failure delay (`FAIL_DELAY` in `/etc/login.defs`, three seconds
 here). The password is not checked while it is empty, and both processes
 wipe their copy once the answer is in; on success tw-lock sends
 `unlock_and_destroy` and waits for the server to take it, as the protocol
-asks before a client leaves.
+asks before a client leaves. A password right before tw has said `locked`
+(it says so only once every screen shows the curtain) waits for that: to
+unlock sooner is a protocol error that would end the locker with the session
+locked.
 
 Nothing runs between keystrokes: no timer, no repaint, no process but the
 locker. A key redraws each screen with a fresh picture. That picture is the
@@ -1754,7 +1758,8 @@ closes it and is what it would have been. Changing folder closes it.
 through wlr-output-management, which wlroots implements; tw publishes how
 the outputs are after every change of the layout (`outputs_publish()`) and
 takes or refuses what a program asks (`outputs_configure()`). It takes an
-output on or off, a mode the output offers, a scale and a place; the
+output on or off, a mode the output offers (any size and rate for one that
+offers none: headless, or tw in a window), a scale and a place; the
 transform and the variable refresh rate stay tw's. It refuses anything
 that would leave no output on outside a closed lid, and a mode the output
 does not pass a test commit with. What it takes is kept with the output

@@ -672,6 +672,8 @@ test_client = executable(
 	protocol_code['tearing-control-v1'],
 	client_header['tw-windows-v1'],
 	protocol_code['tw-windows-v1'],
+	client_header['wlr-output-management-unstable-v1'],
+	protocol_code['wlr-output-management-unstable-v1'],
 	dependencies: wayland_client,
 )
 # Lists the windows and records one, the way a screen recorder does.

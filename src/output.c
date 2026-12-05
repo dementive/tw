@@ -891,6 +891,20 @@ static bool outputs_configure(struct tw_server *server,
 			}
 			wlr_output_layout_add(server->output_layout, wlr_output, head->state.x, head->state.y);
 		}
+		/* A screen with no modes of its own (headless, a window) is any
+		 * size and rate asked for. */
+		if (!server->blanked && wl_list_empty(&wlr_output->modes) &&
+				head->state.custom_mode.width > 0 &&
+				(head->state.custom_mode.width != wlr_output->width ||
+				head->state.custom_mode.height != wlr_output->height ||
+				head->state.custom_mode.refresh != wlr_output->refresh)) {
+			struct wlr_output_state state;
+			wlr_output_state_init(&state);
+			wlr_output_state_set_custom_mode(&state, head->state.custom_mode.width,
+				head->state.custom_mode.height, head->state.custom_mode.refresh);
+			done = wlr_output_commit_state(wlr_output, &state) && done;
+			wlr_output_state_finish(&state);
+		}
 		/* A screen that is off for idleness takes its mode when it comes on. */
 		done = done && (server->blanked || ((head->state.mode == NULL ||
 			wlr_output->current_mode == head->state.mode) &&

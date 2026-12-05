@@ -28,6 +28,8 @@ cat >"$check" <<'EOF'
 #!/bin/sh
 pw=
 read -r pw || true
+# "die": the process asking PAM goes without an answer, as a crash would.
+[ "$pw" != "die" ] || kill -9 "$PPID"
 [ "$pw" = "secret" ]
 EOF
 chmod +x "$check"
@@ -88,6 +90,13 @@ wait_until "the wrong password to be refused" \
 last_line_matches a configure "suspended=1" || fail "a wrong password unlocked the session"
 grep -q '^unlocked' "$run_dir/lock.log" && fail "a wrong password unlocked"
 
+# A check that dies without an answer is a check that failed, and the next one
+# is made as usual.
+press d i e Return
+wait_until "the dead check to count as refused" \
+	grep -q '^authentication failed: -1$' "$run_dir/lock.log"
+last_line_matches a configure "suspended=1" || fail "a dead check unlocked the session"
+
 # The right one unlocks, and the window behind comes back.
 press s e c r e t Return
 expect_line lock unlocked "the right password to unlock"
@@ -123,6 +132,41 @@ press ctrl+u s e c r e t Return
 expect_line again unlocked "the right password to unlock again"
 wait_until "tw-lock to go" locker_gone "$locker_pid"
 expect_state a "activated=1 suspended=0" "the window to come back again"
+
+# --- A password quicker than the screens ----------------------------------------
+# On screens that draw once in ten seconds, the password is typed and checked
+# before tw has said the session is locked. It unlocks once tw has said so:
+# asking sooner is a protocol error, which ends the locker with the session
+# locked.
+screens() { # <refresh in mHz>
+	XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 "$client_bin" --refresh "$1" ||
+		fail "tw refused screens that draw at $1 mHz"
+}
+screens 100
+# A new window draws a frame, and the next is then ten seconds away.
+start_client b
+last_client_pid_b=$last_client_pid
+expect_state b "activated=1" "a new window on the slow screens"
+sleep 0.3
+unlocked_before=$(grep -c 'session unlocked' "$run_dir/tw.log")
+start_locker early
+wait_until "tw-lock to have the keyboard" grep -qx keyboard "$run_dir/early.log"
+press s e c r e t Return
+unlocked_again() { [ "$(grep -c 'session unlocked' "$run_dir/tw.log")" -gt "$unlocked_before" ]; }
+tries=0
+until unlocked_again; do
+	tries=$((tries + 1))
+	[ "$tries" -le 300 ] || fail "timed out waiting for tw to unlock for a password typed early"
+	sleep 0.1
+done
+[ "$(grep -nx 'checking' "$run_dir/early.log" | head -1 | cut -d: -f1)" -lt \
+	"$(grep -nx 'locked' "$run_dir/early.log" | head -1 | cut -d: -f1)" ] ||
+	fail "the screens were not slow enough to try this: $(cat "$run_dir/early.log")"
+wait_until "tw-lock to go after unlocking early" locker_gone "$locker_pid"
+wait "$locker_pid" || fail "tw-lock did not exit cleanly after unlocking early"
+screens 60000
+kill "$last_client_pid_b"
+expect_state a "activated=1 suspended=0" "the window to come back after an early password"
 
 # --- A second locker -----------------------------------------------------------
 # The test client holds the lock, so tw-lock is refused; it leaves without
