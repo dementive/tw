@@ -1024,10 +1024,34 @@ ext-session-lock-v1 as any lock client would, so tw's half is the one
 that implements the protocol too.
 
 It covers every screen with a black picture and draws one box in the middle
-of each, with `draw.c` as the other apps draw. The box shows one dot per
-character of the password and one line under it: what to do, that it is
-checking, that the password was wrong, or that Caps Lock is on. There is no
-image, blur, clock or animation, and the pointer is told to show no cursor.
+of each, with `draw.c` as the other apps draw. The box holds a picture of an
+animal made of dots, and nothing else: no text. The animal fills in as
+characters are typed, a share of its dots for each, a line of dots at a time
+from the top, all of it at the length of the password, and goes back as
+they are erased. tw-lock cannot know that length (PAM answers yes or no, and
+the password is a hash in `/etc/shadow`), so it learns it: after a password
+unlocks the session it keeps the number of its characters, and that is the
+length at the next lock. The file is `$XDG_STATE_HOME/tw-lock`, else
+`~/.local/state/tw-lock`, mode 0600, holds that number and nothing else, and
+is written only when it changes. Until there is one, and if it holds nonsense,
+`animal_keys` (`config.h`) is used; a new password is learned at its first
+unlock. What it gives away, the length, the animal already shows to anyone
+looking at the screen as it fills in. It is one of the animals in
+`apps/lock/animals.h`, picked at random as tw-lock starts and again after a
+wrong password, which is how a refused password shows: the animal is gone and
+another stands empty. None comes round again before all the others have been
+shown (a pick from the ones not shown yet, so that with 89 of them a run of
+locks shows no repeat): which have been is a bit for each in
+`$XDG_STATE_HOME/tw-lock-seen` (hexadecimal bytes), kept in the same way as the length below. There is no "checking", no "wrong password" and no Caps
+Lock warning.
+
+The animals are braille characters in the source (two dots by four a cell, so
+an editor with a braille font shows the picture), made from Noto Color Emoji.
+tw-lock reads the bits and fills a square for each dot, so it needs no font
+for them, and none is opened: the lock screen draws no text at all. Like the
+dots they replaced, they show only how many characters there are, and the
+picture is redrawn only by a key, never by a timer. There is no blur, clock
+or animation, and the pointer is told to show no cursor.
 
 The check is PAM's: `pam_service` in `apps/lock/config.h` names the file in
 `/etc/pam.d` to use, and that is `login`, the one a console login uses
