@@ -45,42 +45,38 @@ void steps_free(struct step *steps, size_t count) {
 }
 
 char *name_unique(const char *folder, const char *name, bool link) {
-	char *candidate = NULL;
-	struct stat info;
-	if (link) {
-		for (int n = 1; n < 10000; n++) {
-			char *label = NULL;
-			if (n == 1 ? asprintf(&label, "link to %s", name) < 0 :
-					asprintf(&label, "link %d to %s", n, name) < 0) {
-				return NULL;
-			}
-			char *path = path_join(folder, label);
-			bool taken = path != NULL && lstat(path, &info) == 0;
-			free(path);
-			if (!taken) {
-				return label;
-			}
-			free(label);
-		}
-		return NULL;
+	/* "photo.tar.gz" is "photo (copy 1).tar.gz": the extensions stay together.
+	 * A link's name, and one with no end of that kind, is added to as a whole. */
+	size_t length = strlen(name), stem = length;
+	const char *dot = link ? NULL : strchr(name + (name[0] == '.' ? 1 : 0), '.');
+	if (dot != NULL && strlen(dot) <= NAME_MAX / 2) {
+		stem = (size_t)(dot - name);
 	}
-	/* "photo.tar.gz" is "photo (copy 1).tar.gz": the extensions stay together. */
-	const char *dot = strchr(name + (name[0] == '.' ? 1 : 0), '.');
-	size_t stem = dot != NULL ? (size_t)(dot - name) : strlen(name);
 	for (int n = 1; n < 10000; n++) {
-		free(candidate);
-		candidate = NULL;
-		if (asprintf(&candidate, "%.*s (copy %d)%s", (int)stem, name, n, name + stem) < 0) {
+		char before[32] = "", after[32] = "";
+		if (!link) {
+			snprintf(after, sizeof(after), " (copy %d)", n);
+		} else if (n == 1) {
+			snprintf(before, sizeof(before), "link to ");
+		} else {
+			snprintf(before, sizeof(before), "link %d to ", n);
+		}
+		/* The name gives way where the two would not fit. */
+		size_t added = strlen(before) + strlen(after) + (length - stem);
+		char *candidate = NULL;
+		if (asprintf(&candidate, "%s%.*s%s%s", before, path_fit(name, stem, NAME_MAX - added), name,
+				after, name + stem) < 0) {
 			return NULL;
 		}
 		char *path = path_join(folder, candidate);
+		struct stat info;
 		bool taken = path != NULL && lstat(path, &info) == 0;
 		free(path);
 		if (!taken) {
 			return candidate;
 		}
+		free(candidate);
 	}
-	free(candidate);
 	return NULL;
 }
 
@@ -331,8 +327,14 @@ static bool copy_file(const char *source, const char *target, const struct stat 
 		failed(source, errno);
 		return false;
 	}
-	char *temporary = NULL;
-	if (asprintf(&temporary, "%s.tw-partial-%d", target, (int)getpid()) < 0) {
+	/* A short name of its own: the target's may be as long as a name may be. */
+	static unsigned copies;
+	char partial[48];
+	snprintf(partial, sizeof(partial), ".tw-partial-%d-%u", (int)getpid(), copies++);
+	char *folder = path_parent(target);
+	char *temporary = folder != NULL ? path_join(folder, partial) : NULL;
+	free(folder);
+	if (temporary == NULL) {
 		close(in);
 		return false;
 	}
@@ -550,6 +552,24 @@ static void step_copy(const struct step *step) {
 	free(target);
 }
 
+/* Has what was copied to `target` written to its disk: only then may what it
+ * was copied from go. */
+static bool written_out(const char *target) {
+	int fd = open(target, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	if (fd < 0) {
+		char *folder = path_parent(target);
+		fd = folder != NULL ? open(folder, O_RDONLY | O_DIRECTORY | O_CLOEXEC) : -1;
+		free(folder);
+	}
+	bool ok = fd >= 0 && syncfs(fd) == 0;
+	int error = errno;
+	if (fd >= 0) {
+		close(fd);
+	}
+	errno = error;
+	return ok;
+}
+
 static void step_move(const struct step *step) {
 	if (strcmp(step->a, step->b) == 0) {
 		return;
@@ -586,7 +606,10 @@ static void step_move(const struct step *step) {
 			if (spared_count > 0) {
 				qsort(spared, spared_count, sizeof(*spared), compare_paths);
 			}
-			if (!remove_moved(step->a)) {
+			report("writing to the disk", true);
+			if (!written_out(target)) {
+				failed(target, errno); /* and the source stays */
+			} else if (!remove_moved(step->a)) {
 				failed(step->a, errno);
 			} else if (!replacing) {
 				did(STEP_MOVE, step->a, target, NULL);

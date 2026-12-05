@@ -121,9 +121,8 @@ Bugs:
 - [ ] A file that will not open says nothing (`files.c:292`)
 - [ ] Defaults are read only from the user's `mimeapps.list`, not the
       system's or a parent type's (`apps.c:230`)
-- [ ] A very long name cannot be copied (`ops.c:269`)
-- [ ] A move across filesystems deletes the source without a sync
-      (`ops.c:510`)
+- [x] A very long name cannot be copied, nor trashed
+- [x] A move across filesystems deletes the source without a sync
 - [x] Saving over a linked `mimeapps.list` or bookmarks file replaces the
       link (`apps.c:372`, `bookmarks.c:92`)
 - [x] A conflict question cannot be answered by keyboard under Quick Look, and

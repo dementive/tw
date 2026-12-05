@@ -19,6 +19,14 @@ char *path_parent(const char *path) {
 	return strndup(path, (size_t)(slash - path));
 }
 
+int path_fit(const char *text, size_t length, size_t most) {
+	if (length > most) {
+		for (length = most; length > 0 && ((unsigned char)text[length] & 0xc0) == 0x80; length--) {
+		}
+	}
+	return (int)length;
+}
+
 char *path_join(const char *folder, const char *name) {
 	char *path = NULL;
 	if (asprintf(&path, "%s%s%s", folder, strcmp(folder, "/") == 0 ? "" : "/", name) < 0) {

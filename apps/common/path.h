@@ -3,10 +3,15 @@
 #ifndef TW_PATH_H
 #define TW_PATH_H
 
+#include <stddef.h>
+
 /* A path's last part, as a pointer into it ("/" for the root). */
 const char *path_base(const char *path);
 /* The folder a path is in, in a new string. */
 char *path_parent(const char *path);
+/* How many of the `length` bytes of `text` fit in `most`, cut between
+ * characters of UTF-8: for a name that is to be made shorter. */
+int path_fit(const char *text, size_t length, size_t most);
 /* `name` inside `folder`, in a new string. */
 char *path_join(const char *folder, const char *name);
 /* The path from the root, without ".", ".." and doubled slashes, in a new

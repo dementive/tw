@@ -279,9 +279,14 @@ bool trash_put(const char *path, char **stored, char **where, time_t now) {
 		free(info_path);
 		free(file_path);
 		name = NULL;
-		if (n == 1) {
-			name = strdup(base);
-		} else if (asprintf(&name, "%s.%d", base, n) < 0) {
+		char number[16] = "";
+		if (n > 1) {
+			snprintf(number, sizeof(number), ".%d", n);
+		}
+		/* The info file's name is the longer of the two: where it would not fit,
+		 * the file is kept under a shorter name, and the info says the whole. */
+		if (asprintf(&name, "%.*s%s", path_fit(base, strlen(base),
+				NAME_MAX - strlen(".trashinfo") - strlen(number)), base, number) < 0) {
 			name = NULL;
 		}
 		char *suffixed = NULL;

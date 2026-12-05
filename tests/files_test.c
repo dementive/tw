@@ -545,6 +545,33 @@ static void jobs(void) {
 	CHECK(unique != NULL && strcmp(unique, ".profile (copy 1)") == 0);
 	free(unique);
 
+	/* A name as long as a name may be: another is made of it that still fits,
+	 * cut between characters, and the file is copied all the same. */
+	char longest[256], accented[256];
+	memset(longest, 'n', 250);
+	strcpy(longest + 250, ".text");
+	for (int i = 0; i < 125; i++) {
+		memcpy(accented + 2 * i, "\303\251", 2);
+	}
+	accented[250] = '\0';
+	touch(a, longest, "long");
+	touch(a, accented, "long");
+	unique = name_unique(a, longest, false);
+	CHECK(unique != NULL && strlen(unique) == 255 && strcmp(unique + 241, " (copy 1).text") == 0);
+	free(unique);
+	unique = name_unique(a, accented, false);
+	CHECK(unique != NULL && strlen(unique) <= 255 && strcmp(unique + strlen(unique) - 9, " (copy 1)") == 0 &&
+		(strlen(unique) - 9) % 2 == 0);
+	free(unique);
+	unique = name_unique(a, longest, true);
+	CHECK(unique != NULL && strlen(unique) == 255 && strncmp(unique, "link to nnn", 11) == 0);
+	free(unique);
+	snprintf(c, sizeof(c), "%s/%s", a, longest);
+	char there[1400];
+	snprintf(there, sizeof(there), "%s/%s", b, longest);
+	run(one(STEP_COPY, c, there), 1);
+	CHECK(errors == 0 && !job_cancelled && exists(there) && strcmp(slurp(there), "long") == 0);
+
 	/* A file copied keeps its time and mode, and is undone by trashing. */
 	touch(a, "one.txt", "hello");
 	snprintf(c, sizeof(c), "%s/one.txt", a);
@@ -660,6 +687,21 @@ static void jobs(void) {
 	CHECK(exists(c) && strcmp(slurp(c), "gone") == 0);
 	/* ...and undoing the undo trashes it again. */
 	CHECK(job_undo_count == 1 && job_undo[0].kind == STEP_TRASH);
+	/* One with the longest of names too, also when the trash has one of that
+	 * name: it is kept there under a shorter one and comes back as it was. */
+	snprintf(c, sizeof(c), "%s/%s", a, longest);
+	for (int round = 0; round < 2; round++) {
+		touch(a, longest, round == 0 ? "first" : "second");
+		run(one(STEP_TRASH, c, NULL), 1);
+		CHECK(errors == 0 && !exists(c) && job_undo_count == 1 && job_undo[0].kind == STEP_RESTORE);
+	}
+	undo = job_undo;
+	undo_count = job_undo_count;
+	job_undo = NULL;
+	job_undo_count = 0;
+	run(undo, undo_count);
+	CHECK(errors == 0 && exists(c) && strcmp(slurp(c), "second") == 0);
+	unlink(c);
 
 	/* New things, and the folder that is not empty is not taken away. */
 	snprintf(c, sizeof(c), "%s/newdir", a);

@@ -1437,13 +1437,16 @@ the tests hold jobs with it.
 A file is copied to a temporary name beside the target and renamed over it,
 so a copy cut short leaves nothing and a replaced file is replaced only by a
 whole one; where the filesystem can share the blocks (`FICLONE`) no bytes
-move, else `copy_file_range`. Mode and times come across; a folder merged
-into another asks about each name in it unless Replace All was chosen. A
-folder is never copied into itself, nor replaced by something inside it,
-which would go with it; both are told by device and inode, so a link on the
-way changes nothing. A move is a `rename`; across filesystems, and onto a
-folder that is there, it is a copy and then a delete of what was copied, and
-**what was skipped stays where it was**, with the folders that hold it.
+move, else `copy_file_range`. A name too long to add to gives way, in the
+temporary name, a "(copy 1)" and the trash. Mode and times come across; a
+folder merged into another asks about each name in it unless Replace All was
+chosen. A folder is never copied into itself, nor replaced by something
+inside it, which would go with it; both are told by device and inode, so a
+link on the way changes nothing. A move is a `rename`; across filesystems,
+and onto a folder that is there, it is a copy and then a delete of what was
+copied, and **what was skipped stays where it was**, with the folders that
+hold it. The copy is written out to its drive (`syncfs`) before anything is
+deleted; the card says so, and where it fails the original stays.
 
 **Undo** (Ctrl+Z, Ctrl+Shift+Z, ten deep). Each step the child did is told
 back as it was done, and what undoes it is made from that: a copy or a link
