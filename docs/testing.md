@@ -94,7 +94,9 @@ uncapped.
 
 A wait is up to 20 seconds, and a test that needs two programs to overlap
 makes them wait for a file of its own, not for a time: under load
-(`--repeat 8 --num-processes 40` is a good shake) times are guesses.
+(`--repeat 8 --num-processes 40` is a good shake) times are guesses. A
+`sleep` in a test is for looking whether something that must not happen
+does; before something that must, wait for what the program says.
 
 A check that a test repeats must be a function or a command that reads
 anew each time: `wait_until "..." test "$(count ...)" -gt 1` reads once,
@@ -258,7 +260,8 @@ must be empty.
   put back while it is closed leaves the laptop's screen to come on as it
   opens, and that one kept off stays off then. A change waiting to be kept
   going back after a screen is plugged in, unplugged or refuses part of it
-  was fixed by reading the code: nothing here can cause either.
+  was fixed by reading the code: nothing here can cause either. Nor can a
+  test take every screen from under the box.
 - **tw-control with iwd and BlueZ.** The tests have only stand-ins for the
   two (`tests/radios.c`), which answer what the box asks and no more, so
   pairing, the Bluetooth agent, and what the real daemons say are untested;

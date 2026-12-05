@@ -181,6 +181,11 @@ remove what an earlier version put there, so a renamed unit, rule or
 drop-in leaves its old self behind on every machine that has tw. Renaming
 one is its own change, with the cleanup said in `docs/setup.md`.
 
+**Pushed work is finished when its CI run is green.** CI builds what a
+machine here does not (every codec, none, warnings as errors), daily too,
+and opens an issue when it fails. A new push to a branch cancels the run
+before it, so wait for one before pushing the next.
+
 **The docs are part of a change.** A new program or manual step goes in
 `docs/setup.md`, and one outside tw that only makes the system smaller in
 `docs/system.md`. How a part works goes in `docs/design.md`, not here.

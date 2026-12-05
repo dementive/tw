@@ -226,6 +226,7 @@ static void on_finished(void *owner, bool cancelled, struct step *done, size_t d
 	struct task *task = owner;
 	enum origin origin = task != NULL ? task->origin : ORIGIN_ACTION;
 	free(task);
+	say("job done");
 	/* One waiting behind it goes on, and the card with it. */
 	card_shown = card_shown && job_waiting() > 0;
 	job_bytes = job_total = 0;

@@ -373,7 +373,9 @@ not). Windows stacked in a column slide the same way up and down
 below through `cut_bottom`): one that joins the stack is uncovered from its
 top, the others move to their new heights. A window is clipped before it is
 moved (`window_place()`), or it would be told it had entered a monitor its
-cut-off part reaches. The overview's dim fades in and out over the same time
+cut-off part reaches. While a column is being uncovered the pointer is on
+it only over the part shown: a game that confines the pointer as it opens
+can lose it to a mouse moved past that part in those 75 ms. The overview's dim fades in and out over the same time
 (`overview_fade_step()`, a rectangle's alpha: nothing else is drawn); the
 overview's windows themselves still appear and go at once. A workspace that
 was not on screen, the overview, and a column that came from another

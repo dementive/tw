@@ -265,6 +265,9 @@ wait "$fm_pid" 2>/dev/null || true
 files ops "$work"
 expect_said ops "go $work" "the work folder to be shown"
 exists() { [ -e "$1" ] || [ -L "$1" ]; }
+# finished <log> <mark>: a job started after the mark has been heard from to
+# its end: only then is there something to undo, and its files are all there.
+finished() { expect_after "$1" "$2" "job done" "the job to end"; }
 absent() { ! exists "$1"; }
 # select <typed name...> <name>: types the first letters, which selects it.
 select_file() {
@@ -288,6 +291,7 @@ at=$(mark ops)
 press ctrl+v
 expect_after ops "$at" "paste 1" "Ctrl+V to paste it"
 wait_until "the copy to exist" exists "$work/a (copy 1).txt"
+finished ops "$at"
 [ "$(cat "$work/a (copy 1).txt")" = alpha ] || fail "the copy differs"
 
 # Undo trashes the copy, redo copies it again.
@@ -295,10 +299,12 @@ at=$(mark ops)
 press ctrl+z
 expect_after ops "$at" "undo 1" "Undo to run"
 wait_until "the copy to be trashed by Undo" absent "$work/a (copy 1).txt"
+finished ops "$at"
 at=$(mark ops)
 press ctrl+shift+z
 expect_after ops "$at" "redo 1" "Redo to run"
 wait_until "the copy to be back" exists "$work/a (copy 1).txt"
+finished ops "$at"
 
 # Cut, go into another folder and paste: it is moved, and Undo moves it back.
 select_file b.txt b period
@@ -313,11 +319,13 @@ at=$(mark ops)
 press ctrl+v
 expect_after ops "$at" "move 1" "Ctrl+V to move what was cut"
 wait_until "the file to be moved" exists "$work/in/b.txt"
+finished ops "$at"
 absent "$work/b.txt" || fail "the moved file is still where it was"
 at=$(mark ops)
 press ctrl+z
 expect_after ops "$at" "undo 1" "Undo to run on the move"
 wait_until "the move to be undone" exists "$work/b.txt"
+finished ops "$at"
 absent "$work/in/b.txt" || fail "the file was not moved back"
 at=$(mark ops)
 press alt+Up
@@ -330,6 +338,7 @@ press Delete
 expect_after ops "$at" "trash 1" "Delete to trash the selected file"
 trash=$home/.local/share/Trash
 wait_until "the file to be in the trash" exists "$trash/files/a.txt"
+finished ops "$at"
 absent "$work/a.txt" || fail "the file is still in the folder"
 grep -q "^Path=$work/a.txt$" "$trash/info/a.txt.trashinfo" || fail "the info file does not say where it was"
 grep -q '^DeletionDate=' "$trash/info/a.txt.trashinfo" || fail "the info file has no date"
@@ -1057,12 +1066,14 @@ jobs_window() {
 # still an undo when it ends, and Ctrl+Z after both undoes the paste and then
 # what was done before.
 jobs_window j1
+at=$(mark j1)
 press ctrl+v
 wait_until "the first copy" exists "$jobs/a (copy 1).txt"
-sleep 0.4
+finished j1 "$at"
+at=$(mark j1)
 press ctrl+v
 wait_until "the second copy" exists "$jobs/a (copy 2).txt"
-sleep 0.4
+finished j1 "$at"
 rm "$gate"
 at=$(mark j1)
 press ctrl+z ctrl+v
@@ -1070,10 +1081,12 @@ expect_after j1 "$at" "card Undoing, 1 waiting" "the card to name the job runnin
 : >"$gate"
 wait_until "the second copy to be undone" absent "$jobs/a (copy 2).txt"
 wait_until "the third copy" exists "$jobs/a (copy 3).txt"
-sleep 0.4
+both_done() { [ "$(tail -n +"$((at + 1))" "$run_dir/j1.log" | grep -cx 'job done')" -ge 2 ]; }
+wait_until "the Undo and the paste behind it to end" both_done
+at=$(mark j1)
 press ctrl+z
 wait_until "Ctrl+Z to undo the paste" absent "$jobs/a (copy 3).txt"
-sleep 0.4
+finished j1 "$at"
 press ctrl+z
 wait_until "Ctrl+Z again to undo the copy before" absent "$jobs/a (copy 1).txt"
 absent "$jobs/a (copy 2).txt" || fail "Ctrl+Z redid what had been undone instead"
