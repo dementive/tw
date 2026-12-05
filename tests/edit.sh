@@ -54,7 +54,7 @@ holds() {
 	tries=0
 	while [ "$(cat "$1"; printf x)" != "$want" ]; do
 		tries=$((tries + 1))
-		if [ "$tries" -gt 100 ]; then
+		if [ "$tries" -gt 400 ]; then # as long as wait_until
 			echo "wanted: $2" >&2
 			echo "has:    $(cat "$1" | od -c | head -3)" >&2
 			fail "$1 to hold what was typed"

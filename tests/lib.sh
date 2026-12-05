@@ -48,14 +48,16 @@ fail() {
 	exit 1
 }
 
-# wait_until <description> <command...>: poll for up to 5 seconds.
+# wait_until <description> <command...>: poll for up to 20 seconds. Far more
+# than anything takes by itself: a save that syncs to a busy disk, or a
+# program starting beside 40 others, has taken over 5.
 wait_until() {
 	description=$1
 	shift
 	tries=0
 	while ! "$@" >/dev/null 2>&1; do
 		tries=$((tries + 1))
-		[ "$tries" -le 100 ] || fail "timed out waiting for $description"
+		[ "$tries" -le 400 ] || fail "timed out waiting for $description"
 		sleep 0.05
 	done
 }

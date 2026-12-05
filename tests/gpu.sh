@@ -47,13 +47,13 @@ fail() {
 	[ -e "$tmp/report" ] && sed 's/^/  report: /' "$tmp/report" >&2
 	exit 1
 }
-wait_until() { # <description> <command...>: poll for up to 5 seconds
+wait_until() { # <description> <command...>: poll for up to 20 seconds
 	description=$1
 	shift
 	tries=0
 	while ! "$@" >/dev/null 2>&1; do
 		tries=$((tries + 1))
-		[ "$tries" -le 100 ] || fail "timed out waiting for $description"
+		[ "$tries" -le 400 ] || fail "timed out waiting for $description"
 		sleep 0.05
 	done
 }
@@ -280,17 +280,29 @@ kill -HUP -- "-$(pgrep -f "^/bin/sh $bin/linger\$")"
 wait_until "the GPU to go off after the terminal was closed" settled
 off || fail "the GPU stayed on after its program's terminal was closed"
 
+# A program that runs until the test says: until_file <name>, started with
+# `gpu run`, is there once $tmp/<name>.started is, and goes once $tmp/<name>
+# is. Times would be guesses on a loaded machine.
+printf '#!/bin/sh\n: >"$1.started"\nuntil [ -e "$1" ]; do sleep 0.05; done\n' >"$bin/until_file"
+chmod +x "$bin/until_file"
+started() { wait_until "the program '$1' to start" test -e "$tmp/$1.started"; }
 # Two programs: the GPU stays on until the second one is gone, and is
 # switched off once.
 before=$(calls 'start tw-gpu@off')
-gpu "$data/tw-gpu" run sleep 0.6 &
-gpu "$data/tw-gpu" run sleep 1.8 &
-sleep 1.2
+gpu "$data/tw-gpu" run "$bin/until_file" "$tmp/first" &
+first=$!
+gpu "$data/tw-gpu" run "$bin/until_file" "$tmp/second" &
+started first
+started second
+: >"$tmp/first"
+wait "$first"
+sleep 0.6
 loaded || fail "the GPU went off while a second program was using it"
 [ "$(calls 'start tw-gpu@off')" = "$before" ] || fail "switch-off attempted with a program running"
 # Nor can it be switched off by hand meanwhile.
 if gpu "$data/tw-gpu" off 2>/dev/null; then fail "off succeeded with a program running"; fi
 loaded || fail "off by hand took the GPU from a running program"
+: >"$tmp/second"
 wait
 wait_until "the GPU to go off after both programs" settled
 off || fail "the GPU stayed on after both programs exited"
@@ -298,22 +310,27 @@ off || fail "the GPU stayed on after both programs exited"
 
 # A program that leaves something running and returns: run returns with it,
 # and the GPU stays on for what was left behind.
-gpu "$data/tw-gpu" run sh -c 'sleep 1.5 &'
+gpu "$data/tw-gpu" run sh -c '"$0" "$1" &' "$bin/until_file" "$tmp/left"
+started left
 loaded || fail "the GPU went off under a program left in the background"
 sleep 0.5
 loaded || fail "the GPU went off under a program left in the background"
+: >"$tmp/left"
 wait_until "the GPU to go off after the background program" settled
 off || fail "the GPU stayed on after the background program exited"
 
 # A program that stays (Steam) and others started beside it one after
 # another (its games): one switch-off waits for them all, not one for each.
 before=$(calls 'start tw-gpu@off')
-gpu "$data/tw-gpu" run sleep 1.5 &
+gpu "$data/tw-gpu" run "$bin/until_file" "$tmp/stays" &
+started stays
 wait_until "the switch-off to be arranged" pgrep -f "$data/tw-gpu settle"
 for game in 1 2 3; do gpu "$data/tw-gpu" run true; done
+one_waits() { [ "$(pgrep -fc "$data/tw-gpu settle")" = 1 ]; }
+wait_until "one switch-off to be left waiting" one_waits
 sleep 0.3
-[ "$(pgrep -fc "$data/tw-gpu settle")" = 1 ] ||
-	fail "$(pgrep -fc "$data/tw-gpu settle") switch-offs wait for the same programs"
+one_waits || fail "$(pgrep -fc "$data/tw-gpu settle") switch-offs wait for the same programs"
+: >"$tmp/stays"
 wait
 wait_until "the GPU to go off after the programs" settled
 off || fail "the GPU stayed on after the programs exited"
