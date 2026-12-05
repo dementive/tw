@@ -1543,7 +1543,8 @@ show is the viewer's again when the next arrives, so there are two, no frame
 is torn and none is copied twice. With nothing to do both processes are in
 `poll` with no timeout.
 
-**Text** (`text.c`, `highlight.c`). The file is read as it is wanted, with
+**Text** (`text.c`, `textfind.c`: search and the work on a large file;
+`highlight.c`; `text_parts.h` is what they and the editor share). The file is read as it is wanted, with
 `pread`, **never mapped**: a mapped file that another program makes shorter
 ends the viewer with SIGBUS at the next byte past its new end (a log being
 rotated), and with `pread` that is a short read. A line is copied out when
@@ -1587,7 +1588,8 @@ them as symbols.
 The code is set on a grid of columns in the picture's own pixels (a column is
 a fraction of a pixel wide), so a long comment does not drift.
 
-**Editing text** (`e`; `text.c`, `common/buffer.c`). A small editor for the quick
+**Editing text** (`e`; `textedit.c`, `textmd.c`: help with writing Markdown,
+`common/buffer.c`). A small editor for the quick
 change, in the same pane as the viewing: `e` (or a double click on the text)
 reads the file again, as it is on disk now, into a **gap buffer**
 (`buffer.c`: the bytes, an index of where the lines start, undo and redo, the

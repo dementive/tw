@@ -138,7 +138,7 @@ Bugs:
 
 ## 6. tw-view
 
-- [ ] Split `text.c`: viewer and hex dump, search, editor, Markdown
+- [x] Split `text.c`: viewer and hex dump, search, editor, Markdown
 - [x] A `.ts` source file opens as a video
 - [x] Flipping through large pictures shows errors
 - [x] A video's seek drag sticks if let go above the bar
