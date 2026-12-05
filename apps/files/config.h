@@ -39,7 +39,7 @@ enum {
 	row_height = 26,      /* of the detailed list at its smallest zoom */
 	header_height = 26,   /* of the detailed list's column names */
 	padding = 8,
-	scroll_step = 3,      /* rows or cells per notch of the wheel */
+	scroll_step = 3,      /* rows of the detailed list per notch of the wheel */
 	typeahead_ms = 1500,  /* how long typed letters wait for the next */
 	reload_ms = 150,
 	progress_after_ms = 400, /* a job that takes longer than this shows its progress */

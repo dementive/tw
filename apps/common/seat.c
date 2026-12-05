@@ -18,7 +18,7 @@ static uint32_t enter_serial;
 static enum seat_cursor shape;
 static bool shape_sent; /* what the compositor has is `shape` */
 static bool finger;     /* the scroll in progress is a distance, not notches */
-static double pending;  /* of a finger's pixels, not yet handed on */
+static double pending[2]; /* a finger's pixels not yet handed on: down, across */
 
 uint32_t seat_serial(void) {
 	return serial;
@@ -92,7 +92,7 @@ static void pointer_leave(void *data, struct wl_pointer *from, uint32_t left,
 		struct wl_surface *surface) {
 	pointer_x = pointer_y = -1;
 	enter_serial = 0;
-	pending = 0;
+	pending[0] = pending[1] = 0;
 	if (app->leave != NULL) {
 		app->leave();
 	}
@@ -118,20 +118,25 @@ static void pointer_button(void *data, struct wl_pointer *from, uint32_t pressed
 	}
 }
 
+/* What is called for a scroll along `axis`, or NULL. */
+static void (*scroller(uint32_t axis))(int x, int y, int delta, bool wheel) {
+	return axis == WL_POINTER_AXIS_VERTICAL_SCROLL ? app->scroll : app->sideways;
+}
+
 /* A wheel's notches come as axis_discrete; the distance sent beside them is
  * left alone. A finger, or a trackpoint, sends only distances, many small ones:
  * they are added up. */
 static void pointer_axis(void *data, struct wl_pointer *from, uint32_t time,
 		uint32_t axis, wl_fixed_t value) {
-	if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL || !finger || app->scroll == NULL) {
+	if (axis > WL_POINTER_AXIS_HORIZONTAL_SCROLL || !finger || scroller(axis) == NULL) {
 		return;
 	}
 	int step = app->finger_step > 0 ? app->finger_step : 1;
-	pending += wl_fixed_to_double(value);
-	int whole = (int)(pending / step);
+	pending[axis] += wl_fixed_to_double(value);
+	int whole = (int)(pending[axis] / step);
 	if (whole != 0) {
-		pending -= (double)whole * step;
-		app->scroll(pointer_x, pointer_y, whole, false);
+		pending[axis] -= (double)whole * step;
+		scroller(axis)(pointer_x, pointer_y, whole, false);
 	}
 }
 
@@ -142,14 +147,16 @@ static void pointer_axis_source(void *data, struct wl_pointer *from, uint32_t so
 
 static void pointer_axis_discrete(void *data, struct wl_pointer *from, uint32_t axis,
 		int32_t discrete) {
-	if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL && discrete != 0 && app->scroll != NULL) {
-		app->scroll(pointer_x, pointer_y, discrete, true);
+	if (axis <= WL_POINTER_AXIS_HORIZONTAL_SCROLL && discrete != 0 && scroller(axis) != NULL) {
+		scroller(axis)(pointer_x, pointer_y, discrete, true);
 	}
 }
 
 static void pointer_axis_stop(void *data, struct wl_pointer *from, uint32_t time,
 		uint32_t axis) {
-	pending = 0;
+	if (axis <= WL_POINTER_AXIS_HORIZONTAL_SCROLL) {
+		pending[axis] = 0;
+	}
 }
 
 static void pointer_frame(void *data, struct wl_pointer *from) {
@@ -230,5 +237,5 @@ void seat_finish(void) {
 	pointer_x = pointer_y = -1;
 	shape = SEAT_CURSOR_DEFAULT;
 	shape_sent = finger = false;
-	pending = 0;
+	pending[0] = pending[1] = 0;
 }

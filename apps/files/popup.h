@@ -103,5 +103,7 @@ void picker_close(void);
 void picker_draw(int window_width, int window_height);
 bool picker_key(xkb_keysym_t sym, const char *text, unsigned mods);
 bool picker_click(int x, int y);
+/* A wheel's notches or a finger's pixels, > 0 down: the list moves. */
+void picker_scroll(int delta, bool wheel);
 
 #endif

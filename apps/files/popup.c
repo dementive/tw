@@ -695,6 +695,24 @@ static void picker_cancel(void) {
 	}
 }
 
+void picker_scroll(int delta, bool wheel) {
+	static int pixels; /* of a finger's, short of a row */
+	int rows = delta * 3;
+	if (!wheel) {
+		pixels += delta;
+		rows = picker.row_height > 0 ? pixels / picker.row_height : 0;
+		pixels -= rows * picker.row_height;
+	}
+	int last = MAX(0, (int)picker.shown_count - picker_rows);
+	picker.first = MAX(0, MIN(picker.first + rows, last));
+	/* The one selected goes with it, so that Return takes what is on show. */
+	if (picker.selected < (size_t)picker.first) {
+		picker.selected = (size_t)picker.first;
+	} else if (picker.selected >= (size_t)picker.first + picker_rows) {
+		picker.selected = (size_t)picker.first + picker_rows - 1;
+	}
+}
+
 /* Picks the one selected, closing the panel first. */
 static void picker_pick(void) {
 	long index = picker.shown_count > 0 ? picker.shown[picker.selected] : -1;

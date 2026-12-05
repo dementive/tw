@@ -1644,6 +1644,15 @@ bool actions_button(int x, int y, unsigned button, bool pressed, unsigned mods) 
 	return false;
 }
 
+bool actions_scroll(int delta, bool wheel) {
+	if (!picker_is_open()) {
+		return false;
+	}
+	picker_scroll(delta, wheel);
+	win_redraw();
+	return true;
+}
+
 bool actions_motion(int x, int y) {
 	if (menu_is_open()) {
 		if (menu_motion(x, y)) {

@@ -113,9 +113,9 @@ Bugs:
 - [x] Back or Forward to a deleted folder sticks; a reload climbs only one
       parent
 - [x] Up from a followed link goes to the target's parent
-- [ ] The wheel jumps in the compact view (`view.c:370`) and does nothing in
-      Open With (`files.c:1708`); sideways scrolling is ignored
-      (`win.c:451`)
+- [x] The wheel jumps in the compact view and does nothing in Open With;
+      sideways scrolling is ignored (in `tw-files`; `tw-view` takes it in
+      batch 6 if it wants it)
 - [ ] Thumbnails stop after leaving a big folder: the queue of 256 fills and
       what was waiting is not given up (`common/proc.c`, `look.c`)
 - [x] A file that will not open says nothing (where no program is listed for

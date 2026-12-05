@@ -1173,7 +1173,10 @@ held a letter is handed on in lower case, so that Caps Lock does not take a
 shortcut away. Dead keys and the compose key put characters together from the
 locale's table, read when the first such key is pressed and not before. A
 wheel is counted in notches; a finger, which sends many small distances, is
-added up and counted in the app's own steps.
+added up and counted in the app's own steps. Down and across are told apart:
+in `tw-files` a notch is a row of icons, three of the detailed list or a
+column of the compact view, which runs across and so takes a tilted wheel or
+a sideways swipe too, and the Open With list follows the wheel.
 
 ## The file manager: tw-files
 

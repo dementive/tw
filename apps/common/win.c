@@ -257,12 +257,19 @@ static void scroll(int x, int y, int delta, bool wheel) {
 	app->scroll(x, y, delta, wheel, keys_mods());
 }
 
+static void sideways(int x, int y, int delta, bool wheel) {
+	if (app->sideways != NULL) {
+		app->sideways(x, y, delta, wheel, keys_mods());
+	}
+}
+
 static const struct seat_app seat = {
 	.keyboard = keys_listen,
 	.motion = motion,
 	.leave = leave,
 	.button = button,
 	.scroll = scroll,
+	.sideways = sideways,
 };
 
 /* --- The clipboard ------------------------------------------------------------ */

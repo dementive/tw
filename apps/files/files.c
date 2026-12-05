@@ -1691,8 +1691,29 @@ static void motion(int x, int y, unsigned mods) {
 	win_redraw(); /* the toolbar's and the pane's hover are drawn from the pointer too */
 }
 
+static void view_wheel(int x, int y, int delta, bool wheel) {
+	if (x < view_area.x || y < view_area.y) {
+		return;
+	}
+	view_scroll_by(view, delta, wheel);
+	say("scroll %d %d", view->scroll, view->m.cell_width);
+	if (dragging == DRAG_BAND) {
+		band_update();
+	}
+	view->hover = view_hit(view, x - view_area.x, y - view_area.y);
+	win_redraw();
+}
+
+/* The compact view is the one that runs across: sideways moves it too. */
+static void sideways(int x, int y, int delta, bool wheel, unsigned mods) {
+	(void)mods;
+	if (!actions_modal() && !quick_is_open() && view->mode == VIEW_COMPACT) {
+		view_wheel(x, y, delta, wheel);
+	}
+}
+
 static void scroll(int x, int y, int delta, bool wheel, unsigned mods) {
-	if (actions_modal()) {
+	if (actions_scroll(delta, wheel) || actions_modal()) {
 		return;
 	}
 	if (quick_is_open()) {
@@ -1705,15 +1726,7 @@ static void scroll(int x, int y, int delta, bool wheel, unsigned mods) {
 		}
 		return;
 	}
-	if (x < view_area.x || y < view_area.y) {
-		return;
-	}
-	view_scroll_by(view, delta, wheel);
-	if (dragging == DRAG_BAND) {
-		band_update();
-	}
-	view->hover = view_hit(view, x - view_area.x, y - view_area.y);
-	win_redraw();
+	view_wheel(x, y, delta, wheel);
 }
 
 static void timer(void) {
@@ -1754,6 +1767,7 @@ static const struct win_app app = {
 	.button = button,
 	.motion = motion,
 	.scroll = scroll,
+	.sideways = sideways,
 	.timer = timer,
 	.closed = actions_close,
 };

@@ -363,8 +363,10 @@ enum column view_header_hit(const struct view *view, int x, int y) {
 }
 
 void view_scroll_by(struct view *view, int delta, bool wheel) {
-	int step = view->mode == VIEW_COMPACT ? view->m.cell_width : view->m.cell_height;
-	view->scroll += wheel ? delta * step * scroll_step / (view->mode == VIEW_ICONS ? 3 : 1) : delta;
+	/* A notch: a column of the compact view, a row of icons, rows of the list. */
+	int step = view->mode == VIEW_COMPACT ? view->m.cell_width :
+		view->mode == VIEW_ICONS ? view->m.cell_height : view->m.cell_height * scroll_step;
+	view->scroll += wheel ? delta * step : delta;
 	clamp_scroll(view);
 }
 

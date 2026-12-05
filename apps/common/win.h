@@ -50,6 +50,8 @@ struct win_app {
 	/* The wheel or a finger scrolled over x,y. A wheel: `delta` is notches,
 	 * > 0 down. A finger: logical pixels, > 0 down. */
 	void (*scroll)(int x, int y, int delta, bool wheel, unsigned mods);
+	/* The same sideways, > 0 right. Optional. */
+	void (*sideways)(int x, int y, int delta, bool wheel, unsigned mods);
 	/* The size changed, in logical pixels. Optional. */
 	void (*resize)(int width, int height);
 	/* The time win_timer() set has come. Optional. */

@@ -35,6 +35,8 @@ struct seat_app {
 	/* The wheel or a finger scrolled over x,y, > 0 down. A wheel: `delta` is
 	 * notches. A finger: one for every `finger_step` logical pixels. */
 	void (*scroll)(int x, int y, int delta, bool wheel);
+	/* The same sideways, > 0 right: a wheel tilted, two fingers across. */
+	void (*sideways)(int x, int y, int delta, bool wheel);
 	int finger_step; /* 0 is 1: the pixels themselves */
 };
 

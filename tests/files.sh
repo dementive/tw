@@ -752,6 +752,9 @@ kill "$ahead_pid" 2>/dev/null || true
 wait "$ahead_pid" 2>/dev/null || true
 
 # --- Folders that go, and links to folders ---------------------------------------
+# The window of the sections above is closed: those below are alone.
+kill "$files_pid" 2>/dev/null || true
+wait "$files_pid" 2>/dev/null || true
 nav=$home/nav
 mkdir -p "$nav/top/a/b/c" "$nav/top/x" "$nav/far/real"
 ln -s ../far/real "$nav/top/lnk"
@@ -806,6 +809,49 @@ expect_said odd "no program for application/octet-stream" "tw-files to say that 
 at=$(mark odd)
 press s t u b Return
 expect_after odd "$at" "open-with stub.desktop $nav/odd/zzmystery" "the program picked to be given the file"
+kill "$files_pid" 2>/dev/null || true
+wait "$files_pid" 2>/dev/null || true
+
+# --- The wheel -------------------------------------------------------------------
+# In the compact view a notch is a column, whichever way the wheel moves it; in
+# Open With the list follows the wheel.
+wide=$home/wide
+mkdir -p "$wide" "$run_dir/many/applications"
+n=100
+while [ "$n" -lt 500 ]; do
+	: >"$wide/a-file-with-a-longer-name-$n"
+	n=$((n + 1))
+done
+files wheel "$wide"
+press ctrl+3
+over="move:400,400:$screen_size"
+at=$(mark wheel)
+press "$over" wheel:1
+wait_until "a notch to scroll the compact view" sh -c "tail -n +$((at + 1)) '$run_dir/wheel.log' | grep -q '^scroll '"
+set -- $(tail -n +$((at + 1)) "$run_dir/wheel.log" | grep -m1 '^scroll ')
+[ "$2" -eq "$3" ] || fail "a notch moved the compact view $2, not a column of $3"
+column=$3
+at=$(mark wheel)
+press "$over" tilt:1
+expect_after wheel "$at" "scroll $((2 * column)) $column" "the wheel tilted to move on a column"
+at=$(mark wheel)
+press "$over" tilt:-2
+expect_after wheel "$at" "scroll 0 $column" "the wheel tilted back"
+kill "$files_pid" 2>/dev/null || true
+wait "$files_pid" 2>/dev/null || true
+for n in 01 02 03 04 05 06 07 08 09 10 11 12 13 14; do
+	printf '[Desktop Entry]\nType=Application\nName=App %s\nExec=%s %%f\n' "$n" "$bin_dir/openwith-stub" \
+		>"$run_dir/many/applications/app$n.desktop"
+done
+XDG_DATA_DIRS=$run_dir/many
+export XDG_DATA_DIRS
+files list "$nav/odd"
+unset XDG_DATA_DIRS
+press z z Return
+expect_said list "no program for application/octet-stream" "the list of programs"
+at=$(mark list)
+press "move:320,360:$screen_size" wheel:1 Return
+expect_after list "$at" "open-with app03.desktop $nav/odd/zzmystery" "the list to have moved with the wheel"
 kill "$files_pid" 2>/dev/null || true
 wait "$files_pid" 2>/dev/null || true
 
@@ -924,7 +970,7 @@ unset job_gate
 
 kill "$files_pid" 2>/dev/null || true
 wait "$files_pid" 2>/dev/null || true
-if grep -q 'Sanitizer\|runtime error' "$run_dir/fm.log" "$run_dir/ops.log" "$run_dir/thumbs.log" "$run_dir"/j[0-9].log "$run_dir/nav.log" "$run_dir/odd.log"; then
+if grep -q 'Sanitizer\|runtime error' "$run_dir/fm.log" "$run_dir/ops.log" "$run_dir/thumbs.log" "$run_dir"/j[0-9].log "$run_dir/nav.log" "$run_dir/odd.log" "$run_dir/wheel.log" "$run_dir/list.log"; then
 	fail "sanitizer report in tw-files"
 fi
 stop_tw
