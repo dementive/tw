@@ -1368,9 +1368,12 @@ A file is copied to a temporary name beside the target and renamed over it,
 so a copy cut short leaves nothing and a replaced file is replaced only by a
 whole one; where the filesystem can share the blocks (`FICLONE`) no bytes
 move, else `copy_file_range`. Mode and times come across; a folder merged
-into another asks about each name in it unless Replace All was chosen; a
-folder is never copied into itself. A move is a `rename`, and across
-filesystems a copy and then a delete of what was copied.
+into another asks about each name in it unless Replace All was chosen. A
+folder is never copied into itself, nor replaced by something inside it,
+which would go with it; both are told by device and inode, so a link on the
+way changes nothing. A move is a `rename`; across filesystems, and onto a
+folder that is there, it is a copy and then a delete of what was copied, and
+**what was skipped stays where it was**, with the folders that hold it.
 
 **Undo** (Ctrl+Z, Ctrl+Shift+Z, ten deep). Each step the child did is told
 back as it was done, and what undoes it is made from that: a copy or a link
@@ -1420,7 +1423,10 @@ picture you gave is free again"; from it "this picture is ready", a title, a
 cursor, "the file now shown is the Nth" (tw-files moves its selection), "I am
 done", the text for the clipboard and a request for what it has (answered with
 a memfd of it, as the viewer has no connection of its own to take it from),
-and whether there are changes not saved. Wayland cannot share a surface between processes, so this is
+and whether there are changes not saved. "The Nth" counts in the list as it
+was sent: tw-files keeps those names and finds the entry by name, since
+either side's list may have changed since (a folder read again, a picture
+deleted). Wayland cannot share a surface between processes, so this is
 what embedded has to be; tw-view's memory (decoders, a text mapped into
 memory) never joins tw-files, and it is gone when Quick Look is.
 

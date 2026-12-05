@@ -30,7 +30,7 @@ enum vp_type {
 	VP_TITLE,       /* text */
 	VP_CURSOR,      /* a = a win_cursor */
 	VP_INHIBIT,     /* a = 1 while the screen is to be kept on (a video plays), 0 after */
-	VP_SELECT,      /* a = the file now shown, as an index into the list */
+	VP_SELECT,      /* a = the file now shown, as an index into the list as it was sent */
 	VP_QUIT,        /* the viewer is done: Escape, Space */
 	VP_CLIP_SET,    /* fd: a memfd of text for the clipboard; a = its length */
 	VP_CLIP_GET,    /* wants what the clipboard has: answered with VP_CLIP_DATA */

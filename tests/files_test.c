@@ -339,6 +339,8 @@ static bool job_over, job_cancelled;
 static int conflicts, errors, progress_calls;
 static bool conflict_was_folder;
 static enum answer next_answer = ANSWER_SKIP;
+static int folder_answer = -1; /* for a folder that is taken, if it differs */
+static int jobs_over;
 static struct step *job_done, *job_undo;
 static size_t job_done_count, job_undo_count;
 
@@ -354,7 +356,7 @@ static void on_conflict(const char *source, const char *target, bool folder) {
 	(void)target;
 	conflicts++;
 	conflict_was_folder = folder;
-	job_answer(next_answer);
+	job_answer(folder && folder_answer >= 0 ? (enum answer)folder_answer : next_answer);
 }
 
 static void on_error(const char *what, const char *why) {
@@ -366,6 +368,7 @@ static void on_error(const char *what, const char *why) {
 static void on_finished(bool cancelled, struct step *done, size_t done_count, struct step *undo,
 		size_t undo_count) {
 	job_over = true;
+	jobs_over++;
 	job_cancelled = cancelled;
 	steps_free(job_done, job_done_count);
 	steps_free(job_undo, job_undo_count);
@@ -576,6 +579,90 @@ static void jobs(void) {
 	two[1] = step_make(STEP_DELETE, c, NULL, NULL);
 	run(two, 2);
 	CHECK(!exists(target) && !exists(c));
+
+	/* A move onto a folder that is there, with a file in it skipped: what was
+	 * skipped stays where it was, and only what moved is gone. */
+	for (int all = 0; all < 2; all++) {
+		char from[1100], onto[1100];
+		snprintf(from, sizeof(from), "%s/skip%d", a, all);
+		snprintf(onto, sizeof(onto), "%s/skip%d", b, all);
+		mkdir(from, 0755);
+		mkdir(onto, 0755);
+		snprintf(c, sizeof(c), "%s/sub", from);
+		mkdir(c, 0755);
+		snprintf(c, sizeof(c), "%s/sub", onto);
+		mkdir(c, 0755);
+		touch(from, "moved", "moved");
+		touch(from, "same", "from");
+		touch(from, "sub/same", "from");
+		touch(from, "sub/moved", "moved");
+		touch(onto, "same", "onto");
+		touch(onto, "sub/same", "onto");
+		folder_answer = ANSWER_REPLACE;
+		next_answer = all != 0 ? ANSWER_SKIP_ALL : ANSWER_SKIP;
+		run(one(STEP_MOVE, from, onto), 1);
+		folder_answer = -1;
+		snprintf(c, sizeof(c), "%s/same", from);
+		CHECK(exists(c) && strcmp(slurp(c), "from") == 0);
+		snprintf(c, sizeof(c), "%s/sub/same", from);
+		CHECK(exists(c) && strcmp(slurp(c), "from") == 0);
+		snprintf(c, sizeof(c), "%s/same", onto);
+		CHECK(strcmp(slurp(c), "onto") == 0);
+		snprintf(c, sizeof(c), "%s/sub/same", onto);
+		CHECK(strcmp(slurp(c), "onto") == 0);
+		snprintf(c, sizeof(c), "%s/moved", onto);
+		CHECK(strcmp(slurp(c), "moved") == 0);
+		snprintf(c, sizeof(c), "%s/moved", from);
+		CHECK(!exists(c));
+		/* "Skip All" answered before the folder inside is reached skips that
+		 * too, in whichever order they come: its file is in one place. */
+		char left[1100];
+		snprintf(left, sizeof(left), "%s/sub/moved", from);
+		snprintf(c, sizeof(c), "%s/sub/moved", onto);
+		CHECK(exists(left) != exists(c) && (all != 0 || exists(c)));
+		CHECK(errors == 0 && !job_cancelled);
+	}
+
+	/* A folder is not replaced by something that is inside it, which would go
+	 * with it: x/x moved or copied onto x. */
+	char nest[1100], inner[1100];
+	snprintf(nest, sizeof(nest), "%s/x", a);
+	mkdir(nest, 0755);
+	touch(nest, "x", "inner");
+	touch(nest, "other", "other");
+	snprintf(inner, sizeof(inner), "%s/x/x", a);
+	for (int copy = 0; copy < 2; copy++) {
+		next_answer = ANSWER_REPLACE;
+		run(one(copy != 0 ? STEP_COPY : STEP_MOVE, inner, nest), 1);
+		CHECK(errors == 1 && exists(inner) && strcmp(slurp(inner), "inner") == 0);
+		snprintf(c, sizeof(c), "%s/other", nest);
+		CHECK(exists(c));
+	}
+	/* Into itself by another name, through a link: refused too. */
+	char alias[1100];
+	snprintf(alias, sizeof(alias), "%s/alias", a);
+	symlink("x", alias);
+	snprintf(c, sizeof(c), "%s/alias/deeper", a);
+	run(one(STEP_COPY, nest, c), 1);
+	CHECK(errors == 1 && !exists(c));
+
+	/* A job started while one runs waits its turn, and both are told. */
+	char q1[1100], q2[1100];
+	snprintf(q1, sizeof(q1), "%s/q1", a);
+	snprintf(q2, sizeof(q2), "%s/q2", a);
+	touch(a, "q1", "1");
+	touch(a, "q2", "2");
+	jobs_over = 0;
+	CHECK(job_start(one(STEP_DELETE, q1, NULL), 1));
+	CHECK(job_start(one(STEP_DELETE, q2, NULL), 1));
+	for (int tries = 0; job_busy() && tries < 500; tries++) {
+		struct pollfd wait = {job_fd(), POLLIN, 0};
+		if (wait.fd >= 0) {
+			poll(&wait, 1, 20);
+		}
+		job_ready();
+	}
+	CHECK(!job_busy() && jobs_over == 2 && !exists(q1) && !exists(q2));
 
 	steps_free(job_done, job_done_count);
 	steps_free(job_undo, job_undo_count);

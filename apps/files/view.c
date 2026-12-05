@@ -175,62 +175,83 @@ static int strcmp_pointers(const void *a, const void *b) {
 	return strcmp(*(char *const *)a, *(char *const *)b);
 }
 
+/* What an entry is known by from one reading of its folder to the next: its
+ * name, and in the trash, where many things may have had one name, the name it
+ * is stored under and the trash it is in. In a new string. */
+static char *entry_key(const struct folder *folder, const struct entry *entry) {
+	if (!folder->trash) {
+		return strdup(entry->name);
+	}
+	char *key = NULL;
+	return asprintf(&key, "%s/%s", entry->trash, entry->stored) >= 0 ? key : NULL;
+}
+
 bool view_reload(struct view *view) {
 	if (view->folder.path == NULL) {
 		return false;
 	}
-	/* What was selected, by name, to be selected again. */
+	/* What was selected, to be selected again. */
 	size_t count = (size_t)view_selected_count(view), used = 0;
-	char **names = count > 0 ? calloc(count, sizeof(*names)) : NULL;
-	for (size_t i = 0; names != NULL && i < view->folder.count && used < count; i++) {
+	char **keys = count > 0 ? calloc(count, sizeof(*keys)) : NULL;
+	for (size_t i = 0; keys != NULL && i < view->folder.count && used < count; i++) {
 		if (view->folder.entries[i].selected) {
-			names[used++] = view->folder.entries[i].name;
+			char *key = entry_key(&view->folder, &view->folder.entries[i]);
+			if (key != NULL) {
+				keys[used++] = key;
+			}
 		}
 	}
-	/* The entries are about to be freed: keep copies. */
-	for (size_t i = 0; i < used; i++) {
-		names[i] = strdup(names[i]);
-	}
 	char *cursor = view->cursor >= 0 && (size_t)view->cursor < view->folder.count ?
-		strdup(view->folder.entries[view->cursor].name) : NULL;
+		entry_key(&view->folder, &view->folder.entries[view->cursor]) : NULL;
 	char *path = strdup(view->folder.path);
 	int scroll = view->scroll;
 	bool shown = path != NULL && load(view, path, NULL);
 	if (shown) {
 		view->scroll = scroll;
 		if (used > 0) {
-			qsort(names, used, sizeof(*names), strcmp_pointers);
+			qsort(keys, used, sizeof(*keys), strcmp_pointers);
 		}
-		for (size_t i = 0; i < view->folder.count; i++) {
+		view->cursor = -1;
+		for (size_t i = 0; i < view->folder.count && (used > 0 || cursor != NULL); i++) {
 			struct entry *entry = &view->folder.entries[i];
-			entry->selected = used > 0 &&
-				bsearch(&entry->name, names, used, sizeof(*names), strcmp_pointers) != NULL;
+			char *key = entry_key(&view->folder, entry);
+			entry->selected = key != NULL && used > 0 &&
+				bsearch(&key, keys, used, sizeof(*keys), strcmp_pointers) != NULL;
+			if (key != NULL && cursor != NULL && strcmp(key, cursor) == 0) {
+				view->cursor = (long)i;
+			}
+			free(key);
 		}
-		view->cursor = cursor != NULL ? folder_find(&view->folder, cursor) : -1;
 		view->anchor = view->cursor;
 	}
 	for (size_t i = 0; i < used; i++) {
-		free(names[i]);
+		free(keys[i]);
 	}
-	free(names);
+	free(keys);
 	free(cursor);
 	free(path);
 	return shown;
 }
 
 void view_resort(struct view *view, enum sort_column column, bool descending) {
-	char *cursor = view->cursor >= 0 && (size_t)view->cursor < view->folder.count ?
-		strdup(view->folder.entries[view->cursor].name) : NULL;
+	/* The entry the cursor is on, by its own name string, which sorting moves
+	 * with it: two in the trash may be called the same. */
+	const char *cursor = view->cursor >= 0 && (size_t)view->cursor < view->folder.count ?
+		view->folder.entries[view->cursor].name : NULL;
 	view->sort = column;
 	view->descending = descending;
 	folder_sort(&view->folder, column, descending);
-	view->cursor = cursor != NULL ? folder_find(&view->folder, cursor) : -1;
+	view->cursor = -1;
+	for (size_t i = 0; cursor != NULL && i < view->folder.count; i++) {
+		if (view->folder.entries[i].name == cursor) {
+			view->cursor = (long)i;
+		}
+	}
 	view->anchor = view->cursor;
 	view->hover = -1;
 	if (view->cursor >= 0) {
 		view->reveal = view->cursor;
 	}
-	free(cursor);
 }
 
 /* --- Layout ------------------------------------------------------------------- */

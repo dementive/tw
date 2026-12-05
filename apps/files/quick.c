@@ -27,8 +27,10 @@ static struct {
 static int buffer_width, buffer_height;
 static int shown = -1;                 /* the buffer on show, which the viewer may not draw on */
 static int sent_width, sent_height, sent_scale;
-static size_t *map;                    /* the entry of each file in the list */
-static size_t map_count;
+/* The names of the files in the list the viewer was given: it says which it
+ * shows by its place there, and the folder may be read again meanwhile. */
+static char **listed;
+static size_t listed_count;
 static enum win_cursor viewer_cursor;   /* what the viewer asked the pointer to look like over it */
 static bool modified;                  /* the viewer is editing and has changes not saved */
 
@@ -48,6 +50,15 @@ static void buffers_drop(void) {
 		buffers[i].pixels = NULL;
 	}
 	shown = -1;
+}
+
+static void list_drop(void) {
+	for (size_t i = 0; i < listed_count; i++) {
+		free(listed[i]);
+	}
+	free(listed);
+	listed = NULL;
+	listed_count = 0;
 }
 
 void quick_close(void) {
@@ -75,9 +86,7 @@ void quick_close(void) {
 		child = 0;
 	}
 	buffers_drop();
-	free(map);
-	map = NULL;
-	map_count = 0;
+	list_drop();
 	sent_width = sent_height = 0;
 	modified = false;
 	viewer_cursor = WIN_CURSOR_DEFAULT;
@@ -90,13 +99,17 @@ void quick_close(void) {
 }
 
 static void select_entry(int index) {
-	if (index < 0 || (size_t)index >= map_count) {
+	if (index < 0 || (size_t)index >= listed_count) {
 		return;
 	}
-	say("quick select %zu", map[index]);
-	view_select_only(view, (long)map[index]);
+	long entry = folder_find(&view->folder, listed[index]);
+	if (entry < 0) {
+		return; /* it is not there any more */
+	}
+	say("quick select %s", listed[index]);
+	view_select_only(view, entry);
 	relayout();
-	view_reveal(view, (long)map[index]);
+	view_reveal(view, entry);
 }
 
 static void ready(void) {
@@ -209,17 +222,18 @@ static void ready(void) {
 static int list_make(long entry, int *fd, int *count) {
 	size_t room = 0, used = 0;
 	char *text = NULL;
-	free(map);
-	map = calloc(view->folder.count + 1, sizeof(*map));
-	map_count = 0;
+	list_drop();
+	listed = calloc(view->folder.count + 1, sizeof(*listed));
 	int index = -1;
-	for (size_t i = 0; map != NULL && i < view->folder.count; i++) {
+	for (size_t i = 0; listed != NULL && i < view->folder.count; i++) {
 		struct entry *item = &view->folder.entries[i];
 		if (entry_is_dir(item)) {
 			continue;
 		}
 		char *path = entry_path(&view->folder, item);
-		if (path == NULL) {
+		char *name = path != NULL ? strdup(item->name) : NULL;
+		if (name == NULL) {
+			free(path);
 			continue;
 		}
 		size_t length = strlen(path) + 1;
@@ -228,6 +242,7 @@ static int list_make(long entry, int *fd, int *count) {
 			char *grown = realloc(text, room);
 			if (grown == NULL) {
 				free(path);
+				free(name);
 				break;
 			}
 			text = grown;
@@ -236,12 +251,12 @@ static int list_make(long entry, int *fd, int *count) {
 		used += length;
 		free(path);
 		if ((long)i == entry) {
-			index = (int)map_count;
+			index = (int)listed_count;
 		}
-		map[map_count++] = i;
+		listed[listed_count++] = name;
 	}
 	*fd = -1;
-	*count = (int)map_count;
+	*count = (int)listed_count;
 	if (text != NULL && index >= 0) {
 		*fd = memfd_create("tw-files-list", MFD_CLOEXEC);
 		if (*fd >= 0 && (ftruncate(*fd, (off_t)used) != 0 || write(*fd, text, used) != (ssize_t)used)) {

@@ -173,6 +173,94 @@ static bool remove_tree(const char *path) {
 	return nftw(path, remove_one, 32, FTW_DEPTH | FTW_PHYS | FTW_MOUNT) == 0;
 }
 
+/* What a move left where it was, because its name was taken and it was skipped. */
+static char **spared;
+static size_t spared_count;
+
+static void spare(const char *path) {
+	char **grown = realloc(spared, (spared_count + 1) * sizeof(*grown));
+	if (grown != NULL) {
+		spared = grown;
+		spared[spared_count] = strdup(path);
+	}
+	if (grown == NULL || spared[spared_count] == NULL) {
+		stopped = 1; /* it could not be remembered, so nothing may be deleted */
+		return;
+	}
+	spared_count++;
+}
+
+static void spared_clear(void) {
+	for (size_t i = 0; i < spared_count; i++) {
+		free(spared[i]);
+	}
+	free(spared);
+	spared = NULL;
+	spared_count = 0;
+}
+
+static int compare_paths(const void *a, const void *b) {
+	return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+/* Deletes what has been moved out of a tree: all of it but what was spared,
+ * and the folders that hold that. `spared` is sorted. */
+static bool remove_moved(const char *path) {
+	if (spared_count == 0) {
+		return remove_tree(path);
+	}
+	if (bsearch(&path, spared, spared_count, sizeof(*spared), compare_paths) != NULL) {
+		return true;
+	}
+	struct stat info;
+	if (lstat(path, &info) != 0) {
+		return errno == ENOENT;
+	}
+	if (!S_ISDIR(info.st_mode)) {
+		return unlink(path) == 0;
+	}
+	chmod(path, 0700);
+	DIR *dir = opendir(path);
+	bool ok = dir != NULL;
+	for (struct dirent *item; dir != NULL && (item = readdir(dir)) != NULL;) {
+		if (strcmp(item->d_name, ".") != 0 && strcmp(item->d_name, "..") != 0) {
+			char *child = path_join(path, item->d_name);
+			ok = child != NULL && remove_moved(child) && ok;
+			free(child);
+		}
+	}
+	if (dir != NULL) {
+		closedir(dir);
+	}
+	if (rmdir(path) != 0) {
+		ok = ok && errno == ENOTEMPTY;
+		chmod(path, info.st_mode & 07777); /* it stays, as it was */
+	}
+	return ok;
+}
+
+/* Whether `path`, or a folder it is in, is `folder`: by what they are and not
+ * what they are called, so that a link on the way hides nothing. The path
+ * itself need not be there. */
+static bool inside(const char *path, const struct stat *folder) {
+	struct stat info;
+	if (lstat(path, &info) == 0 && info.st_dev == folder->st_dev && info.st_ino == folder->st_ino) {
+		return true;
+	}
+	char *parent = path_parent(path);
+	char *at = parent != NULL ? realpath(parent, NULL) : NULL;
+	free(parent);
+	bool found = false;
+	while (at != NULL && !found) {
+		found = stat(at, &info) == 0 && info.st_dev == folder->st_dev && info.st_ino == folder->st_ino;
+		char *up = strcmp(at, "/") != 0 ? path_parent(at) : NULL;
+		free(at);
+		at = up;
+	}
+	free(at);
+	return found;
+}
+
 /* How many bytes a tree holds, for the progress bar. */
 static long long tree_size(const char *path) {
 	struct stat info;
@@ -345,11 +433,16 @@ static bool copy_file(const char *source, const char *target, const struct stat 
 /* What is at `target`, which is to be replaced by `src`, is cleared away
  * unless it can be written over or filled in: a folder by a folder is merged,
  * a file by a file is replaced when the new one is renamed over it. */
-static bool replace_prepare(const struct stat *src, const char *target, bool *merge) {
+static bool replace_prepare(const char *source, const struct stat *src, const char *target, bool *merge) {
 	struct stat existing;
 	*merge = false;
 	if (lstat(target, &existing) != 0) {
 		return true;
+	}
+	/* A folder is not replaced by what is in it, which would go with it. */
+	if (S_ISDIR(existing.st_mode) && inside(source, &existing)) {
+		failed(source, EINVAL);
+		return false;
 	}
 	if (S_ISDIR(src->st_mode) && S_ISDIR(existing.st_mode)) {
 		*merge = true;
@@ -381,8 +474,10 @@ static bool copy_into(const char *source, const char *target) {
 	}
 	int what = resolve(source, &to, S_ISDIR(info.st_mode), &replacing);
 	bool ok = what > 0; /* skipped: not a failure */
-	if (what == 0) {
-		ok = (!replacing || replace_prepare(&info, to, &merge)) && copy_tree(source, to, merge);
+	if (what > 0) {
+		spare(source);
+	} else if (what == 0) {
+		ok = (!replacing || replace_prepare(source, &info, to, &merge)) && copy_tree(source, to, merge);
 	} else if (what < 0) {
 		stopped = 1;
 	}
@@ -413,8 +508,7 @@ static bool copy_tree(const char *source, const char *target, bool merging) {
 	}
 	if (S_ISDIR(info.st_mode)) {
 		/* Not into itself. */
-		size_t length = strlen(source);
-		if (strncmp(target, source, length) == 0 && (target[length] == '/' || target[length] == '\0')) {
+		if (inside(target, &info)) {
 			failed(source, EINVAL);
 			return false;
 		}
@@ -468,7 +562,7 @@ static void step_copy(const struct step *step) {
 	int what = resolve(step->a, &target, S_ISDIR(info.st_mode), &replacing);
 	if (what == 0) {
 		report(path_base(step->a), true);
-		if ((!replacing || replace_prepare(&info, target, &merge)) &&
+		if ((!replacing || replace_prepare(step->a, &info, target, &merge)) &&
 				copy_tree(step->a, target, merge) && !stopped && !replacing) {
 			did(STEP_COPY, step->a, target, NULL);
 		}
@@ -493,7 +587,7 @@ static void step_move(const struct step *step) {
 	int what = resolve(step->a, &target, S_ISDIR(info.st_mode), &replacing);
 	if (what < 0) {
 		stopped = 1;
-	} else if (what == 0 && (!replacing || replace_prepare(&info, target, &merge))) {
+	} else if (what == 0 && (!replacing || replace_prepare(step->a, &info, target, &merge))) {
 		report(path_base(step->a), true);
 		bool moved = false;
 		if (!merge) {
@@ -507,15 +601,20 @@ static void step_move(const struct step *step) {
 				moved = true; /* nothing more to try */
 			}
 		}
+		spared_clear();
 		if (!moved && copy_tree(step->a, target, merge) && !stopped) {
 			/* Across filesystems, or into a folder that is there: what was
-			 * copied is deleted. */
-			if (!remove_tree(step->a)) {
+			 * copied is deleted, and what was skipped stays. */
+			if (spared_count > 0) {
+				qsort(spared, spared_count, sizeof(*spared), compare_paths);
+			}
+			if (!remove_moved(step->a)) {
 				failed(step->a, errno);
 			} else if (!replacing) {
 				did(STEP_MOVE, step->a, target, NULL);
 			}
 		}
+		spared_clear();
 	}
 	free(target);
 }
@@ -767,7 +866,11 @@ static struct step *inverse(const struct step *done, size_t count, size_t *out_c
 	return undo;
 }
 
+/* Counts the jobs that have ended, so that whoever reads one's pipe can tell that it is done with. */
+static unsigned ended;
+
 static void finish(void) {
+	ended++;
 	steps_free(started, started_count);
 	started = NULL;
 	started_count = 0;
@@ -787,9 +890,38 @@ static void finish(void) {
 	pending_length = 0;
 }
 
-/* One line from the child. */
 static struct step *finished_steps;
 static size_t finished_count;
+
+/* The job running is over: the window is told, and what was waiting goes next. */
+static void job_end(bool cancelled) {
+	struct step *done = finished_steps;
+	size_t done_n = finished_count;
+	finished_steps = NULL;
+	finished_count = 0;
+	size_t undo_n = 0;
+	struct step *undo = inverse(done, done_n, &undo_n);
+	/* The job's resources are released before the window hears of it, so
+	 * that it may start another from there. */
+	finish();
+	if (events.finished != NULL) {
+		events.finished(cancelled, done, done_n, undo, undo_n);
+	} else {
+		steps_free(done, done_n);
+		steps_free(undo, undo_n);
+	}
+	if (queued > 0 && child_pid == 0) {
+		struct step *next = queue[0].steps;
+		size_t next_count = queue[0].count;
+		memmove(&queue[0], &queue[1], (queued - 1) * sizeof(queue[0]));
+		queued--;
+		if (!launch(next, next_count)) {
+			steps_free(next, next_count);
+		}
+	}
+}
+
+/* One line from the child. */
 
 static void line_handle(char *line) {
 	char tag = line[0];
@@ -853,38 +985,15 @@ static void line_handle(char *line) {
 		free(what);
 		free(why);
 	} else if (tag == 'F') {
-		bool cancelled = fields[0][0] == '1';
-		struct step *done = finished_steps;
-		size_t done_n = finished_count;
-		finished_steps = NULL;
-		finished_count = 0;
-		size_t undo_n = 0;
-		struct step *undo = inverse(done, done_n, &undo_n);
-		/* The job's resources are released before the window hears of it, so
-		 * that it may start another from there. */
-		finish();
-		if (events.finished != NULL) {
-			events.finished(cancelled, done, done_n, undo, undo_n);
-		} else {
-			steps_free(done, done_n);
-			steps_free(undo, undo_n);
-		}
-		/* What was waiting goes next. */
-		if (queued > 0 && child_pid == 0) {
-			struct step *next = queue[0].steps;
-			size_t next_count = queue[0].count;
-			memmove(&queue[0], &queue[1], (queued - 1) * sizeof(queue[0]));
-			queued--;
-			if (!launch(next, next_count)) {
-				steps_free(next, next_count);
-			}
-		}
+		job_end(fields[0][0] == '1');
 	}
 }
 
 void job_ready(void) {
 	char buffer[4096];
 	ssize_t got;
+	/* This job's pipe is read, not that of one its end sets going. */
+	unsigned job = ended;
 	while (read_fd >= 0 && (got = read(read_fd, buffer, sizeof(buffer))) != 0) {
 		if (got < 0) {
 			if (errno == EINTR) {
@@ -911,26 +1020,13 @@ void job_ready(void) {
 				line_handle(line);
 				free(line);
 			}
-			if (read_fd < 0) {
+			if (ended != job) {
 				return; /* that was the last line of the job */
 			}
 		}
 	}
 	if (read_fd >= 0 && got == 0) {
-		/* The child went without saying it was done: it was killed. */
-		struct step *done = finished_steps;
-		size_t done_n = finished_count;
-		finished_steps = NULL;
-		finished_count = 0;
-		size_t undo_n = 0;
-		struct step *undo = inverse(done, done_n, &undo_n);
-		finish();
-		if (events.finished != NULL) {
-			events.finished(true, done, done_n, undo, undo_n);
-		} else {
-			steps_free(done, done_n);
-			steps_free(undo, undo_n);
-		}
+		job_end(true); /* the child went without saying it was done: it was killed */
 	}
 }
 

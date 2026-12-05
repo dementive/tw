@@ -27,17 +27,17 @@ monitors, then keeping it that way. A batch is done when its CI run is green.
 
 ## 2. Data loss, crashes, safety
 
-- [ ] tw-files: moving with Skip or Skip All deletes the skipped files
+- [x] tw-files: moving with Skip or Skip All deletes the skipped files
       (`ops.c`, `copy_into`, `step_move`) (read)
-- [ ] tw-files: a job queued behind a running one segfaults (`ops.c:857-918`)
+- [x] tw-files: a job queued behind a running one segfaults (`ops.c:857-918`)
       (read)
-- [ ] tw-files: a click on one of several selected files keeps all selected;
+- [x] tw-files: a click on one of several selected files keeps all selected;
       Delete then trashes all (`files.c:1469`) (read)
-- [ ] tw-files: Quick Look can delete or select the wrong file after a reload
+- [x] tw-files: Quick Look can delete or select the wrong file after a reload
       (`quick.c:92-254`)
-- [ ] tw-files: a reload of the trash selects every item of the same name;
+- [x] tw-files: a reload of the trash selects every item of the same name;
       Delete purges them (`view.c:178-219`, `fs.c:138`)
-- [ ] tw-files: replacing a folder with a same-named file inside it removes
+- [x] tw-files: replacing a folder with a same-named file inside it removes
       the source; "into itself" compares strings only (`ops.c:348-420`)
 - [ ] tw-lock: spins and cannot unlock if the PAM child dies without an
       answer (`lock.c:968`) (read)

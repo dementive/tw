@@ -79,7 +79,7 @@ void core_modified(bool on);
 void core_unsaved(bool on);
 /* Runs a program that outlives the viewer. */
 void core_spawn(char *const argv[]);
-/* Another file is shown: the file manager follows (embedded). */
+/* Another file is shown, the one at `index` in the list given: the file manager follows (embedded). */
 void core_selected(size_t index);
 /* Opens the file in a window of its own (the viewer then quits if embedded). */
 void core_open_window(const char *path);

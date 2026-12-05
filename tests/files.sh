@@ -56,6 +56,15 @@ press ctrl+shift+i
 expect_said fm "selected 7" "Ctrl+Shift+I to invert"
 press Escape
 
+# A click on one of many selected entries selects that one alone, as in Thunar:
+# kept all selected, Delete would then trash every one of them.
+press ctrl+2
+at=$(mark fm)
+press ctrl+a "move:300,150:1280,720" click
+wait_until "a click among all selected to leave one" \
+	sh -c "tail -n +$((at + 1)) '$run_dir/fm.log' | grep -Eq '^clicked .* selected 1\$'"
+press Escape ctrl+1
+
 # Hidden files: off, and back.
 press ctrl+h
 expect_said fm "hidden 1" "Ctrl+H to hide"
@@ -361,6 +370,24 @@ select_file t.txt t period
 press F10 Down Return
 wait_until "Restore to put t.txt back" exists "$work/t.txt"
 absent "$trash/files/t.txt" || fail "it is still in the trash after Restore"
+# Two things of one name in the trash: a reload keeps the one selected, and not
+# both, which Shift+Delete would then both destroy.
+for stored in dup dup.2; do
+	echo "$stored" >"$trash/files/$stored"
+	printf '[Trash Info]\nPath=%s/dup\nDeletionDate=2026-01-01T00:00:00\n' "$work" >"$trash/info/$stored.trashinfo"
+done
+at=$(mark ops)
+press ctrl+r
+expect_after ops "$at" "reload" "the trash to be read again"
+select_file dup d u p
+at=$(mark ops)
+press ctrl+r
+expect_after ops "$at" "kept 1" "one of two of a name to stay the only one selected"
+rm "$trash/files/dup" "$trash/files/dup.2" "$trash/info/dup.trashinfo" "$trash/info/dup.2.trashinfo"
+at=$(mark ops)
+press ctrl+r
+expect_after ops "$at" "reload" "the trash to be read without them"
+press Escape Escape
 
 # Empty Trash is the first entry of the menu with nothing selected. It asks,
 # Cancel first, so a Return keeps everything, and Tab then Return does it.
@@ -477,11 +504,56 @@ wait_until "the next file to be shown" grep -q "^show $work/zz-second.sh text" "
 ! tail -n +"$(($at + 1))" "$run_dir/ops.log" | grep -qx "quick closed" || fail "Quick Look closed when going to the next file"
 press Left
 wait_until "the first file again" sh -c "[ \"\$(grep -c '^show $work/zz-first.txt text' '$run_dir/ops.log')\" -ge 2 ]"
+# Files that come while it is open move the entries about: what is flipped to is
+# still what gets selected. One of these sorts before, whichever way the dates run.
+at=$(mark ops)
+: >"$work/zz-new"
+: >"$work/zz-old"
+touch -d 2001-01-01 "$work/zz-old"
+expect_after ops "$at" "reload" "the new files to be noticed"
+at=$(mark ops)
+press Right
+expect_after ops "$at" "quick select zz-second.sh" "the file flipped to to be the one selected"
+at=$(mark ops)
+press Left
+expect_after ops "$at" "quick select zz-first.txt" "Left to go back to the first file"
+rm "$work/zz-new" "$work/zz-old"
 at=$(mark ops)
 press Escape
 expect_after ops "$at" "quick closed" "Escape to close Quick Look"
 no_viewers() { [ -z "$(viewers)" ]; }
 wait_until "the viewer to be gone" no_viewers
+# A picture deleted from inside Quick Look: the one it goes on to is selected,
+# although the viewer's list is now shorter than the one it was given.
+small_png='\211\120\116\107\015\012\032\012\000\000\000\015\111\110\104\122\000\000\000\002\000\000\000\002\010\006\000\000\000\162\266\015\044\000\000\000\021\111\104\101\124\170\234\143\370\317\300\360\037\204\031\140\014\000\107\312\007\371\147\131\156\267\000\000\000\000\111\105\116\104\256\102\140\202'
+mkdir "$work/zz-pictures"
+for n in 1 2 3; do
+	printf "$small_png" >"$work/zz-pictures/p$n.png"
+done
+at=$(mark ops)
+press ctrl+l
+press z z minus p i c
+press Return
+expect_after ops "$at" "go $work/zz-pictures" "the folder of pictures to be entered"
+select_file p1.png p 1
+at=$(mark ops)
+press space
+expect_after ops "$at" "quick frame" "Space on a picture"
+at=$(mark ops)
+press Delete
+wait_until "the picture to be deleted" absent "$work/zz-pictures/p1.png"
+wait_until "the next picture to be selected" sh -c "tail -n +$((at + 1)) '$run_dir/ops.log' | grep -q '^quick select p[23].png\$'"
+shown=$(tail -n +"$((at + 1))" "$run_dir/ops.log" | grep -c '^quick select p1.png$' || true)
+[ "$shown" -eq 0 ] || fail "the deleted picture was selected again"
+at=$(mark ops)
+press Escape
+expect_after ops "$at" "quick closed" "Escape after deleting in Quick Look"
+wait_until "the viewer to be gone after deleting" no_viewers
+at=$(mark ops)
+press alt+Up
+expect_after ops "$at" "go $work" "Alt+Up back from the pictures"
+select_file zz-first.txt z z minus f
+
 # Editing inside Quick Look: `e` makes the text editable, the keys and the clipboard go
 # through the window, Ctrl+S saves, and while there are changes not saved a click away
 # does not close the viewer.

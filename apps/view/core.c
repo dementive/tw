@@ -35,6 +35,8 @@ static const struct renderer *const renderers[] = {
 static bool verbose, embedded;
 static char **files;
 static size_t file_count, file_index;
+/* Where each of them was in the list given, which the file manager knows them by. */
+static size_t *file_places;
 static const struct renderer *renderer;
 static void *state;
 static char error[256];
@@ -213,6 +215,8 @@ void core_exit(void) {
 	free(files);
 	files = NULL;
 	file_count = 0;
+	free(file_places);
+	file_places = NULL;
 	mime_close();
 	font_close();
 }
@@ -225,6 +229,11 @@ void core_files(char **paths, size_t count, size_t index) {
 	files = paths;
 	file_count = count;
 	file_index = index < count ? index : 0;
+	free(file_places);
+	file_places = calloc(count + 1, sizeof(*file_places));
+	for (size_t i = 0; file_places != NULL && i < count; i++) {
+		file_places[i] = i;
+	}
 	open_current();
 }
 
@@ -263,13 +272,20 @@ void core_draw(struct picture *picture) {
 
 /* --- Input ------------------------------------------------------------------------------------------ */
 
+/* The file manager is told which file is shown now. */
+static void select_current(void) {
+	if (file_places != NULL) {
+		core_selected(file_places[file_index]);
+	}
+}
+
 static void step(int by) {
 	if (file_count < 2) {
 		return;
 	}
 	file_index = (file_index + (by < 0 ? file_count - 1 : 1)) % file_count;
 	open_current();
-	core_selected(file_index);
+	select_current();
 }
 
 void core_key(xkb_keysym_t sym, const char *text, unsigned mods) {
@@ -361,6 +377,10 @@ void core_remove_current(void) {
 	}
 	free(files[file_index]);
 	memmove(&files[file_index], &files[file_index + 1], (file_count - file_index - 1) * sizeof(*files));
+	if (file_places != NULL) {
+		memmove(&file_places[file_index], &file_places[file_index + 1],
+			(file_count - file_index - 1) * sizeof(*file_places));
+	}
 	file_count--;
 	if (file_count == 0) {
 		core_quit();
@@ -370,7 +390,7 @@ void core_remove_current(void) {
 		file_index = 0;
 	}
 	open_current();
-	core_selected(file_index);
+	select_current();
 }
 
 void core_draw_status(const char *text) {

@@ -249,6 +249,7 @@ void reload(void) {
 		free(up);
 	}
 	say("reload");
+	say("kept %ld", view_selected_count(view));
 	win_redraw();
 }
 
@@ -1476,13 +1477,14 @@ static void click_view(int x, int y, unsigned mods) {
 		click_index = -1;
 		open_selected();
 		return;
-	} else if (!view->folder.entries[hit].selected) {
-		view_select_only(view, hit);
 	} else {
-		view->cursor = view->anchor = hit;
+		/* Also among many selected: it is what was clicked. (Nothing is
+		 * dragged, so the others need not be kept for a drag.) */
+		view_select_only(view, hit);
 	}
 	click_index = hit;
 	click_time = now;
+	say("clicked %s selected %ld", view->folder.entries[hit].name, view_selected_count(view));
 	selection_changed();
 }
 
