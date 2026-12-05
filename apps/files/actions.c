@@ -1575,7 +1575,7 @@ bool actions_key(xkb_keysym_t sym, const char *text, unsigned mods) {
 			rename_end();
 		} else if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) {
 			rename_commit();
-		} else if (!field_key(&rename_field, sym, mods) && text[0] != '\0' &&
+		} else if (!field_edit_key(&rename_field, sym, mods) && text[0] != '\0' &&
 				(mods & (WIN_CTRL | WIN_ALT)) == 0) {
 			field_insert(&rename_field, text);
 		}
@@ -1598,7 +1598,11 @@ bool actions_key(xkb_keysym_t sym, const char *text, unsigned mods) {
 }
 
 bool actions_button(int x, int y, unsigned button, bool pressed, unsigned mods) {
-	(void)mods;
+	if (pressed && button == BTN_LEFT && renaming && !dialog_is_open() && !menu_is_open() &&
+			!picker_is_open() && field_click(&rename_field, x, y, (mods & WIN_SHIFT) != 0)) {
+		win_redraw();
+		return true;
+	}
 	if (!pressed) {
 		return dialog_is_open() || menu_is_open() || picker_is_open();
 	}

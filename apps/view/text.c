@@ -1648,6 +1648,42 @@ static void paste_done(const char *text, size_t length) {
 	free(plain);
 }
 
+/* The same keys in the bar that finds, replaces and goes to a line. */
+static void field_pasted(const char *text, size_t length) {
+	struct text *t = paste_target;
+	paste_target = NULL;
+	if (t == NULL || t->prompt == PROMPT_NONE || text == NULL || length == 0) {
+		return;
+	}
+	field_paste(&t->field, text);
+	if (t->prompt == PROMPT_SEARCH) {
+		snprintf(t->needle, sizeof(t->needle), "%.255s", t->field.text);
+		t->matched = false;
+		search_next(t, false);
+	}
+	core_redraw();
+}
+
+static bool field_clipboard_key(struct text *t, xkb_keysym_t sym, unsigned mods) {
+	if ((mods & (WIN_CTRL | WIN_ALT)) != WIN_CTRL || (sym != XKB_KEY_c && sym != XKB_KEY_x && sym != XKB_KEY_v)) {
+		return false;
+	}
+	if (sym == XKB_KEY_v) {
+		paste_target = t;
+		core_clipboard_get(field_pasted);
+		return true;
+	}
+	char *selected = field_selection(&t->field);
+	if (selected != NULL) {
+		core_clipboard_set(selected, strlen(selected));
+		if (sym == XKB_KEY_x) {
+			field_key(&t->field, XKB_KEY_BackSpace, 0);
+		}
+		free(selected);
+	}
+	return true;
+}
+
 static void paste(struct text *t) {
 	paste_target = t;
 	core_clipboard_get(paste_done);
@@ -2937,6 +2973,7 @@ static bool text_key(void *state, xkb_keysym_t sym, const char *text, unsigned m
 				search_next(t, false);
 			}
 			t->prompt = PROMPT_NONE;
+		} else if (field_clipboard_key(t, sym, mods)) {
 		} else if (!field_key(&t->field, sym, mods) && text[0] != '\0' && (mods & (WIN_CTRL | WIN_ALT)) == 0) {
 			field_insert(&t->field, text);
 			if (t->prompt == PROMPT_SEARCH) {

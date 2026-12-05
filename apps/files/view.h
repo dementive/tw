@@ -55,7 +55,7 @@ struct view {
 	int name_width;      /* of the widest name, for the compact list; -1 if not measured */
 	long reveal;         /* scroll this entry into view when next laid out, or -1 */
 	long edit;           /* the entry whose name is being edited in place, or -1 */
-	const struct field *edit_field;
+	struct field *edit_field;
 	struct metrics m;
 };
 

@@ -1,3 +1,4 @@
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -7,6 +8,7 @@
 
 static struct picture *canvas;
 static int scale = 120;
+static int font_now; /* as ui_font() was last given it */
 
 void ui_begin(struct picture *picture, int new_scale) {
 	canvas = picture;
@@ -183,6 +185,7 @@ int ui_height_px(void) {
 /* --- Text -------------------------------------------------------------------- */
 
 void ui_font(int size) {
+	font_now = size;
 	font_size_set(ui_px(size));
 }
 
@@ -303,6 +306,31 @@ static size_t char_start(const struct field *field, size_t at, int direction) {
 	return at;
 }
 
+/* A letter of a word: names and paths part at spaces, dots and slashes. */
+static bool word_byte(unsigned char byte) {
+	return byte >= 0x80 || isalnum(byte);
+}
+
+/* Where the word that begins or ends from `at` onwards does, in `direction`. */
+static size_t word_end(const struct field *field, size_t at, int direction) {
+	if (direction < 0) {
+		while (at > 0 && !word_byte((unsigned char)field->text[at - 1])) {
+			at--;
+		}
+		while (at > 0 && word_byte((unsigned char)field->text[at - 1])) {
+			at--;
+		}
+		return at;
+	}
+	while (at < field->length && !word_byte((unsigned char)field->text[at])) {
+		at++;
+	}
+	while (at < field->length && word_byte((unsigned char)field->text[at])) {
+		at++;
+	}
+	return at;
+}
+
 void field_set(struct field *field, const char *text) {
 	snprintf(field->text, sizeof(field->text), "%s", text);
 	field->length = strlen(field->text);
@@ -333,18 +361,21 @@ void field_insert(struct field *field, const char *text) {
 }
 
 bool field_key(struct field *field, xkb_keysym_t sym, unsigned mods) {
+	bool ctrl = (mods & 1) != 0;  /* WIN_CTRL */
 	bool shift = (mods & 4) != 0; /* WIN_SHIFT */
 	bool had_selection = field->cursor != field->selected;
+	/* Where a step from the caret leads: a character, or a word. */
+	size_t (*step)(const struct field *, size_t, int) = ctrl ? word_end : char_start;
 	switch (sym) {
 	case XKB_KEY_Left:
 		field->cursor = !shift && had_selection ?
 			(field->cursor < field->selected ? field->cursor : field->selected) :
-			char_start(field, field->cursor, -1);
+			step(field, field->cursor, -1);
 		break;
 	case XKB_KEY_Right:
 		field->cursor = !shift && had_selection ?
 			(field->cursor > field->selected ? field->cursor : field->selected) :
-			char_start(field, field->cursor, 1);
+			step(field, field->cursor, 1);
 		break;
 	case XKB_KEY_Home:
 		field->cursor = 0;
@@ -353,22 +384,14 @@ bool field_key(struct field *field, xkb_keysym_t sym, unsigned mods) {
 		field->cursor = field->length;
 		break;
 	case XKB_KEY_BackSpace:
-		if (!had_selection) {
-			field->cursor = char_start(field, field->cursor, -1);
-		}
-		field_delete_selection(field);
-		return true;
 	case XKB_KEY_Delete:
 		if (!had_selection) {
-			field->cursor = char_start(field, field->cursor, 1);
-			size_t end = field->cursor;
-			field->cursor = field->selected;
-			field->selected = end;
+			field->selected = step(field, field->cursor, sym == XKB_KEY_BackSpace ? -1 : 1);
 		}
 		field_delete_selection(field);
 		return true;
 	case XKB_KEY_a:
-		if ((mods & 1) != 0) { /* WIN_CTRL */
+		if (ctrl) {
 			field->selected = 0;
 			field->cursor = field->length;
 			return true;
@@ -383,7 +406,51 @@ bool field_key(struct field *field, xkb_keysym_t sym, unsigned mods) {
 	return true;
 }
 
-void field_draw(const struct field *field, int x, int y, int width, int height,
+char *field_selection(const struct field *field) {
+	size_t from = field->cursor < field->selected ? field->cursor : field->selected;
+	size_t to = field->cursor < field->selected ? field->selected : field->cursor;
+	return from != to ? strndup(field->text + from, to - from) : NULL;
+}
+
+void field_paste(struct field *field, const char *text) {
+	char line[sizeof(field->text)];
+	size_t used = 0;
+	for (; *text != '\0' && *text != '\n' && *text != '\r' && used + 1 < sizeof(line); text++) {
+		if ((unsigned char)*text >= 0x20 && *text != 0x7f) {
+			line[used++] = *text;
+		}
+	}
+	line[used] = '\0';
+	if (used > 0) {
+		field_insert(field, line);
+	}
+}
+
+bool field_click(struct field *field, int x, int y, bool extend) {
+	if (x < field->drawn.x || x >= field->drawn.x + field->drawn.width || y < field->drawn.y ||
+			y >= field->drawn.y + field->drawn.height) {
+		return false;
+	}
+	ui_font(field->drawn.font);
+	int from = x - (field->drawn.x + 6 - field->drawn.shift);
+	size_t at = 0;
+	for (int before = 0; at < field->length;) {
+		size_t next = char_start(field, at, 1);
+		int after = ui_text_width(field->text, next);
+		if (from < (before + after) / 2) {
+			break;
+		}
+		at = next;
+		before = after;
+	}
+	field->cursor = at;
+	if (!extend) {
+		field->selected = at;
+	}
+	return true;
+}
+
+void field_draw(struct field *field, int x, int y, int width, int height,
 		uint32_t background, uint32_t colour, uint32_t selection) {
 	ui_fill(x, y, width, height, background);
 	int line = ui_line_height();
@@ -393,6 +460,12 @@ void field_draw(const struct field *field, int x, int y, int width, int height,
 	int room = width - 12;
 	int shift = cursor_x > room ? cursor_x - room : 0;
 	int text_x = x + 6 - shift;
+	field->drawn.x = x;
+	field->drawn.y = y;
+	field->drawn.width = width;
+	field->drawn.height = height;
+	field->drawn.shift = shift;
+	field->drawn.font = font_now;
 	size_t from = field->cursor < field->selected ? field->cursor : field->selected;
 	size_t to = field->cursor < field->selected ? field->selected : field->cursor;
 	if (from != to) {

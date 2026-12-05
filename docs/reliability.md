@@ -102,8 +102,9 @@ Bugs:
 - [ ] Freezes: dead mounts (`files.c:203`), `statvfs` on every redraw
       (`files.c:721`), copying thousands of names (`actions.c:313`),
       bookmarks at startup (`files.c:329`)
-- [ ] No Ctrl+C, X, V, word motion or click to place the caret in any field
-      (`common/ui.c:335`)
+- [x] No Ctrl+C, X, V, word motion or click to place the caret in any field
+      of tw-files; the viewer's find bar has the keys
+- [ ] No click to place the caret in the viewer's find bar (batch 6)
 - [x] The clipboard: a receiver that stops reading blocks or kills tw-files;
       paste blocks and truncates silently (a paste is still waited for, three
       seconds at most)

@@ -1210,6 +1210,13 @@ Forward, and the maths of where each entry is. `files.c` is the window: the
 toolbar, the location bar, the side pane, the status bar, and what a key or
 a click does.
 
+**Fields.** The location bar, a name being renamed and the lines of the
+dialogs and lists are one kind of field (`ui.c`): the arrows, Home and End,
+with Ctrl a word at a time (also Backspace and Delete), Ctrl+A, C, X and V,
+and a click, with Shift to select up to it, puts the caret there. What is
+pasted is its first line. The viewer's find and replace bar takes the same
+keys, but no click.
+
 **Where one is.** A folder is shown by the name it was reached by, cleaned of
 `.` and `..` (`path_clean()`) and not resolved: Up from a folder entered
 through a link leads to where the link is. What must know that two names are

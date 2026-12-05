@@ -195,6 +195,19 @@ holds "$f" 'two\none\n'
 # ... and the viewer shows the file again: `e` edits it once more.
 edit
 
+# What was copied goes into the bar that finds and replaces too.
+printf 'cat dog cat\n' >"$f"
+press Escape
+edit
+clip_beside word copy 'text/plain;charset=utf-8=cat'
+word_pid=$beside_pid
+expect_said word ready "another program to copy a word"
+sleep 0.3
+press ctrl+h ctrl+v Return e e l Return ctrl+s
+holds "$f" 'eel dog eel\n'
+kill "$word_pid" 2>/dev/null || true
+press Escape
+
 # Find and replace: Ctrl+H replaces every match, as one step.
 printf 'cat dog cat\ncat\n' >"$f"
 press Escape

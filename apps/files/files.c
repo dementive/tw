@@ -26,6 +26,7 @@
 #include "fs.h"
 #include "jump.h"
 #include "look.h"
+#include "popup.h"
 #include "proc.h"
 #include "quick.h"
 #include "trash.h"
@@ -1246,7 +1247,7 @@ static void location_key(xkb_keysym_t sym, const char *text, unsigned mods) {
 	} else {
 		char before[sizeof(location.text)];
 		snprintf(before, sizeof(before), "%s", location.text);
-		if (!field_key(&location, sym, mods) && text[0] != '\0' && (mods & (WIN_CTRL | WIN_ALT)) == 0) {
+		if (!field_edit_key(&location, sym, mods) && text[0] != '\0' && (mods & (WIN_CTRL | WIN_ALT)) == 0) {
 			field_insert(&location, text);
 		}
 		if (strcmp(before, location.text) != 0) {
@@ -1605,7 +1606,10 @@ static void button(int x, int y, uint32_t which, bool pressed, unsigned mods) {
 			return;
 		}
 		if (y < toolbar_height && x >= location_left()) {
-			return; /* a click on the bar while it is open is the person's, as in any field */
+			/* A click on the bar while it is open is the person's, as in any field. */
+			field_click(&location, x, y, (mods & WIN_SHIFT) != 0);
+			win_redraw();
+			return;
 		}
 		location_close();
 		win_redraw();
@@ -1641,6 +1645,9 @@ static void button(int x, int y, uint32_t which, bool pressed, unsigned mods) {
 }
 
 static void motion(int x, int y, unsigned mods) {
+	if (x >= 0 && pointer_x < 0) {
+		say("pointer in"); /* the tests wait for it: a new window slides into place */
+	}
 	pointer_x = x;
 	pointer_y = y;
 	if (x < 0) {

@@ -71,15 +71,27 @@ struct field {
 	size_t length;
 	size_t cursor;   /* a byte offset, always at the start of a character */
 	size_t selected; /* from here to the cursor, if it differs from it */
+	struct { /* where field_draw() last put it, for a click */
+		int x, y, width, height, shift, font;
+	} drawn;
 };
 void field_set(struct field *field, const char *text);
 /* Inserts typed text, replacing the selection. */
 void field_insert(struct field *field, const char *text);
-/* Handles a key that edits: arrows, Home, End, Backspace, Delete, and Ctrl+A.
- * False if it is not one. */
+/* Handles a key that edits: arrows, Home, End, Backspace, Delete, with Ctrl a
+ * word at a time, and Ctrl+A. False if it is not one. The clipboard's keys are
+ * the app's, with these two: */
 bool field_key(struct field *field, xkb_keysym_t sym, unsigned mods);
+/* What is selected, in a new string, or NULL if nothing is. */
+char *field_selection(const struct field *field);
+/* Puts in what was pasted: its first line, without the characters that are no
+ * text. */
+void field_paste(struct field *field, const char *text);
+/* A click: if it is in the field as last drawn, the caret goes there, the
+ * selection reaching to it with `extend`. False if it is elsewhere. */
+bool field_click(struct field *field, int x, int y, bool extend);
 /* Draws it in a box of width `width`, scrolled so that the cursor shows. */
-void field_draw(const struct field *field, int x, int y, int width, int height,
+void field_draw(struct field *field, int x, int y, int width, int height,
 	uint32_t background, uint32_t colour, uint32_t selection);
 
 #endif

@@ -861,18 +861,24 @@ while [ "$n" -lt 500 ]; do
 done
 files wheel "$wide"
 press ctrl+3
-over="move:400,400:$screen_size"
+# pointer_on <name> <x> <y>: puts the pointer there and waits until the window
+# says it has it: a new one may still be sliding into place.
+pointer_on() {
+	pointer_to "$2" "$3"
+	expect_said "$1" "pointer in" "the pointer to be over $1"
+}
+pointer_on wheel 400 400
 at=$(mark wheel)
-press "$over" wheel:1
+press wheel:1
 wait_until "a notch to scroll the compact view" sh -c "tail -n +$((at + 1)) '$run_dir/wheel.log' | grep -q '^scroll '"
 set -- $(tail -n +$((at + 1)) "$run_dir/wheel.log" | grep -m1 '^scroll ')
 [ "$2" -eq "$3" ] || fail "a notch moved the compact view $2, not a column of $3"
 column=$3
 at=$(mark wheel)
-press "$over" tilt:1
+press tilt:1
 expect_after wheel "$at" "scroll $((2 * column)) $column" "the wheel tilted to move on a column"
 at=$(mark wheel)
-press "$over" tilt:-2
+press tilt:-2
 expect_after wheel "$at" "scroll 0 $column" "the wheel tilted back"
 kill "$files_pid" 2>/dev/null || true
 wait "$files_pid" 2>/dev/null || true
@@ -887,8 +893,58 @@ unset XDG_DATA_DIRS
 press z z Return
 expect_said list "no program for application/octet-stream" "the list of programs"
 at=$(mark list)
-press "move:320,360:$screen_size" wheel:1 Return
+pointer_on list 320 360
+press wheel:1 Return
 expect_after list "$at" "open-with app03.desktop $nav/odd/zzmystery" "the list to have moved with the wheel"
+kill "$files_pid" 2>/dev/null || true
+wait "$files_pid" 2>/dev/null || true
+
+# --- Fields of text --------------------------------------------------------------
+# A name or a path being typed is moved through a word at a time, copied from,
+# pasted into and clicked in, as any field is.
+fields=$home/fields
+mkdir -p "$fields/in"
+: >"$fields/alpha beta.txt"
+files field "$fields"
+# renaming <typed to select> <name> <keys...>: F2 on it, the keys, Return.
+renaming() {
+	typed=$1
+	name=$2
+	shift 2
+	press Escape Escape "$typed"
+	expect_said field "select $name" "$name to be selected"
+	at=$(mark field)
+	press F2
+	expect_after field "$at" "rename $name" "F2 on $name"
+	press "$@" Return
+}
+renaming a "alpha beta.txt" End ctrl+Left ctrl+Left x
+wait_until "a word back and a letter" exists "$fields/alpha xbeta.txt"
+sleep 0.3
+renaming a "alpha xbeta.txt" End ctrl+BackSpace m d
+wait_until "the last word taken away" exists "$fields/alpha xbeta.md"
+sleep 0.3
+renaming a "alpha xbeta.md" Home ctrl+Right ctrl+Delete z
+wait_until "the next word taken away" exists "$fields/alphaz.md"
+sleep 0.3
+renaming a "alphaz.md" ctrl+a ctrl+c ctrl+a ctrl+x ctrl+v ctrl+v
+wait_until "a name cut and pasted twice" exists "$fields/alphaz.mdalphaz.md"
+got=$(env XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 "$clip_bin" paste 'text/plain;charset=utf-8' | tail -n 1)
+[ "$got" = 'paste text/plain;charset=utf-8: alphaz.md' ] || fail "the clipboard has: $got"
+env XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 "$clip_bin" copy 'text/plain;charset=utf-8=pasted
+and no more' >"$run_dir/fieldclip.log" 2>&1 &
+client_pids="$client_pids $!"
+wait_until "another program to copy" grep -qx ready "$run_dir/fieldclip.log"
+sleep 0.3
+renaming a "alphaz.mdalphaz.md" ctrl+a ctrl+v
+wait_until "the first line of what was copied to be the name" exists "$fields/pasted"
+# A click in the bar puts the caret there: at its far end, past the text.
+press Escape Escape ctrl+l
+pointer_on field 600 22
+click
+at=$(mark field)
+press slash i n Return
+expect_after field "$at" "go $fields/in" "a click to put the caret at the end of the path"
 kill "$files_pid" 2>/dev/null || true
 wait "$files_pid" 2>/dev/null || true
 
@@ -1007,7 +1063,7 @@ unset job_gate
 
 kill "$files_pid" 2>/dev/null || true
 wait "$files_pid" 2>/dev/null || true
-if grep -q 'Sanitizer\|runtime error' "$run_dir/fm.log" "$run_dir/ops.log" "$run_dir/thumbs.log" "$run_dir"/j[0-9].log "$run_dir/nav.log" "$run_dir/odd.log" "$run_dir/wheel.log" "$run_dir/list.log" "$run_dir/leave.log"; then
+if grep -q 'Sanitizer\|runtime error' "$run_dir/fm.log" "$run_dir/ops.log" "$run_dir/thumbs.log" "$run_dir"/j[0-9].log "$run_dir/nav.log" "$run_dir/odd.log" "$run_dir/wheel.log" "$run_dir/list.log" "$run_dir/leave.log" "$run_dir/field.log"; then
 	fail "sanitizer report in tw-files"
 fi
 stop_tw

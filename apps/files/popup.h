@@ -55,6 +55,11 @@ int menu_click(int x, int y, bool *outside);
  * whether the menu took the key. */
 int menu_key(xkb_keysym_t sym, bool *used);
 
+/* --- Fields -------------------------------------------------------------------- */
+
+/* field_key(), and Ctrl+C, X and V with the window's clipboard. */
+bool field_edit_key(struct field *field, xkb_keysym_t sym, unsigned mods);
+
 /* --- Dialogs ------------------------------------------------------------------- */
 
 struct dialog {

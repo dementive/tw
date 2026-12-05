@@ -324,6 +324,35 @@ int menu_key(xkb_keysym_t sym, bool *used) {
 	return -1;
 }
 
+/* --- Fields -------------------------------------------------------------------- */
+
+bool field_edit_key(struct field *field, xkb_keysym_t sym, unsigned mods) {
+	if ((mods & (WIN_CTRL | WIN_ALT)) == WIN_CTRL && (sym == XKB_KEY_c || sym == XKB_KEY_x)) {
+		char *text = field_selection(field);
+		if (text != NULL) {
+			const struct win_mime types[] = {{"text/plain;charset=utf-8", text}, {"text/plain", text}};
+			if (win_clipboard_set(types, 2) && sym == XKB_KEY_x) {
+				field_key(field, XKB_KEY_BackSpace, 0);
+			}
+			free(text);
+		}
+		return true;
+	}
+	if ((mods & (WIN_CTRL | WIN_ALT)) == WIN_CTRL && sym == XKB_KEY_v) {
+		size_t length;
+		char *text = win_clipboard_get("text/plain;charset=utf-8", &length);
+		if (text == NULL) {
+			text = win_clipboard_get("text/plain", &length);
+		}
+		if (text != NULL) {
+			field_paste(field, text);
+			free(text);
+		}
+		return true;
+	}
+	return field_key(field, sym, mods);
+}
+
 /* --- Dialogs ------------------------------------------------------------------- */
 
 static struct dialog current;
@@ -514,7 +543,7 @@ bool dialog_key(xkb_keysym_t sym, const char *text, unsigned mods) {
 		bool back = (mods & WIN_SHIFT) != 0 || sym == XKB_KEY_Left;
 		current.focus = (current.focus + (back ? count - 1 : 1)) % count;
 	} else if (current.field) {
-		if (!field_key(&current.edit, sym, mods) && text[0] != '\0' && (mods & (WIN_CTRL | WIN_ALT)) == 0) {
+		if (!field_edit_key(&current.edit, sym, mods) && text[0] != '\0' && (mods & (WIN_CTRL | WIN_ALT)) == 0) {
 			field_insert(&current.edit, text);
 		}
 	}
@@ -524,6 +553,9 @@ bool dialog_key(xkb_keysym_t sym, const char *text, unsigned mods) {
 bool dialog_click(int x, int y) {
 	if (!dialog_open_now) {
 		return false;
+	}
+	if (current.field && field_click(&current.edit, x, y, false)) {
+		return true;
 	}
 	int count = button_count();
 	for (int i = 0; i < count; i++) {
@@ -743,7 +775,7 @@ bool picker_key(xkb_keysym_t sym, const char *text, unsigned mods) {
 		picker.selected = MIN(picker.selected + picker_rows, picker.shown_count > 0 ? picker.shown_count - 1 : 0);
 	} else if (sym == XKB_KEY_Page_Up) {
 		picker.selected = picker.selected > picker_rows ? picker.selected - picker_rows : 0;
-	} else if (field_key(&picker.field, sym, mods)) {
+	} else if (field_edit_key(&picker.field, sym, mods)) {
 		picker_filter();
 	} else if (text[0] != '\0' && (mods & (WIN_CTRL | WIN_ALT)) == 0) {
 		field_insert(&picker.field, text);
@@ -755,6 +787,9 @@ bool picker_key(xkb_keysym_t sym, const char *text, unsigned mods) {
 bool picker_click(int x, int y) {
 	if (!picker.open) {
 		return false;
+	}
+	if (field_click(&picker.field, x, y, false)) {
+		return true;
 	}
 	int list_y = picker.y + 14 + ui_line_height() + 8 + ui_line_height() + 12 + 8;
 	if (picker.check_label != NULL && x >= picker.x && x < picker.x + picker.width && y >= picker.check_y &&
