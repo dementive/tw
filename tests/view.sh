@@ -543,6 +543,19 @@ press q
 wait "$view_pid" 2>/dev/null || fail "tw-view did not end cleanly after the large file"
 rm "$large"
 
+# A click in the bar that finds puts the caret there.
+printf 'xx words\n' >"$dir.caret"
+view caret "$dir.caret"
+expect_said caret "show $dir.caret text" "a file to find words in"
+press slash o r d s
+expect_said caret "found 4" "the word to be found as it is typed"
+press "move:20,708:1280,720"
+expect_said caret "pointer 20 708" "the pointer at the start of the bar"
+press click w Return
+expect_said caret "found 3" "a letter typed where the click put the caret"
+press Escape Escape q
+wait "$view_pid" 2>/dev/null || true
+
 # As a thumbnailer: `--thumbnail -s SIZE file out.png`, with no window, a
 # picture of a model or of the first lines of a text, and no thumbnail of a
 # file that is neither.

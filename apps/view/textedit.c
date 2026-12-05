@@ -884,6 +884,11 @@ void edit_select_line(struct text *t, size_t offset) {
 
 bool text_button(void *state, int x, int y, unsigned button, bool pressed, unsigned mods) {
 	struct text *t = state;
+	if (pressed && button == BTN_LEFT && t->prompt != PROMPT_NONE &&
+			field_click(&t->field, x, y, (mods & WIN_SHIFT) != 0)) {
+		core_redraw(); /* the caret in the bar that finds, replaces or goes to a line */
+		return true;
+	}
 	if (pressed) {
 		find_stop(t);
 	}

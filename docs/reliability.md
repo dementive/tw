@@ -109,7 +109,7 @@ Bugs:
       loop)
 - [x] No Ctrl+C, X, V, word motion or click to place the caret in any field
       of tw-files; the viewer's find bar has the keys
-- [ ] No click to place the caret in the viewer's find bar (batch 6)
+- [x] No click to place the caret in the viewer's find bar (batch 6)
 - [x] The clipboard: a receiver that stops reading blocks or kills tw-files;
       paste blocks and truncates silently (a paste is still waited for, three
       seconds at most)
