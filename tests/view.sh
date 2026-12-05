@@ -516,6 +516,33 @@ expect_said wide "found 1048573" "a match across a block to be found"
 press Escape Escape
 wait "$view_pid" 2>/dev/null || true
 
+# A search of a large file, or going to its end, is done a piece at a time:
+# the window answers meanwhile, and a search can be given up.
+large="$run_dir/large.txt"
+yes "$(head -c 4000 /dev/zero | tr '\000' z)" | head -c 100663296 >"$large"
+printf '\nneedle here\n' >>"$large"
+view large "$large"
+expect_said large "show $large text" "a large file"
+press shift+g
+expect_said large "end 25161" "G to go to the end of a large file"
+press g
+# A needle that is slow to look for and not there: every place nearly has it.
+press slash z z z z z z z z z z z z z z z z z z z z z z z z z z z z z z
+sleep 0.3
+at=$(mark large)
+press q
+expect_after large "$at" "working" "the search to take a while"
+at=$(mark large)
+press Escape
+expect_after large "$at" "stopped" "Escape to give the search up"
+press Escape # forgets what was looked for
+at=$(mark large)
+press slash n e e d l e Return
+expect_after large "$at" "found 100663297" "what is at the end of a large file to be found"
+press q
+wait "$view_pid" 2>/dev/null || fail "tw-view did not end cleanly after the large file"
+rm "$large"
+
 # As a thumbnailer: `--thumbnail -s SIZE file out.png`, with no window, a
 # picture of a model or of the first lines of a text, and no thumbnail of a
 # file that is neither.

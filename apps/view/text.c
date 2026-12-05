@@ -65,6 +65,14 @@ enum confirm {
 	CONFIRM_OVERWRITE,   /* the file has changed on disk since it was read */
 };
 
+enum work {
+	WORK_NONE,
+	WORK_END,            /* reading to the end, to show it */
+	WORK_LINE,           /* reading up to a line, to go there */
+	WORK_FIND,           /* looking for the needle */
+	WORK_REVEAL,         /* found: reading up to the line it is on */
+};
+
 struct text {
 	char *path;
 	int fd;                      /* the file, open for reading */
@@ -99,6 +107,12 @@ struct text {
 	char needle[256];
 	size_t match;                /* where the match last gone to is, in bytes */
 	bool matched;
+
+	/* What is being done to a large file, a slice at a time so that the window still answers. */
+	enum work work;
+	bool work_backward, work_wrapped;
+	size_t work_at;              /* how far a search has got */
+	size_t work_goal;            /* the line, or the byte, the lines are wanted up to */
 
 	/* Editing, while `buf` is there: the text is in it and `data` and `lines` are not looked at. */
 	struct buffer *buf;
@@ -190,6 +204,8 @@ static struct text *paste_target;
 static void recover(struct text *t);
 static void edit_under(struct text *t, const char *s, size_t n, size_t line, size_t line_off, int first, int last, int x64, int y);
 static void edit_over(struct text *t, const char *s, size_t n, size_t line, size_t line_off, int first, int last, bool final_row, int x64, int y);
+static void work_status(const struct text *t, char *out, size_t size);
+static void work_stop(struct text *t);
 static void edit_status(const struct text *t, char *out, size_t size);
 static void reveal(struct text *t);
 static bool edit_enter(struct text *t);
@@ -212,51 +228,54 @@ static size_t file_read(const struct text *t, size_t offset, void *out, size_t l
 	return done;
 }
 
+enum { scan_chunk_size = 1 << 20 };
+
+/* Splits the next piece of the file into lines. `chunk` has room for one. */
+static void scan_chunk(struct text *t, char *chunk) {
+	size_t want = MIN(t->size - MIN(t->scanned, t->size), (size_t)scan_chunk_size);
+	size_t got = file_read(t, t->scanned, chunk, want);
+	const char *at = chunk, *end = chunk + got;
+	while (at < end) {
+		const char *newline = memchr(at, '\n', (size_t)(end - at));
+		if (newline == NULL) {
+			break;
+		}
+		size_t start = t->scanned + (size_t)(newline - chunk) + 1;
+		if (start < t->size) {
+			if (t->line_count == t->line_room) {
+				size_t room = t->line_room == 0 ? 1024 : t->line_room * 2;
+				size_t *grown = realloc(t->lines, room * sizeof(*grown));
+				if (grown == NULL) {
+					t->complete = true;
+					return;
+				}
+				t->lines = grown;
+				t->line_room = room;
+			}
+			t->lines[t->line_count++] = start;
+		}
+		at = newline + 1;
+	}
+	t->scanned += got;
+	if (got < want) {
+		t->shrunk = true; /* the file is shorter than it was: what is known is all there is */
+		t->size = t->scanned;
+	}
+	if (got < want || t->scanned >= t->size) {
+		t->complete = true;
+	}
+}
+
 /* Splits more of the file into lines: up to `target` lines known, and the end
  * of the last of them. */
 static void scan_to(struct text *t, size_t target_lines, size_t target_bytes) {
 	char *chunk = NULL;
 	while (!t->complete && (t->line_count < target_lines + 2 || t->scanned < target_bytes)) {
-		size_t want = MIN(t->size - MIN(t->scanned, t->size), (size_t)1 << 20);
-		if (chunk == NULL) {
-			chunk = malloc((size_t)1 << 20);
-			if (chunk == NULL) {
-				t->complete = true;
-				break;
-			}
-		}
-		size_t got = file_read(t, t->scanned, chunk, want);
-		const char *at = chunk, *end = chunk + got;
-		while (at < end) {
-			const char *newline = memchr(at, '\n', (size_t)(end - at));
-			if (newline == NULL) {
-				break;
-			}
-			size_t start = t->scanned + (size_t)(newline - chunk) + 1;
-			if (start < t->size) {
-				if (t->line_count == t->line_room) {
-					size_t room = t->line_room == 0 ? 1024 : t->line_room * 2;
-					size_t *grown = realloc(t->lines, room * sizeof(*grown));
-					if (grown == NULL) {
-						t->complete = true;
-						free(chunk);
-						return;
-					}
-					t->lines = grown;
-					t->line_room = room;
-				}
-				t->lines[t->line_count++] = start;
-			}
-			at = newline + 1;
-		}
-		t->scanned += got;
-		if (got < want) {
-			t->shrunk = true; /* the file is shorter than it was: what is known is all there is */
-			t->size = t->scanned;
-		}
-		if (got < want || t->scanned >= t->size) {
+		if (chunk == NULL && (chunk = malloc(scan_chunk_size)) == NULL) {
 			t->complete = true;
+			break;
 		}
+		scan_chunk(t, chunk);
 	}
 	free(chunk);
 }
@@ -716,15 +735,7 @@ static void scroll_rows(struct text *t, long rows) {
 	}
 }
 
-static void go_end(struct text *t) {
-	if (!t->hex && t->buf == NULL) {
-		scan_to(t, SIZE_MAX / 4, t->size);
-	}
-	size_t last = total_rows(t);
-	t->top = last > 0 ? last - 1 : 0;
-	t->sub = line_rows(t, t->top) - 1;
-	scroll_rows(t, -(long)MAX(0, t->rows - 1));
-}
+static void go_end(struct text *t);
 
 /* --- Drawing ------------------------------------------------------------------------------------------------ */
 
@@ -887,6 +898,11 @@ static void status_line(struct text *t, int width, int height, size_t top_byte) 
 		edit_status(t, text, sizeof(text));
 		ui_text(padding, height - status_height + (status_height - ui_line_height()) / 2, text, width - 2 * padding,
 			t->notice[0] != '\0' ? colour_accent : colour_dim);
+	} else if (t->work != WORK_NONE) {
+		char text[200];
+		work_status(t, text, sizeof(text));
+		ui_text(padding, height - status_height + (status_height - ui_line_height()) / 2, text, width - 2 * padding,
+			colour_accent);
 	} else if (t->notice[0] != '\0') {
 		ui_text(padding, height - status_height + (status_height - ui_line_height()) / 2, t->notice,
 			width - 2 * padding, colour_accent);
@@ -1161,13 +1177,167 @@ static bool file_find(const struct text *t, size_t from, size_t to, bool backwar
 	return found;
 }
 
-/* Goes to the next (or previous) match from where the last one was. */
 static bool markdown_file(const struct text *t);
 static bool continue_list(struct text *t);
 static bool indent_list_line(struct text *t, bool back);
 static void make_link(struct text *t, const char *url, bool select_url);
 static void task_toggle(struct text *t, size_t offset);
 static void edit_search(struct text *t, bool backward);
+
+/* --- Work on a large file ------------------------------------------------------------------------------ */
+
+/* Going to the end of a large file, to a line far down it, or to what is looked for takes a while. It is
+ * done in slices with the window answering between them, and a key or the wheel gives it up. A small file
+ * is done within the first. */
+enum { work_slice_ms = 20, find_step = 1 << 18 };
+
+static void work_stop(struct text *t) {
+	if (t->work != WORK_NONE) {
+		t->work = WORK_NONE;
+		core_timer(0);
+		core_redraw();
+	}
+}
+
+static void show_end(struct text *t) {
+	size_t last = total_rows(t);
+	t->top = last > 0 ? last - 1 : 0;
+	t->sub = line_rows(t, t->top) - 1;
+	scroll_rows(t, -(long)MAX(0, t->rows - 1));
+}
+
+static void show_line(struct text *t, size_t number) {
+	t->top = MIN(number - 1, line_total(t) > 0 ? line_total(t) - 1 : 0);
+	t->sub = 0;
+	if (t->buf != NULL) {
+		t->caret = t->anchor = buffer_line_start(t->buf, t->top);
+	}
+}
+
+static void show_match(struct text *t) {
+	if (t->hex) {
+		t->top = t->match / hex_per_row;
+	} else {
+		t->top = line_of(t, t->match);
+	}
+	t->sub = 0;
+	scroll_rows(t, -(long)(t->rows / 3));
+}
+
+/* The next piece of a search: false once there is no more to do. */
+static bool find_step_once(struct text *t) {
+	size_t length = strlen(t->needle), hit = 0;
+	bool found = false, over;
+	if (!t->work_backward) {
+		size_t end = MIN(t->work_at + find_step + length - 1, t->size);
+		found = file_find(t, t->work_at, end, false, &hit);
+		over = end >= t->size;
+		t->work_at += find_step;
+	} else {
+		size_t begin = t->work_at > find_step + length - 1 ? t->work_at - (find_step + length - 1) : 0;
+		found = file_find(t, begin, t->work_at, true, &hit);
+		over = begin == 0;
+		t->work_at = begin + length - 1;
+	}
+	if (found) {
+		t->matched = true;
+		t->match = hit;
+		say("found %zu", hit);
+		t->work = WORK_REVEAL;
+		t->work_goal = hit;
+	} else if (over && !t->work_wrapped) {
+		t->work_wrapped = true; /* round to the other end */
+		t->work_at = t->work_backward ? t->size : 0;
+	} else if (over) {
+		t->matched = false;
+		say("not found");
+		return false;
+	}
+	return true;
+}
+
+/* Does some of the work; false once it is done. `chunk` is for scanning. */
+static bool work_step(struct text *t, char *chunk) {
+	switch (t->work) {
+	case WORK_END:
+		if (!t->complete) {
+			scan_chunk(t, chunk);
+			return true;
+		}
+		show_end(t);
+		say("end %zu", total_rows(t));
+		return false;
+	case WORK_LINE:
+		if (!t->complete && t->line_count < t->work_goal + 2) {
+			scan_chunk(t, chunk);
+			return true;
+		}
+		show_line(t, t->work_goal);
+		return false;
+	case WORK_FIND:
+		return find_step_once(t);
+	case WORK_REVEAL:
+		if (!t->hex && !t->complete && t->scanned <= t->work_goal) {
+			scan_chunk(t, chunk);
+			return true;
+		}
+		show_match(t);
+		return false;
+	case WORK_NONE:
+		break;
+	}
+	return false;
+}
+
+static void work_run(struct text *t) {
+	char *chunk = malloc(scan_chunk_size);
+	long long until = now_ms() + work_slice_ms;
+	bool more = chunk != NULL;
+	while (more && now_ms() < until) {
+		more = work_step(t, chunk);
+	}
+	free(chunk);
+	if (more) {
+		core_timer(1);
+	} else {
+		t->work = WORK_NONE;
+	}
+	core_redraw();
+}
+
+static void work_start(struct text *t, enum work work) {
+	core_timer(0);
+	t->work = work;
+	work_run(t);
+	if (t->work != WORK_NONE) {
+		say("working");
+	}
+}
+
+static void text_timer(void *state) {
+	struct text *t = state;
+	if (t->work != WORK_NONE) {
+		work_run(t);
+		if (t->work == WORK_NONE) {
+			say("work done");
+		}
+	}
+}
+
+static void work_status(const struct text *t, char *out, size_t size) {
+	size_t done = t->work == WORK_FIND ? t->work_at : t->scanned;
+	snprintf(out, size, "%s   at %d%%   Esc: stop", t->work == WORK_FIND ? "Searching\u2026" : "Reading\u2026",
+		t->size > 0 ? (int)((double)MIN(done, t->size) * 100 / (double)t->size) : 0);
+}
+
+static void go_end(struct text *t) {
+	if (!t->hex && t->buf == NULL) {
+		work_start(t, WORK_END);
+		return;
+	}
+	work_stop(t);
+	show_end(t);
+}
 
 static void search_next(struct text *t, bool backward) {
 	if (rendering(t)) {
@@ -1181,52 +1351,39 @@ static void search_next(struct text *t, bool backward) {
 		edit_search(t, backward);
 		return;
 	}
+	work_stop(t);
 	if (t->needle[0] == '\0' || t->size == 0) {
 		return;
 	}
 	size_t from = t->matched ? t->match : (t->hex ? t->top * hex_per_row : (t->top < t->line_count ? t->lines[t->top] : 0));
-	size_t length = strlen(t->needle), at = 0;
-	bool found;
+	size_t length = strlen(t->needle);
+	t->work_backward = backward;
+	t->work_wrapped = backward && from == 0;
 	if (!backward) {
-		size_t begin = MIN(t->matched ? from + 1 : from, t->size);
-		found = file_find(t, begin, t->size, false, &at) || file_find(t, 0, t->size, false, &at); /* round to the top */
+		t->work_at = MIN(t->matched ? from + 1 : from, t->size);
 	} else {
-		size_t end = MIN(from + length - 1 > t->size ? t->size : from + length - 1, t->size);
-		found = (from > 0 && file_find(t, 0, end, true, &at)) || file_find(t, 0, t->size, true, &at);
+		t->work_at = t->work_wrapped ? t->size : MIN(from + length - 1, t->size);
 	}
-	if (!found) {
-		t->matched = false;
-		return;
-	}
-	t->matched = true;
-	t->match = at;
-	say("found %zu", at);
-	if (t->hex) {
-		t->top = t->match / hex_per_row;
-		scroll_rows(t, -(long)(t->rows / 3));
-		return;
-	}
-	size_t line = line_of(t, t->match);
-	t->top = line;
-	t->sub = 0;
-	scroll_rows(t, -(long)(t->rows / 3));
+	t->matched = false;
+	work_start(t, WORK_FIND);
 }
 
 static void goto_line(struct text *t, size_t number) {
 	if (number == 0) {
 		number = 1;
 	}
+	work_stop(t);
 	if (t->hex) {
 		t->top = MIN(number - 1, total_rows(t) > 0 ? total_rows(t) - 1 : 0);
 		t->sub = 0;
 		return;
 	}
-	need_line(t, number);
-	t->top = MIN(number - 1, line_total(t) > 0 ? line_total(t) - 1 : 0);
-	t->sub = 0;
 	if (t->buf != NULL) {
-		t->caret = t->anchor = buffer_line_start(t->buf, t->top);
+		show_line(t, number);
+		return;
 	}
+	t->work_goal = number;
+	work_start(t, WORK_LINE);
 }
 
 /* --- Editing ------------------------------------------------------------------------------------------------ */
@@ -2240,6 +2397,7 @@ static bool edit_enter_checked(struct text *t) {
 
 /* Reads the file again, as it is on disk, keeping what the person had set. */
 static void remap(struct text *t) {
+	work_stop(t); /* what it had got to is of the file as it was */
 	bool wrap = t->wrap, numbers = t->numbers;
 	size_t top = t->top;
 	if (t->fd >= 0) {
@@ -2605,6 +2763,9 @@ static void select_line(struct text *t, size_t offset) {
 
 static bool text_button(void *state, int x, int y, unsigned button, bool pressed, unsigned mods) {
 	struct text *t = state;
+	if (pressed) {
+		work_stop(t);
+	}
 	if (rendering(t)) {
 		bool took = t->prompt == PROMPT_NONE && mdview_button(t->md, x, y, button, pressed);
 		size_t ignored;
@@ -2969,11 +3130,30 @@ static bool edit_key(struct text *t, xkb_keysym_t sym, const char *text, unsigne
 static void replace_all(struct text *t);
 static void edit_run_editor(struct text *t);
 
+static bool modifier_key(xkb_keysym_t sym) {
+	return (sym >= XKB_KEY_Shift_L && sym <= XKB_KEY_Hyper_R) || sym == XKB_KEY_ISO_Level3_Shift;
+}
+
 static bool text_key(void *state, xkb_keysym_t sym, const char *text, unsigned mods) {
 	struct text *t = state;
 	if (t->buf == NULL) {
 		t->notice[0] = '\0';
 		refresh(t);
+	}
+	if (t->work != WORK_NONE && !modifier_key(sym)) {
+		if (t->prompt == PROMPT_SEARCH && (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) &&
+				strcmp(t->needle, t->field.text) == 0) {
+			t->prompt = PROMPT_NONE; /* it goes on looking */
+			core_redraw();
+			return true;
+		}
+		if (t->prompt == PROMPT_NONE || sym == XKB_KEY_Escape) {
+			work_stop(t);
+			say("stopped");
+			if (t->prompt == PROMPT_NONE && sym == XKB_KEY_Escape) {
+				return true;
+			}
+		}
 	}
 	if (t->confirm != CONFIRM_NONE) {
 		return confirm_key(t, sym);
@@ -3132,6 +3312,7 @@ static bool text_scroll(void *state, int x, int y, int delta, bool wheel, unsign
 	struct text *t = state;
 	(void)y;
 	refresh(t);
+	work_stop(t);
 	if ((mods & WIN_CTRL) != 0) {
 		/* Ctrl and the wheel: the size of the text (up is bigger). A touchpad's pixels gather into steps. */
 		if (wheel) {
@@ -3191,4 +3372,5 @@ const struct renderer renderer_text = {
 	.scroll = text_scroll,
 	.info = text_info,
 	.closing = text_closing,
+	.timer = text_timer,
 };

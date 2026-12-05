@@ -1555,7 +1555,11 @@ read, and if they differ, or a read came up short, it is read again, in
 the place the person was, with "The file changed: shown again" in the status
 line. A line is
 found only when it is scrolled to (the first 64 MB are split at once), so a
-log of a gigabyte opens at once and Home, End and the scrollbar still work;
+log of a gigabyte opens at once and Home and End still work. End, a line far
+down and a search of such a file take a while, so they are **done a slice at
+a time** (20 ms, then the viewer's one-shot timer): the window answers
+between slices, says how far it is, and Esc, another key or the wheel gives
+the work up. No thread and no child, and nothing is armed once it is done;
 the colours of a line need what is open from the lines before it (a block
 comment, a triple-quoted string), which is a state number kept for each line
 as far as it has been needed. One tokenizer and a table of languages (C, C++,
