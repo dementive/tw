@@ -1863,7 +1863,9 @@ password; restart and power off go
 through `systemctl`. Logging out stops tw as Mod+Shift+E does, by SIGTERM
 to the compositor, whose process the Wayland socket names
 (`box_compositor_pid()`). Logging out, restarting and powering off ask for
-Return a second time.
+Return, or a click, a second time. Return held down does not count as the
+second, and the question is dropped as soon as anything else is turned to:
+another key, a click on another row, the wheel.
 
 ## Notifications: tw-notify
 

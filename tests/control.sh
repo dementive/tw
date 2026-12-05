@@ -150,6 +150,27 @@ wait_until "a second Return to be asked for" grep -q '^status: Return again to r
 press Escape
 gone "$box" && fail "Escape after the question closed the box"
 was_run "systemctl reboot" && fail "restarted without a second Return"
+# Held down, Return asks and no more.
+press long:Return:1500
+sleep 0.2
+was_run "systemctl reboot" && fail "a Return held down restarted"
+# The question is about what was asked: the wheel turning Restart into Power off
+# asks anew, and so does a click back on the row after one elsewhere. (The rows
+# are 28 high; the box, 520x390, is in the middle of the screen.)
+pointer_to 640 500 # Session, the eleventh row
+press wheel:-1
+expect_row a "Session: Power off"
+press Return
+sleep 0.2
+was_run "systemctl poweroff" && fail "the wheel left the question to restart answered for power off"
+pointer_to 640 416 # the battery
+click
+pointer_to 640 500
+click
+sleep 0.2
+was_run "systemctl poweroff" && fail "a click elsewhere left the question armed"
+press Escape Left
+expect_row a "Session: Restart"
 press Return Return
 wait_until "systemctl reboot to be run" was_run "systemctl reboot"
 wait_until "the box to go" gone "$box"

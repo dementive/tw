@@ -44,6 +44,8 @@ struct box_app {
  * it; false without a compositor or one without the layer shell. With
  * `verbose` box and font say what they do on stderr. */
 bool box_connect(const struct box_app *app, bool verbose);
+/* Whether the key app->key is being handed is one held down, repeating. */
+bool box_repeated(void);
 /* Shows the box. */
 void box_open(void);
 /* The picture is to be painted anew. */

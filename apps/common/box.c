@@ -200,6 +200,11 @@ static struct xkb_keymap *keymap;
 static struct xkb_state *xkb_state;
 static int repeat_rate = 25, repeat_delay = 600;
 static uint32_t repeat_key;
+static bool repeating; /* the key being handed on is one held down */
+
+bool box_repeated(void) {
+	return repeating;
+}
 
 static void key_handle(uint32_t code) {
 	char text[16];
@@ -544,9 +549,11 @@ void box_run(void) {
 		uint64_t fired;
 		if ((fds[1].revents & POLLIN) != 0 &&
 				read(repeat_fd, &fired, sizeof(fired)) == sizeof(fired)) {
+			repeating = true;
 			while (fired-- > 0 && running && repeat_key != 0) {
 				key_handle(repeat_key);
 			}
+			repeating = false;
 		}
 		if ((fds[2].revents & POLLIN) != 0 &&
 				read(timer_fd, &fired, sizeof(fired)) == sizeof(fired) && app->timer != NULL) {

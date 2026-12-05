@@ -1727,6 +1727,10 @@ static void key(xkb_keysym_t sym, const char *text, bool ctrl, bool alt) {
 		secret_key(sym, text);
 		return;
 	}
+	/* Return held down is one Return: it must not answer its own question. */
+	if (box_repeated() && (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter || sym == XKB_KEY_space)) {
+		return;
+	}
 	bool was_confirming = confirming;
 	confirming = false;
 	status[0] = '\0';
@@ -1770,6 +1774,7 @@ static void click(int x, int y) {
 	}
 	size_t row = first + (size_t)((y - top) / row_height);
 	if (row < page_length()) {
+		confirming = confirming && row == cursor; /* a second click on it answers */
 		cursor = row;
 		status[0] = '\0';
 		row_open();
@@ -1784,6 +1789,10 @@ static void scroll(int x, int y, int steps) {
 	}
 	size_t row = first + (size_t)((y - top) / row_height);
 	if (row < page_length()) {
+		if (confirming) {
+			confirming = false; /* the question was about what the wheel leaves */
+			status[0] = '\0';
+		}
 		cursor = row;
 		row_change(-steps); /* the wheel up raises */
 		box_redraw();

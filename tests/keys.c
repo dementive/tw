@@ -20,6 +20,7 @@
  *   tilt:N         tilt the wheel N notches right (N < 0: left)
  *   pause:MS       wait, holding what is held, as a hand does; the button
  *                  is let go before this program exits
+ *   long:KEY:MS    press KEY and let it go MS later, as a key held down
  *   hold:MODS      hold modifiers down (hold:super, hold:super+ctrl) through
  *                  the mouse actions that follow, until the next key
  *                  combination; hold: with none lets them go
@@ -223,7 +224,12 @@ int main(int argc, char *argv[]) {
 			continue;
 		}
 		uint32_t mods = 0;
-		char *combo = strdup(argv[i]);
+		char named[64];
+		int held_ms = 0;
+		if (sscanf(argv[i], "long:%63[^:]:%d", named, &held_ms) != 2) {
+			held_ms = 0;
+		}
+		char *combo = strdup(held_ms > 0 ? named : argv[i]);
 		if (combo == NULL) {
 			perror("strdup");
 			return 1;
@@ -263,6 +269,10 @@ int main(int argc, char *argv[]) {
 		/* Wayland key codes are XKB key codes minus 8. */
 		zwp_virtual_keyboard_v1_modifiers(keyboard, mods, 0, 0, 0);
 		zwp_virtual_keyboard_v1_key(keyboard, event_time(), code - 8, WL_KEYBOARD_KEY_STATE_PRESSED);
+		if (held_ms > 0) {
+			sync_display(display);
+			usleep((useconds_t)held_ms * 1000);
+		}
 		zwp_virtual_keyboard_v1_key(keyboard, event_time(), code - 8, WL_KEYBOARD_KEY_STATE_RELEASED);
 		zwp_virtual_keyboard_v1_modifiers(keyboard, 0, 0, 0, 0);
 		sync_display(display);
