@@ -63,6 +63,15 @@ jobs:
           runuser -u build -- sh -ec '
             cd ~ && git init -q tw && cd tw
             git fetch -q --depth 1 "$0" "$1" && git checkout -q FETCH_HEAD
+            # The pinned subprojects come from other servers, and a dropped
+            # connection is no news about tw: three tries. What a failed one
+            # leaves behind would pass for downloaded, so it is removed.
+            for try in 1 2 3; do
+              meson subprojects download && exit 0
+              for wrap in subprojects/*.wrap; do rm -rf "${wrap%.wrap}"; done
+              sleep 60
+            done
+            exit 1
           ' "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
       - name: Build
         run: runuser -u build -- sh -ec 'cd ~/tw && meson setup build -Dwerror=true $1 && ninja -C build' sh "$OPTIONS"
