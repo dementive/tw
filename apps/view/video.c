@@ -307,6 +307,7 @@ static void seek_to(struct video *v, double seconds, bool exact) {
 	char text[32];
 	snprintf(text, sizeof(text), "%.3f", MAX(0, seconds));
 	command(v, "seek", text, exact ? "absolute" : "absolute+keyframes", NULL);
+	say("video seek %s%s", text, exact ? " exactly" : "");
 	v->position = seconds; /* shown at once, not when mpv says */
 	core_redraw();
 }
@@ -400,6 +401,12 @@ static bool video_button(void *state, int x, int y, unsigned button, bool presse
 	if (button != 0x110) {
 		return false;
 	}
+	/* A drag along the bar is over wherever the button is let go. */
+	if (!pressed && v->scrubbing) {
+		v->scrubbing = false;
+		seek_to(v, v->position, true); /* where it was let go, exactly */
+		return true;
+	}
 	int left, right;
 	bar_place(core_width(), &left, &right);
 	if (y >= height - status_height) {
@@ -408,9 +415,6 @@ static bool video_button(void *state, int x, int y, unsigned button, bool presse
 			seek_to(v, v->duration * MIN(MAX((double)(x - left) / (right - left), 0.0), 1.0), false);
 		} else if (pressed && x < left - 6) {
 			toggle_pause(v);
-		} else if (!pressed && v->scrubbing) {
-			v->scrubbing = false;
-			seek_to(v, v->position, true); /* where it was let go, exactly */
 		}
 		return true;
 	}
@@ -430,8 +434,10 @@ static bool video_button(void *state, int x, int y, unsigned button, bool presse
 
 static void video_motion(void *state, int x, int y, unsigned mods) {
 	struct video *v = state;
-	(void)y;
 	(void)mods;
+	if (x == -1 && y == -1) {
+		v->scrubbing = false; /* the pointer was taken away, button and all */
+	}
 	if (v->scrubbing && v->duration > 0) {
 		int left, right;
 		bar_place(core_width(), &left, &right);

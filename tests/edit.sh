@@ -14,6 +14,7 @@ clip() { env XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 "$clip_bin" "$
 clip_beside() {
 	name=$1
 	shift
+	: >"$run_dir/$name.log" # as in spawn_client()
 	env XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 "$clip_bin" "$@" >"$run_dir/$name.log" 2>&1 &
 	client_pids="$client_pids $!"
 	beside_pid=$!
@@ -26,6 +27,7 @@ mkdir -p "$dir" "$home"
 view() {
 	name=$1
 	shift
+	: >"$run_dir/$name.log"
 	env XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 PATH="$bin_dir" HOME="$home" \
 		XDG_DATA_HOME="$home/.local/share" XDG_STATE_HOME="$home/state" LC_CTYPE=en_US.UTF-8 \
 		"$view_bin" -d "$@" >"$run_dir/$name.log" 2>&1 &

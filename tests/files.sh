@@ -26,6 +26,7 @@ ln -s "$tree/sub" "$tree/link"
 files() {
 	name=$1
 	shift
+	: >"$run_dir/$name.log" # as in spawn_client()
 	env XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 PATH="$bin_dir" \
 		HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_DATA_HOME="$home/.local/share" \
 		TW_MOUNTINFO="$run_dir/mountinfo" TW_FILES_JOB_GATE="${job_gate:-}" \

@@ -140,16 +140,17 @@ Bugs:
 
 - [ ] Split `text.c`: viewer and hex dump, search, editor, Markdown
 - [x] A `.ts` source file opens as a video
-- [ ] Flipping through large pictures shows errors (`pic.c:180`)
-- [ ] A video's seek drag sticks if let go above the bar (`video.c:428`)
+- [x] Flipping through large pictures shows errors
+- [x] A video's seek drag sticks if let go above the bar
 - [x] A FIFO hangs the viewer
 - [x] A file removed and made again never comes back
-- [ ] A picture that cannot be deleted says nothing (`pic.c:723`)
+- [x] A picture that cannot be deleted says nothing
 - [ ] Closing the window with changes should ask
 - [ ] Searching or going to the end of a huge file blocks (`text.c:1191`)
-- [ ] Window states are ignored: fullscreen gets out of step (`win.c:202`)
-- [ ] In a folder of two, reading ahead can free the picture shown
-      (`pic.c:156`)
+- [x] Window states are ignored: fullscreen gets out of step
+- [x] In a folder of two, reading ahead can free the picture shown (no
+      visible failure could be made of it: the same place was taken again at
+      once. It no longer looks)
 - [x] Any `mkstemp` failure makes a save write over the file in place
       (`text.c:2342`)
 

@@ -78,6 +78,9 @@ start_tw() {
 spawn_client() {
 	name=$1
 	shift
+	# Emptied here, not by the child in its own time: what a client of the
+	# same name said before must not be read as this one's.
+	: >"$run_dir/$name.log"
 	XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 \
 		"$client_bin" "$@" >"$run_dir/$name.log" 2>&1 &
 	last_client_pid=$!

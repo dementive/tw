@@ -35,6 +35,7 @@ static struct zwp_idle_inhibitor_v1 *inhibitor;
 static struct wp_content_type_manager_v1 *content_manager;
 static struct wp_content_type_v1 *content_type;
 static bool want_inhibit, want_video, want_fullscreen;
+static bool told_fullscreen; /* as the compositor last had it */
 static struct wl_data_device_manager *data_manager;
 static struct wl_data_device *data_device;
 
@@ -162,6 +163,18 @@ static const struct xdg_surface_listener surface_listener = {
 
 static void toplevel_configure(void *data, struct xdg_toplevel *from, int32_t new_width,
 		int32_t new_height, struct wl_array *states) {
+	/* Full screen as the compositor has it: it also puts a window there, and
+	 * takes it out, by itself. */
+	bool full = false;
+	const uint32_t *state;
+	wl_array_for_each(state, states) {
+		full = full || *state == XDG_TOPLEVEL_STATE_FULLSCREEN;
+	}
+	if (full != told_fullscreen) {
+		/* (Only a change: one sent before our own asking arrived is not.) */
+		told_fullscreen = want_fullscreen = full;
+		say("fullscreen %s", full ? "on" : "off");
+	}
 	/* 0 is "your choice": keep the size the window has. */
 	if (new_width > 0 && new_height > 0 && (new_width != width || new_height != height)) {
 		width = new_width;

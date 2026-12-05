@@ -8,6 +8,7 @@
  * screen's pixels, not over the picture's.
  */
 #define _GNU_SOURCE
+#include <errno.h>
 #include <fcntl.h>
 #include <math.h>
 #include <stdio.h>
@@ -357,6 +358,7 @@ struct pic {
 	int drag_x, drag_y;
 	long long click_time;
 	int area_width, area_height; /* in pixels, as last drawn */
+	char notice[200];        /* in place of the status until the next key */
 };
 
 static struct pic *shown;
@@ -378,12 +380,34 @@ static int score(const char *path, const char *mime, const unsigned char *head, 
 	return decode_supported(path) ? 100 : 0;
 }
 
+/* Read ahead of being looked at: those the arrow keys come to next. */
+static const long ahead[] = {1, -1, 2};
+
+/* Gives up decoding what has been gone past: only the one now shown and those
+ * read ahead of it are worth finishing, and there is room for no more. */
+static void abandon_passed(const char *now) {
+	for (int i = 0; i < slots_max; i++) {
+		if (slots[i].state != SLOT_LOADING || strcmp(slots[i].path, now) == 0) {
+			continue;
+		}
+		bool wanted = false;
+		for (size_t k = 0; k < sizeof(ahead) / sizeof(ahead[0]); k++) {
+			const char *path = core_path_at(ahead[k]);
+			wanted = wanted || (path != NULL && strcmp(slots[i].path, path) == 0);
+		}
+		if (!wanted) {
+			slot_free(&slots[i]);
+		}
+	}
+}
+
 static void preload_neighbours(void) {
-	static const long order[] = {1, -1, 2};
-	for (size_t i = 0; i < sizeof(order) / sizeof(order[0]) && decoding_count() < decoding_max; i++) {
-		const char *path = core_path_at(order[i]);
+	for (size_t i = 0; i < sizeof(ahead) / sizeof(ahead[0]) && decoding_count() < decoding_max; i++) {
+		const char *path = core_path_at(ahead[i]), *now = core_path_at(0);
 		struct stat info;
-		if (path == NULL || !decode_supported(path) || slot_find(path) != NULL || stat(path, &info) != 0 ||
+		/* (In a folder of two, one of them is the one shown, which is not
+		 * looked at again from here.) */
+		if (path == NULL || (now != NULL && strcmp(path, now) == 0) || !decode_supported(path) || slot_find(path) != NULL || stat(path, &info) != 0 ||
 				!S_ISREG(info.st_mode) || info.st_size > image_preload_file_max) {
 			continue;
 		}
@@ -427,6 +451,7 @@ static void *pic_open(const char *path, char *error, size_t error_length) {
 	p->path = strdup(path);
 	p->fit = true;
 	p->zoom = 1;
+	abandon_passed(path);
 	struct slot *slot = slot_find(path);
 	if (slot == NULL) {
 		slot = slot_start(path, NULL);
@@ -634,7 +659,7 @@ static void pic_draw(void *state, int width, int height) {
 		}
 		snprintf(status, sizeof(status), "%s   %d \xc3\x97 %d   %s   %s%.0f%%%s", path_base(p->path), slot->width, slot->height,
 			slot->format, p->fit ? "fit " : "", zoom * 100, frames);
-		core_draw_status(status);
+		core_draw_status(p->notice[0] != '\0' ? p->notice : status);
 		return;
 	}
 	const char *name = path_base(p->path);
@@ -657,6 +682,10 @@ static bool pic_key(void *state, xkb_keysym_t sym, const char *text, unsigned mo
 	(void)text;
 	if (p->slot->state != SLOT_READY) {
 		return false;
+	}
+	if (p->notice[0] != '\0') {
+		p->notice[0] = '\0';
+		core_redraw();
 	}
 	double cx = p->area_width / 2.0, cy = p->area_height / 2.0;
 	if ((mods & WIN_SHIFT) != 0 && (sym == XKB_KEY_Left || sym == XKB_KEY_Right || sym == XKB_KEY_Up || sym == XKB_KEY_Down)) {
@@ -731,6 +760,9 @@ static bool pic_key(void *state, xkb_keysym_t sym, const char *text, unsigned mo
 			core_remove_current();
 			return true; /* this picture is gone from under us */
 		}
+		snprintf(p->notice, sizeof(p->notice), "Not moved to the trash: %s",
+			errno == EXDEV ? "there is none on its drive" : strerror(errno));
+		say("delete failed: %s", p->notice);
 		free(path);
 		break;
 	}

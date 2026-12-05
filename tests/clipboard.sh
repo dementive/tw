@@ -27,6 +27,7 @@ copy() {
 start_copy() {
 	name=$1
 	shift
+	: >"$run_dir/$name.log" # as in spawn_client()
 	# Not through clip(): $! must be the program, to be killed, not a shell.
 	XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 \
 		"$clip_bin" copy "$@" >"$run_dir/$name.log" 2>&1 &

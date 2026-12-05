@@ -26,6 +26,7 @@ done >"$dir/e.log"
 view() {
 	name=$1
 	shift
+	: >"$run_dir/$name.log" # as in spawn_client()
 	env XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 PATH="$bin_dir" HOME="$run_dir/home" \
 		XDG_DATA_HOME="$run_dir/home/.local/share" \
 		"$view_bin" -d "$@" >"$run_dir/$name.log" 2>&1 &
@@ -185,6 +186,35 @@ press Escape
 wait "$view_pid" || fail "tw-view did not end on Escape after a source file"
 rm "$dir/main.ts"
 
+# Going through many pictures faster than they are decoded: what was passed by
+# is given up, and none is refused for want of room.
+mkdir -p "$run_dir/many-pics"
+for n in 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24; do
+	printf "$png" >"$run_dir/many-pics/q$n.png"
+done
+view flip "$run_dir/many-pics/q10.png"
+press Right Right Right Right Right Right Right Right Right Right Right Right Right Right
+wait_until "the last picture to be decoded" said flip "picture q24.png 2x2 PNG"
+! grep -q 'error$\|^because ' "$run_dir/flip.log" || fail "flipping fast failed: $(grep -m1 -A1 'error$' "$run_dir/flip.log")"
+press Escape
+wait "$view_pid" || fail "tw-view did not end cleanly after flipping"
+! grep -q 'Sanitizer\|runtime error' "$run_dir/flip.log" || fail "sanitizer report on flipping pictures"
+
+# A picture that cannot be put in the trash stays, and the window says why.
+mkdir -p "$run_dir/kept" "$run_dir/home/.local/share"
+printf "$png" >"$run_dir/kept/k.png"
+mv "$run_dir/home/.local/share/Trash" "$run_dir/Trash.aside" 2>/dev/null || true
+: >"$run_dir/home/.local/share/Trash"
+view kept "$run_dir/kept/k.png"
+expect_said kept "picture k.png 2x2 PNG" "the picture to be shown"
+press Delete
+wait_until "the failure to be said" grep -q '^delete failed: ' "$run_dir/kept.log"
+[ -e "$run_dir/kept/k.png" ] || fail "the picture went although the trash could not take it"
+press Escape
+wait "$view_pid" || fail "tw-view did not end cleanly after a Delete that failed"
+rm "$run_dir/home/.local/share/Trash"
+mv "$run_dir/Trash.aside" "$run_dir/home/.local/share/Trash" 2>/dev/null || true
+
 # A pipe is not a file to show: opening one would wait for who writes to it.
 mkdir -p "$run_dir/pipes"
 mkfifo "$run_dir/pipes/a.txt" "$run_dir/pipes/b.png" "$run_dir/pipes/c.stl"
@@ -245,6 +275,24 @@ if command -v ffmpeg >/dev/null 2>&1 && case " $TW_VIEW_FORMATS " in *" -DHAVE_M
 	drawn=$(lines video)
 	sleep 1
 	[ "$(lines video)" -eq "$drawn" ] || fail "tw-view drew again while a video was paused"
+	# A drag along the seek bar is over when the button is let go, also above it.
+	press "move:200,707:$screen_size" pause:200 down "move:300,300:$screen_size" up
+	wait_until "the pointer above the bar" said video "pointer 300 300"
+	sleep 0.2
+	at=$(mark video)
+	press "move:100,300:$screen_size"
+	expect_after video "$at" "pointer 100 300" "the pointer to move on"
+	sleep 0.2
+	! tail -n +"$((at + 1))" "$run_dir/video.log" | grep -q '^video seek' ||
+		fail "the seek drag went on after the button was let go"
+	grep -q '^video seek .* exactly$' "$run_dir/video.log" || fail "letting go did not seek"
+	# Put full screen by tw, the viewer knows it: its own key then leaves.
+	at=$(mark video)
+	press super+shift+f
+	expect_after video "$at" "fullscreen on" "the viewer to hear it is full screen"
+	at=$(mark video)
+	press f
+	expect_after video "$at" "fullscreen off" "f to leave full screen"
 	press comma period shift+Right shift+Left Up Down m m bracketright bracketleft Home p
 	at=$(mark video)
 	expect_after video "$at" "video ended" "the clip to play to its end"
