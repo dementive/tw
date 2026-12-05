@@ -1024,13 +1024,18 @@ rm "$tmp/no-library"
 # and the condition has to read the way it is meant.
 grep -q '^ConditionEnvironment=!NO_AT_BRIDGE$' "$data/tw-a11y.conf" ||
 	fail "the line added to the accessibility bus's unit does not go by NO_AT_BRIDGE"
-if command -v systemd-analyze >/dev/null 2>&1; then
+# systemd's own reading of it, where the tool can read any condition at all: in a
+# container with no /run/systemd it fails before it looks, which must not pass
+# for either answer.
+if probe=$(systemd-analyze condition 'ConditionPathExists=/' 2>&1); then
 	condition=$(grep '^Condition' "$data/tw-a11y.conf")
-	if env NO_AT_BRIDGE=1 systemd-analyze condition "$condition" >/dev/null 2>&1; then
-		fail "the accessibility bus would start in a session that keeps it off"
+	if said=$(env NO_AT_BRIDGE=1 systemd-analyze condition "$condition" 2>&1); then
+		fail "the accessibility bus would start in a session that keeps it off: $said"
 	fi
-	env -u NO_AT_BRIDGE systemd-analyze condition "$condition" >/dev/null 2>&1 ||
-		fail "the accessibility bus would not start in a session that asked for it"
+	said=$(env -u NO_AT_BRIDGE systemd-analyze condition "$condition" 2>&1) ||
+		fail "the accessibility bus would not start in a session that asked for it: $said"
+else
+	echo "note: systemd-analyze cannot read conditions here, so the unit's is not checked: $probe"
 fi
 
 echo "ok: tw-gpu run, launch, on, off, login and status, giving up on a GPU kept open, failures told apart; the root helper, one at a time; the GPU choice by panel and boot_vga, every GPU after a switch-off, the accessibility bus and a tw that cannot start in tw-session"

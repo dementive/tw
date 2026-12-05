@@ -52,6 +52,7 @@ void decoded_free(struct decoded *decoded) {
 }
 
 /* Room for the frames of a picture, which the caller fills. */
+__attribute__((unused)) /* by the codecs that are built in */
 static bool allocate(struct decoded *d, int width, int height, int frames, char *error, size_t error_length) {
 	if (width <= 0 || height <= 0 || frames <= 0 || (long long)width * height > pixels_max ||
 			(long long)width * height * frames * 4 > bytes_max) {
@@ -81,6 +82,7 @@ static void alpha_scan(struct decoded *d) {
 	}
 }
 
+__attribute__((unused))
 static unsigned char *read_file(const char *path, size_t *size, char *error, size_t error_length) {
 	int fd = open(path, O_RDONLY | O_CLOEXEC);
 	struct stat info;

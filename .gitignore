@@ -1,10 +1,11 @@
 /build*/
 /compile_commands.json
 
-# Vendored sources are fetched by Meson from the two pinned .wrap files; the
+# Vendored sources are fetched by Meson from the pinned .wrap files; the
 # other .wrap files here are redirects Meson generates for wlroots' own
 # dependencies.
 /subprojects/*
 !/subprojects/wlroots.wrap
 !/subprojects/libdisplay-info.wrap
+!/subprojects/md4c.wrap
 !/subprojects/packagefiles/

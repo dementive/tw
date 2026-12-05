@@ -1,0 +1,10 @@
+# Built into tw; see meson.build. md4c brings a CMake build only, so the
+# Meson one is tw's own (packagefiles/md4c).
+#
+# Pinned by commit, not by tag: a tag can be moved, a commit cannot. This is
+# the commit tagged 0.6.0. To move the pin, see docs/setup.md.
+[wrap-git]
+url = https://github.com/mity/md4c.git
+revision = 7fc1815a5eeba2af7d6120a76202bf59f3b6e6e4
+depth = 1
+patch_directory = md4c

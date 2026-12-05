@@ -18,9 +18,7 @@
 #include "exif.h"
 #include "highlight.h"
 #include "mesh.h"
-#ifdef HAVE_MD4C
 #include "markdown.h"
-#endif
 #include "proto.h"
 #include "view_fixtures.h"
 
@@ -955,7 +953,6 @@ static void drawings(void) {
 	}
 }
 
-#ifdef HAVE_MD4C
 /* A font with every character 8 pixels wide, so that where a line breaks can be said. */
 static int fake_width(void *context, enum md_face face, int size, const char *text, size_t length) {
 	(void)context;
@@ -1353,7 +1350,6 @@ static void live_blocks(void) {
 	}
 }
 
-#endif
 
 int main(void) {
 	finding();
@@ -1367,10 +1363,8 @@ int main(void) {
 	smoothing();
 	rasterizing();
 	drawings();
-#ifdef HAVE_MD4C
 	markdown();
 	live_blocks();
-#endif
 	if (failures == 0) {
 		puts("ok");
 	}

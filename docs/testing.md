@@ -20,14 +20,22 @@ the test that caused it. The compositor tests run side by side, but for
 `x11`, which runs alone and first (the reasons are in `meson.build`); the
 suite takes a little over a minute, most of it `idle`.
 
-GitHub runs the same suite on every push to `master` and every Monday
+GitHub runs the same suite on every push to `master` and daily
 (`.github/workflows/test.yml`), on Arch Linux with the packages
-[setup.md](setup.md) names, as a user and not root: the weekly run is
-there to show a system update that breaks tw before a laptop is rebuilt.
+[setup.md](setup.md) names, as a user and not root, in three builds: the
+dev one, the optimized one, and one with every format of `tw-view` turned
+off, all with warnings as errors. The daily run is there to show a system
+update that breaks tw before a laptop is rebuilt. A run of `master` that
+fails opens an issue, which the next passing one closes.
 `tests/notify.sh` measures its notifications in Noto Sans, so it passes
 only where that is the font for `sans-serif`. GitHub stops a scheduled run
 after 60 days with no push to the repository; a push or the Actions tab
 starts it again.
+
+A test that points at a window must first know the window is there: a
+click made while it is still sliding into place goes elsewhere, and under
+load the slide takes long. `tests/edit.sh` waits for the viewer to say
+where the pointer is (`point`).
 
 The compositor tests start tw on the headless backend with the software
 renderer, in a private runtime directory, with a PATH that holds nothing but

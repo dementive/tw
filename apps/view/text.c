@@ -32,9 +32,7 @@
 #include "config.h"
 #include "core.h"
 #include "highlight.h"
-#ifdef HAVE_MD4C
 #include "mdview.h"
-#endif
 
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
@@ -174,7 +172,6 @@ static bool rendering(const struct text *t) {
 	return t->md != NULL && !t->show_source && t->buf == NULL;
 }
 
-#ifdef HAVE_MD4C
 /* A Markdown file being edited with the page beside the text, or instead of it. */
 static bool preview_split(const struct text *t) {
 	return t->buf != NULL && t->md != NULL && t->source_mode && t->last_width >= md_split_min;
@@ -186,7 +183,6 @@ static bool markdown_file(const struct text *t);
 static bool live(const struct text *t) {
 	return t->buf != NULL && t->md != NULL && !t->source_mode && markdown_file(t);
 }
-#endif
 
 static struct text *paste_target;
 static void recover(struct text *t);
@@ -378,7 +374,6 @@ static bool utf8_valid(const unsigned char *s, size_t n) {
 
 static void text_close(void *state);
 
-#ifdef HAVE_MD4C
 /* A Markdown file is read whole and set out as a page (not beyond md_max). The text is kept as the editor
  * will have it, so that a line of one is a line of the other. */
 static void md_attach(struct text *t) {
@@ -442,11 +437,6 @@ static size_t md_offset_of_line(const struct text *t, size_t line) {
 	}
 	return at;
 }
-#else
-static void md_attach(struct text *t) {
-	(void)t;
-}
-#endif
 
 /* Reads the file named in `t->path`: maps it, looks at what it is, splits the first of it into lines. */
 static bool text_load(struct text *t, char *error, size_t error_length) {
@@ -560,9 +550,7 @@ static void text_close(void *state) {
 	if (t->fd >= 0) {
 		close(t->fd);
 	}
-#ifdef HAVE_MD4C
 	mdview_close(t->md);
-#endif
 	free(t->md_text);
 	for (int i = 0; i < 3; i++) {
 		free(t->ring[i]);
@@ -904,12 +892,8 @@ static void status_line(struct text *t, int width, int height, size_t top_byte) 
 		if (text_font() != code_size) {
 			snprintf(zoom, sizeof(zoom), "   zoom %d%%", text_font() * 100 / code_size);
 		}
-#ifdef HAVE_MD4C
 		snprintf(text, sizeof(text), "Markdown   %d%%%s   e: edit   s: source%s", mdview_percent(t->md), zoom,
 			t->needle[0] != '\0' ? "   n/N: next/previous match" : "");
-#else
-		text[0] = '\0';
-#endif
 		ui_text(padding, height - status_height + (status_height - ui_line_height()) / 2, text, width - 2 * padding,
 			colour_dim);
 	} else {
@@ -948,7 +932,6 @@ static void text_paint(void *state, int width, int height) {
 	int status_width = width;
 	t->last_width = width;
 	t->last_height = height;
-#ifdef HAVE_MD4C
 	bool split = preview_split(t);
 	if (live(t)) {
 		live_sync(t);
@@ -971,7 +954,6 @@ static void text_paint(void *state, int width, int height) {
 		status_line(t, width, height, 0);
 		return;
 	}
-#endif
 	static struct cell *cells;
 	static size_t cell_room;
 	static uint8_t *classes, *marks;
@@ -1071,13 +1053,11 @@ static void text_paint(void *state, int width, int height) {
 		int at = (int)((double)(bar_height - thumb) * (double)top_byte / (double)data_size(t));
 		ui_fill_px(ui_px(width - scrollbar_width - 2), y0 + at, ui_px(scrollbar_width), thumb, colour_line);
 	}
-#ifdef HAVE_MD4C
 	if (split) {
 		ui_fill(width, 0, 1, height - status_height, colour_line);
 		mdview_paint(t->md, width + 1, 0, status_width - width - 1, height - status_height, text_font() * 100 / code_size);
 		font_use(0);
 	}
-#endif
 	status_line(t, status_width, height, top_byte);
 }
 
@@ -1183,13 +1163,10 @@ static bool markdown_file(const struct text *t);
 static bool continue_list(struct text *t);
 static bool indent_list_line(struct text *t, bool back);
 static void make_link(struct text *t, const char *url, bool select_url);
-#ifdef HAVE_MD4C
 static void task_toggle(struct text *t, size_t offset);
-#endif
 static void edit_search(struct text *t, bool backward);
 
 static void search_next(struct text *t, bool backward) {
-#ifdef HAVE_MD4C
 	if (rendering(t)) {
 		if (t->needle[0] != '\0') {
 			t->matched = mdview_find(t->md, t->needle, backward, !t->matched);
@@ -1197,7 +1174,6 @@ static void search_next(struct text *t, bool backward) {
 		}
 		return;
 	}
-#endif
 	if (t->buf != NULL) {
 		edit_search(t, backward);
 		return;
@@ -1695,7 +1671,6 @@ static bool markdown_file(const struct text *t) {
 	return t->lang != NULL && strcmp(lang_name(t->lang), "Markdown") == 0;
 }
 
-#ifdef HAVE_MD4C
 /* Makes the page from what is in the buffer now, and shows the block the caret is in. */
 static void preview_sync(struct text *t) {
 	if (t->buf == NULL || t->md == NULL) {
@@ -1841,11 +1816,6 @@ static void live_motion(struct text *t, int x, int y) {
 		core_redraw();
 	}
 }
-#else
-static void preview_sync(struct text *t) {
-	(void)t;
-}
-#endif
 
 /* What begins a line of a list or a quote: how far in, how long it is, what it is. */
 struct marker {
@@ -2209,13 +2179,11 @@ static bool edit_enter_checked(struct text *t) {
 		}
 	}
 	t->buf = buf;
-#ifdef HAVE_MD4C
 	if (t->md != NULL && !t->show_source) {
 		/* From a page: at the top of it. */
 		t->top = md_line_of(t, mdview_source_at_top(t->md));
 		t->sub = 0;
 	}
-#endif
 	t->top = MIN(t->top, buffer_lines(buf) - 1);
 	t->caret = t->anchor = buffer_line_start(buf, t->top);
 	t->want_col = -1;
@@ -2385,11 +2353,9 @@ static bool edit_save(struct text *t, bool force) {
 /* Ends editing: the file is shown as it is on disk, or the viewer ends. */
 static void edit_finish(struct text *t, bool quit) {
 	size_t caret_line_now = t->buf != NULL ? buffer_line_of(t->buf, t->caret) : 0;
-#ifdef HAVE_MD4C
 	if (t->md != NULL) {
 		mdview_live_off(t->md);
 	}
-#endif
 	buffer_free(t->buf);
 	t->buf = NULL;
 	t->confirm = CONFIRM_NONE;
@@ -2400,11 +2366,9 @@ static void edit_finish(struct text *t, bool quit) {
 		return;
 	}
 	remap(t);
-#ifdef HAVE_MD4C
 	if (t->md != NULL && !t->show_source) {
 		mdview_show_source(t->md, md_offset_of_line(t, caret_line_now));
 	}
-#endif
 	if (t->text_cursor) {
 		t->text_cursor = false;
 		core_cursor(WIN_CURSOR_DEFAULT);
@@ -2586,7 +2550,6 @@ static void select_line(struct text *t, size_t offset) {
 
 static bool text_button(void *state, int x, int y, unsigned button, bool pressed, unsigned mods) {
 	struct text *t = state;
-#ifdef HAVE_MD4C
 	if (rendering(t)) {
 		bool took = t->prompt == PROMPT_NONE && mdview_button(t->md, x, y, button, pressed);
 		size_t ignored;
@@ -2604,7 +2567,6 @@ static bool text_button(void *state, int x, int y, unsigned button, bool pressed
 		}
 		return took;
 	}
-#endif
 	if (button != BTN_LEFT) {
 		return false;
 	}
@@ -2650,7 +2612,6 @@ static bool text_button(void *state, int x, int y, unsigned button, bool pressed
 static void text_motion(void *state, int x, int y, unsigned mods) {
 	struct text *t = state;
 	(void)mods;
-#ifdef HAVE_MD4C
 	if (live(t)) {
 		live_motion(t, x, y);
 		return;
@@ -2659,7 +2620,6 @@ static void text_motion(void *state, int x, int y, unsigned mods) {
 		mdview_motion(t->md, x, y);
 		return;
 	}
-#endif
 	if (t->buf == NULL) {
 		return;
 	}
@@ -2694,11 +2654,9 @@ static bool edit_key(struct text *t, xkb_keysym_t sym, const char *text, unsigne
 	if (sym >= XKB_KEY_A && sym <= XKB_KEY_Z) {
 		sym += XKB_KEY_a - XKB_KEY_A;
 	}
-#ifdef HAVE_MD4C
 	if (live(t) && sym != XKB_KEY_Up && sym != XKB_KEY_Down && sym != XKB_KEY_Page_Up && sym != XKB_KEY_Page_Down) {
 		mdview_live_column_reset(t->md);
 	}
-#endif
 	if (alt) {
 		return true;
 	}
@@ -2833,57 +2791,45 @@ static bool edit_key(struct text *t, xkb_keysym_t sym, const char *text, unsigne
 		break;
 	}
 	case XKB_KEY_Up:
-#ifdef HAVE_MD4C
 		if (live(t)) {
 			live_vertical(t, -1, 0, shift);
 			break;
 		}
-#endif
 		caret_vertical(t, -1, shift);
 		break;
 	case XKB_KEY_Down:
-#ifdef HAVE_MD4C
 		if (live(t)) {
 			live_vertical(t, 1, 0, shift);
 			break;
 		}
-#endif
 		caret_vertical(t, 1, shift);
 		break;
 	case XKB_KEY_Page_Up:
-#ifdef HAVE_MD4C
 		if (live(t)) {
 			live_vertical(t, -1, MAX(40, (t->last_height - status_height) * 9 / 10), shift);
 			break;
 		}
-#endif
 		caret_vertical(t, -MAX(1, t->rows - 1), shift);
 		break;
 	case XKB_KEY_Page_Down:
-#ifdef HAVE_MD4C
 		if (live(t)) {
 			live_vertical(t, 1, MAX(40, (t->last_height - status_height) * 9 / 10), shift);
 			break;
 		}
-#endif
 		caret_vertical(t, MAX(1, t->rows - 1), shift);
 		break;
 	case XKB_KEY_Home:
-#ifdef HAVE_MD4C
 		if (live(t)) {
 			live_row_edge(t, false, shift);
 			break;
 		}
-#endif
 		caret_to(t, line_home(t, true), shift);
 		break;
 	case XKB_KEY_End: {
-#ifdef HAVE_MD4C
 		if (live(t)) {
 			live_row_edge(t, true, shift);
 			break;
 		}
-#endif
 		size_t start, length;
 		caret_line(t, t->caret, &start, &length);
 		caret_to(t, start + length, shift);
@@ -2904,7 +2850,6 @@ static bool edit_key(struct text *t, xkb_keysym_t sym, const char *text, unsigne
 
 /* --- Input -------------------------------------------------------------------------------------------------------- */
 
-#ifdef HAVE_MD4C
 /* `s`: the page of a Markdown file, or its source, in the same place. */
 static void show_source_toggle(struct text *t) {
 	if (!t->show_source) {
@@ -2921,7 +2866,6 @@ static void show_source_toggle(struct text *t) {
 	}
 	core_redraw();
 }
-#endif
 
 static void zoom_text(struct text *t, int by) {
 	int before = font_step;
@@ -3027,11 +2971,9 @@ static bool text_key(void *state, xkb_keysym_t sym, const char *text, unsigned m
 	if ((mods & WIN_CTRL) != 0 && (mods & WIN_ALT) == 0 && zoom_key(t, sym)) {
 		return true;
 	}
-#ifdef HAVE_MD4C
 	if (rendering(t) && (mods & WIN_CTRL) != 0 && mdview_key(t->md, sym, mods)) {
 		return true; /* copy and select all, on the words of the page */
 	}
-#endif
 	if (t->buf != NULL) {
 		return edit_key(t, sym, text, mods);
 	}
@@ -3041,7 +2983,6 @@ static bool text_key(void *state, xkb_keysym_t sym, const char *text, unsigned m
 	if (zoom_key(t, sym)) {
 		return true; /* the plain keys too, as for a picture */
 	}
-#ifdef HAVE_MD4C
 	if (t->md != NULL && sym == XKB_KEY_s && mods == 0) {
 		show_source_toggle(t);
 		return true;
@@ -3049,7 +2990,6 @@ static bool text_key(void *state, xkb_keysym_t sym, const char *text, unsigned m
 	if (rendering(t) && mdview_key(t->md, sym, mods)) {
 		return true;
 	}
-#endif
 	switch (sym) {
 	case XKB_KEY_e:
 		edit_enter(t);
@@ -3119,11 +3059,9 @@ static bool text_key(void *state, xkb_keysym_t sym, const char *text, unsigned m
 		if (t->needle[0] != '\0') {
 			t->needle[0] = '\0';
 			t->matched = false;
-#ifdef HAVE_MD4C
 			if (t->md != NULL) {
 				mdview_find_clear(t->md);
 			}
-#endif
 			break;
 		}
 		return false;
@@ -3151,11 +3089,9 @@ static bool text_scroll(void *state, int x, int y, int delta, bool wheel, unsign
 		}
 		return true;
 	}
-#ifdef HAVE_MD4C
 	if (rendering(t) || live(t) || (preview_split(t) && x > t->last_width / 2)) {
 		return mdview_scroll(t->md, delta, wheel);
 	}
-#endif
 	if ((mods & WIN_SHIFT) != 0 && !t->wrap) {
 		t->left = MAX(0, t->left + delta * (wheel ? 8 : 1));
 		core_redraw();

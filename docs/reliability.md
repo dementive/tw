@@ -13,15 +13,17 @@ monitors, then keeping it that way. A batch is done when its CI run is green.
 
 ## 1. The safety net
 
-- [ ] md4c is built in, pinned; tw-view did not compile without it (read)
-- [ ] CI: `tests/gpu.sh`, "the accessibility bus would not start", red since
-      2026-12-03 (read)
-- [ ] `tests/edit.sh` failed once in a release run: wanted `hello worldZ`,
-      had `Zhello world`. A race in the test, or the caret?
-- [ ] Codecs are meson features, on by default: a missing package stops the
-      build instead of dropping a format
-- [ ] CI builds with every codec and with none, with warnings as errors, a
+- [x] md4c is built in, pinned; tw-view did not compile without it
+- [x] CI: `tests/gpu.sh`, "the accessibility bus would not start": the
+      container had no `/run/systemd`, and `systemd-analyze` failed before
+      reading the condition
+- [x] `tests/edit.sh`: not the editor. The test clicked while the window
+      was still sliding in; it failed about half its runs under load
+- [x] Codecs are meson features, on by default
+- [x] CI builds with every codec and with none, with warnings as errors, a
       release build too, daily, and opens an issue when it fails
+- [ ] `tests/gpu.sh` failed once in a loaded run (load about 50) and passed
+      24 runs after; the output of that run was lost
 
 ## 2. Data loss, crashes, safety
 
@@ -168,5 +170,10 @@ Bugs:
 - [ ] Fuzz targets for exif, mesh, dxf, markdown, bus, mime and desktop
       entries; a pass of `gcc -fanalyzer` and `scan-build`
 - [ ] Test sleeps become waits for a log line (edit, idle, overview first)
+- [ ] Compositor tests that fail now and then at a load of 40 and more:
+      `outputs` ("window f was drawn on HEADLESS-1") and `pointer` ("the
+      pointer to rest on the first window"). Races in the test, or in tw?
+- [ ] The test client leaks a 96-byte proxy in several modes (LeakSanitizer
+      reports in the logs; CI saw `mouse` fail on one)
 - [ ] design.md, testing.md and CLAUDE.md brought up to date; this file
       deleted

@@ -16,3 +16,41 @@ option(
 	value: 'auto',
 	description: 'Build tw-notify, the notification service (needs fontconfig and FreeType)',
 )
+# What tw-view reads with a library. Each is on: turning one off builds a
+# viewer without that format, on a machine that does not have its library.
+option(
+	'jpeg',
+	type: 'feature',
+	value: 'enabled',
+	description: 'tw-view: JPEG pictures, with libjpeg-turbo',
+)
+option(
+	'webp',
+	type: 'feature',
+	value: 'enabled',
+	description: 'tw-view: WebP pictures, with libwebp',
+)
+option(
+	'gif',
+	type: 'feature',
+	value: 'enabled',
+	description: 'tw-view: GIF pictures, with giflib',
+)
+option(
+	'heif',
+	type: 'feature',
+	value: 'enabled',
+	description: 'tw-view: HEIC and AVIF pictures, with libheif',
+)
+option(
+	'raw',
+	type: 'feature',
+	value: 'enabled',
+	description: 'tw-view: camera RAW pictures, with libraw',
+)
+option(
+	'mpv',
+	type: 'feature',
+	value: 'enabled',
+	description: 'tw-view: video and sound, with libmpv',
+)

@@ -82,6 +82,11 @@ wlroots = subproject(
 	],
 ).get_variable('wlroots')
 
+# md4c, with which tw-view reads Markdown, is small and changes its interface
+# between releases, and is not otherwise on every system: built in, from a
+# pinned source like the two above.
+md4c = subproject('md4c', default_options: ['werror=false']).get_variable('md4c_dep')
+
 wayland_client = dependency('wayland-client')
 libinput = dependency('libinput') # touchpad settings
 libudev = dependency('libudev')   # the power cable; wlroots uses it already
@@ -307,50 +312,46 @@ app_protocols = [
 
 # tw-launch starts programs (Mod+D), and with --dmenu picks a screen or a
 # window to share for xdg-desktop-portal-wlr.
-# What tw-view can decode depends on the libraries found; one that is not there
-# only turns its format off.
-view_codecs = []
-view_args = []
-view_markdown = []  # what shows markdown as a page, if md4c is there
-view_markdown_pure = []
-view_formats = {
-	'HAVE_JPEG': ['libjpeg'],
-	'HAVE_WEBP': ['libwebp', 'libwebpdemux'],
-	'HAVE_HEIF': ['libheif'],
-	'HAVE_RAW': ['libraw'],
-	'HAVE_MPV': ['mpv'],
-	'HAVE_MD4C': ['md4c'],
-}
-foreach macro, packages : view_formats
-	found = []
-	foreach package : packages
-		found += dependency(package, required: false)
-	endforeach
-	all_found = true
-	foreach one : found
-		all_found = all_found and one.found()
-	endforeach
-	if all_found
-		view_args += '-D' + macro
-		view_codecs += found
-	endif
-endforeach
-if view_args.contains('-DHAVE_MD4C')
-	view_markdown = ['apps/view/markdown.c', 'apps/view/mdlive.c', 'apps/view/mdview.c']
-	view_markdown_pure = ['apps/view/markdown.c', 'apps/view/mdlive.c']
-endif
-giflib = cc.find_library('gif', required: false)
-if giflib.found() and cc.has_header('gif_lib.h')
-	view_args += '-DHAVE_GIF'
-	view_codecs += giflib
-endif
-
 tw_launch = disabler()
 tw_monitors = disabler()
 tw_control = disabler()
 tw_lock = disabler()
 tw_files = disabler()
 tw_view = disabler()
+# The formats tw-view reads with a library are options, each on unless it is
+# turned off (meson.options): a library that is missing stops the build and
+# is named, rather than leaving a viewer that has quietly lost a format.
+view_codecs = []
+view_args = []
+if apps_draw
+	view_formats = {
+		'jpeg': ['libjpeg'],
+		'webp': ['libwebp', 'libwebpdemux'],
+		'heif': ['libheif'],
+		'raw': ['libraw'],
+		'mpv': ['mpv'],
+	}
+	foreach format, packages : view_formats
+		found = []
+		all_found = true
+		foreach package : packages
+			one = dependency(package, required: get_option(format))
+			all_found = all_found and one.found()
+			found += one
+		endforeach
+		if all_found
+			view_args += '-DHAVE_' + format.to_upper()
+			view_codecs += found
+		endif
+	endforeach
+	# giflib ships no pkg-config file.
+	giflib = cc.find_library('gif', has_headers: 'gif_lib.h', required: get_option('gif'))
+	if giflib.found()
+		view_args += '-DHAVE_GIF'
+		view_codecs += giflib
+	endif
+endif
+
 if apps_draw
 	tw_launch = executable(
 		'tw-launch',
@@ -441,7 +442,9 @@ if apps_draw
 		'apps/view/main.c',
 		'apps/view/core.c',
 		'apps/view/text.c',
-		view_markdown,
+		'apps/view/markdown.c',
+		'apps/view/mdlive.c',
+		'apps/view/mdview.c',
 		'apps/view/pic.c',
 		'apps/view/video.c',
 		'apps/view/thumb.c',
@@ -468,7 +471,7 @@ if apps_draw
 		client_header['xdg-shell'],
 		include_directories: 'apps/common',
 		c_args: view_args,
-		dependencies: [wayland_client, xkbcommon, fontconfig, freetype, libpng, libm] + view_codecs,
+		dependencies: [wayland_client, xkbcommon, fontconfig, freetype, libpng, libm, md4c] + view_codecs,
 		install: true,
 	)
 	# tw-lock: the lock screen, a client of ext-session-lock-v1. One lock
@@ -615,12 +618,13 @@ test('view-parts', executable(
 	'apps/view/mesh.c',
 	'apps/view/raster.c',
 	'apps/view/dxf.c',
-	view_markdown_pure,
+	'apps/view/markdown.c',
+	'apps/view/mdlive.c',
 	'apps/common/image.c',
 	'apps/common/path.c',
 	include_directories: ['apps/view', 'apps/common', 'tests'],
 	c_args: view_args,
-	dependencies: [libpng, libm] + view_codecs,
+	dependencies: [libpng, libm, md4c] + view_codecs,
 ))
 
 # The text buffer of the viewer's editor: edits, undo, lines, line endings.
@@ -757,6 +761,8 @@ foreach name, args : headless_tests
 		name,
 		find_program('tests' / name + '.sh'),
 		args: args,
+		# Which formats tw-view was built with, for the tests of those.
+		env: {'TW_VIEW_FORMATS': ' '.join(view_args)},
 		is_parallel: name != 'x11',
 		timeout: 120,
 	)

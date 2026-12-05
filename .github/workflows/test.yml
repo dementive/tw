@@ -1,14 +1,19 @@
-# Builds tw (the dev build: ASan + UBSan) and runs its tests on Arch Linux,
-# which CachyOS is built on: on every push to master, and once a week, so
-# that a system update that breaks tw shows up before the next rebuild on
-# the laptops. One job, no actions from elsewhere, no cache. The budget test
-# is left out: its memory figure is the machine's as much as tw's.
+# Builds tw and runs its tests on Arch Linux, which CachyOS is built on: on
+# every push to master, and daily, so that a system update that breaks tw
+# shows up before the next rebuild on the laptops. Three builds: the dev one
+# (ASan + UBSan), the optimized one the laptops install, and one with every
+# format of tw-view turned off. tw's own code is built with warnings as
+# errors. No actions from elsewhere, no cache. The budget test is left out:
+# its memory figure is the machine's as much as tw's.
+#
+# A run that fails opens an issue, or says so on the one that is open; the
+# next run that passes closes it. A red run nobody saw went on for days.
 name: test
 on:
   push:
     branches: [master]
   schedule:
-    - cron: '17 5 * * 1'
+    - cron: '17 5 * * *'
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,21 +22,40 @@ concurrency:
   cancel-in-progress: true
 jobs:
   test:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: sanitizers
+            options: -Db_sanitize=address,undefined
+          - name: release
+            options: --buildtype=release -Db_lto=true
+          - name: no-codecs
+            options: >-
+              -Djpeg=disabled -Dwebp=disabled -Dgif=disabled -Dheif=disabled
+              -Draw=disabled -Dmpv=disabled
     runs-on: ubuntu-latest
     # --init: something has to reap what tw leaves behind, as systemd does
     # on a real machine; the tests wait for its helpers to be gone.
     container:
       image: archlinux:latest
       options: --init
-    timeout-minutes: 20
+    timeout-minutes: 30
+    env:
+      OPTIONS: ${{ matrix.options }}
     steps:
       - name: Install what tw builds against (docs/setup.md)
         run: |
           pacman -Syu --noconfirm --needed meson ninja gcc git pkgconf \
             wayland wayland-protocols libxkbcommon libinput pixman libdrm \
             mesa libglvnd systemd-libs seatd hwdata freetype2 fontconfig \
-            noto-fonts dbus
+            noto-fonts pam libpng libjpeg-turbo libwebp giflib libheif libraw \
+            mpv ffmpeg librsvg dbus
           useradd -m build
+          # systemd-analyze, which a test asks about a unit's condition,
+          # reads nothing where this is missing, and no systemd runs here.
+          mkdir -p /run/systemd
       # As a user, not root: the tests of the root helpers expect what an
       # ordinary user may and may not do.
       - name: Fetch
@@ -41,10 +65,41 @@ jobs:
             git fetch -q --depth 1 "$0" "$1" && git checkout -q FETCH_HEAD
           ' "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
       - name: Build
-        run: runuser -u build -- sh -ec 'cd ~/tw && meson setup build -Db_sanitize=address,undefined && ninja -C build'
+        run: runuser -u build -- sh -ec 'cd ~/tw && meson setup build -Dwerror=true $1 && ninja -C build' sh "$OPTIONS"
       # A failing test's whole output is printed: what the script says on
       # failure (each program's log) is the only record of a run.
       - name: Test
         run: |
-          runuser -u build -- sh -ec 'cd ~/tw && meson test -C build --suite tw --print-errorlogs ||
+          runuser -u build -- sh -ec 'cd ~/tw && meson test -C build --suite tw --no-suite budget --print-errorlogs ||
             { grep -h "^FAIL" build/meson-logs/testlog.txt; exit 1; }'
+  report:
+    name: report
+    needs: test
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open, update or close the issue for a failing run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULT: ${{ needs.test.result }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          # Only master's state is reported: a run by hand of a branch is
+          # watched by whoever started it.
+          REF: ${{ github.ref }}
+        run: |
+          [ "$REF" = refs/heads/master ] || exit 0
+          title='CI is failing on master'
+          number=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
+          said="$RUN (${GITHUB_SHA::7})"
+          if [ "$RESULT" = failure ]; then
+            if [ -n "$number" ]; then
+              gh issue comment "$number" --body "Still failing: $said"
+            else
+              gh issue create --title "$title" --body "A run failed: $said"
+            fi
+          elif [ "$RESULT" = success ] && [ -n "$number" ]; then
+            gh issue close "$number" --comment "Passing again: $said"
+          fi

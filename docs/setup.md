@@ -24,14 +24,27 @@ To build:
 ```sh
 sudo pacman -S meson ninja gcc git pkgconf wayland wayland-protocols libxkbcommon \
     libinput pixman libdrm mesa libglvnd systemd-libs seatd hwdata \
-    freetype2 fontconfig noto-fonts pam libpng
+    freetype2 fontconfig noto-fonts pam libpng \
+    libjpeg-turbo libwebp giflib libheif libraw mpv
 ```
 
-The last five are for tw's own programs: `tw-launch` and `tw-notify` draw
-through FreeType and fontconfig, `tw-files` reads and writes its pictures with
-libpng, and `tw-lock` checks the password through PAM. Without `freetype2` and `fontconfig` tw builds without its apps and
-does not lock either (`locker` in `src/config.h` then names a `tw-lock` that
-is not there); without `pam` the build stops at `tw-lock`.
+The last two lines are for tw's own programs: `tw-launch` and `tw-notify`
+draw through FreeType and fontconfig, `tw-files` reads and writes its
+pictures with libpng, `tw-lock` checks the password through PAM, and the
+last line is what `tw-view` reads pictures, video and sound with. Without
+`freetype2` and `fontconfig` tw builds without its apps and does not lock
+either (`locker` in `src/config.h` then names a `tw-lock` that is not
+there); without `pam` the build stops at `tw-lock`. A format of `tw-view`
+can be left out: `-Draw=disabled`, and likewise `jpeg`, `webp`, `gif`,
+`heif` and `mpv`; otherwise a missing library stops the build and is named.
+
+Mark the viewer's libraries as installed on purpose. Some are on a system
+only because another program wanted them, and would be removed along with
+it:
+
+```sh
+sudo pacman -D --asexplicit libjpeg-turbo libwebp giflib libheif libraw mpv
+```
 
 Programs tw starts or works with. None is required to build, but each key
 or feature does nothing without its program:
@@ -103,8 +116,9 @@ files the earlier one put there for it, and says which.
 
 ### Build and install
 
-Meson downloads two pinned sources on the first `setup`, wlroots and
-libdisplay-info, and builds both into tw. Everything else comes from the
+Meson downloads three pinned sources on the first `setup`, wlroots,
+libdisplay-info and md4c (which reads Markdown for `tw-view`), and builds
+them into tw. Everything else comes from the
 packages above. If one is missing or older than wlroots needs (Wayland
 1.24, wayland-protocols 1.47, libdrm 2.4.129, xkbcommon 1.8, pixman 0.43),
 `setup` stops and names it: update the system and run it again. It never
@@ -371,10 +385,9 @@ date) are in `apps/files/config.h`.
 `tw-view` shows pictures, text and bytes: Space in `tw-files` shows the
 selected file inside its window (arrows go through the folder, Escape or
 Space closes, Enter opens a window of its own), and `tw-view file` is the
-window on its own, with the other files of the folder one arrow key away. Each
-format needs its library at build time, and one that is not there is left out
-of the build: `libjpeg-turbo libwebp libheif libraw giflib mpv md4c` (mpv for video and sound, md4c for Markdown as a page: without it a Markdown file is shown as its source). SVG
-needs `librsvg` (`rsvg-convert`), and JPEG XL and the other formats ffmpeg reads (BMP, TIFF,
+window on its own, with the other files of the folder one arrow key away. The
+libraries it reads pictures, video and sound with are in part 1's build list.
+SVG needs `librsvg` (`rsvg-convert`), and JPEG XL and the other formats ffmpeg reads (BMP, TIFF,
 ICO...) need `ffmpeg`, both at run time. To make it open pictures and text
 (it takes them from Firefox):
 
@@ -546,8 +559,9 @@ can go.
 
 **tw does not start after a system update.** tw is built against the
 system's libraries, and an update can replace one with a version of another
-name. The two that change with every release, wlroots and libdisplay-info,
-are built into tw for that reason; the rest (Wayland, libinput, xkbcommon,
+name. The two under tw that change with every release, wlroots and
+libdisplay-info, are built into tw for that reason, and so is md4c under
+`tw-view`; the rest (Wayland, libinput, xkbcommon,
 Mesa, libdrm, pixman, udev, libseat) have kept their names for years. A
 CachyOS that moves to a new wlroots changes nothing for tw: it never uses
 the system's. If
@@ -561,10 +575,11 @@ meson compile -C build-release
 sudo meson install -C build-release --no-rebuild --skip-subprojects
 ```
 
-`--wipe` keeps the build's options and needs no network: the two sources
-are already in `subprojects/`.
+`--wipe` keeps the build's options and needs no network once the three
+sources are in `subprojects/`. The first build after md4c was added fetches
+it.
 
-**Moving wlroots or libdisplay-info to a new version.** Each is pinned to
+**Moving wlroots, libdisplay-info or md4c to a new version.** Each is pinned to
 one commit in its `subprojects/*.wrap`, with the release's tag in the
 comment above. A new wlroots release changes its API, so moving that pin
 is a change of its own, with tw's code changed to match. To move one, find

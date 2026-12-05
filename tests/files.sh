@@ -530,7 +530,7 @@ wait_until "Quick Look to be gone" no_viewers
 
 # A video inside the window: libmpv draws into the viewer's picture, frames come
 # over, and ending Quick Look ends the player too.
-if command -v ffmpeg >/dev/null 2>&1; then
+if command -v ffmpeg >/dev/null 2>&1 && case " $TW_VIEW_FORMATS " in *" -DHAVE_MPV "*) true ;; *) false ;; esac; then
 	ffmpeg -v error -y -f lavfi -i testsrc=size=160x90:rate=10 -t 2 -c:v mpeg4 "$work/zz-video.mp4" ||
 		fail "ffmpeg could not make a clip"
 	press ctrl+r

@@ -1560,9 +1560,10 @@ Not done: a second caret, a split, line wrap while editing a very long line
 that needs to know the language beyond its colours: the buffer is shared
 code, and a `tw-edit` for those would be a front end on it.
 
-**Markdown as a page** (`markdown.c`, `mdview.c`; with `md4c`, a library of 0.6 that
-is small, reads CommonMark with tables, task lists, strikethrough and
-autolinks, and is the only dependency). A `.md` file up to `md_max` (2 MB) opens
+**Markdown as a page** (`markdown.c`, `mdview.c`; read by `md4c`, which is
+small, knows CommonMark with tables, task lists, strikethrough and
+autolinks, and is built into the viewer from a pinned source,
+`subprojects/md4c.wrap`). A `.md` file up to `md_max` (2 MB) opens
 as a page, not as source: `s` goes between them, `e` edits the source (the page
 comes back, at the line the caret was on, when the editing ends). `markdown.c`
 turns the text into blocks and runs of styled text (no Wayland: `tests/view_test.c`
@@ -1603,8 +1604,9 @@ HEIC and AVIF (libheif), camera RAW (libraw: the preview the camera kept if
 it is over a megapixel, else a half-size development), SVG (`rsvg-convert`,
 drawn 2048 wide so zooming in has pixels), and what ffmpeg reads of the rest
 (JPEG XL, the first frame; BMP, TIFF, ICO, TGA, DDS, EXR, PSD, JPEG 2000...).
-A library that is not there when tw is built only turns its format off
-(`HAVE_*` in `meson.build`). One that changes its name afterwards keeps the
+Each library is a build option, on unless it is turned off
+(`meson.options`; `HAVE_*` in the code), and one that is missing stops the
+build. One that changes its name afterwards keeps the
 whole viewer from starting, until tw is built again; libjxl does with every
 release, so JPEG XL goes through the `ffmpeg` program, which the system
 rebuilds along with it. The picture is always turned upright by its Exif (or

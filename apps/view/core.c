@@ -328,6 +328,8 @@ void core_button(int x, int y, unsigned button, bool pressed, unsigned mods) {
 }
 
 void core_motion(int x, int y, unsigned mods) {
+	/* For the tests: a click means nothing until the window is where they point. */
+	core_say("pointer %d %d", x, y);
 	if (renderer != NULL && state != NULL && renderer->motion != NULL) {
 		renderer->motion(state, x, y, mods);
 	}

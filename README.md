@@ -166,8 +166,8 @@ Commands that come with it:
 ## After a system update
 
 wlroots and libdisplay-info, the two libraries under tw whose names change
-from release to release, are built into it, so an update should not stop
-it starting. If it ever does, `tw-session` says so, and
+from release to release, are built into it (and md4c into `tw-view`), so an
+update should not stop it starting. If it ever does, `tw-session` says so, and
 [setup.md](docs/setup.md#4-after-a-system-update-and-when-something-is-wrong)
 has the rebuild.
 

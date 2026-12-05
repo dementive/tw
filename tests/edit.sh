@@ -29,6 +29,13 @@ mark() { lines "$1"; }
 expect_after() {
 	wait_until "$4" sh -c "tail -n +$(($2 + 1)) '$run_dir/$1.log' | grep -qx '$3'"
 }
+# point <name> <x> <y>: puts the pointer there and waits until the viewer says it is at that place
+# in its window, which starts at the screen's corner. A window just opened may still be sliding there,
+# and a click made before it arrives goes elsewhere.
+point() {
+	press "move:$2,$3:1280,720"
+	wait_until "the pointer at $2,$3 over $1" sh -c "grep '^pointer ' '$run_dir/$1.log' | tail -n 1 | grep -qx 'pointer $2 $3'"
+}
 # holds <file> <printf text>: waits until the file is exactly that.
 holds() {
 	want=$(printf -- "$2"; printf x)
@@ -164,7 +171,8 @@ kill "$l_pid"
 printf 'double click\n' >"$f"
 view d "$f"
 at=$(mark d)
-press "move:100,40:1280,720" click click
+point d 100 40
+press click click
 expect_after d "$at" "edit on" "a double click to start editing"
 
 # Closing the window with changes not saved loses nothing: the text is kept.
@@ -177,7 +185,6 @@ grep -q xyz "$home"/state/tw-view/recovered/edit.txt.* || fail "the kept text is
 # and ends on Return in an empty item; Tab moves a list line in and Shift+Tab out; Ctrl+B and Ctrl+I put marks
 # round the selection and take them away; Ctrl+K makes a link with the address ready to be typed over; an address
 # pasted over words makes them a link.
-if grep -q HAVE_MD4C "$(dirname "$0")/../meson.build"; then :; fi
 m=$dir/aids.md
 view_md() {
 	name=$1
@@ -269,10 +276,12 @@ wait "$view_pid" 2>/dev/null || true
 
 printf 'hello world\n' >"$m"
 view_md live2
-press "move:600,20:1280,720" click
+point live2 600 20
+press click
 press shift+z ctrl+s
 holds "$m" 'hello worldZ\n'
-press "move:24,20:1280,720" click
+point live2 24 20
+press click
 press shift+y ctrl+s
 holds "$m" 'Yhello worldZ\n'
 press Escape
