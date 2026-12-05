@@ -1884,10 +1884,17 @@ on 4 monitors.
 
 **Where each thing comes from.** Most rows read a short command each time
 something changes: `wpctl` for sound (the outputs from `wpctl status`),
-`brightnessctl -m` for light, `tw-power` for the power mode (which runs as
-a job beside the box, since it waits for a system unit), and the battery
+`brightnessctl -m` for light, `tw-power` for the power mode, and the battery
 from `/sys/class/power_supply` (time left from energy and power, or charge
-and current). Changing a row runs the command that tw's own keys run.
+and current). Changing a row runs the command that tw's own keys run. Every
+one of them runs beside the box (`proc.h`), which goes on taking keys: the
+box waits 300 ms for the first answers, which as good as always come far
+sooner, then opens, and a row still unanswered says "reading…", and after 3 s
+"cannot read wpctl". A change is shown at once; one runs at a time, what is
+asked for meanwhile is added up into the next, and the programs are asked how
+things stand once none is left. A change just asked for as the box closes has
+a second to be made. Bluetooth and the power mode wait for a system unit:
+they are left to finish however soon the box closes.
 `wpctl` and `brightnessctl` write for people, and a release may write
 something else: their output is read by pure functions
 (`apps/control/parse.c`) tested against what they print, and a program that
@@ -1895,7 +1902,7 @@ is there but says what cannot be read keeps its row, which says "cannot
 read wpctl" or "cannot read brightnessctl". A row goes only where there is
 nothing to show: no program, no microphone (`wpctl` prints nothing), no
 backlight (`brightnessctl` fails).
-Bluetooth goes on and off through `tw-bluetooth`, also as a job, and BlueZ
+Bluetooth goes on and off through `tw-bluetooth`, and BlueZ
 is not asked anything while no adapter is in `/sys/class/bluetooth`: with
 the driver unloaded, a call would only start the Bluetooth service.
 

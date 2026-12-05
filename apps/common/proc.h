@@ -43,6 +43,10 @@ enum proc_end {
  * False if it cannot be queued. */
 bool proc_run(const char *const *argv, int limit_ms, size_t keep,
 	void (*done)(enum proc_end end, const char *output, void *data), void *data);
+/* As proc_run(), for one that must not be cut off half way: proc_cancel() only
+ * forgets it, and it goes on, also after this program has gone. */
+bool proc_run_lasting(const char *const *argv, int limit_ms,
+	void (*done)(enum proc_end end, const char *output, void *data), void *data);
 /* To be watched for reading, with proc_ready() called when it can be. */
 int proc_fd(void);
 void proc_ready(void);
@@ -52,7 +56,8 @@ void proc_wait(int limit_ms);
 size_t proc_busy(void);
 /* How many run at once: 3 unless said, 8 at most. */
 void proc_at_once(size_t count);
-/* Ends what is running and forgets what is waiting. */
+/* Ends what is running (but for proc_run_lasting()'s) and forgets what is
+ * waiting. */
 void proc_cancel(void);
 /* proc_cancel(), and lets go of the descriptor. */
 void proc_close(void);

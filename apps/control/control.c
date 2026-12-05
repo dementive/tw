@@ -35,7 +35,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -84,28 +83,31 @@ static void tell(const char *format, ...) {
 
 /* --- Programs ---------------------------------------------------------------- */
 
-/* Runs a shell command and keeps what it prints, up to `size` bytes; true if
- * it ran and succeeded. For the quick ones: wpctl, brightnessctl. */
-static bool command_read(const char *command, char *out, size_t size) {
-	out[0] = '\0';
-	FILE *pipe = popen(command, "re");
-	if (pipe == NULL) {
-		return false;
+/*
+ * Every program that is asked something or told to do something runs beside the
+ * box (proc.h), which goes on taking keys: one that hangs, as wpctl does when
+ * PipeWire does, costs its row and not the box. A limit ends it.
+ */
+enum {
+	ask_limit_ms = 3000,     /* a question */
+	change_limit_ms = 10000, /* volume, output, light */
+	switch_limit_ms = 60000, /* Bluetooth, a power profile: services start */
+};
+
+static void command_say(const char *const argv[]) {
+	char line[512] = "";
+	for (size_t i = 0, at = 0; argv[i] != NULL && at < sizeof(line); i++) {
+		at += (size_t)snprintf(line + at, sizeof(line) - at, "%s%s", i > 0 ? " " : "", argv[i]);
 	}
-	size_t got = fread(out, 1, size - 1, pipe);
-	out[got] = '\0';
-	return pclose(pipe) == 0;
+	say("run %s", line);
 }
 
-static bool command_run(const char *format, ...) __attribute__((format(printf, 1, 2)));
-static bool command_run(const char *format, ...) {
-	char command[512], ignored[256];
-	va_list args;
-	va_start(args, format);
-	vsnprintf(command, sizeof(command), format, args);
-	va_end(args);
-	say("run %s", command);
-	return command_read(command, ignored, sizeof(ignored));
+/* Runs a program that switches something on or off, which may take a while and
+ * is not cut off by the box closing; `done` when it has, if the box is there. */
+static bool command_switch(void (*done)(enum proc_end end, const char *output, void *data),
+		const char *const argv[]) {
+	command_say(argv);
+	return proc_run_lasting(argv, switch_limit_ms, done, NULL);
 }
 
 /* Whether a command's program is installed. */
@@ -113,15 +115,6 @@ static bool installed(const char *command) {
 	char program[256];
 	snprintf(program, sizeof(program), "%.*s", (int)strcspn(command, " "), command);
 	return proc_found(program);
-}
-
-static void child_start(void) {
-	signal(SIGPIPE, SIG_DFL);
-	int null = open("/dev/null", O_RDONLY);
-	if (null > STDIN_FILENO) {
-		dup2(null, STDIN_FILENO);
-		close(null);
-	}
 }
 
 /* Starts a command that is to outlive this program: a monitors box, the
@@ -134,71 +127,13 @@ static void command_leave(const char *command) {
 	}
 }
 
-/* Commands that take a while (Bluetooth on, a power profile): run beside
- * the box, which waits on their pidfd and calls `done` when they exit. */
-static struct {
-	pid_t pid;
-	int pidfd;
-	void (*done)(bool ok);
-} jobs[4];
-
-static void jobs_check(void) {
-	for (size_t i = 0; i < LENGTH(jobs); i++) {
-		int wstatus;
-		if (jobs[i].pid <= 0 || waitpid(jobs[i].pid, &wstatus, WNOHANG) != jobs[i].pid) {
-			continue;
-		}
-		box_watch(jobs[i].pidfd, NULL);
-		close(jobs[i].pidfd);
-		void (*done)(bool) = jobs[i].done;
-		jobs[i].pid = 0;
-		done(WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 0);
-	}
-}
-
-static bool command_job(void (*done)(bool ok), const char *format, ...)
-	__attribute__((format(printf, 2, 3)));
-static bool command_job(void (*done)(bool ok), const char *format, ...) {
-	char command[512];
-	va_list args;
-	va_start(args, format);
-	vsnprintf(command, sizeof(command), format, args);
-	va_end(args);
-	size_t slot = 0;
-	while (slot < LENGTH(jobs) && jobs[slot].pid > 0) {
-		slot++;
-	}
-	if (slot == LENGTH(jobs)) {
-		return false;
-	}
-	say("run %s", command);
-	pid_t pid = fork();
-	if (pid == 0) {
-		child_start();
-		execl("/bin/sh", "sh", "-c", command, (char *)NULL);
-		_exit(127);
-	}
-	int pidfd = pid > 0 ? (int)syscall(SYS_pidfd_open, pid, 0) : -1;
-	if (pidfd < 0) {
-		if (pid > 0) {
-			while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {
-			}
-		}
-		return false;
-	}
-	jobs[slot].pid = pid;
-	jobs[slot].pidfd = pidfd;
-	jobs[slot].done = done;
-	box_watch(pidfd, jobs_check);
-	return true;
-}
-
 /* --- Sound and light --------------------------------------------------------- */
 
 /* Whether a program that was asked about something answered, had nothing to
  * say of it (no microphone, no backlight), or is there and said what could not
- * be read: then the row says so, and does not silently go. */
-enum answer { ANSWER_NONE, ANSWER_READ, ANSWER_UNREAD };
+ * be read: then the row says so, and does not silently go. Until the answer is
+ * in, the row waits for it. */
+enum answer { ANSWER_NONE, ANSWER_PENDING, ANSWER_READ, ANSWER_UNREAD };
 
 static struct {
 	enum answer speakers, mic;
@@ -206,46 +141,224 @@ static struct {
 	bool muted, mic_muted;
 	struct sound_output outputs[8];
 	size_t output_count;
+	int asking; /* questions not answered yet */
+	bool again; /* and another look is wanted after them */
 } sound;
 
 static struct {
 	enum answer state;
 	int percent;
+	bool asking, again;
 } screen;
 
-/* Reads a volume: nothing printed, or no wpctl, is no such device. */
-static enum answer volume_read(const char *device, int *percent, bool *muted) {
-	char command[128], text[256];
-	snprintf(command, sizeof(command), "wpctl get-volume %s 2>/dev/null", device);
-	if (!command_read(command, text, sizeof(text)) || text[0] == '\0') {
-		return ANSWER_NONE;
+/*
+ * Changes asked for, one running at a time, the rest added up meanwhile: a key
+ * held while a program is slow does not start one for every repeat, and none of
+ * them is lost. The box shows what was asked for at once, and what the programs
+ * then say once nothing is left to do.
+ */
+static struct {
+	bool busy;
+	bool sound, light;  /* what is to be looked at again afterwards */
+	int volume, light_steps, output; /* steps, + up; places along the list */
+	bool mute, mic;     /* an odd number of toggles */
+} queued;
+
+static void sound_read(void);
+static void light_read(void);
+static void changes_next(void);
+
+static void sound_answered(void) {
+	if (--sound.asking == 0 && sound.again) {
+		sound.again = false;
+		sound_read();
 	}
-	return volume_parse(text, percent, muted) ? ANSWER_READ : ANSWER_UNREAD;
+	box_redraw();
+}
+
+/* A volume: nothing printed, or no wpctl, is no such device. */
+static void volume_answer(enum proc_end end, const char *text, void *data) {
+	bool mic = data != NULL;
+	int percent = 0;
+	bool muted = false;
+	enum answer answer = end == PROC_OVERDUE ? ANSWER_UNREAD :
+		end != PROC_OK || text[0] == '\0' ? ANSWER_NONE :
+		volume_parse(text, &percent, &muted) ? ANSWER_READ : ANSWER_UNREAD;
+	if (answer != ANSWER_READ && !installed("wpctl")) {
+		answer = ANSWER_NONE;
+	} else if (answer == ANSWER_NONE && !mic) {
+		/* The speakers not answering at all, with wpctl there, is PipeWire
+		 * gone: worth a row, where a machine with no microphone is not. */
+		answer = ANSWER_UNREAD;
+	}
+	/* What was asked before the last change is old news. */
+	if (!(queued.busy && queued.sound)) {
+		if (mic) {
+			sound.mic = answer;
+			sound.mic_muted = muted;
+		} else {
+			sound.speakers = answer;
+			sound.volume = percent;
+			sound.muted = muted;
+		}
+	}
+	sound_answered();
+}
+
+static void outputs_answer(enum proc_end end, const char *text, void *data) {
+	if (!(queued.busy && queued.sound)) {
+		sound.output_count = end == PROC_OK ?
+			outputs_parse(text, sound.outputs, LENGTH(sound.outputs)) : 0;
+	}
+	sound_answered();
 }
 
 static void sound_read(void) {
-	char text[8192];
-	sound.speakers = volume_read(SPEAKERS, &sound.volume, &sound.muted);
-	/* The speakers not answering at all, with wpctl there, is PipeWire gone:
-	 * worth a row, where a machine with no microphone is not. */
-	if (sound.speakers == ANSWER_NONE && installed("wpctl")) {
-		sound.speakers = ANSWER_UNREAD;
+	if (sound.asking > 0) {
+		sound.again = true;
+		return;
 	}
-	int ignored;
-	sound.mic = volume_read(MICROPHONE, &ignored, &sound.mic_muted);
-	sound.output_count = 0;
-	if (sound.speakers == ANSWER_READ && command_read("wpctl status 2>/dev/null", text, sizeof(text))) {
-		sound.output_count = outputs_parse(text, sound.outputs, LENGTH(sound.outputs));
+	static const char *const speakers[] = {"wpctl", "get-volume", SPEAKERS, NULL};
+	static const char *const mic[] = {"wpctl", "get-volume", MICROPHONE, NULL};
+	static const char *const status_of[] = {"wpctl", "status", NULL};
+	sound.asking += proc_run(speakers, ask_limit_ms, 255, volume_answer, NULL);
+	sound.asking += proc_run(mic, ask_limit_ms, 255, volume_answer, &sound);
+	sound.asking += proc_run(status_of, ask_limit_ms, 8191, outputs_answer, NULL);
+}
+
+/* A machine with no backlight: brightnessctl fails, or says nothing. */
+static void light_answer(enum proc_end end, const char *text, void *data) {
+	int now, percent = 0, most;
+	enum answer answer = end == PROC_OVERDUE ? ANSWER_UNREAD :
+		end != PROC_OK || text[0] == '\0' ? ANSWER_NONE :
+		light_parse(text, &now, &percent, &most) ? ANSWER_READ : ANSWER_UNREAD;
+	if (!(queued.busy && queued.light)) {
+		screen.state = installed("brightnessctl") ? answer : ANSWER_NONE;
+		screen.percent = percent;
 	}
+	screen.asking = false;
+	if (screen.again) {
+		screen.again = false;
+		light_read();
+	}
+	box_redraw();
 }
 
 static void light_read(void) {
-	char text[512], command[256];
-	int now, most;
-	snprintf(command, sizeof(command), "brightnessctl -m %s info 2>/dev/null", screen_light);
-	/* A machine with no backlight: brightnessctl fails, or says nothing. */
-	screen.state = !command_read(command, text, sizeof(text)) || text[0] == '\0' ? ANSWER_NONE :
-		light_parse(text, &now, &screen.percent, &most) ? ANSWER_READ : ANSWER_UNREAD;
+	if (screen.asking) {
+		screen.again = true;
+		return;
+	}
+	static const char *const info[] = {"brightnessctl", "-m", screen_light, "info", NULL};
+	screen.asking = proc_run(info, ask_limit_ms, 511, light_answer, NULL);
+}
+
+static void changed(enum proc_end end, const char *output, void *data) {
+	queued.busy = false;
+	if (end == PROC_OVERDUE) {
+		/* What waits would only wait the same. */
+		tell("It did not answer.");
+		queued.volume = queued.light_steps = queued.output = 0;
+		queued.mute = queued.mic = false;
+	}
+	changes_next();
+	if (!queued.busy) {
+		bool of_sound = queued.sound, of_light = queued.light;
+		queued.sound = queued.light = false;
+		if (of_sound) {
+			sound_read();
+		}
+		if (of_light) {
+			light_read();
+		}
+	}
+}
+
+static void change(const char *const argv[]) {
+	command_say(argv);
+	queued.busy = proc_run(argv, change_limit_ms, 0, changed, NULL);
+}
+
+/* Starts the next change that waits, if none is running. */
+static void changes_next(void) {
+	if (queued.busy) {
+		return;
+	}
+	char step[16];
+	if (queued.volume != 0) {
+		snprintf(step, sizeof(step), "%d%%%c", abs(queued.volume) * volume_step,
+			queued.volume > 0 ? '+' : '-');
+		queued.volume = 0;
+		queued.sound = true;
+		change((const char *const[]){"wpctl", "set-volume", "-l", "1.0", SPEAKERS, step, NULL});
+	} else if (queued.mute) {
+		queued.mute = false;
+		queued.sound = true;
+		change((const char *const[]){"wpctl", "set-mute", SPEAKERS, "toggle", NULL});
+	} else if (queued.mic) {
+		queued.mic = false;
+		queued.sound = true;
+		change((const char *const[]){"wpctl", "set-mute", MICROPHONE, "toggle", NULL});
+	} else if (queued.output != 0 && sound.output_count > 0) {
+		size_t at = 0;
+		for (size_t i = 0; i < sound.output_count; i++) {
+			at = sound.outputs[i].chosen ? i : at;
+		}
+		long count = (long)sound.output_count;
+		size_t next = (size_t)((((long)at + queued.output) % count + count) % count);
+		queued.output = 0;
+		queued.sound = true;
+		sound.outputs[at].chosen = false;
+		sound.outputs[next].chosen = true;
+		snprintf(step, sizeof(step), "%d", sound.outputs[next].id);
+		change((const char *const[]){"wpctl", "set-default", step, NULL});
+	} else if (queued.light_steps != 0) {
+		int to = screen.percent; /* shown already, as it was asked for */
+		bool least = queued.light_steps < 0 && screen.state == ANSWER_READ && to <= brightness_least;
+		if (least) {
+			snprintf(step, sizeof(step), "%d%%", brightness_least);
+		} else {
+			snprintf(step, sizeof(step), "%d%%%c", abs(queued.light_steps) * brightness_step,
+				queued.light_steps > 0 ? '+' : '-');
+		}
+		queued.light_steps = 0;
+		queued.light = true;
+		change((const char *const[]){"brightnessctl", "-q", screen_light, "set", step, NULL});
+	} else {
+		queued.output = 0;
+	}
+}
+
+static int percent_within(int percent, int least) {
+	return percent < least ? least : percent > 100 ? 100 : percent;
+}
+
+static void volume_change(int by) {
+	queued.volume += by;
+	sound.volume = percent_within(sound.volume + by * volume_step, 0);
+	changes_next();
+}
+
+static void light_change(int by) {
+	queued.light_steps += by;
+	screen.percent = percent_within(screen.percent + by * brightness_step, brightness_least);
+	changes_next();
+}
+
+static void output_change(int by) {
+	queued.output += by;
+	changes_next();
+}
+
+static void mute_toggle(bool mic) {
+	if (mic) {
+		queued.mic = !queued.mic;
+		sound.mic_muted = !sound.mic_muted;
+	} else {
+		queued.mute = !queued.mute;
+		sound.muted = !sound.muted;
+	}
+	changes_next();
 }
 
 /* --- Battery and power mode -------------------------------------------------- */
@@ -329,41 +442,50 @@ static void battery_read(void) {
 }
 
 /* tw-power says "Power profile: saver (platform: quiet, CPUs: power)". */
-static void profile_read(void) {
-	char text[256];
-	profile[0] = '\0';
-	if (!installed(profile_command) || !command_read(profile_command, text, sizeof(text))) {
-		return;
+static void profile_answer(enum proc_end end, const char *text, void *data) {
+	if (!profile_busy) {
+		const char *at = end == PROC_OK ? strstr(text, "profile: ") : NULL;
+		profile[0] = '\0';
+		if (at != NULL) {
+			at += 9;
+			snprintf(profile, sizeof(profile), "%.*s", (int)strcspn(at, " \n"), at);
+		}
 	}
-	const char *at = strstr(text, "profile: ");
-	if (at != NULL) {
-		at += 9;
-		snprintf(profile, sizeof(profile), "%.*s", (int)strcspn(at, " \n"), at);
+	box_redraw();
+}
+
+static void profile_read(void) {
+	static const char *const ask[] = {profile_command, NULL};
+	if (installed(profile_command)) {
+		proc_run(ask, ask_limit_ms, 255, profile_answer, NULL);
+	} else {
+		profile[0] = '\0';
 	}
 }
 
-static void profile_done(bool ok) {
+static void profile_done(enum proc_end end, const char *output, void *data) {
 	profile_busy = false;
 	profile_read();
-	if (!ok) {
+	if (end != PROC_OK) {
 		tell("The power mode could not be changed.");
 	}
 	box_redraw();
 }
 
 static void profile_change(int by) {
-	if (profile_busy || profile[0] == '\0') {
+	if (profile_busy) {
 		return;
 	}
-	size_t at = 0;
+	size_t at = LENGTH(profiles);
 	for (size_t i = 0; i < LENGTH(profiles); i++) {
 		at = strcmp(profiles[i], profile) == 0 ? i : at;
 	}
 	long next = (long)at + by;
-	if (next < 0 || next >= (long)LENGTH(profiles)) {
+	if (at == LENGTH(profiles) || next < 0 || next >= (long)LENGTH(profiles)) {
 		return;
 	}
-	if (command_job(profile_done, "%s %s", profile_command, profiles[next])) {
+	const char *const argv[] = {profile_command, profiles[next], NULL};
+	if (command_switch(profile_done, argv)) {
 		profile_busy = true;
 		copy(profile, sizeof(profile), profiles[next]);
 	}
@@ -831,9 +953,9 @@ static void bluetooth_look(bool look) {
 	dbus_send(NULL, NULL);
 }
 
-static void bluetooth_switched(bool ok) {
+static void bluetooth_switched(enum proc_end end, const char *output, void *data) {
 	bt.switching = false;
-	if (!ok) {
+	if (end != PROC_OK) {
 		tell("Bluetooth could not be switched.");
 	}
 	bluez_refresh();
@@ -845,7 +967,8 @@ static void bluetooth_switch(bool on) {
 		return;
 	}
 	if (installed(bluetooth_command)) {
-		if (command_job(bluetooth_switched, "%s %s", bluetooth_command, on ? "on" : "off")) {
+		const char *const argv[] = {bluetooth_command, on ? "on" : "off", NULL};
+		if (command_switch(bluetooth_switched, argv)) {
 			bt.switching = true;
 			tell(on ? "Turning Bluetooth on…" : "Turning Bluetooth off…");
 		}
@@ -1203,8 +1326,9 @@ static void item_line(enum item item, struct line *line) {
 	}
 	case ITEM_VOLUME:
 		line->changes = true;
-		if (sound.speakers == ANSWER_UNREAD) {
-			copy(line->value, sizeof(line->value), "cannot read wpctl");
+		if (sound.speakers != ANSWER_READ) {
+			copy(line->value, sizeof(line->value),
+				sound.speakers == ANSWER_PENDING ? "reading…" : "cannot read wpctl");
 			break;
 		}
 		snprintf(line->value, sizeof(line->value), "%d%%%s", sound.volume,
@@ -1220,13 +1344,14 @@ static void item_line(enum item item, struct line *line) {
 		break;
 	case ITEM_MIC:
 		line->changes = true;
-		copy(line->value, sizeof(line->value), sound.mic == ANSWER_UNREAD ? "cannot read wpctl" :
-			sound.mic_muted ? "muted" : "on");
+		copy(line->value, sizeof(line->value), sound.mic == ANSWER_PENDING ? "reading…" :
+			sound.mic == ANSWER_UNREAD ? "cannot read wpctl" : sound.mic_muted ? "muted" : "on");
 		break;
 	case ITEM_BRIGHTNESS:
 		line->changes = true;
-		if (screen.state == ANSWER_UNREAD) {
-			copy(line->value, sizeof(line->value), "cannot read brightnessctl");
+		if (screen.state != ANSWER_READ) {
+			copy(line->value, sizeof(line->value),
+				screen.state == ANSWER_PENDING ? "reading…" : "cannot read brightnessctl");
 			break;
 		}
 		snprintf(line->value, sizeof(line->value), "%d%%", screen.percent);
@@ -1457,7 +1582,6 @@ static void session_do(void) {
 }
 
 static void item_change(enum item item, int by) {
-	char command[256];
 	switch (item) {
 	case ITEM_WIFI:
 		wifi_power(by > 0);
@@ -1466,31 +1590,16 @@ static void item_change(enum item item, int by) {
 		bluetooth_switch(by > 0);
 		break;
 	case ITEM_VOLUME:
-		command_run("wpctl set-volume -l 1.0 " SPEAKERS " %d%%%c", volume_step, by > 0 ? '+' : '-');
-		sound_read();
+		volume_change(by);
 		break;
-	case ITEM_OUTPUT: {
-		size_t at = 0;
-		for (size_t i = 0; i < sound.output_count; i++) {
-			at = sound.outputs[i].chosen ? i : at;
-		}
-		at = (at + sound.output_count + (by > 0 ? 1 : sound.output_count - 1)) % sound.output_count;
-		command_run("wpctl set-default %d", sound.outputs[at].id);
-		sound_read();
+	case ITEM_OUTPUT:
+		output_change(by);
 		break;
-	}
 	case ITEM_MIC:
-		command_run("wpctl set-mute " MICROPHONE " toggle");
-		sound_read();
+		mute_toggle(true);
 		break;
 	case ITEM_BRIGHTNESS:
-		if (by < 0 && screen.percent - brightness_step < brightness_least) {
-			snprintf(command, sizeof(command), "%d%%", brightness_least);
-		} else {
-			snprintf(command, sizeof(command), "%d%%%c", brightness_step, by > 0 ? '+' : '-');
-		}
-		command_run("brightnessctl -q %s set %s", screen_light, command);
-		light_read();
+		light_change(by);
 		break;
 	case ITEM_PROFILE:
 		profile_change(by);
@@ -1548,8 +1657,7 @@ static void item_open(enum item item) {
 		}
 		break;
 	case ITEM_VOLUME:
-		command_run("wpctl set-mute " SPEAKERS " toggle");
-		sound_read();
+		mute_toggle(false);
 		break;
 	case ITEM_MIC:
 		item_change(item, 1);
@@ -1731,11 +1839,18 @@ int main(int argc, char *argv[]) {
 	if (!box_only_one("tw-control", verbose)) {
 		return 0;
 	}
+	proc_at_once(8); /* none of them is heavy, and one that hangs holds its place */
+	sound.speakers = sound.mic = installed("wpctl") ? ANSWER_PENDING : ANSWER_NONE;
+	screen.state = installed("brightnessctl") ? ANSWER_PENDING : ANSWER_NONE;
+	copy(profile, sizeof(profile), installed(profile_command) ? "…" : "");
 	sound_read();
 	light_read();
 	battery_read();
 	profile_read();
 	bt.driver = bluetooth_driver();
+	/* Answered as good as always in far less: the box then opens with all of
+	 * it there, and with what is slow its row says so until it comes. */
+	proc_wait(300);
 
 	static const struct box_app app = {
 		.name = "control",
@@ -1750,6 +1865,7 @@ int main(int argc, char *argv[]) {
 		.timer = tick,
 	};
 	if (box_connect(&app, verbose)) {
+		box_watch(proc_fd(), proc_ready);
 		windows_ask();
 		if (dbus_open(incoming)) {
 			box_watch(dbus_fd(), bus_ready);
@@ -1767,7 +1883,13 @@ int main(int argc, char *argv[]) {
 	/* A password half typed is said no to; the agents go with the connection. */
 	secret_answer(false);
 	bluetooth_look(false);
-	dbus_close();
 	box_disconnect();
+	/* What was last asked for is given a moment to be made: the box has gone
+	 * already. */
+	if (queued.busy) {
+		proc_wait(1000);
+	}
+	proc_close();
+	dbus_close();
 	return 0;
 }

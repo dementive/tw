@@ -133,6 +133,7 @@ struct job {
 	long long deadline;
 	char **argv;
 	int limit_ms;
+	bool lasting; /* left to go on by proc_cancel() */
 	char *output;
 	size_t used, keep;
 	void (*done)(enum proc_end end, const char *output, void *data);
@@ -311,7 +312,7 @@ static void finish(struct job *job, bool overdue) {
 	job_free(&over);
 }
 
-bool proc_run(const char *const *argv, int limit_ms, size_t keep,
+static bool queue(const char *const *argv, int limit_ms, size_t keep, bool lasting,
 		void (*done)(enum proc_end end, const char *output, void *data), void *data) {
 	if (proc_fd() < 0 || waiting_count == waiting_max) {
 		return false;
@@ -332,9 +333,20 @@ bool proc_run(const char *const *argv, int limit_ms, size_t keep,
 		return false;
 	}
 	waiting[waiting_count++] = (struct job){.argv = copy, .limit_ms = limit_ms > 0 ? limit_ms : 1,
-		.keep = keep, .done = done, .data = data};
+		.lasting = lasting, .keep = keep, .done = done, .data = data};
 	fill();
 	return true;
+}
+
+bool proc_run(const char *const *argv, int limit_ms, size_t keep,
+		void (*done)(enum proc_end end, const char *output, void *data), void *data) {
+	return queue(argv, limit_ms, keep, false, done, data);
+}
+
+bool proc_run_lasting(const char *const *argv, int limit_ms,
+		void (*done)(enum proc_end end, const char *output, void *data), void *data) {
+	/* With nothing it prints kept: a pipe nobody reads would end it. */
+	return queue(argv, limit_ms, 0, true, done, data);
 }
 
 /* One thing at a time: what `done` starts or cancels cannot then be mistaken
@@ -404,10 +416,15 @@ void proc_cancel(void) {
 	}
 	waiting_count = 0;
 	for (size_t i = 0; i < slots; i++) {
-		if (running[i].pid != 0) {
-			stop(&running[i], true);
-			job_free(&running[i]);
+		if (running[i].pid == 0) {
+			continue;
 		}
+		if (running[i].lasting && running[i].pid > 0) {
+			close(running[i].pidfd);
+		} else {
+			stop(&running[i], true);
+		}
+		job_free(&running[i]);
 	}
 	arm();
 }

@@ -71,8 +71,8 @@ monitors, then keeping it that way. A batch is done when its CI run is green.
       Caps Lock breaks Ctrl shortcuts; no dead or compose keys
 - [x] `apps/common/surface.c`: globals, buffers, scale, closing after
       dispatch; fixes the leaks in tw-notify and tw-lock when a screen goes
-- [ ] `apps/common/proc.c`: finding and starting programs, commands run
-      without blocking and with a timeout (`control.c:87` uses `popen`)
+- [x] `apps/common/proc.c`: finding and starting programs, commands run
+      without blocking and with a timeout
 - [ ] `apps/common/file.c`: atomic replace that follows links, `make_path`,
       `remove_tree`; one `say()`
 - [ ] tw-notify uses `common/dbus.c` (with `abstract=`); a full table of

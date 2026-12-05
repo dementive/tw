@@ -291,6 +291,46 @@ wait_until "the box to go" gone "$box"
 mv "$run_dir/wpctl.real" "$bin_dir/wpctl"
 mv "$run_dir/brightnessctl.real" "$bin_dir/brightnessctl"
 
+# --- Programs that hang -------------------------------------------------------
+cp "$bin_dir/wpctl" "$run_dir/wpctl.real"
+# wpctl answering nothing at all, as a PipeWire that hangs has it: the box
+# opens and takes keys all the same, the rest of it is there, and after a while
+# the row says so.
+stand_in wpctl <<'EOF'
+/bin/sleep 20
+EOF
+control hung
+wait_until "the rest of the box" grep -q '^row Brightness: [0-9]*%$' "$run_dir/hung.log"
+expect_row hung "Volume: cannot read wpctl"
+press Escape
+wait_until "the box to go" gone "$box"
+# A change that hangs does not keep the box from closing either.
+stand_in wpctl <<EOF
+[ "\$1" != set-volume ] || exec /bin/sleep 20
+exec "$run_dir/wpctl.real" "\$@"
+EOF
+control stuck
+press Down Down Down Right
+wait_until "the change to be asked for" was_run "wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+"
+press Escape
+wait_until "the box to go with a change hanging" gone "$box"
+# Switching Bluetooth on takes a moment, and goes on after the box has gone.
+rm -f "$sys/class/bluetooth/hci0"
+cp "$bin_dir/tw-bluetooth" "$run_dir/tw-bluetooth.real"
+stand_in tw-bluetooth <<'EOF'
+/bin/sleep 1
+: >"$state/switched"
+EOF
+control switching
+press Down Down Right
+wait_until "tw-bluetooth to be run" grep -q '^run tw-bluetooth on' "$run_dir/switching.log"
+press Escape
+wait_until "the box to go" gone "$box"
+[ ! -e "$state/switched" ] || fail "the switch was over before the box had gone"
+wait_until "Bluetooth to be switched after the box has gone" test -e "$state/switched"
+mv "$run_dir/tw-bluetooth.real" "$bin_dir/tw-bluetooth"
+mv "$run_dir/wpctl.real" "$bin_dir/wpctl"
+
 # Logging out stops tw, as Mod+Shift+E does.
 control f
 for n in 1 2 3 4 5 6 7 8 9 10; do press Down; done
