@@ -42,10 +42,9 @@
 #include "config.h"
 #include "draw.h"
 #include "ext-session-lock-v1-client-protocol.h"
-#include "fractional-scale-v1-client-protocol.h"
 #include "keys.h"
 #include "seat.h"
-#include "viewporter-client-protocol.h"
+#include "surface.h"
 
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 
@@ -64,24 +63,16 @@ static void say(const char *format, ...) {
 
 static struct wl_display *display;
 static struct wl_registry *registry;
-static struct wl_compositor *compositor;
-static struct wl_shm *shm;
 static struct ext_session_lock_manager_v1 *lock_manager;
 static struct ext_session_lock_v1 *session_lock;
-static struct wp_viewporter *viewporter;
-static struct wp_fractional_scale_manager_v1 *scale_manager;
 
 /* One per screen, in the order they were announced. */
 struct screen {
 	struct wl_output *output;
 	uint32_t global; /* its name in the registry, to know it went */
-	struct wl_surface *surface;
+	struct surface surface;
 	struct ext_session_lock_surface_v1 *lock_surface;
-	struct wp_viewport *viewport;
-	struct wp_fractional_scale_v1 *fractional;
-	struct wl_buffer *buffer; /* the picture it shows now */
-	int width, height;        /* as configured, in logical pixels */
-	uint32_t scale;           /* of its screen, in 120ths */
+	int width, height; /* as configured, in logical pixels */
 	bool configured;
 	struct screen *next;
 };
@@ -111,7 +102,7 @@ static void auth_start(void);
 
 /* Logical pixels to the picture's, at the scale of the screen it is on. */
 static int screen_px(const struct screen *screen, int logical) {
-	return (logical * (int)screen->scale + 60) / 120;
+	return surface_px(&screen->surface, logical);
 }
 
 static size_t password_characters(void) {
@@ -294,11 +285,9 @@ static void draw_screen(struct screen *screen) {
 	if (!screen->configured) {
 		return;
 	}
-	/* The configured size is the surface's, whatever the pixels behind it:
-	 * the viewport takes the picture there. Without a viewport it is one to
-	 * one. */
-	int width = screen->viewport != NULL ? screen_px(screen, screen->width) : screen->width;
-	int height = screen->viewport != NULL ? screen_px(screen, screen->height) : screen->height;
+	/* The configured size is the surface's, whatever the pixels behind it. */
+	int width = screen_px(screen, screen->width);
+	int height = screen_px(screen, screen->height);
 	struct picture picture;
 	if (!picture_open(&picture, width, height)) {
 		fprintf(stderr, "%s: no memory for the picture\n", program_invocation_short_name);
@@ -357,17 +346,7 @@ static void draw_screen(struct screen *screen) {
 		}
 	}
 
-	struct wl_buffer *drawn = picture_close(&picture, shm);
-	wl_surface_attach(screen->surface, drawn, 0, 0);
-	if (screen->viewport != NULL) {
-		wp_viewport_set_destination(screen->viewport, screen->width, screen->height);
-	}
-	wl_surface_damage_buffer(screen->surface, 0, 0, INT32_MAX, INT32_MAX);
-	wl_surface_commit(screen->surface);
-	if (screen->buffer != NULL) {
-		wl_buffer_destroy(screen->buffer);
-	}
-	screen->buffer = drawn;
+	surface_show(&screen->surface, &picture, screen->width, screen->height);
 	say("draw %dx%d animal %zu marks %zu/%zu", width, height, animal, shown, dots);
 }
 
@@ -394,52 +373,27 @@ static const struct ext_session_lock_surface_v1_listener lock_surface_listener =
 	.configure = lock_surface_configure,
 };
 
-static void scale_preferred(void *data, struct wp_fractional_scale_v1 *object, uint32_t value) {
-	struct screen *screen = data;
-	if (value != 0 && value != screen->scale) {
-		screen->scale = value;
-		draw_screen(screen);
-	}
+static void rescaled(void *data) {
+	draw_screen(data);
 }
-
-static const struct wp_fractional_scale_v1_listener scale_listener = {
-	.preferred_scale = scale_preferred,
-};
 
 /* Gives the screen a surface of the lock, once there is a lock to give. */
 static void screen_open(struct screen *screen) {
-	if (session_lock == NULL || screen->surface != NULL) {
+	if (session_lock == NULL || screen->surface.wl != NULL) {
 		return;
 	}
-	screen->surface = wl_compositor_create_surface(compositor);
+	surface_open(&screen->surface, rescaled, screen);
 	screen->lock_surface = ext_session_lock_v1_get_lock_surface(session_lock,
-		screen->surface, screen->output);
+		screen->surface.wl, screen->output);
 	ext_session_lock_surface_v1_add_listener(screen->lock_surface, &lock_surface_listener,
 		screen);
-	if (viewporter != NULL && scale_manager != NULL) {
-		screen->viewport = wp_viewporter_get_viewport(viewporter, screen->surface);
-		screen->fractional = wp_fractional_scale_manager_v1_get_fractional_scale(
-			scale_manager, screen->surface);
-		wp_fractional_scale_v1_add_listener(screen->fractional, &scale_listener, screen);
-	}
 }
 
 static void screen_close(struct screen *screen) {
-	if (screen->buffer != NULL) {
-		wl_buffer_destroy(screen->buffer);
-	}
-	if (screen->fractional != NULL) {
-		wp_fractional_scale_v1_destroy(screen->fractional);
-	}
-	if (screen->viewport != NULL) {
-		wp_viewport_destroy(screen->viewport);
-	}
 	if (screen->lock_surface != NULL) {
 		ext_session_lock_surface_v1_destroy(screen->lock_surface);
 	}
-	if (screen->surface != NULL) {
-		wl_surface_destroy(screen->surface);
-	}
+	surface_close(&screen->surface);
 	if (screen->output != NULL) {
 		wl_output_destroy(screen->output);
 	}
@@ -756,27 +710,19 @@ static const struct wl_output_listener output_listener = {
 
 static void registry_global(void *data, struct wl_registry *from, uint32_t name,
 		const char *interface, uint32_t version) {
-	if (strcmp(interface, wl_compositor_interface.name) == 0 && version >= 4) {
-		compositor = wl_registry_bind(from, name, &wl_compositor_interface, 4);
-	} else if (strcmp(interface, wl_shm_interface.name) == 0) {
-		shm = wl_registry_bind(from, name, &wl_shm_interface, 1);
-	} else if (seat_global(&seat, from, name, interface, version)) {
+	if (surface_global(from, name, interface, version) ||
+			seat_global(&seat, from, name, interface, version)) {
 		return;
-	} else if (strcmp(interface, ext_session_lock_manager_v1_interface.name) == 0) {
+	}
+	if (strcmp(interface, ext_session_lock_manager_v1_interface.name) == 0) {
 		lock_manager = wl_registry_bind(from, name,
 			&ext_session_lock_manager_v1_interface, 1);
-	} else if (strcmp(interface, wp_viewporter_interface.name) == 0) {
-		viewporter = wl_registry_bind(from, name, &wp_viewporter_interface, 1);
-	} else if (strcmp(interface, wp_fractional_scale_manager_v1_interface.name) == 0) {
-		scale_manager = wl_registry_bind(from, name,
-			&wp_fractional_scale_manager_v1_interface, 1);
 	} else if (strcmp(interface, wl_output_interface.name) == 0) {
 		struct screen *screen = calloc(1, sizeof(*screen));
 		if (screen == NULL) {
 			return;
 		}
 		screen->global = name;
-		screen->scale = 120;
 		screen->output = wl_registry_bind(from, name, &wl_output_interface, 1);
 		wl_output_add_listener(screen->output, &output_listener, screen);
 		screen->next = screens;
@@ -876,7 +822,7 @@ int main(int argc, char *argv[]) {
 		fprintf(stderr, "%s: the compositor went away\n", program_invocation_short_name);
 		goto out;
 	}
-	if (compositor == NULL || shm == NULL || seat_get() == NULL || lock_manager == NULL ||
+	if (!surface_globals() || seat_get() == NULL || lock_manager == NULL ||
 			!keys_ready) {
 		fprintf(stderr, "%s: this compositor has no session lock\n",
 			program_invocation_short_name);
@@ -937,12 +883,10 @@ out:
 	}
 	if (display != NULL) {
 		struct wl_proxy *proxies[] = {
-			(struct wl_proxy *)lock_manager,
-			(struct wl_proxy *)compositor, (struct wl_proxy *)shm,
-			(struct wl_proxy *)viewporter, (struct wl_proxy *)scale_manager,
-			(struct wl_proxy *)registry,
+			(struct wl_proxy *)lock_manager, (struct wl_proxy *)registry,
 		};
 		seat_finish();
+		surfaces_finish();
 		for (size_t i = 0; i < LENGTH(proxies); i++) {
 			if (proxies[i] != NULL) {
 				wl_proxy_destroy(proxies[i]);

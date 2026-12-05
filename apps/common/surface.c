@@ -1,0 +1,120 @@
+#define _GNU_SOURCE
+#include <string.h>
+#include <wayland-client.h>
+
+#include "fractional-scale-v1-client-protocol.h"
+#include "surface.h"
+#include "viewporter-client-protocol.h"
+
+static struct wl_compositor *compositor;
+static struct wl_shm *shm;
+static struct wp_viewporter *viewporter;
+static struct wp_fractional_scale_manager_v1 *scales;
+
+bool surface_global(struct wl_registry *registry, uint32_t name, const char *interface,
+		uint32_t version) {
+	if (strcmp(interface, wl_compositor_interface.name) == 0) {
+		/* 4: damage in the picture's pixels. */
+		if (version >= 4) {
+			compositor = wl_registry_bind(registry, name, &wl_compositor_interface, 4);
+		}
+	} else if (strcmp(interface, wl_shm_interface.name) == 0) {
+		shm = wl_registry_bind(registry, name, &wl_shm_interface, 1);
+	} else if (strcmp(interface, wp_viewporter_interface.name) == 0) {
+		viewporter = wl_registry_bind(registry, name, &wp_viewporter_interface, 1);
+	} else if (strcmp(interface, wp_fractional_scale_manager_v1_interface.name) == 0) {
+		scales = wl_registry_bind(registry, name,
+			&wp_fractional_scale_manager_v1_interface, 1);
+	} else {
+		return false;
+	}
+	return true;
+}
+
+bool surface_globals(void) {
+	return compositor != NULL && shm != NULL;
+}
+
+uint32_t surface_scale(const struct surface *surface) {
+	return surface->scale != 0 ? surface->scale : 120;
+}
+
+int surface_px(const struct surface *surface, int logical) {
+	return (logical * (int)surface_scale(surface) + 60) / 120;
+}
+
+static void scale_preferred(void *data, struct wp_fractional_scale_v1 *object, uint32_t value) {
+	struct surface *surface = data;
+	if (value != 0 && value != surface_scale(surface)) {
+		surface->scale = value;
+		surface->rescaled(surface->data);
+	}
+}
+
+static const struct wp_fractional_scale_v1_listener scale_listener = {
+	.preferred_scale = scale_preferred,
+};
+
+void surface_open(struct surface *surface, void (*rescaled)(void *data), void *data) {
+	surface->wl = wl_compositor_create_surface(compositor);
+	surface->rescaled = rescaled;
+	surface->data = data;
+	/* The two that make text sharp on a screen at a scale like 1.25: one says
+	 * what the scale is, the other lets a picture in the screen's own pixels
+	 * stand for a size in logical ones. Without either the scale stays 120. */
+	if (viewporter != NULL && scales != NULL) {
+		surface->viewport = wp_viewporter_get_viewport(viewporter, surface->wl);
+		surface->fractional = wp_fractional_scale_manager_v1_get_fractional_scale(scales,
+			surface->wl);
+		wp_fractional_scale_v1_add_listener(surface->fractional, &scale_listener, surface);
+	}
+}
+
+void surface_show(struct surface *surface, struct picture *picture, int width, int height) {
+	struct wl_buffer *drawn = picture_close(picture, shm);
+	wl_surface_attach(surface->wl, drawn, 0, 0);
+	if (surface->viewport != NULL) {
+		wp_viewport_set_destination(surface->viewport, width, height);
+	}
+	wl_surface_damage_buffer(surface->wl, 0, 0, INT32_MAX, INT32_MAX);
+	wl_surface_commit(surface->wl);
+	if (surface->buffer != NULL) {
+		wl_buffer_destroy(surface->buffer);
+	}
+	surface->buffer = drawn;
+}
+
+void surface_close(struct surface *surface) {
+	if (surface->fractional != NULL) {
+		wp_fractional_scale_v1_destroy(surface->fractional);
+	}
+	if (surface->viewport != NULL) {
+		wp_viewport_destroy(surface->viewport);
+	}
+	if (surface->wl != NULL) {
+		wl_surface_destroy(surface->wl);
+	}
+	if (surface->buffer != NULL) {
+		wl_buffer_destroy(surface->buffer);
+	}
+	*surface = (struct surface){.scale = surface->scale};
+}
+
+void surfaces_finish(void) {
+	struct wl_proxy *proxies[] = {
+		(struct wl_proxy *)compositor, (struct wl_proxy *)shm,
+		(struct wl_proxy *)viewporter, (struct wl_proxy *)scales,
+	};
+	/* Only our side of each: the compositor drops its own with the
+	 * connection, and a request to some of these is an error at the
+	 * versions bound. */
+	for (size_t i = 0; i < sizeof(proxies) / sizeof(proxies[0]); i++) {
+		if (proxies[i] != NULL) {
+			wl_proxy_destroy(proxies[i]);
+		}
+	}
+	compositor = NULL;
+	shm = NULL;
+	viewporter = NULL;
+	scales = NULL;
+}

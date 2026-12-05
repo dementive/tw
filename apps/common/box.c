@@ -15,10 +15,9 @@
 #include <wayland-client.h>
 
 #include "box.h"
-#include "fractional-scale-v1-client-protocol.h"
 #include "keys.h"
 #include "seat.h"
-#include "viewporter-client-protocol.h"
+#include "surface.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "xdg-activation-v1-client-protocol.h"
 
@@ -40,25 +39,17 @@ static void say(const char *format, ...) {
 
 static struct wl_display *display;
 static struct wl_registry *registry;
-static struct wl_compositor *compositor;
-static struct wl_shm *shm;
 static struct zwlr_layer_shell_v1 *layer_shell;
-static struct wp_viewporter *viewporter;
-static struct wp_fractional_scale_manager_v1 *scale_manager;
 static struct xdg_activation_v1 *activation;
 
-static struct wl_surface *surface;
+static struct surface box;
 static struct zwlr_layer_surface_v1 *layer_surface;
-static struct wp_viewport *viewport;
-static struct wp_fractional_scale_v1 *fractional;
-static struct wl_buffer *buffer;
 static bool configured, dirty, running;
 static bool closed; /* the compositor closed the box; acted on after the dispatch */
-static uint32_t scale = 120; /* of the screen the box is on, in 120ths */
 static int timer_fd = -1;
 
 int box_px(int logical) {
-	return (logical * (int)scale + 60) / 120;
+	return surface_px(&box, logical);
 }
 
 void box_redraw(void) {
@@ -91,17 +82,7 @@ static void paint(void) {
 		return;
 	}
 	app->draw(&picture);
-	struct wl_buffer *drawn = picture_close(&picture, shm);
-	wl_surface_attach(surface, drawn, 0, 0);
-	if (viewport != NULL) {
-		wp_viewport_set_destination(viewport, app->width, app->height);
-	}
-	wl_surface_damage_buffer(surface, 0, 0, INT32_MAX, INT32_MAX);
-	wl_surface_commit(surface);
-	if (buffer != NULL) {
-		wl_buffer_destroy(buffer);
-	}
-	buffer = drawn;
+	surface_show(&box, &picture, app->width, app->height);
 	say("draw %dx%d", box_px(app->width), box_px(app->height));
 }
 
@@ -115,30 +96,16 @@ static void layer_configure(void *data, struct zwlr_layer_surface_v1 *layer, uin
 }
 
 static void box_close(void) {
-	struct wl_proxy *proxies[] = {
-		(struct wl_proxy *)buffer, (struct wl_proxy *)fractional, (struct wl_proxy *)viewport,
-		(struct wl_proxy *)layer_surface, (struct wl_proxy *)surface,
-	};
-	for (size_t i = 0; i < LENGTH(proxies); i++) {
-		if (proxies[i] != NULL) {
-			wl_proxy_destroy(proxies[i]);
-		}
+	if (layer_surface != NULL) {
+		zwlr_layer_surface_v1_destroy(layer_surface);
+		layer_surface = NULL;
 	}
-	buffer = NULL;
-	fractional = NULL;
-	viewport = NULL;
-	layer_surface = NULL;
-	surface = NULL;
+	surface_close(&box);
 	configured = false;
 }
 
-/*
- * The screen it was on went away. Acted on once every event read with this
- * one has been handled: events about the box's surface come in the same
- * batch (the keyboard and the pointer leaving it), and libwayland (1.26)
- * loses a reference to a surface destroyed while an event naming it waits
- * in the queue, so that the surface is never freed.
- */
+/* The screen it was on went away. Acted on once every event read with this one
+ * has been handled, as surface_close() asks. */
 static void layer_closed(void *data, struct zwlr_layer_surface_v1 *layer) {
 	closed = true;
 }
@@ -148,36 +115,24 @@ static const struct zwlr_layer_surface_v1_listener layer_listener = {
 	.closed = layer_closed,
 };
 
-static void scale_preferred(void *data, struct wp_fractional_scale_v1 *object, uint32_t value) {
-	if (value != scale && value != 0) {
-		scale = value;
-		dirty = true;
-	}
+static void rescaled(void *data) {
+	dirty = true;
 }
 
-static const struct wp_fractional_scale_v1_listener scale_listener = {
-	.preferred_scale = scale_preferred,
-};
-
 void box_open(void) {
-	if (surface != NULL) {
+	if (box.wl != NULL) {
 		box_close();
 	}
-	surface = wl_compositor_create_surface(compositor);
+	surface_open(&box, rescaled, NULL);
 	/* On the overlay layer, above a fullscreen window too, taking every key
 	 * while it is open. No anchor: the compositor centres it, and no output
 	 * named: on the screen in use. */
-	layer_surface = zwlr_layer_shell_v1_get_layer_surface(layer_shell, surface, NULL,
+	layer_surface = zwlr_layer_shell_v1_get_layer_surface(layer_shell, box.wl, NULL,
 		ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, app->name);
 	zwlr_layer_surface_v1_add_listener(layer_surface, &layer_listener, NULL);
 	zwlr_layer_surface_v1_set_size(layer_surface, (uint32_t)app->width, (uint32_t)app->height);
 	zwlr_layer_surface_v1_set_keyboard_interactivity(layer_surface, 1);
-	if (viewporter != NULL && scale_manager != NULL) {
-		viewport = wp_viewporter_get_viewport(viewporter, surface);
-		fractional = wp_fractional_scale_manager_v1_get_fractional_scale(scale_manager, surface);
-		wp_fractional_scale_v1_add_listener(fractional, &scale_listener, NULL);
-	}
-	wl_surface_commit(surface);
+	wl_surface_commit(box.wl);
 }
 
 /* --- Keys and the mouse ------------------------------------------------------ */
@@ -232,14 +187,14 @@ static const struct xdg_activation_token_v1_listener token_listener = {
 };
 
 void box_token(void (*done)(const char *token)) {
-	if (activation == NULL || surface == NULL) {
+	if (activation == NULL || box.wl == NULL) {
 		done(NULL);
 		return;
 	}
 	struct xdg_activation_token_v1 *token = xdg_activation_v1_get_activation_token(activation);
 	xdg_activation_token_v1_add_listener(token, &token_listener, (void *)done);
 	xdg_activation_token_v1_set_serial(token, seat_serial(), seat_get());
-	xdg_activation_token_v1_set_surface(token, surface);
+	xdg_activation_token_v1_set_surface(token, box.wl);
 	xdg_activation_token_v1_commit(token);
 }
 
@@ -247,19 +202,12 @@ void box_token(void (*done)(const char *token)) {
 
 static void registry_global(void *data, struct wl_registry *from, uint32_t name,
 		const char *interface, uint32_t version) {
-	if (strcmp(interface, wl_compositor_interface.name) == 0 && version >= 4) {
-		compositor = wl_registry_bind(from, name, &wl_compositor_interface, 4);
-	} else if (strcmp(interface, wl_shm_interface.name) == 0) {
-		shm = wl_registry_bind(from, name, &wl_shm_interface, 1);
-	} else if (seat_global(&seat, from, name, interface, version)) {
+	if (surface_global(from, name, interface, version) ||
+			seat_global(&seat, from, name, interface, version)) {
 		return;
-	} else if (strcmp(interface, zwlr_layer_shell_v1_interface.name) == 0) {
+	}
+	if (strcmp(interface, zwlr_layer_shell_v1_interface.name) == 0) {
 		layer_shell = wl_registry_bind(from, name, &zwlr_layer_shell_v1_interface, 1);
-	} else if (strcmp(interface, wp_viewporter_interface.name) == 0) {
-		viewporter = wl_registry_bind(from, name, &wp_viewporter_interface, 1);
-	} else if (strcmp(interface, wp_fractional_scale_manager_v1_interface.name) == 0) {
-		scale_manager = wl_registry_bind(from, name,
-			&wp_fractional_scale_manager_v1_interface, 1);
 	} else if (strcmp(interface, xdg_activation_v1_interface.name) == 0) {
 		activation = wl_registry_bind(from, name, &xdg_activation_v1_interface, 1);
 	} else if (app->global != NULL) {
@@ -287,7 +235,7 @@ bool box_connect(const struct box_app *with, bool say_more) {
 	}
 	registry = wl_display_get_registry(display);
 	wl_registry_add_listener(registry, &registry_listener, NULL);
-	if (wl_display_roundtrip(display) < 0 || compositor == NULL || shm == NULL ||
+	if (wl_display_roundtrip(display) < 0 || !surface_globals() ||
 			seat_get() == NULL || layer_shell == NULL || !keys_ready) {
 		fprintf(stderr, "%s: this compositor has no layer shell\n", program_invocation_short_name);
 		return false;
@@ -415,14 +363,13 @@ void box_disconnect(void) {
 	if (display != NULL) {
 		box_close();
 		struct wl_proxy *proxies[] = {
-			(struct wl_proxy *)compositor, (struct wl_proxy *)shm,
-			(struct wl_proxy *)layer_shell, (struct wl_proxy *)viewporter,
-			(struct wl_proxy *)scale_manager, (struct wl_proxy *)activation,
+			(struct wl_proxy *)layer_shell, (struct wl_proxy *)activation,
 			(struct wl_proxy *)registry,
 		};
 		/* Only our side of each: the compositor drops its own with the
 		 * connection. */
 		seat_finish();
+		surfaces_finish();
 		for (size_t i = 0; i < LENGTH(proxies); i++) {
 			if (proxies[i] != NULL) {
 				wl_proxy_destroy(proxies[i]);

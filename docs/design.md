@@ -1127,7 +1127,13 @@ window**). It is the one file tw installs outside its prefix: the portal
 reads nothing else.
 
 **Drawing** is `tw-notify`'s (`apps/common/draw.c`): a picture in shared
-memory at the screen's own scale, text through fontconfig and FreeType. The
+memory at the screen's own scale, text through fontconfig and FreeType.
+`apps/common/surface.c` is what every app's surface is made of: the globals it
+needs, its scale (fractional scale and a viewport), the picture handed over
+and the one before it destroyed. A surface is never destroyed while the
+compositor's events are being handled: libwayland (1.26) loses a reference to
+one destroyed while an event naming it waits in the queue, so a screen going,
+which brings both at once, is acted on after the dispatch. The
 box itself is `apps/common/box.c`, which `tw-monitors` and `tw-control` show
 too. The box is the same size whatever matches, so it is configured once and
 never resized; each key draws one new picture.
@@ -1156,9 +1162,8 @@ no daemon: it runs while a window is open and does nothing between two
 events (one `poll` with no timeout; the timers are one-shots).
 
 **The parts.** `apps/common/win.c` is an ordinary xdg-shell toplevel the
-compositor sizes, at the screen's scale (fractional scale and a viewport, as
-`box.c` does), with the clipboard, and keys and the mouse from `keys.c` and
-`seat.c`. `box.c` is a fixed overlay for one-line questions. `fs.c` reads a
+compositor sizes, with its surface from `surface.c`, the clipboard, and keys
+and the mouse from `keys.c` and `seat.c`. `box.c` is a fixed overlay for one-line questions. `fs.c` reads a
 folder and sorts it as Thunar does (folders first even when descending;
 names without regard to case and with numbers as numbers; a link to nothing
 shown as the link it is), and writes sizes ("1.5 KiB"), dates ("Yesterday

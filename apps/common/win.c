@@ -13,11 +13,10 @@
 #include <wayland-client.h>
 
 #include "content-type-v1-client-protocol.h"
-#include "fractional-scale-v1-client-protocol.h"
 #include "idle-inhibit-unstable-v1-client-protocol.h"
 #include "keys.h"
 #include "seat.h"
-#include "viewporter-client-protocol.h"
+#include "surface.h"
 #include "win.h"
 #include "xdg-shell-client-protocol.h"
 
@@ -39,11 +38,7 @@ static void say(const char *format, ...) {
 
 static struct wl_display *display;
 static struct wl_registry *registry;
-static struct wl_compositor *compositor;
-static struct wl_shm *shm;
 static struct xdg_wm_base *wm_base;
-static struct wp_viewporter *viewporter;
-static struct wp_fractional_scale_manager_v1 *scale_manager;
 static struct zwp_idle_inhibit_manager_v1 *inhibit_manager;
 static struct zwp_idle_inhibitor_v1 *inhibitor;
 static struct wp_content_type_manager_v1 *content_manager;
@@ -52,23 +47,19 @@ static bool want_inhibit, want_video, want_fullscreen;
 static struct wl_data_device_manager *data_manager;
 static struct wl_data_device *data_device;
 
-static struct wl_surface *surface;
+static struct surface window;
 static struct xdg_surface *xdg_surface;
 static struct xdg_toplevel *toplevel;
-static struct wp_viewport *viewport;
-static struct wp_fractional_scale_v1 *fractional;
-static struct wl_buffer *buffer;
 static bool configured, dirty, running, closing;
 static int width, height; /* logical, as the compositor sized the window */
-static uint32_t scale = 120;
 static int timer_fd = -1;
 
 int win_px(int logical) {
-	return (logical * (int)scale + 60) / 120;
+	return surface_px(&window, logical);
 }
 
 int win_scale(void) {
-	return (int)scale;
+	return (int)surface_scale(&window);
 }
 
 void win_redraw(void) {
@@ -88,11 +79,11 @@ void win_timer(int ms) {
 
 void win_inhibit(bool on) {
 	want_inhibit = on;
-	if (surface == NULL || inhibit_manager == NULL) {
+	if (window.wl == NULL || inhibit_manager == NULL) {
 		return;
 	}
 	if (on && inhibitor == NULL) {
-		inhibitor = zwp_idle_inhibit_manager_v1_create_inhibitor(inhibit_manager, surface);
+		inhibitor = zwp_idle_inhibit_manager_v1_create_inhibitor(inhibit_manager, window.wl);
 	} else if (!on && inhibitor != NULL) {
 		zwp_idle_inhibitor_v1_destroy(inhibitor);
 		inhibitor = NULL;
@@ -104,11 +95,12 @@ void win_inhibit(bool on) {
 
 void win_content_video(bool on) {
 	want_video = on;
-	if (surface == NULL || content_manager == NULL) {
+	if (window.wl == NULL || content_manager == NULL) {
 		return;
 	}
 	if (content_type == NULL) {
-		content_type = wp_content_type_manager_v1_get_surface_content_type(content_manager, surface);
+		content_type = wp_content_type_manager_v1_get_surface_content_type(content_manager,
+			window.wl);
 	}
 	wp_content_type_v1_set_content_type(content_type, on ? WP_CONTENT_TYPE_V1_TYPE_VIDEO : WP_CONTENT_TYPE_V1_TYPE_NONE);
 	if (display != NULL) {
@@ -153,17 +145,7 @@ static void paint(void) {
 		return;
 	}
 	app->draw(&picture, width, height);
-	struct wl_buffer *drawn = picture_close(&picture, shm);
-	wl_surface_attach(surface, drawn, 0, 0);
-	if (viewport != NULL) {
-		wp_viewport_set_destination(viewport, width, height);
-	}
-	wl_surface_damage_buffer(surface, 0, 0, INT32_MAX, INT32_MAX);
-	wl_surface_commit(surface);
-	if (buffer != NULL) {
-		wl_buffer_destroy(buffer);
-	}
-	buffer = drawn;
+	surface_show(&window, &picture, width, height);
 	say("draw %dx%d", win_px(width), win_px(height));
 }
 
@@ -220,20 +202,13 @@ static const struct xdg_toplevel_listener toplevel_listener = {
 	.wm_capabilities = toplevel_capabilities,
 };
 
-static void scale_preferred(void *data, struct wp_fractional_scale_v1 *object, uint32_t value) {
-	if (value != scale && value != 0) {
-		scale = value;
-		dirty = true;
-	}
+static void rescaled(void *data) {
+	dirty = true;
 }
 
-static const struct wp_fractional_scale_v1_listener scale_listener = {
-	.preferred_scale = scale_preferred,
-};
-
 void win_open(void) {
-	surface = wl_compositor_create_surface(compositor);
-	xdg_surface = xdg_wm_base_get_xdg_surface(wm_base, surface);
+	surface_open(&window, rescaled, NULL);
+	xdg_surface = xdg_wm_base_get_xdg_surface(wm_base, window.wl);
 	xdg_surface_add_listener(xdg_surface, &surface_listener, NULL);
 	toplevel = xdg_surface_get_toplevel(xdg_surface);
 	xdg_toplevel_add_listener(toplevel, &toplevel_listener, NULL);
@@ -242,17 +217,12 @@ void win_open(void) {
 	xdg_toplevel_set_min_size(toplevel, 480, 320);
 	width = app->width;
 	height = app->height;
-	if (viewporter != NULL && scale_manager != NULL) {
-		viewport = wp_viewporter_get_viewport(viewporter, surface);
-		fractional = wp_fractional_scale_manager_v1_get_fractional_scale(scale_manager, surface);
-		wp_fractional_scale_v1_add_listener(fractional, &scale_listener, NULL);
-	}
 	if (want_fullscreen) {
 		xdg_toplevel_set_fullscreen(toplevel, NULL);
 	}
 	win_inhibit(want_inhibit);
 	win_content_video(want_video);
-	wl_surface_commit(surface);
+	wl_surface_commit(window.wl);
 }
 
 /* --- Keys and the mouse ------------------------------------------------------ */
@@ -558,20 +528,13 @@ char *win_clipboard_get(const char *type, size_t *length) {
 
 static void registry_global(void *data, struct wl_registry *from, uint32_t name,
 		const char *interface, uint32_t version) {
-	if (strcmp(interface, wl_compositor_interface.name) == 0 && version >= 4) {
-		compositor = wl_registry_bind(from, name, &wl_compositor_interface, 4);
-	} else if (strcmp(interface, wl_shm_interface.name) == 0) {
-		shm = wl_registry_bind(from, name, &wl_shm_interface, 1);
-	} else if (seat_global(&seat, from, name, interface, version)) {
+	if (surface_global(from, name, interface, version) ||
+			seat_global(&seat, from, name, interface, version)) {
 		return;
-	} else if (strcmp(interface, xdg_wm_base_interface.name) == 0) {
+	}
+	if (strcmp(interface, xdg_wm_base_interface.name) == 0) {
 		wm_base = wl_registry_bind(from, name, &xdg_wm_base_interface, 1);
 		xdg_wm_base_add_listener(wm_base, &wm_listener, NULL);
-	} else if (strcmp(interface, wp_viewporter_interface.name) == 0) {
-		viewporter = wl_registry_bind(from, name, &wp_viewporter_interface, 1);
-	} else if (strcmp(interface, wp_fractional_scale_manager_v1_interface.name) == 0) {
-		scale_manager = wl_registry_bind(from, name,
-			&wp_fractional_scale_manager_v1_interface, 1);
 	} else if (strcmp(interface, zwp_idle_inhibit_manager_v1_interface.name) == 0) {
 		inhibit_manager = wl_registry_bind(from, name, &zwp_idle_inhibit_manager_v1_interface, 1);
 	} else if (strcmp(interface, wp_content_type_manager_v1_interface.name) == 0) {
@@ -603,7 +566,7 @@ bool win_connect(const struct win_app *with, bool say_more) {
 	}
 	registry = wl_display_get_registry(display);
 	wl_registry_add_listener(registry, &registry_listener, NULL);
-	if (wl_display_roundtrip(display) < 0 || compositor == NULL || shm == NULL ||
+	if (wl_display_roundtrip(display) < 0 || !surface_globals() ||
 			seat_get() == NULL || wm_base == NULL || !keys_ready) {
 		fprintf(stderr, "%s: this compositor is missing a Wayland interface\n",
 			program_invocation_short_name);
@@ -706,20 +669,31 @@ void win_disconnect(void) {
 			selection = NULL;
 		}
 		given_free();
+		/* The window from the top down: what hangs on the surface first. */
+		if (inhibitor != NULL) {
+			zwp_idle_inhibitor_v1_destroy(inhibitor);
+		}
+		if (content_type != NULL) {
+			wp_content_type_v1_destroy(content_type);
+		}
+		if (toplevel != NULL) {
+			xdg_toplevel_destroy(toplevel);
+			xdg_surface_destroy(xdg_surface);
+		}
+		surface_close(&window);
+		inhibitor = NULL;
+		content_type = NULL;
+		toplevel = NULL;
+		xdg_surface = NULL;
 		struct wl_proxy *proxies[] = {
-			(struct wl_proxy *)buffer, (struct wl_proxy *)fractional, (struct wl_proxy *)viewport,
-			(struct wl_proxy *)toplevel, (struct wl_proxy *)xdg_surface,
-			(struct wl_proxy *)surface,
-			(struct wl_proxy *)inhibitor, (struct wl_proxy *)content_type, (struct wl_proxy *)inhibit_manager,
-			(struct wl_proxy *)content_manager,
+			(struct wl_proxy *)inhibit_manager, (struct wl_proxy *)content_manager,
 			(struct wl_proxy *)data_device, (struct wl_proxy *)data_manager,
-			(struct wl_proxy *)compositor,
-			(struct wl_proxy *)shm, (struct wl_proxy *)wm_base, (struct wl_proxy *)viewporter,
-			(struct wl_proxy *)scale_manager, (struct wl_proxy *)registry,
+			(struct wl_proxy *)wm_base, (struct wl_proxy *)registry,
 		};
 		/* Only our side of each: the compositor drops its own with the
 		 * connection. */
 		seat_finish();
+		surfaces_finish();
 		for (size_t i = 0; i < LENGTH(proxies); i++) {
 			if (proxies[i] != NULL) {
 				wl_proxy_destroy(proxies[i]);

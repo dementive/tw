@@ -31,10 +31,9 @@
 
 #include "bus.h"
 #include "seat.h"
+#include "surface.h"
 #include "config.h"
 #include "draw.h"
-#include "fractional-scale-v1-client-protocol.h"
-#include "viewporter-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "xdg-activation-v1-client-protocol.h"
 
@@ -568,12 +567,12 @@ static bool bus_connect(void) {
  * can do costs no font; it goes when tw-notify does, which is a second
  * after the last notification.
  */
-static uint32_t scale = 120; /* of the screen the list is on, in 120ths */
+static struct surface list; /* the notifications on the screen */
 static int buffer_width, buffer_height; /* of the picture, in its own pixels */
 
 /* Logical pixels to the picture's. */
 static int px(int logical) {
-	return (logical * (int)scale + 60) / 120;
+	return surface_px(&list, logical);
 }
 
 /*
@@ -627,13 +626,13 @@ static void layout(void) {
 	font_size_set(px(font_size));
 	/* The picture's size must be a whole number of logical pixels, or the
 	 * compositor would have to stretch it: at scale 1.25, a multiple of 5. */
-	int step = (int)scale, divisor = 120;
+	int step = (int)surface_scale(&list), divisor = 120;
 	while (divisor != 0) {
 		int remainder = step % divisor;
 		step = divisor;
 		divisor = remainder;
 	}
-	step = (int)scale / step;
+	step = (int)surface_scale(&list) / step;
 	buffer_width = (px(note_width) + step - 1) / step * step;
 
 	int y = 0;
@@ -653,18 +652,10 @@ static void layout(void) {
 
 static struct wl_display *display;
 static struct wl_registry *registry;
-static struct wl_compositor *compositor;
-static struct wl_shm *shm;
 static struct zwlr_layer_shell_v1 *layer_shell;
-static struct wp_viewporter *viewporter;
-static struct wp_fractional_scale_manager_v1 *scale_manager;
 static struct xdg_activation_v1 *activation;
 
-static struct wl_surface *surface;
 static struct zwlr_layer_surface_v1 *layer_surface;
-static struct wp_viewport *viewport;
-static struct wp_fractional_scale_v1 *surface_scale;
-static struct wl_buffer *buffer;
 static int asked_width, asked_height; /* the size last asked for, logical */
 static bool configured;               /* the compositor has answered once */
 static bool waiting;                  /* for its answer to a new size */
@@ -673,23 +664,12 @@ static struct xdg_activation_token_v1 *token; /* being made, for a click */
 static uint32_t token_for;            /* the notification it is for */
 
 static void window_close(void) {
-	if (surface == NULL) {
+	if (list.wl == NULL) {
 		return;
 	}
-	if (surface_scale != NULL) {
-		wp_fractional_scale_v1_destroy(surface_scale);
-		wp_viewport_destroy(viewport);
-	}
 	zwlr_layer_surface_v1_destroy(layer_surface);
-	wl_surface_destroy(surface);
-	if (buffer != NULL) {
-		wl_buffer_destroy(buffer);
-	}
-	surface = NULL;
 	layer_surface = NULL;
-	viewport = NULL;
-	surface_scale = NULL;
-	buffer = NULL;
+	surface_close(&list);
 	configured = waiting = false;
 }
 
@@ -720,38 +700,22 @@ static const struct zwlr_layer_surface_v1_listener layer_listener = {
 	.closed = layer_closed,
 };
 
-static void scale_preferred(void *data, struct wp_fractional_scale_v1 *fractional,
-		uint32_t value) {
-	if (value != scale && value != 0) {
-		scale = value;
-		dirty = true;
-	}
+static void rescaled(void *data) {
+	dirty = true;
 }
 
-static const struct wp_fractional_scale_v1_listener scale_listener = {
-	.preferred_scale = scale_preferred,
-};
-
 static void window_open(void) {
-	surface = wl_compositor_create_surface(compositor);
+	surface_open(&list, rescaled, NULL);
 	/* On the overlay layer, above a fullscreen window too: a game must not
 	 * hide the battery warning. No output named: the compositor picks. */
-	layer_surface = zwlr_layer_shell_v1_get_layer_surface(layer_shell, surface, NULL,
+	layer_surface = zwlr_layer_shell_v1_get_layer_surface(layer_shell, list.wl, NULL,
 		ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "notifications");
 	zwlr_layer_surface_v1_add_listener(layer_surface, &layer_listener, NULL);
 	zwlr_layer_surface_v1_set_anchor(layer_surface,
 		ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
 	zwlr_layer_surface_v1_set_margin(layer_surface, note_margin, note_margin, 0, 0);
 	zwlr_layer_surface_v1_set_size(layer_surface, (uint32_t)asked_width, (uint32_t)asked_height);
-	/* The two that make text sharp on a screen at a scale like 1.25: one
-	 * says what the scale is, the other lets a picture in the screen's own
-	 * pixels stand for a size in logical ones. */
-	if (viewporter != NULL && scale_manager != NULL) {
-		viewport = wp_viewporter_get_viewport(viewporter, surface);
-		surface_scale = wp_fractional_scale_manager_v1_get_fractional_scale(scale_manager, surface);
-		wp_fractional_scale_v1_add_listener(surface_scale, &scale_listener, NULL);
-	}
-	wl_surface_commit(surface);
+	wl_surface_commit(list.wl);
 	waiting = true;
 }
 
@@ -772,19 +736,8 @@ static void window_draw(void) {
 	}
 	/* The compositor has the picture now, and this program holds no pixels
 	 * between two changes. */
-	struct wl_buffer *drawn = picture_close(&picture, shm);
-
-	wl_surface_attach(surface, drawn, 0, 0);
-	if (viewport != NULL) {
-		wp_viewport_set_destination(viewport, asked_width, asked_height);
-	}
-	wl_surface_damage_buffer(surface, 0, 0, buffer_width, buffer_height);
-	wl_surface_commit(surface);
-	if (buffer != NULL) {
-		wl_buffer_destroy(buffer);
-	}
-	buffer = drawn;
-	say("draw %dx%d at scale %u/120", buffer_width, buffer_height, scale);
+	surface_show(&list, &picture, asked_width, asked_height);
+	say("draw %dx%d at scale %u/120", buffer_width, buffer_height, surface_scale(&list));
 }
 
 static void token_done(void *data, struct xdg_activation_token_v1 *made, const char *string) {
@@ -813,10 +766,10 @@ static void button(int x, int at, uint32_t which, bool pressed) {
 	/* While the list is changing, what is on screen is not what `notes`
 	 * says, and a click would land on the wrong notification. It is let
 	 * go: the picture follows within a frame. */
-	if (!pressed || surface == NULL || waiting || dirty) {
+	if (!pressed || list.wl == NULL || waiting || dirty) {
 		return;
 	}
-	int y = pointer_y * (int)scale / 120;
+	int y = pointer_y * (int)surface_scale(&list) / 120;
 	struct note *note = NULL;
 	for (int i = 0; i < note_count; i++) {
 		if (y >= notes[i].y && y < notes[i].y + notes[i].height) {
@@ -838,7 +791,7 @@ static void button(int x, int at, uint32_t which, bool pressed) {
 		token = xdg_activation_v1_get_activation_token(activation);
 		xdg_activation_token_v1_add_listener(token, &token_listener, NULL);
 		xdg_activation_token_v1_set_serial(token, seat_serial(), seat_get());
-		xdg_activation_token_v1_set_surface(token, surface);
+		xdg_activation_token_v1_set_surface(token, list.wl);
 		xdg_activation_token_v1_commit(token);
 	}
 }
@@ -854,23 +807,16 @@ static void registry_global(void *data, struct wl_registry *wl_registry, uint32_
 		const char *interface, uint32_t version) {
 	/* Each at the oldest version that has what is used here: a newer one
 	 * would only send events nobody listens to. */
-	if (strcmp(interface, wl_compositor_interface.name) == 0 && version >= 4) {
-		compositor = wl_registry_bind(wl_registry, name, &wl_compositor_interface, 4);
-	} else if (strcmp(interface, wl_shm_interface.name) == 0) {
-		shm = wl_registry_bind(wl_registry, name, &wl_shm_interface, 1);
-	} else if (seat_global(&seat, wl_registry, name, interface, version)) {
+	if (surface_global(wl_registry, name, interface, version) ||
+			seat_global(&seat, wl_registry, name, interface, version)) {
 		return;
-	} else if (strcmp(interface, zwlr_layer_shell_v1_interface.name) == 0) {
+	}
+	if (strcmp(interface, zwlr_layer_shell_v1_interface.name) == 0) {
 		layer_shell = wl_registry_bind(wl_registry, name, &zwlr_layer_shell_v1_interface, 1);
-	} else if (strcmp(interface, wp_viewporter_interface.name) == 0) {
-		viewporter = wl_registry_bind(wl_registry, name, &wp_viewporter_interface, 1);
-	} else if (strcmp(interface, wp_fractional_scale_manager_v1_interface.name) == 0) {
-		scale_manager = wl_registry_bind(wl_registry, name,
-			&wp_fractional_scale_manager_v1_interface, 1);
 	} else if (strcmp(interface, xdg_activation_v1_interface.name) == 0) {
 		activation = wl_registry_bind(wl_registry, name, &xdg_activation_v1_interface, 1);
 	} else if (strcmp(interface, wl_output_interface.name) == 0 && note_count > 0 &&
-			surface == NULL) {
+			list.wl == NULL) {
 		/* A screen to show the list on again, after the compositor closed
 		 * it with the one it was on: a notification that does not expire
 		 * would otherwise stay out of sight until the next one. */
@@ -890,15 +836,14 @@ static const struct wl_registry_listener registry_listener = {
 static void wayland_disconnect(void) {
 	window_close();
 	struct wl_proxy *proxies[] = {
-		(struct wl_proxy *)token, (struct wl_proxy *)compositor, (struct wl_proxy *)shm,
-		(struct wl_proxy *)layer_shell, (struct wl_proxy *)viewporter,
-		(struct wl_proxy *)scale_manager, (struct wl_proxy *)activation,
-		(struct wl_proxy *)registry,
+		(struct wl_proxy *)token, (struct wl_proxy *)layer_shell,
+		(struct wl_proxy *)activation, (struct wl_proxy *)registry,
 	};
 	/* Only our side of each: the compositor drops its own with the
 	 * connection, and a request to some of these is an error at the
 	 * versions bound. */
 	seat_finish();
+	surfaces_finish();
 	for (size_t i = 0; i < LENGTH(proxies); i++) {
 		if (proxies[i] != NULL) {
 			wl_proxy_destroy(proxies[i]);
@@ -908,11 +853,7 @@ static void wayland_disconnect(void) {
 	wl_display_disconnect(display);
 	display = NULL;
 	registry = NULL;
-	compositor = NULL;
-	shm = NULL;
 	layer_shell = NULL;
-	viewporter = NULL;
-	scale_manager = NULL;
 	activation = NULL;
 	token = NULL;
 	token_for = 0;
@@ -926,8 +867,7 @@ static bool wayland_connect(void) {
 	}
 	registry = wl_display_get_registry(display);
 	wl_registry_add_listener(registry, &registry_listener, NULL);
-	if (wl_display_roundtrip(display) < 0 || compositor == NULL || shm == NULL ||
-			layer_shell == NULL) {
+	if (wl_display_roundtrip(display) < 0 || !surface_globals() || layer_shell == NULL) {
 		fprintf(stderr, "tw-notify: this compositor has no layer shell\n");
 		wayland_disconnect();
 		return false;
@@ -949,17 +889,18 @@ static void window_update(void) {
 	}
 	font_open(font, verbose); /* once; without a font, only the frames are drawn */
 	layout();
-	int width = buffer_width * 120 / (int)scale, height = buffer_height * 120 / (int)scale;
+	int width = buffer_width * 120 / (int)surface_scale(&list);
+	int height = buffer_height * 120 / (int)surface_scale(&list);
 	bool resized = width != asked_width || height != asked_height;
 	asked_width = width;
 	asked_height = height;
-	if (surface == NULL) {
+	if (list.wl == NULL) {
 		window_open();
 	} else if (resized) {
 		/* The compositor answers a new size with a configure event, and
 		 * the picture follows that. */
 		zwlr_layer_surface_v1_set_size(layer_surface, (uint32_t)width, (uint32_t)height);
-		wl_surface_commit(surface);
+		wl_surface_commit(list.wl);
 		waiting = true;
 	} else if (configured && !waiting) {
 		window_draw();
