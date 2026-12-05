@@ -1298,22 +1298,26 @@ not shown and not forgotten.
 
 **Open With** (`apps.c`). The menu of what is selected has Open With: the
 programs for the type of the first file, then Other Application, which opens
-a panel with a line to type in and every program, filtered fuzzily (`picker_*`
-in `popup.c`). The programs are the desktop entries under `XDG_DATA_HOME` and
-`XDG_DATA_DIRS` (not hidden, for this desktop, `TryExec` there), read when the
-menu is opened and let go of at once. The default of `mimeapps.list` is first,
-then the entries that name the type, then those that name a type it is a kind
-of. The `Exec` line is read as the Desktop Entry Specification says (quotes,
-`%f %F %u %U %c %k`; the rest dropped), run without a shell; one that takes a
-single file is run once for each; `Terminal=true` goes after `terminal_command`
-in `config.h`. Double click still goes to `xdg-open`. **Make it the default:** the
-panel has a box under the list (Tab or a click ticks it) that, when the
-program is picked, makes it the one for the file's type: the line
-`type=id;` of `[Default Applications]` in `~/.config/mimeapps.list` is put in
-place of the one there, the rest of the file left as it was (written whole,
-`file.c`). That is the file `xdg-open`, browsers and other
-file managers read, so it holds everywhere, and the next Open With menu lists
-the program first.
+a panel with a line to type in and every program, filtered fuzzily
+(`picker_*` in `popup.c`). The programs are the desktop entries under
+`XDG_DATA_HOME` and `XDG_DATA_DIRS` (not hidden, for this desktop, `TryExec`
+there), read when the menu is opened and let go of at once. The default is
+first, as the `mimeapps.list` files give it (the user's, then the system's,
+those named for the desktop before the others), then the entries that name
+the type, then those that name a type it is a kind of, that type's default
+first among them. The `Exec` line is read as the Desktop Entry Specification
+says (quotes, `%f %F %u %U %c %k`; the rest dropped), run without a shell;
+one that takes a single file is run once for each; `Terminal=true` goes
+after `terminal_command` in `config.h`. Double click still goes to
+`xdg-open`, unless no program at all is listed for the type: then that is
+said and the panel opened, since `xdg-open` would fail with nothing to show
+for it. **Make it the default:** the panel has a box under the list (Tab or
+a click ticks it) that, when the program is picked, makes it the one for the
+file's type: the line `type=id;` of `[Default Applications]` in
+`~/.config/mimeapps.list` is put in place of the one there, the rest of the
+file left as it was (written whole, `file.c`). That is the file `xdg-open`,
+browsers and other file managers read, so it holds everywhere, and the next
+Open With menu lists the program first.
 
 **Icons** (`icons.c`, `mime.c`, `look.c`). An entry's type is from
 shared-mime-info (the user's `~/.local/share/mime` and the system's, **added together**: a user's database that `update-mime-database` made empty must not hide the system's, which it once did, leaving every file `application/octet-stream` and so with no thumbnail): the name's glob patterns (the longest

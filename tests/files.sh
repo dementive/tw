@@ -791,6 +791,23 @@ press alt+Up
 expect_after nav "$at" "go $nav/top" "Up from a link to the folder the link is in"
 kill "$files_pid" 2>/dev/null || true
 wait "$files_pid" 2>/dev/null || true
+# A file that no program is set to open does not just sit there: the programs
+# there are, are offered.
+mkdir -p "$run_dir/nodata" "$nav/odd"
+printf '\000\001\002' >"$nav/odd/zzmystery"
+XDG_DATA_DIRS=$run_dir/nodata
+export XDG_DATA_DIRS
+files odd "$nav/odd"
+unset XDG_DATA_DIRS
+press z z
+expect_said odd "select zzmystery" "the odd file to be selected"
+press Return
+expect_said odd "no program for application/octet-stream" "tw-files to say that nothing opens it"
+at=$(mark odd)
+press s t u b Return
+expect_after odd "$at" "open-with stub.desktop $nav/odd/zzmystery" "the program picked to be given the file"
+kill "$files_pid" 2>/dev/null || true
+wait "$files_pid" 2>/dev/null || true
 
 # --- Jobs, one behind another ----------------------------------------------------
 # Their work waits for the gate (TW_FILES_JOB_GATE) to be there, so that what
@@ -907,7 +924,7 @@ unset job_gate
 
 kill "$files_pid" 2>/dev/null || true
 wait "$files_pid" 2>/dev/null || true
-if grep -q 'Sanitizer\|runtime error' "$run_dir/fm.log" "$run_dir/ops.log" "$run_dir/thumbs.log" "$run_dir"/j[0-9].log "$run_dir/nav.log"; then
+if grep -q 'Sanitizer\|runtime error' "$run_dir/fm.log" "$run_dir/ops.log" "$run_dir/thumbs.log" "$run_dir"/j[0-9].log "$run_dir/nav.log" "$run_dir/odd.log"; then
 	fail "sanitizer report in tw-files"
 fi
 stop_tw

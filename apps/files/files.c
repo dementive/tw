@@ -261,10 +261,13 @@ void reload(void) {
 void spawn(char *const argv[]) {
 	if (!proc_spawn((const char *const *)argv, NULL)) {
 		say("cannot start %s: %s", argv[0], strerror(errno));
+		message_set("Cannot start %s: %s", argv[0], strerror(errno));
+		win_redraw();
 	}
 }
 
-static void open_entry(const struct entry *entry) {
+static void open_entry(long index) {
+	const struct entry *entry = &view->folder.entries[index];
 	if (view->folder.trash) {
 		return; /* what is in the trash is restored first */
 	}
@@ -276,7 +279,7 @@ static void open_entry(const struct entry *entry) {
 	if (entry_is_dir(entry)) {
 		go(path, NULL);
 	} else {
-		spawn((char *[]){"xdg-open", path, NULL});
+		actions_open_file(index);
 	}
 	free(path);
 }
@@ -284,18 +287,15 @@ static void open_entry(const struct entry *entry) {
 static void open_selected(void) {
 	long selected = view_selected_count(view);
 	if (selected == 0 && view->cursor >= 0) {
-		open_entry(&view->folder.entries[view->cursor]);
+		open_entry(view->cursor);
 		return;
 	}
 	/* A folder is entered; files open together. Entering one ends it. */
 	for (size_t i = 0; i < view->folder.count; i++) {
 		if (view->folder.entries[i].selected) {
-			struct entry copy = view->folder.entries[i];
-			char *name = strdup(copy.name);
-			copy.name = name;
-			open_entry(&copy);
-			free(name);
-			if (entry_is_dir(&copy)) {
+			bool folder = entry_is_dir(&view->folder.entries[i]);
+			open_entry((long)i);
+			if (folder) {
 				break;
 			}
 		}

@@ -61,6 +61,8 @@ extern int pointer_x, pointer_y;
 
 void actions_init(void);
 void actions_exit(void);
+/* Opens the file at `index` of the folder shown with the program for it. */
+void actions_open_file(long index);
 /* Closes the window, asking first while a job is not done. */
 void actions_close(void);
 /* The folder shown has been read again. */

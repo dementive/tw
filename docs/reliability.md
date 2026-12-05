@@ -118,9 +118,11 @@ Bugs:
       (`win.c:451`)
 - [ ] Thumbnails stop after leaving a big folder: the queue of 256 fills and
       what was waiting is not given up (`common/proc.c`, `look.c`)
-- [ ] A file that will not open says nothing (`files.c:292`)
-- [ ] Defaults are read only from the user's `mimeapps.list`, not the
-      system's or a parent type's (`apps.c:230`)
+- [x] A file that will not open says nothing (where no program is listed for
+      it, or `xdg-open` is missing; one listed that then fails stays silent,
+      since `xdg-open` runs for as long as what it opens)
+- [x] Defaults are read only from the user's `mimeapps.list`, not the
+      system's or a parent type's
 - [x] A very long name cannot be copied, nor trashed
 - [x] A move across filesystems deletes the source without a sync
 - [x] Saving over a linked `mimeapps.list` or bookmarks file replaces the

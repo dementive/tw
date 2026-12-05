@@ -1163,6 +1163,33 @@ static void other_open(void) {
 	free(labels);
 }
 
+void actions_open_file(long index) {
+	const struct entry *entry = &view->folder.entries[index];
+	char *path = entry_path(&view->folder, entry);
+	if (path == NULL) {
+		return;
+	}
+	const char *type = mime_of_file(path, entry->name, entry->mode);
+	struct apps apps;
+	apps_load(&apps, NULL);
+	size_t found[1];
+	size_t programs = apps_for(&apps, type, found, 1);
+	apps_free(&apps);
+	if (programs > 0) {
+		spawn((char *[]){"xdg-open", path, NULL});
+	} else {
+		/* Nothing would happen: say so, and offer what there is. */
+		say("no program for %s", type);
+		message_set("No program is set to open %s", mime_comment(type));
+		if (view_selected_count(view) <= 1) {
+			view_select_only(view, index);
+			other_open();
+		}
+		win_redraw();
+	}
+	free(path);
+}
+
 /* The submenu: the programs for the type of the first file selected, then
  * "Other Application". */
 static struct menu *with_menu(void) {

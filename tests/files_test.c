@@ -1452,6 +1452,38 @@ static void openers(void) {
 	CHECK(n == 2);
 	n = apps_for(&apps, "video/mp4", found, 8);
 	CHECK(n == 0);
+	/* The default of a kind goes for what is a kind of it. */
+	n = apps_for(&apps, "text/x-csrc", found, 8);
+	CHECK(n == 2 && strcmp(apps.list[found[0]].id, "plain.desktop") == 0);
+	/* Where the user names none, the system's lists do, in their order; one
+	 * that is not there is passed over. */
+	char sys[800], shared[800], lists[900];
+	snprintf(sys, sizeof(sys), "%s/sys", root);
+	snprintf(shared, sizeof(shared), "%s/shared", root);
+	snprintf(lists, sizeof(lists), "%s/applications", shared);
+	mkdir(sys, 0755);
+	mkdir(shared, 0755);
+	mkdir(lists, 0755);
+	setenv("XDG_CONFIG_DIRS", sys, 1);
+	setenv("XDG_DATA_DIRS", shared, 1);
+	setenv("XDG_DATA_HOME", sys, 1);
+	write_entry(config, "mimeapps.list", "[Default Applications]\n");
+	write_entry(lists, "mimeapps.list", "[Default Applications]\ntext/plain=gone.desktop;plain.desktop;\n");
+	n = apps_for(&apps, "text/plain", found, 8);
+	CHECK(n == 2 && strcmp(apps.list[found[0]].id, "plain.desktop") == 0);
+	write_entry(sys, "mimeapps.list", "[Default Applications]\ntext/plain=editor.desktop;\n");
+	n = apps_for(&apps, "text/plain", found, 8);
+	CHECK(n == 2 && strcmp(apps.list[found[0]].id, "editor.desktop") == 0);
+	/* A list for this desktop comes before the one for all of them. */
+	setenv("XDG_CURRENT_DESKTOP", "Tw", 1);
+	write_entry(sys, "tw-mimeapps.list", "[Default Applications]\ntext/plain=plain.desktop;\n");
+	n = apps_for(&apps, "text/plain", found, 8);
+	CHECK(n == 2 && strcmp(apps.list[found[0]].id, "plain.desktop") == 0);
+	unsetenv("XDG_CURRENT_DESKTOP");
+	unsetenv("XDG_CONFIG_DIRS");
+	unsetenv("XDG_DATA_DIRS");
+	unsetenv("XDG_DATA_HOME");
+	write_entry(config, "mimeapps.list", "[Default Applications]\nimage/png=viewer.desktop;\ntext/plain=plain.desktop;\n");
 	/* The command: quotes, %u as a URI, %F as every file. */
 	const struct app *editor = &apps.list[0], *viewer = &apps.list[2];
 	char *one[] = {"/home/x/a b.txt"}, *two[] = {"/a.png", "/b.png"};

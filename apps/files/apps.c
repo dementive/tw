@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include <ctype.h>
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -209,50 +210,117 @@ void apps_free(struct apps *apps) {
 
 /* --- Which program for which type --------------------------------------------------------- */
 
-/* The id the user's mimeapps.list gives for a type, in a new string. */
-static char *default_for(const char *type) {
-	const char *config = getenv("XDG_CONFIG_HOME"), *home = getenv("HOME");
-	char *base = config != NULL && config[0] == '/' ? strdup(config) : home != NULL ? path_join(home, ".config") : NULL;
-	char *file = base != NULL ? path_join(base, "mimeapps.list") : NULL;
-	char *text = file != NULL ? read_all(file) : NULL;
-	char *found = NULL;
+/* The first program there is among those one mimeapps.list gives a type as
+ * its default, or -1. */
+static long listed_in(const struct apps *apps, const char *file, const char *type) {
+	char *text = read_all(file);
+	long found = -1;
 	bool in_defaults = false;
 	size_t length = strlen(type);
-	for (const char *line = text; line != NULL && *line != '\0' && found == NULL;) {
+	for (const char *line = text; line != NULL && *line != '\0' && found < 0;) {
 		const char *end = strchr(line, '\n');
 		if (line[0] == '[') {
 			in_defaults = strncmp(line, "[Default Applications]", 22) == 0;
 		} else if (in_defaults && strncmp(line, type, length) == 0 && line[length] == '=') {
-			const char *value = line + length + 1;
-			size_t part = strcspn(value, ";\n");
-			found = strndup(value, part);
+			for (const char *id = line + length + 1; found < 0 && *id != '\0' && *id != '\n';) {
+				size_t part = strcspn(id, ";\n");
+				for (size_t i = 0; i < apps->count && found < 0; i++) {
+					if (strlen(apps->list[i].id) == part && strncmp(apps->list[i].id, id, part) == 0) {
+						found = (long)i;
+					}
+				}
+				id += part + (id[part] == ';');
+			}
 		}
 		line = end != NULL ? end + 1 : NULL;
 	}
 	free(text);
-	free(file);
-	free(base);
+	return found;
+}
+
+/* The lists of one folder: those named for the desktops one is on first. */
+static long listed_under(const struct apps *apps, const char *folder, const char *type) {
+	long found = -1;
+	const char *desktops = getenv("XDG_CURRENT_DESKTOP");
+	for (const char *at = desktops != NULL ? desktops : ""; *at != '\0' && found < 0;) {
+		size_t part = strcspn(at, ":");
+		char name[64];
+		if (part > 0 && part < 40) {
+			snprintf(name, sizeof(name), "%.*s-mimeapps.list", (int)part, at);
+			for (char *c = name; *c != '\0'; c++) {
+				*c = (char)tolower((unsigned char)*c);
+			}
+			char *file = path_join(folder, name);
+			found = file != NULL ? listed_in(apps, file, type) : -1;
+			free(file);
+		}
+		at += part + (at[part] == ':');
+	}
+	if (found < 0) {
+		char *file = path_join(folder, "mimeapps.list");
+		found = file != NULL ? listed_in(apps, file, type) : -1;
+		free(file);
+	}
+	return found;
+}
+
+/* A folder from the environment, or one under the home folder where it names
+ * none, in a new string. */
+static char *own_folder(const char *variable, const char *below_home) {
+	const char *set = getenv(variable), *home = getenv("HOME");
+	return set != NULL && set[0] == '/' ? strdup(set) : home != NULL ? path_join(home, below_home) : NULL;
+}
+
+/* The program set to open a type, or -1: by the user's lists, then the
+ * system's, in the order of the MIME applications specification. */
+static long default_for(const struct apps *apps, const char *type) {
+	const char *configs = getenv("XDG_CONFIG_DIRS"), *shared = getenv("XDG_DATA_DIRS");
+	char *config = own_folder("XDG_CONFIG_HOME", ".config"), *data = own_folder("XDG_DATA_HOME", ".local/share");
+	const struct {
+		const char *folders, *below;
+	} places[] = {
+		{config, NULL},
+		{configs != NULL && configs[0] != '\0' ? configs : "/etc/xdg", NULL},
+		{data, "applications"},
+		{shared != NULL && shared[0] != '\0' ? shared : "/usr/local/share:/usr/share", "applications"},
+	};
+	long found = -1;
+	for (size_t i = 0; i < sizeof(places) / sizeof(places[0]) && found < 0; i++) {
+		for (const char *at = places[i].folders; at != NULL && *at != '\0' && found < 0;) {
+			size_t part = strcspn(at, ":");
+			char *folder = part > 0 ? strndup(at, part) : NULL;
+			if (folder != NULL && places[i].below != NULL) {
+				char *under = path_join(folder, places[i].below);
+				free(folder);
+				folder = under;
+			}
+			found = folder != NULL ? listed_under(apps, folder, type) : -1;
+			free(folder);
+			at += part + (at[part] == ':');
+		}
+	}
+	free(config);
+	free(data);
 	return found;
 }
 
 size_t apps_for(const struct apps *apps, const char *type, size_t *found, size_t max) {
 	size_t used = 0;
 	bool taken[1024] = {false};
-	char *preferred = default_for(type);
-	for (size_t i = 0; preferred != NULL && i < apps->count && i < 1024 && used < max; i++) {
-		if (strcmp(apps->list[i].id, preferred) == 0) {
-			found[used++] = i;
-			taken[i] = true;
-		}
+	long preferred = default_for(apps, type);
+	if (preferred >= 0 && preferred < 1024 && used < max) {
+		found[used++] = (size_t)preferred;
+		taken[preferred] = true;
 	}
-	free(preferred);
-	/* Those that name the type itself, then those that name a type it is a kind of. */
+	/* Those that name the type itself, then those that name a type it is a kind
+	 * of: of these, the one set to open that other type first. */
 	for (int pass = 0; pass < 2; pass++) {
+		size_t from = used;
 		for (size_t i = 0; i < apps->count && i < 1024 && used < max; i++) {
 			if (taken[i]) {
 				continue;
 			}
-			bool hit = false;
+			bool hit = false, chosen = false;
 			for (const char *at = apps->list[i].mimes; *at != '\0' && !hit;) {
 				const char *end = strchr(at, ';');
 				size_t part = end != NULL ? (size_t)(end - at) : strlen(at);
@@ -261,12 +329,18 @@ size_t apps_for(const struct apps *apps, const char *type, size_t *found, size_t
 					snprintf(name, sizeof(name), "%.*s", (int)part, at);
 					hit = pass == 0 ? strcmp(name, type) == 0 :
 						strcmp(name, "application/octet-stream") != 0 && mime_is_a(type, name);
+					chosen = hit && pass == 1 && preferred < 0 && default_for(apps, name) == (long)i;
 				}
 				at = end != NULL ? end + 1 : at + part;
 			}
 			if (hit) {
 				found[used++] = i;
 				taken[i] = true;
+				if (chosen) {
+					memmove(&found[from + 1], &found[from], (used - 1 - from) * sizeof(*found));
+					found[from] = i;
+					preferred = (long)i;
+				}
 			}
 		}
 	}
