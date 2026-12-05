@@ -22,6 +22,7 @@ start_tw -d -c 1
 start_client a
 start_client game --lock-pointer
 expect_state game "$on" "the second window to be focused"
+wait_settled
 
 # --- Pointer focus and click to focus ------------------------------------------
 # The cursor starts at 100,100, so the first window opened under it. Moving
@@ -109,6 +110,7 @@ start_client box --confine-pointer
 # without the pointer moving.
 expect_line box "pointer enter 21 30" "a window opening under the pointer to get it"
 expect_line box "pointer confined" "the focused window under the pointer to confine it"
+wait_settled
 pointer_by 500 0
 pointer_by 0 500
 expect_line box "pointer motion 99 99" "the pointer to stop at the corner of the region"
@@ -207,7 +209,10 @@ press super+End
 start_client p1
 start_client p2
 expect_state p2 "$on" "the newest window to be focused"
-press super+Home
+wait_settled
+# At rest before the mouse moves: moved onto a window passing by, it would
+# focus that one.
+glide super+Home
 pointer_to 100 100
 wait_until "the pointer to rest on the first window" \
 	last_line_matches a pointer "pointer (enter|motion) 100 100"

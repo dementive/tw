@@ -915,6 +915,9 @@ bool strip_animate(struct tw_output *output) {
 	output->animating = !arrived || workspace->sliding || fading;
 	workspace_place(server, workspace, &area, &full, true);
 	windows_moved(server);
+	if (!output->animating) {
+		wlr_log(WLR_DEBUG, "output %s: at rest", output->wlr_output->name);
+	}
 	return output->animating;
 }
 

@@ -91,6 +91,22 @@ start_client() {
 	wait_until "client $1 to be configured" grep -q 'configure' "$run_dir/$1.log"
 }
 
+# Columns glide, and one that opens is uncovered from its left edge: what the
+# mouse is over is not settled until that is done, which tw -d says.
+rests() { grep -c 'at rest$' "$run_dir/tw.log" || true; }
+settled_since_map() {
+	awk '/ map .* workspace=/ { opened = NR } /at rest$/ { rested = NR } END { exit !(rested > opened) }' \
+		"$run_dir/tw.log"
+}
+wait_settled() { wait_until "the columns to come to rest" settled_since_map; }
+# glide <key>: presses a key that scrolls the strip, and waits for the end of it.
+glide() {
+	rested=$(rests)
+	press "$1"
+	wait_until "the strip to come to rest after $1" rests_above "$rested"
+}
+rests_above() { [ "$(rests)" -gt "$1" ]; }
+
 # expect_line <name> <exact line> <description>: the client printed this line.
 expect_line() {
 	wait_until "$3" grep -qx "$2" "$run_dir/$1.log"

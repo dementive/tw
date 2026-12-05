@@ -197,6 +197,8 @@ drag() {
 start_tw
 start_client m1
 start_client m2
+# Configured is not yet shown: the focus leaves once it is there.
+expect_state m2 "$on" "the second window to be focused"
 press super+shift+l
 start_client m3
 # left: m1 m2 [focus m2]   right: m3
@@ -345,6 +347,27 @@ press super+shift+j
 press super+4
 expect_state rw "$on" "workspace 4 of the left monitor to show it, focused"
 expect_line rw "output enter $left" "it to be drawn on the monitor it names"
+
+# --- Gliding past the edge between two monitors --------------------------------
+# A column coming into view from beyond one edge, and one leaving over the
+# other, are never drawn on the monitor beside theirs on the way.
+stop_tw
+start_tw -d
+for w in l1 l2 l3; do
+	start_client $w
+	expect_state $w "$on" "a column on the left monitor"
+	wait_settled
+done
+for w in l1 l2 l3; do never_on $w $right; done
+press super+shift+l
+for w in r1 r2 r3; do
+	start_client $w
+	expect_state $w "$on" "a column on the right monitor"
+	wait_settled
+done
+glide super+Home
+glide super+End
+for w in r1 r2 r3; do never_on $w $left; done
 
 stop_tw
 echo "ok: two monitors, focus and columns between them and across the ends of the strip, workspaces, mouse, moving with the mouse, a bar, fullscreen, trimming"

@@ -171,9 +171,13 @@ Bugs:
 - [ ] Fuzz targets for exif, mesh, dxf, markdown, bus, mime and desktop
       entries; a pass of `gcc -fanalyzer` and `scan-build`
 - [ ] Test sleeps become waits for a log line (edit, idle, overview first)
-- [ ] Compositor tests that fail now and then at a load of 40 and more:
-      `outputs` ("window f was drawn on HEADLESS-1") and `pointer` ("the
-      pointer to rest on the first window"). Races in the test, or in tw?
+- [x] Compositor tests that failed now and then under load. `outputs`: a
+      real bug, a column gliding into view was drawn on the monitor beside
+      its own on every frame (`window_place()`). `pointer`: the mouse moved
+      while columns still glided or were uncovered; the test waits now
+- [ ] A column still being uncovered (75 ms) takes the pointer only over the
+      part shown: a game confining the pointer as it opens can lose it for
+      that long if the mouse moves past it
 - [ ] The test client leaks a 96-byte proxy in several modes (LeakSanitizer
       reports in the logs; CI saw `mouse` fail on one)
 - [ ] design.md, testing.md and CLAUDE.md brought up to date; this file

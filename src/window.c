@@ -159,10 +159,12 @@ static void window_update_clip(struct tw_window *window) {
 	/* An empty clip would mean "do not clip": a window cut off entirely is
 	 * left out of the picture instead. */
 	bool visible = clip.width > 0 && clip.height > 0;
-	wlr_scene_node_set_enabled(&window->surface_tree->node, visible);
+	/* The new clip first: switched on with the one from before, it would
+	 * be drawn, for a moment, where that one let it. */
 	if (visible) {
 		wlr_scene_subsurface_tree_set_clip(&window->surface_tree->node, &clip);
 	}
+	wlr_scene_node_set_enabled(&window->surface_tree->node, visible);
 }
 
 /* Records the window's size. With `configure` the client is also asked for
@@ -180,14 +182,19 @@ static void window_resize(struct tw_window *window, int width, int height, bool 
 
 void window_place(struct tw_window *window, const struct wlr_box *box, bool configure,
 		int cut_left, int cut_right) {
-	/* Clipped before it moves: a window moved first would, for a moment,
-	 * be drawn unclipped where it is going, and be told it entered a
-	 * monitor it only reaches with the part that is cut off. */
+	/* Cut by the more of what it was and what it will be while it moves,
+	 * and loosened only once there. Otherwise it would be drawn for a
+	 * moment past the edge of its monitor, and be told it entered the one
+	 * beside it. */
 	window_resize(window, box->width, box->height, configure);
-	window->cut_left = at_least_zero(cut_left);
-	window->cut_right = at_least_zero(cut_right);
+	int left = at_least_zero(cut_left), right = at_least_zero(cut_right);
+	window->cut_left = left > window->cut_left ? left : window->cut_left;
+	window->cut_right = right > window->cut_right ? right : window->cut_right;
 	window_update_clip(window);
 	window_move(window, box->x, box->y);
+	window->cut_left = left;
+	window->cut_right = right;
+	window_update_clip(window);
 }
 
 void window_centre(struct tw_window *window, const struct wlr_box *area) {

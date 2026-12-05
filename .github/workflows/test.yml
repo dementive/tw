@@ -66,12 +66,13 @@ jobs:
           ' "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
       - name: Build
         run: runuser -u build -- sh -ec 'cd ~/tw && meson setup build -Dwerror=true $1 && ninja -C build' sh "$OPTIONS"
-      # A failing test's whole output is printed: what the script says on
-      # failure (each program's log) is the only record of a run.
+      # The whole log of a run that fails is printed: what a script says on
+      # failure (each program's log) is the only record of the run, and
+      # meson's own summary keeps its last hundred lines.
       - name: Test
         run: |
-          runuser -u build -- sh -ec 'cd ~/tw && meson test -C build --suite tw --no-suite budget --print-errorlogs ||
-            { grep -h "^FAIL" build/meson-logs/testlog.txt; exit 1; }'
+          runuser -u build -- sh -ec 'cd ~/tw && meson test -C build --suite tw --no-suite budget ||
+            { cat build/meson-logs/testlog.txt; grep -h "^FAIL" build/meson-logs/testlog.txt; exit 1; }'
   report:
     name: report
     needs: test
