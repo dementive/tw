@@ -463,44 +463,61 @@ static void each_mount(void (*each)(const char *mount, void *data), void *data) 
 	}
 }
 
-struct listing {
-	struct trashed **list;
-	size_t *count, *room;
+/* What is done to each trash there is: its folder, and the top of its
+ * filesystem, NULL for the home one. */
+struct visit {
+	void (*each)(const char *trash, const char *top, void *data);
+	void *data;
 };
 
 static void mount_trashes(const char *mount, void *data) {
-	struct listing *listing = data;
+	const struct visit *visit = data;
 	char name[64];
 	snprintf(name, sizeof(name), "%u", (unsigned)getuid());
 	char *shared = path_join(mount, ".Trash"), *own = shared != NULL ? path_join(shared, name) : NULL;
 	struct stat info;
 	if (own != NULL && lstat(shared, &info) == 0 && S_ISDIR(info.st_mode) &&
 			(info.st_mode & S_ISVTX) != 0 && stat(own, &info) == 0) {
-		read_trash(listing->list, listing->count, listing->room, own, mount);
+		visit->each(own, mount, visit->data);
 	}
 	free(own);
 	free(shared);
 	snprintf(name, sizeof(name), ".Trash-%u", (unsigned)getuid());
 	own = path_join(mount, name);
 	if (own != NULL && stat(own, &info) == 0) {
-		read_trash(listing->list, listing->count, listing->room, own, mount);
+		visit->each(own, mount, visit->data);
 	}
 	free(own);
 }
 
-size_t trash_list(struct trashed **list) {
-	size_t count = 0, room = 0;
-	*list = NULL;
+/* The home trash, then those of the mounted filesystems. */
+static void each_trash(void (*each)(const char *trash, const char *top, void *data), void *data) {
 	char *home = home_trash();
 	if (home != NULL) {
-		read_trash(list, &count, &room, home, NULL);
+		each(home, NULL, data);
 	}
 	free(home);
 	if (test_home == NULL) {
-		struct listing listing = {list, &count, &room};
-		each_mount(mount_trashes, &listing);
+		struct visit visit = {each, data};
+		each_mount(mount_trashes, &visit);
 	}
-	return count;
+}
+
+struct listing {
+	struct trashed **list;
+	size_t count, room;
+};
+
+static void list_one(const char *trash, const char *top, void *data) {
+	struct listing *listing = data;
+	read_trash(listing->list, &listing->count, &listing->room, trash, top);
+}
+
+size_t trash_list(struct trashed **list) {
+	*list = NULL;
+	struct listing listing = {.list = list};
+	each_trash(list_one, &listing);
+	return listing.count;
 }
 
 void trash_list_free(struct trashed *list, size_t count) {
@@ -513,11 +530,38 @@ void trash_list_free(struct trashed *list, size_t count) {
 	free(list);
 }
 
+/* Whether a trash holds anything: the first info file with something to go
+ * with it settles it. */
+static void holds_any(const char *trash, const char *top, void *data) {
+	bool *found = data;
+	if (*found) {
+		return;
+	}
+	char *info = path_join(trash, "info"), *files = path_join(trash, "files");
+	DIR *dir = info != NULL && files != NULL ? opendir(info) : NULL;
+	for (struct dirent *item; !*found && dir != NULL && (item = readdir(dir)) != NULL;) {
+		size_t length = strlen(item->d_name);
+		if (length <= 10 || strcmp(item->d_name + length - 10, ".trashinfo") != 0) {
+			continue;
+		}
+		char *name = strndup(item->d_name, length - 10);
+		char *file = name != NULL ? path_join(files, name) : NULL;
+		struct stat there;
+		*found = file != NULL && lstat(file, &there) == 0;
+		free(file);
+		free(name);
+	}
+	if (dir != NULL) {
+		closedir(dir);
+	}
+	free(info);
+	free(files);
+}
+
 bool trash_has_entries(void) {
-	struct trashed *list;
-	size_t count = trash_list(&list);
-	trash_list_free(list, count);
-	return count > 0;
+	bool found = false;
+	each_trash(holds_any, &found);
+	return found;
 }
 
 /* --- Taking something out ------------------------------------------------------------ */

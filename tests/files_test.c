@@ -487,8 +487,8 @@ static void finish_jobs(int over) {
 
 /* Runs steps to the end. */
 static void run(struct step *steps, size_t count) {
-	static const struct job_events events = {on_progress, on_conflict, on_error, on_finished,
-		on_dropped};
+	static const struct job_events events = {.progress = on_progress, .conflict = on_conflict,
+		.error = on_error, .finished = on_finished, .dropped = on_dropped};
 	job_events_set(&events);
 	job_over = false;
 	conflicts = errors = 0;

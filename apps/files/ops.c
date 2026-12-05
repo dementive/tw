@@ -743,7 +743,8 @@ static void child_run(const struct step *steps, size_t count) {
 	/* For the tests: the work waits for this file, so that what happens while a
 	 * job runs can be seen. */
 	const char *gate = getenv("TW_FILES_JOB_GATE");
-	while (gate != NULL && gate[0] != '\0' && !stopped && access(gate, F_OK) != 0) {
+	pid_t window = getppid(); /* a test that failed leaves nobody to open it */
+	while (gate != NULL && gate[0] != '\0' && !stopped && access(gate, F_OK) != 0 && getppid() == window) {
 		usleep(10000);
 	}
 	for (size_t i = 0; i < count; i++) {
@@ -821,6 +822,9 @@ static bool launch(struct step *steps, size_t count) {
 	answer_fd = down[1];
 	started = steps;
 	started_count = count;
+	if (events.watch != NULL) {
+		events.watch(read_fd, true);
+	}
 	return true;
 }
 
@@ -913,6 +917,9 @@ static void finish(void) {
 	started = NULL;
 	started_count = 0;
 	if (read_fd >= 0) {
+		if (events.watch != NULL) {
+			events.watch(read_fd, false);
+		}
 		close(read_fd);
 	}
 	if (answer_fd >= 0) {

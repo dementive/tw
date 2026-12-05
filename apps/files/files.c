@@ -27,6 +27,7 @@
 #include "jump.h"
 #include "look.h"
 #include "popup.h"
+#include "probe.h"
 #include "proc.h"
 #include "quick.h"
 #include "trash.h"
@@ -185,11 +186,97 @@ void title_restore(void) {
 	title_update();
 }
 
+/* --- Asked of the filesystem -------------------------------------------------- */
+
+/* What only some drive's say-so can tell is asked beside the window
+ * (probe.h): one that does not answer leaves it unsaid and holds up nothing. */
+static struct probe space_probe = PROBE_INIT, trash_probe = PROBE_INIT, pins_probe = PROBE_INIT;
+static char *space_path;       /* the folder whose free space is asked or known */
+static char space_text[48];    /* ", Free space: ..." once it is */
+static bool trash_again;       /* asked after while it was being asked after */
+
+static void space_work(int answer) {
+	struct statvfs fs;
+	if (statvfs(space_path, &fs) == 0) {
+		unsigned long long bytes = (unsigned long long)fs.f_bavail * fs.f_frsize;
+		ssize_t wrote = write(answer, &bytes, sizeof(bytes));
+		(void)wrote;
+	}
+}
+
+static void space_ready(void) {
+	if (!probe_read(&space_probe)) {
+		return;
+	}
+	space_text[0] = '\0';
+	unsigned long long bytes;
+	if (space_probe.used == sizeof(bytes)) {
+		memcpy(&bytes, space_probe.answer, sizeof(bytes));
+		char amount[32];
+		size_format(amount, sizeof(amount), (off_t)bytes);
+		snprintf(space_text, sizeof(space_text), ", Free space: %s", amount);
+	}
+	say("space %s", space_text[0] != '\0' ? "known" : "unknown");
+	win_redraw();
+}
+
+/* How much room the folder shown has. What was last said of the same folder
+ * stays until the new answer is there. */
+static void space_ask(void) {
+	if (view->folder.path == NULL) {
+		return;
+	}
+	if (space_path == NULL || strcmp(space_path, view->folder.path) != 0) {
+		free(space_path);
+		space_path = strdup(view->folder.path);
+		space_text[0] = '\0';
+	} else if (space_probe.fd >= 0) {
+		return;
+	}
+	if (space_path != NULL) {
+		probe_ask(&space_probe, space_work, space_ready);
+	}
+}
+
+static void trash_work(int answer) {
+	char full = trash_has_entries();
+	ssize_t wrote = write(answer, &full, 1);
+	(void)wrote;
+}
+
+static void trash_ask(void);
+
+static void trash_ready(void) {
+	if (!probe_read(&trash_probe)) {
+		return;
+	}
+	if (trash_probe.used == 1 && trash_full != (trash_probe.answer[0] != 0)) {
+		trash_full = !trash_full;
+		say("trash %s", trash_full ? "full" : "empty");
+		win_redraw();
+	}
+	if (trash_again) {
+		trash_again = false;
+		trash_ask();
+	}
+}
+
+/* Whether any drive's trash holds anything. One question at a time: it asks
+ * every drive, and one that does not answer would collect them. */
+static void trash_ask(void) {
+	if (trash_probe.fd >= 0) {
+		trash_again = true;
+	} else {
+		probe_ask(&trash_probe, trash_work, trash_ready);
+	}
+}
+
 static void location_close(void);
 
 /* After a folder was shown. */
 static void shown(void) {
-	trash_full = trash_has_entries();
+	trash_ask();
+	space_ask();
 	typing = false;
 	location_close();
 	timer_set(TIMER_TYPEAHEAD, 0);
@@ -229,7 +316,8 @@ static void go_up(void) {
 
 void reload(void) {
 	timer_set(TIMER_RELOAD, 0);
-	trash_full = trash_has_entries();
+	trash_ask();
+	space_ask();
 	if (!view_reload(view) && view->folder.path != NULL && !view->folder.trash) {
 		/* The folder is gone: the nearest one above where it was is shown. */
 		char *up = strdup(view->folder.path);
@@ -320,17 +408,49 @@ bool is_directory(const char *path) {
 	return stat(path, &info) == 0 && S_ISDIR(info.st_mode);
 }
 
+static void pins_work(int answer) {
+	for (size_t i = 0; i < places_count; i++) {
+		if (places_list[i].pinned) {
+			char there = is_directory(places_list[i].path);
+			if (write(answer, &there, 1) != 1) {
+				return;
+			}
+		}
+	}
+}
+
+/* A pinned folder that is gone is not shown, and not forgotten. */
+static void pins_ready(void) {
+	if (!probe_read(&pins_probe)) {
+		return;
+	}
+	size_t asked = 0;
+	for (size_t i = 0; i < places_count;) {
+		struct place *place = &places_list[i];
+		if (!place->pinned || asked >= pins_probe.used || pins_probe.answer[asked] != 0) {
+			asked += place->pinned;
+			i++;
+			continue;
+		}
+		asked++;
+		say("gone %s", place->path);
+		free(place->label);
+		free(place->path);
+		memmove(place, place + 1, (--places_count - i) * sizeof(*place));
+	}
+	win_redraw();
+}
+
 /* The folders pinned by the person (and by Thunar and the GTK file choosers,
- * which share the file). A folder that is gone is not shown, and not forgotten. */
+ * which share the file). They may be on any drive, so whether they are there
+ * is asked beside the window. */
 static void pinned_read(void) {
 	char *file = bookmarks_file();
 	struct bookmark *list;
 	size_t count = file != NULL ? bookmarks_read(file, &list) : 0;
 	for (size_t i = 0; file != NULL && i < count; i++) {
-		if (is_directory(list[i].path)) {
-			place_add(list[i].label != NULL ? list[i].label : path_base(list[i].path), list[i].path,
-				"folder-bookmark", true);
-		}
+		place_add(list[i].label != NULL ? list[i].label : path_base(list[i].path), list[i].path,
+			"folder-bookmark", true);
 	}
 	if (file != NULL) {
 		bookmarks_free(list, count);
@@ -352,6 +472,13 @@ static void places_build(void) {
 	pinned_read();
 	place_add("Devices", NULL, NULL, false);
 	place_add("File System", "/", "drive-harddisk", false);
+	probe_forget(&pins_probe);
+	for (size_t i = 0; i < places_count; i++) {
+		if (places_list[i].pinned) {
+			probe_ask(&pins_probe, pins_work, pins_ready);
+			break;
+		}
+	}
 }
 
 static void places_clear(void) {
@@ -715,31 +842,26 @@ static void status_text(char *out, size_t length) {
 	long selected = view_selected_count(view);
 	char size[32];
 	if (selected == 0) {
-		struct statvfs fs;
-		char free_space[48] = "";
-		if (view->folder.path != NULL && statvfs(view->folder.path, &fs) == 0) {
-			char amount[32];
-			size_format(amount, sizeof(amount), (off_t)((unsigned long long)fs.f_bavail * fs.f_frsize));
-			snprintf(free_space, sizeof(free_space), ", Free space: %s", amount);
-		}
+		bool asked = space_path != NULL && view->folder.path != NULL &&
+			strcmp(space_path, view->folder.path) == 0;
 		char hidden[32] = "";
 		if (view->folder.hidden > 0) {
 			snprintf(hidden, sizeof(hidden), " (%zu hidden)", view->folder.hidden);
 		}
 		snprintf(out, length, "%zu item%s%s%s", view->folder.count, view->folder.count == 1 ? "" : "s",
-			hidden, free_space);
+			hidden, asked ? space_text : "");
 	} else if (selected == 1) {
-		const struct entry *entry = &view->folder.entries[view_selected_first(view)];
+		struct entry *entry = &view->folder.entries[view_selected_first(view)];
 		if (entry_is_dir(entry)) {
-			int children = entry->children;
-			if (children < 0) {
+			if (entry->children < 0) {
+				/* Counted once, not at every picture. */
 				char *path = path_join(view->folder.path, entry->name);
-				children = path != NULL ? folder_count(path, view->show_hidden) : -1;
+				entry->children = path != NULL ? folder_count(path, view->show_hidden) : -1;
 				free(path);
 			}
-			if (children >= 0) {
-				snprintf(out, length, "\"%s\": %d item%s", entry->name, children,
-					children == 1 ? "" : "s");
+			if (entry->children >= 0) {
+				snprintf(out, length, "\"%s\": %d item%s", entry->name, entry->children,
+					entry->children == 1 ? "" : "s");
 			} else {
 				snprintf(out, length, "\"%s\": folder", entry->name);
 			}
@@ -1896,6 +2018,10 @@ int main(int argc, char **argv) {
 	for (int i = 0; i < tab_count; i++) {
 		view_close(&tabs[i]);
 	}
+	probe_forget(&space_probe);
+	probe_forget(&trash_probe);
+	probe_forget(&pins_probe);
+	free(space_path);
 	places_clear();
 	for (size_t i = 0; i < location_found_count; i++) {
 		free(location_found[i]);

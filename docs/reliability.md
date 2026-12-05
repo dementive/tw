@@ -24,6 +24,8 @@ monitors, then keeping it that way. A batch is done when its CI run is green.
       release build too, daily, and opens an issue when it fails
 - [ ] `tests/gpu.sh` failed once in a loaded run (load about 50) and passed
       24 runs after; the output of that run was lost
+- [ ] `tests/edit.sh` timed out once in a release run ("e to start editing")
+      and passed 20 runs after; the output of that run was lost
 
 ## 2. Data loss, crashes, safety
 
@@ -89,7 +91,8 @@ Refactors:
       cursor, anchor, rename, rubber band, thumbnails and Quick Look's list
 - [x] A job keeps its own title and origin however many wait (the pipes stay
       one set: one runs at a time)
-- [ ] Trash, `statvfs`, counts and bookmarks are probed off the main loop
+- [x] Trash, `statvfs` and bookmarks are probed beside the window; a
+      selected folder is counted once, not at every redraw
 - [ ] The view is passed, not a global
 
 Bugs:
@@ -99,9 +102,11 @@ Bugs:
 - [x] The cursor is lost after a delete
 - [x] Queued jobs are invisible, and take the running one's title and origin
 - [x] Closing the window cancels a copy without asking
-- [ ] Freezes: dead mounts (`files.c:203`), `statvfs` on every redraw
-      (`files.c:721`), copying thousands of names (`actions.c:313`),
-      bookmarks at startup (`files.c:329`)
+- [x] Freezes: dead mounts, `statvfs` on every redraw, copying thousands of
+      names, bookmarks at startup
+- [ ] Still waits on a drive that does not answer: opening the trash itself,
+      and going into a folder of that drive (reading a folder is on the main
+      loop)
 - [x] No Ctrl+C, X, V, word motion or click to place the caret in any field
       of tw-files; the viewer's find bar has the keys
 - [ ] No click to place the caret in the viewer's find bar (batch 6)

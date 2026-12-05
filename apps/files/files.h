@@ -88,7 +88,5 @@ void actions_menu(int x, int y);
  * is one the person pinned (and can rename or let go of). */
 void actions_place_menu(int x, int y, const char *path, bool pinned);
 /* The pipe of the job running, to watch, and what to do when it can be read. */
-int actions_job_fd(void);
-void actions_job_ready(void);
 
 #endif

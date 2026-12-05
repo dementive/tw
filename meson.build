@@ -483,6 +483,7 @@ if apps_draw
 		'apps/common/path.c',
 		'apps/files/ops.c',
 		'apps/files/popup.c',
+		'apps/files/probe.c',
 		'apps/files/quick.c',
 		'apps/view/proto.c',
 		'apps/files/thumbs.c',

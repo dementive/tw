@@ -1210,6 +1210,15 @@ Forward, and the maths of where each entry is. `files.c` is the window: the
 toolbar, the location bar, the side pane, the status bar, and what a key or
 a click does.
 
+**Asking the drives.** Whether any trash holds something, how much room the
+folder shown has and whether the pinned folders are there can all wait for
+ever on a drive whose server has gone. Each is asked by a process of its own
+(`probe.c`: forked twice, so that nothing ever waits for it), which answers
+through a pipe the window watches. Until it does, the trash looks as it
+looked, the status bar leaves the free space out and every pinned folder is
+shown; there is one open question about the trash at a time. Opening the trash
+or a folder of such a drive still waits for it.
+
 **The rubber band** begins at a place among the entries, not on the screen:
 what scrolls away under it stays selected. Its other corner is the pointer,
 kept to where entries show; held at or past an edge there, a one-shot timer

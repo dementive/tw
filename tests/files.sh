@@ -42,7 +42,7 @@ expect_after() { # <name> <point> <line> <description>
 	wait_until "$4" sh -c "tail -n +$(($2 + 1)) '$run_dir/$1.log' | grep -qx '$3'"
 }
 
-start_tw
+start_tw -d
 files fm "$tree"
 fm_pid=$files_pid
 expect_said fm "go $tree" "the folder to be shown"
@@ -474,10 +474,12 @@ sleep 0.3
 press Return
 sleep 0.3
 exists "$trash/files/k.txt" || fail "Empty Trash went ahead without being confirmed"
+at=$(mark ops)
 press F10 Down Return
 press Tab Return
 empty() { [ -z "$(ls "$trash/files")" ] && [ -z "$(ls "$trash/info")" ]; }
 wait_until "the trash to be emptied" empty
+expect_after ops "$at" "trash empty" "the side pane to hear of it"
 at=$(mark ops)
 press alt+Left
 expect_after ops "$at" "go $work" "Alt+Left to go back to the work folder"
@@ -862,8 +864,10 @@ done
 files wheel "$wide"
 press ctrl+3
 # pointer_on <name> <x> <y>: puts the pointer there and waits until the window
-# says it has it: a new one may still be sliding into place.
+# says it has it. A new window is still being uncovered for a moment, in which
+# a wheel can miss it.
 pointer_on() {
+	wait_settled
 	pointer_to "$2" "$3"
 	expect_said "$1" "pointer in" "the pointer to be over $1"
 }
@@ -898,6 +902,41 @@ press wheel:1 Return
 expect_after list "$at" "open-with app03.desktop $nav/odd/zzmystery" "the list to have moved with the wheel"
 kill "$files_pid" 2>/dev/null || true
 wait "$files_pid" 2>/dev/null || true
+
+# --- A filesystem that does not answer --------------------------------------------
+# A drive whose server has gone keeps whoever asks it waiting, and every folder
+# shown asks after every drive's trash. The window goes on. (A list of mounts
+# that is a pipe nobody writes to stands for one.)
+mkfifo "$run_dir/nomounts"
+mkdir -p "$home/stuck/in" "$home/.config/gtk-3.0"
+cp "$home/.config/gtk-3.0/bookmarks" "$run_dir/bookmarks.was" 2>/dev/null || : >"$run_dir/bookmarks.was"
+printf 'file://%s\nfile://%s\n' "$home/stuck/in" "$home/stuck/vanished" >"$home/.config/gtk-3.0/bookmarks"
+env XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 PATH="$bin_dir" HOME="$home" \
+	XDG_CONFIG_HOME="$home/.config" XDG_DATA_HOME="$home/.local/share" \
+	TW_MOUNTINFO="$run_dir/nomounts" "$files_bin" -d "$home/stuck" >"$run_dir/stuck.log" 2>&1 &
+files_pid=$!
+client_pids="$client_pids $files_pid"
+wait_until "a window although a drive does not answer" grep -qx keyboard "$run_dir/stuck.log"
+expect_said stuck "space known" "the free space of the folder"
+expect_said stuck "gone $home/stuck/vanished" "a bookmark of a folder that is not there to be left out"
+select_file in i n
+press Return
+expect_said stuck "go $home/stuck/in" "another folder shown meanwhile"
+kill "$files_pid" 2>/dev/null || true
+wait "$files_pid" 2>/dev/null || true
+: <>"$run_dir/nomounts" # lets go of whoever still waits for it
+cp "$run_dir/bookmarks.was" "$home/.config/gtk-3.0/bookmarks"
+
+# The names of very many files go to the clipboard at once.
+mkdir "$home/crowd"
+(cd "$home/crowd" && seq -f 'a-file-with-a-name-of-some-length-%05g' 30000 | xargs touch)
+files crowd "$home/crowd"
+at=$(mark crowd)
+press ctrl+a ctrl+c
+expect_after crowd "$at" "copy 30000" "30000 names to be copied"
+kill "$files_pid" 2>/dev/null || true
+wait "$files_pid" 2>/dev/null || true
+rm -r "$home/crowd"
 
 # --- The rubber band ---------------------------------------------------------------
 # A band keeps what scrolls away under it, and held past the edge of the view it
@@ -1097,7 +1136,7 @@ unset job_gate
 
 kill "$files_pid" 2>/dev/null || true
 wait "$files_pid" 2>/dev/null || true
-if grep -q 'Sanitizer\|runtime error' "$run_dir/fm.log" "$run_dir/ops.log" "$run_dir/thumbs.log" "$run_dir"/j[0-9].log "$run_dir/nav.log" "$run_dir/odd.log" "$run_dir/wheel.log" "$run_dir/list.log" "$run_dir/leave.log" "$run_dir/field.log" "$run_dir/band.log"; then
+if grep -q 'Sanitizer\|runtime error' "$run_dir/fm.log" "$run_dir/ops.log" "$run_dir/thumbs.log" "$run_dir"/j[0-9].log "$run_dir/nav.log" "$run_dir/odd.log" "$run_dir/wheel.log" "$run_dir/list.log" "$run_dir/leave.log" "$run_dir/field.log" "$run_dir/band.log" "$run_dir/stuck.log" "$run_dir/crowd.log"; then
 	fail "sanitizer report in tw-files"
 fi
 stop_tw

@@ -62,6 +62,10 @@ struct job_events {
 	/* A job that is not going to run: the owner is the callee's again. May be
 	 * NULL where there is nothing to let go of. */
 	void (*dropped)(void *owner);
+	/* The pipe of the job running, for the window to watch and call
+	 * job_ready() when it can be read: `on` as it is made, off before it is
+	 * closed, since the next thing opened may get its number. May be NULL. */
+	void (*watch)(int fd, bool on);
 };
 
 void job_events_set(const struct job_events *events);
@@ -74,7 +78,7 @@ bool job_busy(void);
 /* The owner of the job running, or NULL, and how many wait behind it. */
 void *job_owner(void);
 size_t job_waiting(void);
-/* The pipe to watch, or -1; call job_ready() when it can be read. */
+/* The pipe of the job running (job_events.watch), or -1. */
 int job_fd(void);
 void job_ready(void);
 void job_answer(enum answer answer);

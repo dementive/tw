@@ -106,28 +106,14 @@ static long long job_bytes, job_total;
 static char job_what[256];
 static int job_errors;
 static char job_last_error[320];
-static int watched_fd = -1;
 static char **select_after;   /* names to select in this folder once it is read again */
 static size_t select_after_count;
 static struct {
 	int x, y, w, h, cancel_x, cancel_w;
 } card;
 
-static void sync_watch(void) {
-	int fd = job_fd();
-	if (fd != watched_fd) {
-		if (watched_fd >= 0) {
-			win_watch(watched_fd, NULL);
-		}
-		if (fd >= 0) {
-			win_watch(fd, actions_job_ready);
-		}
-		watched_fd = fd;
-	}
-}
-
-int actions_job_fd(void) {
-	return job_fd();
+static void on_watch(int fd, bool on) {
+	win_watch(fd, on ? job_ready : NULL);
 }
 
 static void on_progress(long long done, long long all, const char *what) {
@@ -287,6 +273,7 @@ static void on_finished(void *owner, bool cancelled, struct step *done, size_t d
 }
 
 static const struct job_events job_callbacks = {
+	.watch = on_watch,
 	.progress = on_progress,
 	.conflict = on_conflict,
 	.error = on_error,
@@ -318,11 +305,6 @@ void actions_exit(void) {
 	menus_exit();
 }
 
-void actions_job_ready(void) {
-	job_ready();
-	sync_watch();
-}
-
 /* Starts a job; the steps are taken over. */
 static void start(struct step *steps, size_t count, const char *title, enum origin from) {
 	if (count == 0) {
@@ -341,7 +323,6 @@ static void start(struct step *steps, size_t count, const char *title, enum orig
 		job_what[0] = '\0';
 	}
 	if (job_start(steps, count, task)) {
-		sync_watch();
 		if (first) {
 			timer_set(TIMER_PROGRESS, progress_after_ms);
 		}
@@ -402,40 +383,51 @@ static void clipboard_put(bool cut) {
 		free(indexes);
 		return;
 	}
-	char *gnome = strdup(cut ? "cut" : "copy"), *uris = strdup(""), *plain = strdup("");
-	for (size_t i = 0; i < count; i++) {
+	/* Written as streams: there may be very many names. */
+	char *text[3] = {0};
+	size_t length[3] = {0};
+	FILE *stream[3];
+	bool open = true;
+	for (int i = 0; i < 3; i++) {
+		stream[i] = open_memstream(&text[i], &length[i]);
+		open = open && stream[i] != NULL;
+	}
+	FILE *gnome = stream[0], *uris = stream[1], *plain = stream[2];
+	if (open) {
+		fputs(cut ? "cut" : "copy", gnome);
+	}
+	for (size_t i = 0, put = 0; open && i < count; i++) {
 		char *path = entry_path(&view->folder, &view->folder.entries[indexes[i]]);
 		char *uri = path != NULL ? uri_of(path) : NULL;
 		if (uri != NULL) {
-			char *next_gnome = NULL, *next_uris = NULL, *next_plain = NULL;
-			if (asprintf(&next_gnome, "%s\n%s", gnome, uri) >= 0 &&
-					asprintf(&next_uris, "%s%s\r\n", uris, uri) >= 0 &&
-					asprintf(&next_plain, "%s%s%s", plain, i > 0 ? "\n" : "", path) >= 0) {
-				free(gnome);
-				free(uris);
-				free(plain);
-				gnome = next_gnome;
-				uris = next_uris;
-				plain = next_plain;
-			} else {
-				free(next_gnome);
-				free(next_uris);
-				free(next_plain);
-			}
+			fprintf(gnome, "\n%s", uri);
+			fprintf(uris, "%s\r\n", uri);
+			fprintf(plain, "%s%s", put++ > 0 ? "\n" : "", path);
 		}
 		free(uri);
 		free(path);
 	}
+	for (int i = 0; i < 3; i++) {
+		open = stream[i] != NULL && fclose(stream[i]) == 0 && open;
+	}
+	if (!open) {
+		for (int i = 0; i < 3; i++) {
+			free(text[i]);
+		}
+		free(indexes);
+		message_set("Not enough memory to copy that many");
+		return;
+	}
 	struct win_mime types[] = {
-		{gnome_type, gnome},
-		{uri_type, uris},
-		{"text/plain;charset=utf-8", plain},
+		{gnome_type, text[0]},
+		{uri_type, text[1]},
+		{"text/plain;charset=utf-8", text[2]},
 	};
 	win_clipboard_set(types, sizeof(types) / sizeof(types[0]));
 	say("%s %zu", cut ? "cut" : "copy", count);
-	free(gnome);
-	free(uris);
-	free(plain);
+	for (int i = 0; i < 3; i++) {
+		free(text[i]);
+	}
 	free(indexes);
 	message_set("%zu item%s %s", count, count == 1 ? "" : "s", cut ? "cut" : "copied");
 }
