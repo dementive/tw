@@ -857,7 +857,7 @@ static void tab_open(const char *path, bool switch_to) {
 
 static void tab_close(int index) {
 	if (tab_count == 1) {
-		win_quit();
+		actions_close();
 		return;
 	}
 	view_close(&tabs[index]);
@@ -1109,7 +1109,7 @@ void act(enum action action) {
 		win_redraw();
 		break;
 	case ACTION_CLOSE:
-		win_quit();
+		actions_close();
 		break;
 	case ACTION_CLOSE_TAB:
 		tab_close(tab_current);
@@ -1310,7 +1310,8 @@ static void direction_keys(xkb_keysym_t *sym, const char **text, unsigned *mods)
 
 static void key(xkb_keysym_t sym, const char *text, unsigned mods) {
 	direction_keys(&sym, &text, &mods);
-	if (quick_is_open()) {
+	/* A question, asked over Quick Look too, takes the keys first. */
+	if (quick_is_open() && !actions_modal()) {
 		quick_key(sym, text, mods);
 		return;
 	}
@@ -1520,7 +1521,7 @@ static void click_side(int y) {
 }
 
 static void button(int x, int y, uint32_t which, bool pressed, unsigned mods) {
-	if (quick_is_open()) {
+	if (quick_is_open() && !actions_modal()) {
 		if (x >= view_area.x && y >= view_area.y && y < view_area.y + view_area.height) {
 			quick_button(x, y, which, pressed, mods);
 			return;
@@ -1651,7 +1652,8 @@ static void motion(int x, int y, unsigned mods) {
 		win_cursor(WIN_CURSOR_DEFAULT);
 		return;
 	}
-	if (quick_is_open() && x >= view_area.x && y >= view_area.y && y < view_area.y + view_area.height) {
+	if (quick_is_open() && !actions_modal() && x >= view_area.x && y >= view_area.y &&
+			y < view_area.y + view_area.height) {
 		quick_motion(x, y, mods);
 		return;
 	}
@@ -1746,6 +1748,7 @@ static const struct win_app app = {
 	.motion = motion,
 	.scroll = scroll,
 	.timer = timer,
+	.closed = actions_close,
 };
 
 int main(int argc, char **argv) {

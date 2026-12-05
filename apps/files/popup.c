@@ -328,6 +328,9 @@ int menu_key(xkb_keysym_t sym, bool *used) {
 
 static struct dialog current;
 static bool dialog_open_now;
+/* Those a later question came over, to be back when it is answered. */
+static struct dialog behind[4];
+static size_t behind_count;
 
 static void dialog_release(struct dialog *dialog) {
 	free(dialog->title);
@@ -337,8 +340,20 @@ static void dialog_release(struct dialog *dialog) {
 	}
 }
 
+/* What was under the dialog that has gone is the dialog again. */
+static void dialog_back(void) {
+	dialog_open_now = behind_count > 0;
+	current = dialog_open_now ? behind[--behind_count] : (struct dialog){0};
+}
+
 void dialog_open(const struct dialog *dialog) {
-	dialog_close();
+	if (dialog_open_now) {
+		if (behind_count == sizeof(behind) / sizeof(behind[0])) {
+			dialog_release(&current);
+		} else {
+			behind[behind_count++] = current;
+		}
+	}
 	current = *dialog;
 	current.edit = dialog->edit;
 	dialog_open_now = true;
@@ -351,15 +366,7 @@ bool dialog_is_open(void) {
 void dialog_close(void) {
 	if (dialog_open_now) {
 		dialog_release(&current);
-		current = (struct dialog){0};
-		dialog_open_now = false;
-	}
-}
-
-void dialog_set_text(const char *text) {
-	if (dialog_open_now) {
-		free(current.text);
-		current.text = strdup(text);
+		dialog_back();
 	}
 }
 
@@ -476,8 +483,7 @@ void dialog_draw(int window_width, int window_height) {
 static void dialog_finish(int button) {
 	struct dialog finished = current;
 	char *text = strdup(finished.edit.text);
-	current = (struct dialog){0};
-	dialog_open_now = false;
+	dialog_back();
 	if (finished.done != NULL) {
 		finished.done(button, text != NULL ? text : "", finished.data);
 	}

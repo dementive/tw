@@ -27,7 +27,7 @@ files() {
 	shift
 	env XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 PATH="$bin_dir" \
 		HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_DATA_HOME="$home/.local/share" \
-		TW_MOUNTINFO="$run_dir/mountinfo" \
+		TW_MOUNTINFO="$run_dir/mountinfo" TW_FILES_JOB_GATE="${job_gate:-}" \
 		"$files_bin" -d "$@" >"$run_dir/$name.log" 2>&1 &
 	files_pid=$!
 	client_pids="$client_pids $files_pid"
@@ -745,9 +745,122 @@ sleep 1
 kill "$ahead_pid" 2>/dev/null || true
 wait "$ahead_pid" 2>/dev/null || true
 
+# --- Jobs, one behind another ----------------------------------------------------
+# Their work waits for the gate (TW_FILES_JOB_GATE) to be there, so that what
+# happens while a copy runs can be seen.
+jobs=$home/jobs
+gate=$run_dir/gate
+mkdir -p "$jobs/into"
+printf 'a\n' >"$jobs/a.txt"
+printf 'theirs\n' >"$jobs/into/a.txt"
+: >"$gate"
+job_gate=$gate
+gone() { ! kill -0 "$1" 2>/dev/null; }
+# jobs_window <name>: a window on $jobs with a.txt copied.
+jobs_window() {
+	files "$1" "$jobs"
+	expect_said "$1" "go $jobs" "the folder for the jobs"
+	press a period
+	expect_said "$1" "select a.txt" "a.txt to be selected"
+	press ctrl+c
+	expect_said "$1" "copy 1" "a.txt to be copied"
+}
+
+# Each job knows what it is: with a paste waiting behind an Undo, the Undo is
+# still an undo when it ends, and Ctrl+Z after both undoes the paste and then
+# what was done before.
+jobs_window j1
+press ctrl+v
+wait_until "the first copy" exists "$jobs/a (copy 1).txt"
+sleep 0.4
+press ctrl+v
+wait_until "the second copy" exists "$jobs/a (copy 2).txt"
+sleep 0.4
+rm "$gate"
+at=$(mark j1)
+press ctrl+z ctrl+v
+expect_after j1 "$at" "card Undoing, 1 waiting" "the card to name the job running and say that one waits"
+: >"$gate"
+wait_until "the second copy to be undone" absent "$jobs/a (copy 2).txt"
+wait_until "the third copy" exists "$jobs/a (copy 3).txt"
+sleep 0.4
+press ctrl+z
+wait_until "Ctrl+Z to undo the paste" absent "$jobs/a (copy 3).txt"
+sleep 0.4
+press ctrl+z
+wait_until "Ctrl+Z again to undo the copy before" absent "$jobs/a (copy 1).txt"
+absent "$jobs/a (copy 2).txt" || fail "Ctrl+Z redid what had been undone instead"
+
+# Closing the window while a job runs asks first. Kept open, it stays; asked
+# again, it closes by itself when the work is done.
+sleep 0.3
+rm "$gate"
+press ctrl+v super+q
+expect_said j1 "close asked" "closing during a copy to ask"
+press Return
+sleep 0.3
+! gone "$files_pid" || fail "the window closed although it was to stay open"
+at=$(mark j1)
+press super+q
+expect_after j1 "$at" "close asked" "closing to ask again"
+: >"$gate"
+wait_until "the window to close once the copy is done" gone "$files_pid"
+exists "$jobs/a (copy 1).txt" || fail "the copy was not finished"
+# Or the work is stopped and the window closed at once. (Super+Q is the
+# compositor asking the window to close, Ctrl+Q the window's own key.)
+jobs_window j2
+rm "$gate"
+press ctrl+v ctrl+q
+expect_said j2 "close asked" "closing during a copy to ask"
+press Tab Return
+wait_until "the window to close with the work stopped" gone "$files_pid"
+: >"$gate"
+sleep 0.5
+absent "$jobs/a (copy 2).txt" || fail "a copy that was stopped went on"
+
+# A question that comes while another is asked does not take its place.
+jobs_window j3
+press Escape Escape i n
+expect_said j3 "select into" "the folder to be selected"
+at=$(mark j3)
+press Return
+expect_after j3 "$at" "go $jobs/into" "the folder to be entered"
+rm "$gate"
+press ctrl+v ctrl+shift+n
+: >"$gate"
+expect_said j3 "conflict a.txt" "the job to ask about the name taken"
+at=$(mark j3)
+press Return
+expect_after j3 "$at" "conflict answered 0" "Return to skip it"
+press ctrl+a m m m Return
+expect_after j3 "$at" "mkdir mmm" "the New Folder question to be there still"
+wait_until "the folder" exists "$jobs/into/mmm"
+# Nor does closing the window take the place of the job's question.
+sleep 0.4
+at=$(mark j3)
+press ctrl+v
+expect_after j3 "$at" "conflict a.txt" "pasting to ask again"
+press super+q
+expect_after j3 "$at" "close asked" "closing to ask over it"
+press Return Return
+expect_after j3 "$at" "conflict answered 0" "the job's question to come back"
+# A question asked while Quick Look is open is answered by the keys.
+sleep 0.4
+rm "$gate"
+press ctrl+v
+press Escape Escape a period space
+expect_said j3 "quick frame" "Quick Look to show the file"
+at=$(mark j3)
+: >"$gate"
+expect_after j3 "$at" "conflict a.txt" "the job to ask over Quick Look"
+press Return
+expect_after j3 "$at" "conflict answered 0" "Return to answer it"
+press Escape
+unset job_gate
+
 kill "$files_pid" 2>/dev/null || true
 wait "$files_pid" 2>/dev/null || true
-if grep -q 'Sanitizer\|runtime error' "$run_dir/fm.log" "$run_dir/ops.log" "$run_dir/thumbs.log"; then
+if grep -q 'Sanitizer\|runtime error' "$run_dir/fm.log" "$run_dir/ops.log" "$run_dir/thumbs.log" "$run_dir"/j[0-9].log; then
 	fail "sanitizer report in tw-files"
 fi
 stop_tw

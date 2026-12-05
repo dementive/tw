@@ -440,8 +440,17 @@ static void on_error(const char *what, const char *why) {
 	errors++;
 }
 
-static void on_finished(bool cancelled, struct step *done, size_t done_count, struct step *undo,
-		size_t undo_count) {
+static void *finished_owner, *dropped_owner;
+static int dropped_count;
+
+static void on_dropped(void *owner) {
+	dropped_owner = owner;
+	dropped_count++;
+}
+
+static void on_finished(void *owner, bool cancelled, struct step *done, size_t done_count,
+		struct step *undo, size_t undo_count) {
+	finished_owner = owner;
 	job_over = true;
 	jobs_over++;
 	job_cancelled = cancelled;
@@ -453,13 +462,25 @@ static void on_finished(bool cancelled, struct step *done, size_t done_count, st
 	job_undo_count = undo_count;
 }
 
+/* Reads from the jobs until `over` of them have ended. */
+static void finish_jobs(int over) {
+	for (int tries = 0; jobs_over < over && tries < 500; tries++) {
+		struct pollfd wait = {job_fd(), POLLIN, 0};
+		if (wait.fd >= 0) {
+			poll(&wait, 1, 20);
+		}
+		job_ready();
+	}
+}
+
 /* Runs steps to the end. */
 static void run(struct step *steps, size_t count) {
-	static const struct job_events events = {on_progress, on_conflict, on_error, on_finished};
+	static const struct job_events events = {on_progress, on_conflict, on_error, on_finished,
+		on_dropped};
 	job_events_set(&events);
 	job_over = false;
 	conflicts = errors = 0;
-	CHECK(job_start(steps, count));
+	CHECK(job_start(steps, count, NULL));
 	for (int tries = 0; !job_over && tries < 500; tries++) {
 		struct pollfd wait = {job_fd(), POLLIN, 0};
 		if (wait.fd >= 0) {
@@ -728,8 +749,8 @@ static void jobs(void) {
 	touch(a, "q1", "1");
 	touch(a, "q2", "2");
 	jobs_over = 0;
-	CHECK(job_start(one(STEP_DELETE, q1, NULL), 1));
-	CHECK(job_start(one(STEP_DELETE, q2, NULL), 1));
+	CHECK(job_start(one(STEP_DELETE, q1, NULL), 1, NULL));
+	CHECK(job_start(one(STEP_DELETE, q2, NULL), 1, NULL));
 	for (int tries = 0; job_busy() && tries < 500; tries++) {
 		struct pollfd wait = {job_fd(), POLLIN, 0};
 		if (wait.fd >= 0) {
@@ -738,6 +759,37 @@ static void jobs(void) {
 		job_ready();
 	}
 	CHECK(!job_busy() && jobs_over == 2 && !exists(q1) && !exists(q2));
+	/* Each is known by what it was started with; the one running can be ended
+	 * alone, and those waiting go on. The gate holds the work back. */
+	char gate[1100];
+	snprintf(gate, sizeof(gate), "%s/gate", root);
+	setenv("TW_FILES_JOB_GATE", gate, 1);
+	touch(a, "q1", "1");
+	touch(a, "q2", "2");
+	int first, second;
+	jobs_over = 0;
+	CHECK(job_start(one(STEP_DELETE, q1, NULL), 1, &first));
+	CHECK(job_start(one(STEP_DELETE, q2, NULL), 1, &second));
+	CHECK(job_owner() == &first && job_waiting() == 1);
+	job_cancel();
+	finish_jobs(1);
+	CHECK(jobs_over == 1 && finished_owner == &first && job_cancelled && exists(q1));
+	CHECK(job_owner() == &second && job_waiting() == 0);
+	touch(root, "gate", "");
+	finish_jobs(2);
+	CHECK(!job_busy() && jobs_over == 2 && finished_owner == &second && !job_cancelled && !exists(q2));
+	/* All of them ended: each owner is handed back at once. */
+	unlink(gate);
+	touch(a, "q2", "2");
+	CHECK(job_start(one(STEP_DELETE, q1, NULL), 1, &first));
+	CHECK(job_start(one(STEP_DELETE, q2, NULL), 1, &second));
+	dropped_owner = NULL;
+	dropped_count = 0;
+	job_cancel_all();
+	CHECK(dropped_count == 2 && dropped_owner == &first && job_waiting() == 0);
+	finish_jobs(3);
+	CHECK(!job_busy() && finished_owner == NULL && exists(q1) && exists(q2));
+	unsetenv("TW_FILES_JOB_GATE");
 
 	steps_free(job_done, job_done_count);
 	steps_free(job_undo, job_undo_count);

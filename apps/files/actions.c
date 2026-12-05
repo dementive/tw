@@ -95,9 +95,13 @@ enum origin {
 	ORIGIN_UNDO,
 	ORIGIN_REDO,
 };
-static enum origin origin;
-static const char *job_title = "";
+/* What a job is, kept with it (ops.h) however many wait. */
+struct task {
+	const char *title;
+	enum origin origin;
+};
 static bool card_shown;
+static bool leaving;          /* the window is to close once the jobs are done */
 static long long job_bytes, job_total;
 static char job_what[256];
 static int job_errors;
@@ -135,9 +139,24 @@ static void on_progress(long long done, long long all, const char *what) {
 	}
 }
 
+static const char *job_title(void) {
+	const struct task *task = job_owner();
+	return task != NULL ? task->title : "";
+}
+
+/* What the card calls the job running, and how many wait behind it. */
+static void job_heading(char *text, size_t size) {
+	if (job_waiting() > 0) {
+		snprintf(text, size, "%s, %zu waiting", job_title(), job_waiting());
+	} else {
+		snprintf(text, size, "%s", job_title());
+	}
+}
+
 static void conflict_done(int button, const char *text, void *data) {
 	(void)text;
 	(void)data;
+	say("conflict answered %d", button);
 	static const enum answer answers[] = {ANSWER_SKIP, ANSWER_SKIP_ALL, ANSWER_KEEP_BOTH,
 		ANSWER_REPLACE, ANSWER_REPLACE_ALL, ANSWER_CANCEL};
 	job_answer(answers[button]);
@@ -148,11 +167,12 @@ static void on_conflict(const char *source, const char *target, bool folder) {
 	if (asprintf(&text, folder ? "This folder already contains a folder named \"%s\".\nDo you want to merge "
 			"into it, replacing the files that have the same names?" :
 			"This folder already contains a file named \"%s\".\nDo you want to replace it with the one "
-			"you are %s?", path_base(target), job_title[0] == 'M' ? "moving" : "copying") < 0) {
+			"you are %s?", path_base(target), job_title()[0] == 'M' ? "moving" : "copying") < 0) {
 		job_answer(ANSWER_SKIP);
 		return;
 	}
 	(void)source;
+	say("conflict %s", path_base(target));
 	struct dialog dialog = {
 		.title = strdup(folder ? "Folder Conflict" : "File Conflict"),
 		.text = text,
@@ -202,10 +222,30 @@ static void select_after_collect(const struct step *done, size_t count) {
 	}
 }
 
-static void on_finished(bool cancelled, struct step *done, size_t done_count, struct step *undo,
-		size_t undo_count) {
-	card_shown = false;
-	timer_set(TIMER_PROGRESS, 0);
+/* The last job of those the window was waiting for before it closes. */
+static void leave_if_done(void) {
+	if (leaving && !job_busy()) {
+		win_quit();
+	}
+}
+
+static void on_dropped(void *owner) {
+	free(owner);
+	leave_if_done();
+}
+
+static void on_finished(void *owner, bool cancelled, struct step *done, size_t done_count,
+		struct step *undo, size_t undo_count) {
+	struct task *task = owner;
+	enum origin origin = task != NULL ? task->origin : ORIGIN_ACTION;
+	free(task);
+	/* One waiting behind it goes on, and the card with it. */
+	card_shown = card_shown && job_waiting() > 0;
+	job_bytes = job_total = 0;
+	job_what[0] = '\0';
+	if (job_waiting() == 0) {
+		timer_set(TIMER_PROGRESS, 0);
+	}
 	select_after_collect(done, done_count);
 	/* What undoes it goes the other way from the one it came from. */
 	if (done_count > 0) {
@@ -221,7 +261,6 @@ static void on_finished(bool cancelled, struct step *done, size_t done_count, st
 	}
 	steps_free(undo, undo_count);
 	steps_free(done, done_count);
-	origin = ORIGIN_ACTION;
 	if (cancelled) {
 		message_set("Cancelled");
 	} else if (job_errors > 0) {
@@ -244,6 +283,7 @@ static void on_finished(bool cancelled, struct step *done, size_t done_count, st
 		}
 	}
 	win_redraw();
+	leave_if_done();
 }
 
 static const struct job_events job_callbacks = {
@@ -251,6 +291,7 @@ static const struct job_events job_callbacks = {
 	.conflict = on_conflict,
 	.error = on_error,
 	.finished = on_finished,
+	.dropped = on_dropped,
 };
 
 void actions_init(void) {
@@ -260,7 +301,8 @@ void actions_init(void) {
 static void menus_exit(void);
 
 void actions_exit(void) {
-	job_cancel();
+	leaving = false;
+	job_cancel_all();
 	history_clear(&undoable);
 	history_clear(&redoable);
 	for (size_t i = 0; i < select_after_count; i++) {
@@ -269,7 +311,9 @@ void actions_exit(void) {
 	free(select_after);
 	select_after = NULL;
 	menu_close();
-	dialog_close();
+	while (dialog_is_open()) {
+		dialog_close();
+	}
 	picker_close();
 	menus_exit();
 }
@@ -285,16 +329,64 @@ static void start(struct step *steps, size_t count, const char *title, enum orig
 		free(steps);
 		return;
 	}
-	origin = from;
-	job_title = title;
-	job_bytes = job_total = 0;
-	job_what[0] = '\0';
-	if (job_start(steps, count)) {
+	struct task *task = malloc(sizeof(*task));
+	if (task == NULL) {
+		steps_free(steps, count);
+		return;
+	}
+	*task = (struct task){title, from};
+	bool first = !job_busy();
+	if (first) {
+		job_bytes = job_total = 0;
+		job_what[0] = '\0';
+	}
+	if (job_start(steps, count, task)) {
 		sync_watch();
-		timer_set(TIMER_PROGRESS, progress_after_ms);
+		if (first) {
+			timer_set(TIMER_PROGRESS, progress_after_ms);
+		}
+		win_redraw();
 	} else {
+		free(task);
 		message_set("Could not start: %s", strerror(errno));
 	}
+}
+
+static void close_answered(int button, const char *text, void *data) {
+	(void)text;
+	(void)data;
+	if (button == 1) {
+		leaving = false;
+		job_cancel_all();
+		win_quit();
+	} else {
+		leaving = false;
+	}
+}
+
+void actions_close(void) {
+	if (!job_busy()) {
+		win_quit();
+		return;
+	}
+	say("close asked");
+	if (leaving) {
+		return; /* asked already */
+	}
+	leaving = true;
+	menu_close();
+	picker_close();
+	struct dialog dialog = {
+		.title = strdup("Still Working"),
+		.text = strdup("Closing now would leave the work half done. If it ends while this is asked, "
+			"the window closes by itself."),
+		.buttons = {strdup("Keep Open"), strdup("Stop and Close")},
+		.focus = 0,
+		.cancel = 0,
+		.done = close_answered,
+	};
+	dialog_open(&dialog);
+	win_redraw();
 }
 
 static struct step *steps_new(size_t count) {
@@ -1535,6 +1627,9 @@ bool actions_motion(int x, int y) {
 void actions_timer(enum timer which) {
 	if (which == TIMER_PROGRESS && job_busy()) {
 		card_shown = true;
+		char heading[128];
+		job_heading(heading, sizeof(heading));
+		say("card %s", heading);
 		win_redraw();
 	}
 }
@@ -1549,7 +1644,9 @@ void actions_draw(void) {
 		card.y = height - status_height - card.h - 14;
 		ui_round(card.x - 1, card.y - 1, card.w + 2, card.h + 2, 9, colour_line, 255);
 		ui_round(card.x, card.y, card.w, card.h, 8, colour_toolbar, 255);
-		ui_text(card.x + 14, card.y + 10, job_title, card.w - 28, colour_text);
+		char heading[128];
+		job_heading(heading, sizeof(heading));
+		ui_text(card.x + 14, card.y + 10, heading, card.w - 28, colour_text);
 		ui_text(card.x + 14, card.y + 10 + line, job_what, card.w - 28, colour_dim);
 		int bar_y = card.y + 10 + 2 * line + 8;
 		ui_round(card.x + 14, bar_y, card.w - 28 - 70, 6, 3, colour_field, 255);

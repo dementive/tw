@@ -61,6 +61,8 @@ extern int pointer_x, pointer_y;
 
 void actions_init(void);
 void actions_exit(void);
+/* Closes the window, asking first while a job is not done. */
+void actions_close(void);
 /* The folder shown has been read again. */
 void actions_reloaded(void);
 /* True while a menu, a dialog or a rename takes the keys and the mouse. */

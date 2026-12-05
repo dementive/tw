@@ -1410,7 +1410,18 @@ so nothing a big copy does stops the window, and there are no threads. The
 child tells the window what it did on a pipe (progress at most every 100 ms,
 each step done, errors) and asks when a name is taken (Skip, Skip All, Keep
 Both, Replace, Replace All, Cancel) and waits for the answer; SIGTERM
-cancels. One job runs at a time, the others wait their turn (eight at most).
+cancels. One job runs at a time, the others wait their turn (eight at most),
+each started with an owner of its own that comes back with it: what the card
+calls it, and whether it was an action, an Undo or a Redo. The card says how
+many wait; its Cancel and Escape end the one running and the next goes on.
+Closing the window while any is left asks first (Keep Open, Stop and Close),
+and the window closes by itself if the work ends while it asks. A question
+that comes while another is on the screen goes over it, and the other is
+back once it is answered; questions take the keys and clicks before Quick
+Look does. The child ignores `SIGPIPE`, so that a window that has gone is a
+failed write and a half-copied file is still taken away. With
+`$TW_FILES_JOB_GATE` naming a file, a job's work waits until it is there:
+the tests hold jobs with it.
 A file is copied to a temporary name beside the target and renamed over it,
 so a copy cut short leaves nothing and a replaced file is replaced only by a
 whole one; where the filesystem can share the blocks (`FICLONE`) no bytes

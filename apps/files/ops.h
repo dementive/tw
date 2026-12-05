@@ -54,25 +54,35 @@ struct job_events {
 	void (*conflict)(const char *source, const char *target, bool folder);
 	/* A step failed; the job goes on with the next. */
 	void (*error)(const char *what, const char *why);
-	/* The job is over. `done` are the steps as done and `undo` those that
-	 * undo them (in the order to run them); both are the callee's to free
-	 * with steps_free(). */
-	void (*finished)(bool cancelled, struct step *done, size_t done_count, struct step *undo,
-		size_t undo_count);
+	/* The job started with `owner` is over. `done` are the steps as done and
+	 * `undo` those that undo them (in the order to run them); both are the
+	 * callee's to free with steps_free(), and the owner is its again. */
+	void (*finished)(void *owner, bool cancelled, struct step *done, size_t done_count,
+		struct step *undo, size_t undo_count);
+	/* A job that is not going to run: the owner is the callee's again. May be
+	 * NULL where there is nothing to let go of. */
+	void (*dropped)(void *owner);
 };
 
 void job_events_set(const struct job_events *events);
 /* Starts the steps, which it takes over, or queues them behind the one
- * running. False if no process can be made. */
-bool job_start(struct step *steps, size_t count);
+ * running; `owner` is whatever the caller knows the job by. False if no
+ * process can be made or too many wait: the owner is then the caller's still. */
+bool job_start(struct step *steps, size_t count, void *owner);
 /* True while a job runs or waits. */
 bool job_busy(void);
+/* The owner of the job running, or NULL, and how many wait behind it. */
+void *job_owner(void);
+size_t job_waiting(void);
 /* The pipe to watch, or -1; call job_ready() when it can be read. */
 int job_fd(void);
 void job_ready(void);
 void job_answer(enum answer answer);
-/* Ends the job running and drops those waiting. */
+/* Ends the job running; those waiting go on. */
 void job_cancel(void);
+/* Ends the job running and drops those waiting, for one about to leave: their
+ * owners are handed to `dropped` at once. */
+void job_cancel_all(void);
 
 /* A step with its strings copied (NULL ones stay NULL). */
 struct step step_make(enum step_kind kind, const char *a, const char *b, const char *c);

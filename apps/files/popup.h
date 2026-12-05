@@ -74,17 +74,16 @@ struct dialog {
 	int button_x[6], button_width[6], button_y, button_height;
 };
 
-/* Opens a dialog; the structure is copied and its strings taken over. */
+/* Opens a dialog; the structure is copied and its strings taken over. One open
+ * already is asked again once this one has gone. */
 void dialog_open(const struct dialog *dialog);
 bool dialog_is_open(void);
-void dialog_close(void);
+void dialog_close(void); /* the one shown, unanswered */
 /* Redraws over what is below, dimmed. */
 void dialog_draw(int window_width, int window_height);
 /* Keys and clicks; each says whether the dialog is to be drawn again. */
 bool dialog_key(xkb_keysym_t sym, const char *text, unsigned mods);
 bool dialog_click(int x, int y);
-/* Changes the text of the open dialog (progress of a long thing, say). */
-void dialog_set_text(const char *text);
 
 /* --- A list to pick from ------------------------------------------------------- */
 

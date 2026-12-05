@@ -87,7 +87,8 @@ Refactors:
 
 - [x] Entries keep an identity: a reload is a merge that keeps selection,
       cursor, anchor, rename, rubber band, thumbnails and Quick Look's list
-- [ ] A job is an object owning its pipes, title, origin, card and questions
+- [x] A job keeps its own title and origin however many wait (the pipes stay
+      one set: one runs at a time)
 - [ ] Trash, `statvfs`, counts and bookmarks are probed off the main loop
 - [ ] The view is passed, not a global
 
@@ -96,9 +97,8 @@ Bugs:
 - [x] A reload breaks renaming in place: the field goes, keys still reach it
 - [x] Every folder entered is read twice (`IN_IGNORED`, `files.c:139`)
 - [x] The cursor is lost after a delete
-- [ ] Queued jobs are invisible, and take the running one's title and origin
-      (`actions.c:205-298`)
-- [ ] Closing the window cancels a copy without asking (`actions.c:262`)
+- [x] Queued jobs are invisible, and take the running one's title and origin
+- [x] Closing the window cancels a copy without asking
 - [ ] Freezes: dead mounts (`files.c:203`), `statvfs` on every redraw
       (`files.c:721`), copying thousands of names (`actions.c:313`),
       bookmarks at startup (`files.c:329`)
@@ -125,8 +125,8 @@ Bugs:
       (`ops.c:510`)
 - [x] Saving over a linked `mimeapps.list` or bookmarks file replaces the
       link (`apps.c:372`, `bookmarks.c:92`)
-- [ ] A conflict question cannot be answered by keyboard under Quick Look, and
-      a second question replaces the first (`files.c:1333`, `popup.c:340`)
+- [x] A conflict question cannot be answered by keyboard under Quick Look, and
+      a second question replaces the first
 
 ## 6. tw-view
 

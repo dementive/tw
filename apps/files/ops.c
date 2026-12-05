@@ -714,6 +714,15 @@ static void step_run(const struct step *step) {
 static void child_run(const struct step *steps, size_t count) {
 	struct sigaction action = {.sa_handler = on_term};
 	sigaction(SIGTERM, &action, NULL);
+	/* A window that has gone is a write that fails, which stops the work with
+	 * time to take away what was half copied; the signal would not. */
+	signal(SIGPIPE, SIG_IGN);
+	/* For the tests: the work waits for this file, so that what happens while a
+	 * job runs can be seen. */
+	const char *gate = getenv("TW_FILES_JOB_GATE");
+	while (gate != NULL && gate[0] != '\0' && !stopped && access(gate, F_OK) != 0) {
+		usleep(10000);
+	}
 	for (size_t i = 0; i < count; i++) {
 		if (steps[i].kind == STEP_COPY) {
 			total += tree_size(steps[i].a);
@@ -735,9 +744,11 @@ static char *pending;
 static size_t pending_length;
 static struct step *started;
 static size_t started_count;
+static void *running_owner;
 static struct {
 	struct step *steps;
 	size_t count;
+	void *owner;
 } queue[8];
 static size_t queued;
 
@@ -790,21 +801,47 @@ static bool launch(struct step *steps, size_t count) {
 	return true;
 }
 
-bool job_start(struct step *steps, size_t count) {
-	if (child_pid == 0) {
+bool job_start(struct step *steps, size_t count, void *owner) {
+	if (child_pid == 0 && queued == 0) {
 		if (!launch(steps, count)) {
 			steps_free(steps, count);
 			return false;
 		}
+		running_owner = owner;
 		return true;
 	}
 	if (queued == sizeof(queue) / sizeof(queue[0])) {
 		steps_free(steps, count);
+		errno = EBUSY;
 		return false;
 	}
 	queue[queued].steps = steps;
-	queue[queued++].count = count;
+	queue[queued].count = count;
+	queue[queued++].owner = owner;
 	return true;
+}
+
+static void drop(void *owner) {
+	if (owner != NULL && events.dropped != NULL) {
+		events.dropped(owner);
+	}
+}
+
+/* Starts the first of those waiting that will start. */
+static void next_start(void) {
+	while (queued > 0 && child_pid == 0) {
+		struct step *steps = queue[0].steps;
+		size_t count = queue[0].count;
+		void *owner = queue[0].owner;
+		memmove(&queue[0], &queue[1], (queued - 1) * sizeof(queue[0]));
+		queued--;
+		if (launch(steps, count)) {
+			running_owner = owner;
+		} else {
+			steps_free(steps, count);
+			drop(owner);
+		}
+	}
 }
 
 /* Undo steps for what was done, in the order to run them. */
@@ -879,24 +916,18 @@ static void job_end(bool cancelled) {
 	finished_count = 0;
 	size_t undo_n = 0;
 	struct step *undo = inverse(done, done_n, &undo_n);
+	void *owner = running_owner;
+	running_owner = NULL;
 	/* The job's resources are released before the window hears of it, so
 	 * that it may start another from there. */
 	finish();
 	if (events.finished != NULL) {
-		events.finished(cancelled, done, done_n, undo, undo_n);
+		events.finished(owner, cancelled, done, done_n, undo, undo_n);
 	} else {
 		steps_free(done, done_n);
 		steps_free(undo, undo_n);
 	}
-	if (queued > 0 && child_pid == 0) {
-		struct step *next = queue[0].steps;
-		size_t next_count = queue[0].count;
-		memmove(&queue[0], &queue[1], (queued - 1) * sizeof(queue[0]));
-		queued--;
-		if (!launch(next, next_count)) {
-			steps_free(next, next_count);
-		}
-	}
+	next_start();
 }
 
 /* One line from the child. */
@@ -1019,13 +1050,28 @@ void job_answer(enum answer answer) {
 }
 
 void job_cancel(void) {
-	for (size_t i = 0; i < queued; i++) {
-		steps_free(queue[i].steps, queue[i].count);
-	}
-	queued = 0;
 	if (child_pid != 0) {
 		kill(child_pid, SIGTERM);
 		/* A child waiting for an answer is told to stop too. */
 		job_answer(ANSWER_CANCEL);
 	}
+}
+
+void job_cancel_all(void) {
+	while (queued > 0) {
+		queued--;
+		steps_free(queue[queued].steps, queue[queued].count);
+		drop(queue[queued].owner);
+	}
+	job_cancel();
+	drop(running_owner);
+	running_owner = NULL;
+}
+
+void *job_owner(void) {
+	return running_owner;
+}
+
+size_t job_waiting(void) {
+	return queued;
 }
