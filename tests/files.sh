@@ -553,8 +553,11 @@ grep -q -- "--working-directory $work" "$run_dir/term-ran" || fail "Alt+T did no
 # window, arrows go through the folder's files and the selection follows,
 # Escape ends it, and no viewer is left running.
 viewers() {
+	# This test's own: the tests of the viewer run beside this one.
 	for entry in /proc/[0-9]*; do
-		[ "$(cat "$entry/comm" 2>/dev/null)" = tw-view ] && echo "$entry"
+		[ "$(cat "$entry/comm" 2>/dev/null)" = tw-view ] &&
+			tr '\0' '\n' 2>/dev/null <"$entry/environ" | grep -qx "XDG_RUNTIME_DIR=$run_dir" &&
+			echo "$entry"
 	done
 }
 printf 'line one\nline two\n' >"$work/zz-first.txt"

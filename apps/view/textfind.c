@@ -115,7 +115,11 @@ static bool file_find(const struct text *t, size_t from, size_t to, bool backwar
 /* Going to the end of a large file, to a line far down it, or to what is looked for takes a while. It is
  * done in slices with the window answering between them, and a key or the wheel gives it up. A small file
  * is done within the first. */
-enum { work_slice_ms = 20, find_step = 1 << 18 };
+enum {
+	work_slice_ms = 20,
+	work_pieces_least = 16, /* done however long they take: a file of a few megabytes is never left half done */
+	find_step = 1 << 18,
+};
 
 void find_stop(struct text *t) {
 	if (t->work != WORK_NONE) {
@@ -169,8 +173,13 @@ static bool find_step_once(struct text *t) {
 		t->matched = true;
 		t->match = hit;
 		say("found %zu", hit);
-		t->work = WORK_REVEAL;
-		t->work_goal = hit;
+		if (!t->hex && !t->complete && t->scanned <= hit) {
+			t->work = WORK_REVEAL; /* the line it is on is yet to be read to */
+			t->work_goal = hit;
+			return true;
+		}
+		show_match(t); /* at once: what is found is not left to be given up */
+		return false;
 	} else if (over && !t->work_wrapped) {
 		t->work_wrapped = true; /* round to the other end */
 		t->work_at = t->work_backward ? t->size : 0;
@@ -203,7 +212,7 @@ static bool work_step(struct text *t, char *chunk) {
 	case WORK_FIND:
 		return find_step_once(t);
 	case WORK_REVEAL:
-		if (!t->hex && !t->complete && t->scanned <= t->work_goal) {
+		if (!t->complete && t->scanned <= t->work_goal) {
 			text_scan_chunk(t, chunk);
 			return true;
 		}
@@ -219,8 +228,11 @@ static void work_run(struct text *t) {
 	char *chunk = malloc(scan_chunk_size);
 	long long until = text_now_ms() + work_slice_ms;
 	bool more = chunk != NULL;
-	while (more && text_now_ms() < until) {
+	for (int pieces = 1; more; pieces++) {
 		more = work_step(t, chunk);
+		if (pieces >= work_pieces_least && text_now_ms() >= until) {
+			break;
+		}
 	}
 	free(chunk);
 	if (more) {
