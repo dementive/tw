@@ -1000,8 +1000,9 @@ void output_init(struct tw_server *server) {
 	server->float_tree = wlr_scene_tree_create(root);
 	server->popup_tree = wlr_scene_tree_create(root);
 	server->layer_trees[3] = wlr_scene_tree_create(root);
-	server->lock_tree = wlr_scene_tree_create(root);
+	/* What is dragged is drawn over everything but the lock. */
 	server->drag_icon_tree = wlr_scene_tree_create(root);
+	server->lock_tree = wlr_scene_tree_create(root);
 
 	server->new_output.notify = handle_new_output;
 	wl_signal_add(&server->backend->events.new_output, &server->new_output);

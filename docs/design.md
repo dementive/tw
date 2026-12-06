@@ -485,7 +485,9 @@ When the keyboard moves it ends any grab first: an open menu holds the
 keyboard and the pointer, and wlroots would otherwise keep them on the menu
 through the change, a lock included. A drag is the exception: it is ended
 only by a lock, so that a window opening during one does not make the user
-drop what they carry. While a drag lasts no surface has the keyboard and
+drop what they carry. `lock_enter()` ends it itself, and tells its program
+it was cancelled: the keyboard is nowhere during a drag and stays there
+until a lock screen comes, so `focus_update()` would see no change. While a drag lasts no surface has the keyboard and
 wlroots ignores a change, so when it ends (`handle_drag_destroy()`) the
 keyboard goes to whatever has the focus by then, and the pointer to what is
 under it. The surface that gets the keyboard is told no key is held, since
@@ -580,8 +582,8 @@ session are checked before it and unaffected.
 **Drag and drop.** A client starts a drag from a button press; tw lets it
 if the press was real (its serial) and the session is not locked, and
 wlroots' drag grab then tells each window the pointer passes over. The
-picture a client drags, if any, is in `drag_icon_tree`, the top of the
-scene, moved with the cursor. wlroots takes the picture's input region
+picture a client drags, if any, is in `drag_icon_tree`, over everything but
+the lock, moved with the cursor. wlroots takes the picture's input region
 away, so the hit test sees through it. Unlike a click, a drag follows the
 windows as the pointer focus does (`pointer_refocus()` runs for it with
 the button held): carried to another workspace, it is over what is there,

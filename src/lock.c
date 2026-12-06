@@ -18,6 +18,7 @@
  */
 #include <stdlib.h>
 #include <wlr/types/wlr_compositor.h>
+#include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_scene.h>
@@ -233,6 +234,16 @@ static void lock_enter(struct tw_server *server) {
 	}
 	lock_arrange(server);
 	wlr_scene_node_set_enabled(&server->lock_tree->node, true);
+	/* Whatever holds the keyboard or the pointer lets go: an open menu, a
+	 * drag. focus_update() ends them as it moves the keyboard, but during a
+	 * drag it is nowhere already, and may have nowhere to go yet. */
+	struct wlr_seat *seat = server->seat;
+	if (seat->drag != NULL && seat->drag->source != NULL) {
+		/* Its program hears that it was cancelled. */
+		wlr_data_source_destroy(seat->drag->source);
+	}
+	wlr_seat_keyboard_end_grab(seat);
+	wlr_seat_pointer_end_grab(seat);
 	focus_update(server);
 	strip_arrange(server);
 }

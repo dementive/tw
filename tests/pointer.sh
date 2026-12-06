@@ -291,6 +291,27 @@ expect_line drag "drag cancelled" "a drag let go over an empty workspace to come
 expect_keyboard drag leave "the keyboard to follow the focus once the drag is over"
 [ "$(grep -c '^drop$' "$run_dir/drop.log")" = 1 ] || fail "a drag let go over an empty workspace landed on a hidden window"
 
+# A lock ends a drag at once, locker or none yet, and the program dragging
+# hears that it came to nothing.
+press super+2
+start_client drag2 --drag
+expect_state drag2 "$on" "a window to drag from"
+pointer_to 300 100
+wait_until "the window under the pointer" \
+	last_line_matches drag2 pointer "pointer (enter|motion) 300 100"
+press down pause:300 "move:320,120:$screen_size" pause:2000 up &
+holder=$!
+expect_line drag2 "drag started" "a press to start a drag"
+start_client locker4 --lock
+expect_line locker4 locked "the session to lock with a drag under way"
+expect_line drag2 "drag cancelled" "the lock to end the drag"
+wait "$holder"
+press Return
+expect_line locker4 unlocked "the lock screen to unlock"
+press super+q
+expect_line drag2 closed "the window to close"
+press super+9
+
 # --- A bar's menu is above the windows -------------------------------------------
 # A bar on the bottom layer, under the windows, opens a menu hanging into the
 # room below it: the menu is drawn over the window there, and gets the pointer.
