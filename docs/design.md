@@ -457,8 +457,9 @@ move, so the dropped window is focused and its workspace comes to the
 middle; the overview stays open. A key cancels the carry before its binding
 runs. The hot corner is the top-left pixel of a monitor, entering it only
 (sitting there does nothing more), and it toggles the overview. It does
-nothing while any monitor shows a fullscreen window; Mod+O still opens the
-overview there, as over any window.
+nothing while any monitor shows a fullscreen window, nor under a pointer a
+program keeps in its window (a game that scrolls at the screen's edge);
+Mod+O still opens the overview there, as over any window.
 
 A fullscreen window may be in the overview: `Mod+O` works over it, its
 window is moved into the ordinary window layer for the duration so top and

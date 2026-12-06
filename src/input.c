@@ -1064,8 +1064,10 @@ static bool overview_hot_corner_check(struct tw_server *server) {
 		return false;
 	}
 	struct wlr_seat *seat = server->seat;
+	/* Nor under a pointer a program keeps in its window: a game that scrolls
+	 * its map at the edge of the screen goes to that corner. */
 	if (server->moving || seat->pointer_state.button_count > 0 ||
-			seat->drag != NULL ||
+			seat->drag != NULL || server->active_constraint != NULL ||
 			seat->pointer_state.grab != seat->pointer_state.default_grab) {
 		return false;
 	}

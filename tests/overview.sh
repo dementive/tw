@@ -292,4 +292,21 @@ wait_until "the pointer to reach the window" \
 	sh -c "tail -n +$((point + 1)) '$run_dir/a.log' | grep -q '^pointer enter'"
 
 stop_tw
+
+# --- The hot corner and a confined pointer ------------------------------------
+# A pointer a program keeps in its window (a game scrolling its map at the
+# edge) reaches the corner of the screen there without opening anything.
+start_tw
+start_client held --confine-pointer
+pointer_to 50 50
+expect_line held "pointer confined" "the window to confine the pointer"
+point=$(lines held)
+pointer_by -500 -500
+wait_until "the pointer in the corner" last_line_matches held pointer "pointer motion 0 0"
+pointer_by 5 5
+wait_until "the pointer out of the corner" last_line_matches held pointer "pointer motion 5 5"
+since held "$point" | grep -q '^keyboard leave' &&
+	fail "the hot corner opened under a confined pointer"
+
+stop_tw
 echo "ok: Mod+O, its keys, moving, clicking, the hot corner, fullscreen, the wheel, drag, lock"
