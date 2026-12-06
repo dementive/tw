@@ -1,0 +1,118 @@
+#!/bin/sh
+# For tw-gate: builds tw and runs its tests in a directory of its own, as
+# nobody, on this system or on a view of it with other packages in place.
+#
+#   tw-gate-run <dir> <source> <options> <view|-> <prefix> [<test>...|none]
+#
+# <view> is a directory with `packages` (package files to lay over /usr) and
+# `gone` (files that go away); "-" is the system as it is. The view is made
+# in a mount namespace of this script's own: overlays on /usr and /etc that
+# nothing else sees and that end with it, as does every process it started.
+# <options> holds meson options, one a line. With tests named, only those
+# are run; with "none", tw is only built.
+#
+# <dir>/result says what came of it, a line each:
+#   view failed     the view could not be made
+#   loads no        a program installed under <prefix> cannot load in it
+#   build ok, or build failed
+#   tests ok        all that was asked for ran to its end
+#   failed <test>   and again when run once more
+#   flaky <test>    passed when run once more
+# <dir>/stage is the new tw, installed as into an empty system.
+set -u
+umask 022
+
+if [ "${1:-}" != --inside ]; then
+	exec unshare --mount --pid --fork --kill-child --mount-proc -- "$0" --inside "$@"
+fi
+shift
+dir=$1
+source=$2
+options=$3
+view=$4
+prefix=$5
+shift 5
+tests=$*
+result=$dir/result
+: >"$result"
+note() { echo "$*" >>"$result"; }
+give_up() { echo "tw-gate-run: $*" >&2; note 'view failed'; exit 1; }
+
+if [ "$view" != - ]; then
+	mkdir -p "$dir/up/usr" "$dir/up/etc" "$dir/work/usr" "$dir/work/etc" || give_up "no room"
+	while IFS= read -r package; do
+		bsdtar -tqf "$package" 'usr/*' >/dev/null 2>&1 || continue # nothing under /usr
+		# Kernels, firmware and module sources are nothing tw builds on.
+		bsdtar -xpf "$package" -C "$dir/up" --exclude 'usr/lib/modules/*' \
+			--exclude 'usr/lib/firmware/*' --exclude 'usr/src/*' 'usr/*' || give_up "$package would not unpack"
+	done <"$view/packages"
+	for part in usr etc; do
+		mount -t overlay overlay -o "lowerdir=/$part,upperdir=$dir/up/$part,workdir=$dir/work/$part" "/$part" ||
+			give_up "no overlay on /$part"
+	done
+	while IFS= read -r file; do
+		case $file in
+		/usr/*) rm -f "$file" || give_up "$file could not be taken away" ;;
+		esac
+	done <"$view/gone"
+	# The loader's cache, rebuilt in the copy.
+	if [ -d /var/cache/ldconfig ]; then
+		mount -t tmpfs tmpfs /var/cache/ldconfig
+	fi
+	ldconfig || give_up "ldconfig failed"
+	[ ! -x "$prefix/bin/tw-check" ] || "$prefix/bin/tw-check" || note 'loads no'
+fi
+
+mkdir -p "$dir/home" "$dir/build" "$dir/stage" && cp -R "$source" "$dir/src" &&
+	chown -R 65534:65534 "$dir/home" "$dir/build" "$dir/stage" "$dir/src" || give_up "no room"
+# CC=cc: the compiler itself, not a cache of its output that happens to be
+# installed.
+as_nobody() {
+	setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs \
+		env -i HOME="$dir/home" PATH=/usr/bin:/bin LANG=C.UTF-8 CC=cc "$@"
+}
+
+set --
+while IFS= read -r option; do
+	[ -z "$option" ] || set -- "$@" "$option"
+done <"$options"
+if ! { as_nobody meson setup "$dir/build" "$dir/src" --wrap-mode=nodownload "$@" &&
+	as_nobody ninja -C "$dir/build" &&
+	as_nobody meson install -C "$dir/build" --destdir "$dir/stage" --no-rebuild --skip-subprojects --quiet; }; then
+	note 'build failed'
+	exit 0
+fi
+note 'build ok'
+[ "$tests" != none ] || exit 0
+
+# run_tests <name...>: runs them (none: all of tw's) and prints those that
+# did not pass. Fails if the run left no account of itself.
+run_tests() {
+	rm -f "$dir/build/meson-logs/testlog.json"
+	as_nobody meson test -C "$dir/build" --suite tw --no-suite budget --print-errorlogs "$@" >&2
+	[ -s "$dir/build/meson-logs/testlog.json" ] || return 1
+	python3 -I -c '
+import json, sys
+for line in open(sys.argv[1]):
+    run = json.loads(line)
+    if run["result"] not in ("OK", "SKIP", "EXPECTEDFAIL"):
+        print(run["name"])
+' "$dir/build/meson-logs/testlog.json" | grep -x '[A-Za-z0-9_:.-]*'
+	return 0
+}
+# shellcheck disable=SC2086 # a list of test names
+failed=$(run_tests $tests) || exit 0
+if [ -n "$failed" ]; then
+	# Once more: a test that passes now is a test to mend, not an upgrade to
+	# stop.
+	# shellcheck disable=SC2086
+	again=$(run_tests $failed) || exit 0
+	for name in $failed; do
+		if printf '%s\n' "$again" | grep -qxF -- "$name"; then
+			note "failed $name"
+		else
+			note "flaky $name"
+		fi
+	done
+fi
+note 'tests ok'

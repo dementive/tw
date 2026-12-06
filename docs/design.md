@@ -2246,7 +2246,9 @@ What it does besides starting tw:
   would lock to a curtain nobody can open. pacman runs the same script after
   upgrading or removing packages (`data/tw.hook.in`, installed in
   `/etc/pacman.d/hooks`), which is when the owner can still act on it with
-  the session up; nothing watches for it in between.
+  the session up; nothing watches for it in between. Before that comes
+  [the trial of the update](#system-updates-tw-gate), which should leave
+  it nothing to say.
 - **Runs `~/.config/tw/autostart`**, if there is one, once tw is up.
 
 If seatd or logind goes away while tw runs, wlroots loses the seat and
@@ -2273,6 +2275,54 @@ idle do nothing ([No sleep](#screen-off-and-lock)).
 `data/post-install.sh` is what `meson install` runs last: it has systemd,
 polkit, udev, logind and the installing user's systemd read the new files,
 and does nothing for a staged install.
+
+## System updates: tw-gate
+
+An update of the system must not leave tw broken, and the owner keeps plain
+`pacman -Syu`. So tw puts itself in the way of every transaction, with
+pacman's own hooks: one before it (`data/tw-gate.hook.in`, `AbortOnFail`),
+which tries it on tw and can stop it, and one after it, which installs what
+was tried. By then pacman has downloaded the packages and nothing is changed.
+
+**What is tried** (`data/tw-gate`). A transaction that touches a package
+owning something tw's programs or modules load (asked of `ldd` each time, not
+listed by hand), one they read or load as they run (Mesa, the keyboard
+layouts, PAM and so on) or one tw is built with. The new package files are
+found in pacman's cache (`pacman -Sp`, or the files given to `-U`), and the
+files that go away by comparing each package's list with the installed one.
+A removal by hand is not built: it is refused if tw loads or is built with
+what is removed.
+
+**The copy of the system** (`data/tw-gate-run`). In a mount namespace of its
+own, overlays on `/usr` and `/etc`: the new packages are unpacked into the
+upper directory, the files that go are removed, and `ldconfig` is run. No
+package scripts run. Nothing outside sees any of it, and the namespaces take
+it, and every process started, with them. In there tw is built as `nobody`
+from the kept source, installed into a staging directory, and its test suite
+run, the budget test aside. The hook has no network, and needs none: the
+subprojects are part of the copy.
+
+**The question is whether the update breaks tw**, not whether all is well.
+A test that fails is run once more (one that then passes is named and does
+not stop anything). What still fails is run again on the system as it is,
+and only what passes there stops pacman; likewise a build that fails there
+too does not, as long as the installed tw still loads in the copy
+(`tw-check`). A new library name is not a failure at all: tw is built against
+it and installed afterwards. Anything that keeps the trial from coming to an
+end stops pacman, with how to go past it (`tw-gate allow`).
+
+**What root installs** is built from `/var/lib/tw/source`, copied there by
+`meson install` and writable by root only, with that build's options. A
+working tree, which any program of the user's can write, is never built by
+the hook: that would hand every such program root at the next upgrade.
+
+**What it costs:** nothing until pacman runs, then a build and the tests:
+about 5 s and 90 s on the G615LM.
+
+**What it cannot try:** the kernel, and the NVIDIA driver, whose libraries
+work only with the module of their own version (the `render` test skips
+itself then). A package's install scripts and later hooks do not run in the
+copy.
 
 ## The NVIDIA GPU: tw-gpu
 

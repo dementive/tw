@@ -1,0 +1,339 @@
+#!/bin/sh
+# Tries what pacman is about to do on tw before it is done: builds tw against
+# the packages about to be installed and runs its tests, on a copy of the
+# system, and has pacman stop if that breaks it. What passes is installed
+# once the packages are in. Run by pacman (tw-gate.hook, as root):
+#
+#   tw-gate pre                 before a transaction, its packages' names on stdin
+#   tw-gate post                after it: installs the tw that was tried
+#
+# and by hand:
+#
+#   sudo tw-gate allow          let the next transaction through untried
+#   sudo tw-gate source <dir> [<build dir>]
+#                               build from this copy of tw's source from now on
+#                               (`meson install` does this by itself)
+#
+# It builds from a copy of the source that only root can write, taken as tw
+# was installed: never from a tree being worked in, and nothing running as an
+# ordinary user can slip anything into what root then installs.
+set -u
+umask 022
+
+libexec=$(dirname "$(readlink -f "$0")")
+prefix=${libexec%/*}
+state=${TW_GATE_STATE:-/var/lib/tw}
+log=${TW_GATE_LOG:-/var/log/tw-gate.log}
+root=${TW_GATE_ROOT:-} # where `post` installs to: the tests give a folder
+runner=${TW_GATE_RUN:-$libexec/tw-gate-run}
+scratch=${TW_GATE_TMP:-/var/tmp}
+self=$libexec/tw-gate
+work=
+
+# Not seen by asking what tw's programs link, and needed to build it again.
+build_packages='gcc glibc binutils meson ninja pkgconf python wayland wayland-protocols linux-api-headers'
+# Loaded or read as tw runs, or by its tests.
+other_packages='mesa libglvnd libdrm egl-gbm egl-wayland egl-wayland2 nvidia-utils libinput xkeyboard-config hwdata fontconfig noto-fonts pam pambase dbus librsvg ffmpeg'
+
+say() { echo "tw: $*"; }
+cleanup() { [ -z "$work" ] || rm -rf "$work"; }
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+# refuse <why>: stops the transaction. Nothing has been changed yet.
+refuse() {
+	say "$*"
+	say "so pacman is stopped here, and nothing on the system has changed."
+	say "What happened is in $log."
+	say "To make the change all the same:    sudo $self allow"
+	say "Once tw's source has been mended:   sudo $self source <its directory>"
+	exit 1
+}
+
+# copy_source <source directory> [<build directory>]
+copy_source() {
+	from=$1
+	if [ ! -f "$from/meson.build" ] || [ ! -d "$from/subprojects/wlroots" ]; then
+		say "$from is not tw's source with its subprojects fetched" >&2
+		return 1
+	fi
+	mkdir -p "$state" || return 1
+	rm -rf "$state/source.new"
+	mkdir "$state/source.new" || return 1
+	(
+		cd "$from" || exit 1
+		set -- meson.build meson.options LICENSE apps data protocols src tests subprojects/*.wrap
+		for part in packagefiles wlroots libdisplay-info md4c; do
+			[ ! -d "subprojects/$part" ] || set -- "$@" "subprojects/$part"
+		done
+		tar -cf "$state/source.new.tar" --exclude=.git "$@"
+	) && tar -xf "$state/source.new.tar" -C "$state/source.new" --no-same-owner --no-same-permissions
+	copied=$?
+	rm -f "$state/source.new.tar"
+	[ "$copied" -eq 0 ] && chmod -R u+w,go-w,a+rX "$state/source.new" || return 1
+	# The options the installed tw was set up with, to build it the same.
+	if [ -n "${2:-}" ] && [ -f "$2/meson-private/cmd_line.txt" ]; then
+		sed -n '/^\[options\]/,/^$/s/^\([A-Za-z0-9_.:-]*\) = \(.*\)$/-D\1=\2/p' \
+			"$2/meson-private/cmd_line.txt" >"$state/options" || return 1
+	fi
+	[ -f "$state/options" ] || : >"$state/options"
+	rm -rf "$state/source"
+	mv "$state/source.new" "$state/source"
+}
+
+# The packages that own what tw's programs and modules load, one a line.
+linked_packages() {
+	for file in "$prefix"/bin/tw "$prefix"/bin/tw-* "$prefix"/lib*/tw/view/*.so "$prefix"/lib/*/tw/view/*.so; do
+		[ -f "$file" ] || continue
+		[ "$(head -c 4 "$file" | tail -c 3)" = ELF ] || continue
+		ldd "$file" 2>/dev/null | sed -n 's/.* => \(\/[^ ]*\) .*/\1/p'
+	done | sort -u | xargs -r readlink -f | sort -u | xargs -r pacman -Qoq 2>/dev/null | sort -u
+}
+
+# among <file of names> <word...>: the words that are lines of the file.
+among() {
+	file=$1
+	shift
+	for word; do
+		grep -qxF -- "$word" "$file" && echo "$word"
+	done
+	true
+}
+
+# What pacman was told to do: sets `operation` (S, R or U) and writes its
+# other arguments, one a line, to $work/args; `its_directory` is where it runs.
+# Another front end to its library is taken for -S, which reads any
+# transaction, if more slowly than need be for a removal.
+read_pacman() {
+	operation=
+	its_directory=/
+	: >"$work/args"
+	pid=$PPID
+	while [ "${pid:-1}" -gt 1 ]; do
+		tr '\0' '\n' <"/proc/$pid/cmdline" >"$work/cmdline" 2>/dev/null || break
+		found=
+		while IFS= read -r argument; do
+			if [ -z "$found" ]; then
+				[ "${argument##*/}" != pacman ] || found=yes
+				continue
+			fi
+			case $argument in
+			--sync) operation=S ;;
+			--remove) operation=R ;;
+			--upgrade) operation=U ;;
+			--*) ;;
+			-*)
+				case $argument in
+				*S*) operation=${operation:-S} ;;
+				*R*) operation=${operation:-R} ;;
+				*U*) operation=${operation:-U} ;;
+				esac
+				;;
+			*) printf '%s\n' "$argument" >>"$work/args" ;;
+			esac
+		done <"$work/cmdline"
+		if [ -n "$found" ]; then
+			its_directory=$(readlink "/proc/$pid/cwd" 2>/dev/null || echo /)
+			break
+		fi
+		pid=$(sed -n 's/^PPid:[[:space:]]*//p' "/proc/$pid/status" 2>/dev/null)
+	done
+	operation=${operation:-S}
+}
+
+# cached <file name>: where pacman downloaded it to.
+cached() {
+	pacman-conf CacheDir 2>/dev/null | while IFS= read -r directory; do
+		[ -f "${directory%/}/$1" ] && echo "${directory%/}/$1" && break
+	done
+}
+
+# gone_with <package> [<its new file>]: the files of the installed package
+# that the new one no longer has (all of them, with none).
+gone_with() {
+	pacman -Qlq "$1" 2>/dev/null | grep -v '/$' | sort >"$work/files.installed"
+	if [ -n "${2:-}" ]; then
+		bsdtar -tf "$2" | sed 's|^|/|' | sort >"$work/files.pending"
+		comm -23 "$work/files.installed" "$work/files.pending"
+	else
+		cat "$work/files.installed"
+	fi
+}
+
+# Works out the new package files ($work/view/packages) and what goes away
+# ($work/view/gone) from the targets in $work/targets.
+read_transaction() {
+	mkdir -p "$work/view"
+	: >"$work/view/packages"
+	: >"$work/view/gone"
+	: >"$work/named"
+	if [ "$operation" = U ]; then
+		while IFS= read -r argument; do
+			case $argument in
+			*.sig) continue ;;
+			*.pkg.tar*) ;;
+			*) continue ;;
+			esac
+			case $argument in
+			*://*) file=$(cached "${argument##*/}") ;;
+			/*) file=$argument ;;
+			*) file=${its_directory%/}/$argument ;;
+			esac
+			[ -f "$file" ] || refuse "the package file $argument could not be found,"
+			name=$(bsdtar -xOqf "$file" .PKGINFO | sed -n 's/^pkgname = //p')
+			printf '%s\n' "$file" >>"$work/view/packages"
+			printf '%s\n' "$name" >>"$work/named"
+			gone_with "$name" "$file" >>"$work/view/gone"
+		done <"$work/args"
+	fi
+	sed 's|.*/||' "$work/args" >"$work/asked"
+	while IFS= read -r target; do
+		grep -qxF -- "$target" "$work/named" && continue # a file given to -U
+		# The line that is this package's: asked for a name that is gone,
+		# pacman may answer with another that provides it.
+		line=$(pacman -Sddp --print-format '%n|%v|%f' "$target" 2>/dev/null |
+			awk -F '|' -v name="$target" '$1 == name { print; exit }')
+		installed=$(pacman -Q "$target" 2>/dev/null | sed 's/^[^ ]* //')
+		version=${line#*|}
+		version=${version%%|*}
+		# Not in any repository, or there as it is installed and not asked
+		# for by name: it is on its way out.
+		if [ -z "$line" ] || { [ "$version" = "$installed" ] && ! grep -qxF -- "$target" "$work/asked"; }; then
+			gone_with "$target" >>"$work/view/gone"
+			continue
+		fi
+		file=$(cached "${line##*|}")
+		[ -n "$file" ] || refuse "the new package of $target is not in pacman's cache,"
+		printf '%s\n' "$file" >>"$work/view/packages"
+		[ -z "$installed" ] || gone_with "$target" "$file" >>"$work/view/gone"
+	done <"$work/targets"
+}
+
+# try <name> <view directory or -> [<test>...]: builds and tests in
+# $work/<name>; what came of it is in $work/<name>/result.
+try() {
+	name=$1
+	view=$2
+	shift 2
+	mkdir -p "$work/$name"
+	echo "=== tried $name: $view $*" >>"$log"
+	timeout --kill-after=30 900 "$runner" "$work/$name" "$state/source" "$state/options" "$view" "$prefix" "$@" >>"$log" 2>&1
+	[ -f "$work/$name/result" ] || : >"$work/$name/result"
+}
+result_has() { grep -qx "$2" "$work/$1/result"; }
+# came_to_an_end <name>: it says how the build went, one way or the other.
+came_to_an_end() {
+	result_has "$1" 'build ok' || result_has "$1" 'build failed' ||
+		refuse "trying tw did not come to an end (with the $1 packages),"
+}
+result_list() { sed -n "s/^$2 //p" "$work/$1/result"; }
+
+accept() { # keeps what was built for `post`
+	if [ -d "$work/new/stage" ]; then
+		chown -R 0:0 "$work/new/stage" 2>/dev/null
+		chmod -R go-w "$work/new/stage"
+		mv "$work/new/stage" "$state/staged"
+		say "tw stands up to it. The tw built against it is installed afterwards."
+	fi
+}
+
+pre() {
+	rm -rf "$state/staged"
+	work=$(mktemp -d "$scratch/tw-gate.XXXXXX") || exit 1
+	chmod 755 "$work"
+	cat >"$work/targets" || exit 1
+	if [ -e "$state/allow" ]; then
+		rm -f "$state/allow"
+		say "letting this one through untried, as asked."
+		return 0
+	fi
+	if [ ! -f "$state/source/meson.build" ]; then
+		say "no copy of tw's source is kept yet, so nothing is tried (meson install keeps one)."
+		return 0
+	fi
+
+	linked_packages >"$work/linked"
+	# shellcheck disable=SC2046,SC2086 # the lists are words
+	set -- $(cat "$work/targets")
+	printf '%s\n' $build_packages >"$work/build"
+	printf '%s\n' $other_packages | cat "$work/linked" "$work/build" - | sort -u >"$work/matters"
+	[ -n "$(among "$work/matters" "$@")" ] || return 0
+
+	read_pacman
+	if [ "$operation" = R ]; then
+		cat "$work/linked" "$work/build" >"$work/needed"
+		needed=$(among "$work/needed" "$@" | tr '\n' ' ')
+		[ -z "$needed" ] || refuse "tw cannot do without these, to run or to be built: $needed"
+		return 0
+	fi
+
+	: >"$log"
+	say "trying this on tw first, on a copy of the system: a few minutes at most."
+	read_transaction
+	try new "$work/view"
+	result_has new 'view failed' && refuse "a copy of the system with the new packages could not be made,"
+	came_to_an_end new
+	flaky=$(result_list new flaky | tr '\n' ' ')
+	[ -z "$flaky" ] || say "these tests failed once and then passed: $flaky"
+
+	if result_has new 'build ok'; then
+		failed=$(result_list new failed | tr '\n' ' ')
+		if [ -z "$failed" ]; then
+			result_has new 'tests ok' || refuse "tw's tests did not run to their end against the new packages,"
+			accept
+			return 0
+		fi
+		# Is it the new packages? The same tests, on the system as it is.
+		say "failed against the new packages: $failed"
+		# shellcheck disable=SC2086 # a list of test names
+		try old - $failed
+		result_has old 'build ok' && result_has old 'tests ok' ||
+			refuse "tw's tests fail, and could not be tried on the system as it is,"
+		result_list old failed >"$work/failed-before"
+		broke=
+		for name in $failed; do
+			grep -qxF -- "$name" "$work/failed-before" || broke="$broke $name"
+		done
+		[ -z "$broke" ] || refuse "the new packages break these of tw's tests:$broke,"
+		say "they fail on the system as it is too, so this is not to blame. Mend them all the same."
+		accept
+		return 0
+	fi
+
+	say "tw does not build against the new packages; trying on the system as it is."
+	try old - none
+	came_to_an_end old
+	result_has old 'build ok' && refuse "tw no longer builds with these packages,"
+	result_has new 'loads no' && refuse "the installed tw cannot load with these packages, and cannot be built,"
+	say "tw cannot be built here with or without them; the installed one still loads. Mend this soon."
+}
+
+post() {
+	[ -d "$state/staged" ] || return 0
+	(cd "$state/staged" && find . ! -type d) | while IFS= read -r file; do
+		file=${file#./}
+		mkdir -p "$root/$(dirname "$file")" &&
+			cp -P --remove-destination --preserve=mode "$state/staged/$file" "$root/$file" ||
+			say "could not install /$file" >&2
+	done
+	rm -rf "$state/staged"
+	say "installed the tw that was built against the new packages. Log in again to use it."
+}
+
+case ${1:-} in
+pre) pre ;;
+post) post ;;
+allow)
+	mkdir -p "$state" && : >"$state/allow" || exit 1
+	say "the next transaction goes through untried."
+	;;
+source)
+	[ -n "${2:-}" ] || { say "usage: tw-gate source <directory> [<build directory>]" >&2; exit 2; }
+	copy_source "$2" "${3:-}" || exit 1
+	say "kept a copy of tw's source to try upgrades with."
+	;;
+*)
+	echo "usage: tw-gate pre|post|allow|source <directory> [<build directory>]" >&2
+	exit 2
+	;;
+esac

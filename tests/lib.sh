@@ -69,7 +69,7 @@ start_tw() {
 		XDG_RUNTIME_DIR="$run_dir" \
 		TW_SYS="$run_dir/sys" \
 		WLR_BACKENDS=headless \
-		WLR_RENDERER=pixman \
+		WLR_RENDERER="${tw_renderer:-pixman}" \
 		"$tw_bin" "$@" >"$run_dir/tw.log" 2>&1 &
 	tw_pid=$!
 	wait_until "the Wayland socket" test -S "$run_dir/wayland-0"

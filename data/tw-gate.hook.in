@@ -1,0 +1,16 @@
+# pacman: before a transaction, tries it on tw: tw is built against the
+# packages about to be installed and its tests are run, on a copy of the
+# system, and the transaction is stopped if that breaks it (tw-gate).
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Type = Package
+Target = *
+
+[Action]
+Description = Seeing that tw stands up to this...
+When = PreTransaction
+Exec = @libexecdir@/tw-gate pre
+NeedsTargets
+AbortOnFail

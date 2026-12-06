@@ -1,0 +1,334 @@
+#!/bin/sh
+# data/tw-gate, which pacman runs to try a transaction on tw before making it,
+# against a made-up install, stand-ins for pacman and ldd, real package files
+# of a few bytes, and a stand-in for tw-gate-run that says what the test wants
+# said of a build. What it cannot show: that tw-gate-run's view of the system
+# and build work (CI runs pacman's hooks for real), or that pacman runs them.
+# $1 = the data/ directory of the source tree.
+set -eu
+data=$1
+tmp=$(mktemp -d "$PWD/upgrade-test.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+prefix=$tmp/usr/local
+gate=$prefix/libexec/tw-gate
+state=$tmp/state
+mkdir -p "$prefix/bin" "$prefix/libexec" "$tmp/tools" "$tmp/lib" "$tmp/cache" \
+	"$tmp/scratch" "$tmp/root"
+cp "$data/tw-gate" "$gate"
+chmod +x "$gate"
+
+fail() {
+	echo "FAIL: $*" >&2
+	[ -s "$tmp/out" ] && sed 's/^/  said: /' "$tmp/out" >&2
+	[ -s "$tmp/runs" ] && sed 's/^/  runs: /' "$tmp/runs" >&2
+	exit 1
+}
+
+# An installed program that loads libfoo (of package foo) and libold (old).
+printf '\177ELF' >"$prefix/bin/tw"
+printf '#!/bin/sh\n' >"$prefix/bin/tw-session"
+for lib in libfoo.so.1 libold.so.1; do
+	: >"$tmp/lib/$lib"
+done
+cat >"$tmp/tools/ldd" <<END
+#!/bin/sh
+echo "	libfoo.so.1 => $tmp/lib/libfoo.so.1 (0x0)"
+echo "	libold.so.1 => $tmp/lib/libold.so.1 (0x0)"
+END
+
+# The package database: db/local/<name> the version installed, db/files/<name>
+# its files, db/sync/<name> "version|file" in a repository.
+db=$tmp/db
+mkdir -p "$db/local" "$db/files" "$db/sync"
+cat >"$tmp/tools/pacman" <<END
+#!/bin/sh
+db='$db'
+case \$1 in
+-Qoq)
+	shift
+	for file; do
+		case \$file in */libfoo.so.1) echo foo ;; */libold.so.1) echo old ;; esac
+	done ;;
+-Qlq) cat "\$db/files/\$2" ;;
+-Q) [ -f "\$db/local/\$2" ] && echo "\$2 \$(cat "\$db/local/\$2")" ;;
+-Sddp)
+	[ -f "\$db/sync/\$4" ] || { echo "error: target not found: \$4" >&2; exit 1; }
+	echo "\$4|\$(cat "\$db/sync/\$4")" ;;
+*) # a transaction: the hook runs, with its targets
+	'$gate' pre <'$tmp/targets' ;;
+esac
+END
+cat >"$tmp/tools/pacman-conf" <<END
+#!/bin/sh
+echo '$tmp/cache/'
+END
+# What a run says: says/<new|old>, a line each.
+cat >"$tmp/tools/runner" <<END
+#!/bin/sh
+dir=\$1 source=\$2 options=\$3 view=\$4
+shift 5
+echo "\${dir##*/} view=\${view##*/} tests=\$*" >>'$tmp/runs'
+[ -f "\$source/meson.build" ] || exit 1
+if [ "\$view" != - ]; then
+	rm -rf '$tmp/seen'
+	cp -R "\$view" '$tmp/seen'
+fi
+cat "$tmp/says/\${dir##*/}" >"\$dir/result" 2>/dev/null
+if grep -qx 'build ok' "\$dir/result"; then
+	mkdir -p "\$dir/stage/usr/local/bin" "\$dir/stage/etc/pacman.d/hooks"
+	echo rebuilt >"\$dir/stage/usr/local/bin/tw"
+	chmod 755 "\$dir/stage/usr/local/bin/tw"
+	echo hook >"\$dir/stage/etc/pacman.d/hooks/20-tw-gate.hook"
+fi
+true
+END
+chmod +x "$tmp/tools/ldd" "$tmp/tools/pacman" "$tmp/tools/pacman-conf" "$tmp/tools/runner"
+
+# says <new|old> <line...>: what that run will say.
+says() {
+	mkdir -p "$tmp/says"
+	name=$1
+	shift
+	: >"$tmp/says/$name"
+	for line; do
+		echo "$line" >>"$tmp/says/$name"
+	done
+}
+good() { says new 'build ok' 'tests ok'; says old; }
+
+# installed <package> <version> <file...>
+installed() {
+	name=$1
+	echo "$2" >"$db/local/$name"
+	shift 2
+	printf '%s\n' /usr/ /usr/lib/ "$@" >"$db/files/$name"
+}
+# offered <package> <version> [<file...>]: in a repository, its file cached.
+offered() {
+	name=$1 version=$2
+	shift 2
+	file=$name-$version-x86_64.pkg.tar.zst
+	echo "$version|$file" >"$db/sync/$name"
+	rm -rf "$tmp/package"
+	mkdir -p "$tmp/package"
+	printf 'pkgname = %s\npkgver = %s\n' "$name" "$version" >"$tmp/package/.PKGINFO"
+	for path; do
+		mkdir -p "$tmp/package$(dirname "$path")"
+		echo "$version" >"$tmp/package$path"
+	done
+	(cd "$tmp/package" && bsdtar --zstd -cf "$tmp/cache/$file" .PKGINFO $([ $# -gt 0 ] && echo usr))
+}
+installed foo 1-1 /usr/lib/libfoo.so.1 /usr/include/foo.h /usr/lib/libfoo.so
+installed old 3-1 /usr/lib/libold.so.1
+installed ffmpeg 9-1 /usr/bin/ffmpeg
+installed gcc 16-1 /usr/bin/gcc
+installed cowsay 1-1 /usr/bin/cowsay
+
+# gate_run <command...>: leaves what was said in $tmp/out.
+gate_run() {
+	: >"$tmp/runs"
+	status=0
+	env -i PATH="$tmp/tools:$PATH" TW_GATE_STATE="$state" TW_GATE_LOG="$tmp/log" \
+		TW_GATE_ROOT="$tmp/root" TW_GATE_RUN="$tmp/tools/runner" \
+		TW_GATE_TMP="$tmp/scratch" "$@" >"$tmp/out" 2>&1 || status=$?
+}
+# transaction <how pacman was run> <target...>
+transaction() {
+	how=$1
+	shift
+	printf '%s\n' "$@" >"$tmp/targets"
+	# shellcheck disable=SC2086 # pacman's arguments
+	gate_run "$tmp/tools/pacman" $how
+}
+said() { grep -q "$1" "$tmp/out"; }
+ran() { grep -qx "$1" "$tmp/runs"; }
+passed() { [ "$status" -eq 0 ] || fail "$1: pacman was stopped"; }
+stopped() { [ "$status" -ne 0 ] || fail "$1: pacman was let through"; }
+untouched() { [ ! -s "$tmp/runs" ] || fail "$1: tw was tried"; }
+nothing_left() {
+	[ -z "$(ls "$tmp/scratch")" ] || fail "$1: the working directory was left behind"
+}
+
+offered foo 2-1 /usr/lib/libfoo.so.2 /usr/include/foo.h /usr/lib/libfoo.so
+offered cowsay 2-1 /usr/bin/cowsay
+
+# --- Before a copy of the source is kept ----------------------------------------
+good
+transaction -Syu foo
+passed "with no source kept"
+untouched "with no source kept"
+said 'no copy' || fail "it did not say why nothing was tried"
+
+# --- Keeping the source ----------------------------------------------------------
+src=$tmp/tree
+mkdir -p "$src/apps" "$src/data" "$src/protocols" "$src/src" "$src/tests" \
+	"$src/subprojects/wlroots/.git" "$src/subprojects/packagefiles" "$src/.git" "$src/build"
+echo project >"$src/meson.build"
+: >"$src/meson.options"
+: >"$src/LICENSE"
+echo code >"$src/src/main.c"
+echo secret >"$src/subprojects/wlroots/.git/config"
+: >"$src/subprojects/wlroots/meson.build"
+: >"$src/subprojects/wlroots.wrap"
+: >"$src/build/leftover"
+chmod 600 "$src/src/main.c"
+mkdir -p "$src/build/meson-private"
+printf '[options]\nbuildtype = release\nb_lto = true\n\n[properties]\n\n' >"$src/build/meson-private/cmd_line.txt"
+gate_run "$gate" source "$src" "$src/build"
+passed "keeping the source"
+[ "$(cat "$state/source/src/main.c")" = code ] || fail "the source was not copied"
+[ -f "$state/source/subprojects/wlroots/meson.build" ] || fail "the subprojects were not copied"
+[ ! -e "$state/source/subprojects/wlroots/.git" ] && [ ! -e "$state/source/.git" ] &&
+	[ ! -e "$state/source/build" ] || fail "history or a build was copied along"
+[ -z "$(find "$state/source" -type f ! -perm -004)" ] || fail "nobody cannot read the copy"
+[ "$(cat "$state/options")" = "$(printf -- '-Dbuildtype=release\n-Db_lto=true')" ] ||
+	fail "the build's options were not kept: $(cat "$state/options")"
+# Again, without a build directory: the options stay.
+gate_run "$gate" source "$src"
+passed "keeping the source again"
+grep -qx -- -Db_lto=true "$state/options" || fail "the options were lost"
+gate_run "$gate" source "$tmp/lib"
+stopped "a directory that is not tw's source"
+[ -f "$state/source/meson.build" ] || fail "a bad source replaced the good one"
+
+# --- What is tried, and what is not ---------------------------------------------
+transaction -Syu cowsay
+passed "a package that is nothing to tw"
+untouched "a package that is nothing to tw"
+
+# --- An upgrade that tw stands up to ---------------------------------------------
+good
+transaction -Syu cowsay foo
+passed "a good upgrade"
+ran 'new view=view tests=' || fail "tw was not tried against the new packages"
+! grep -q '^old' "$tmp/runs" || fail "it was tried without them too, with nothing wrong"
+grep -qx "$tmp/cache/foo-2-1-x86_64.pkg.tar.zst" "$tmp/seen/packages" &&
+	grep -q cowsay "$tmp/seen/packages" || fail "not every new package is in the view"
+[ "$(cat "$tmp/seen/gone")" = /usr/lib/libfoo.so.1 ] ||
+	fail "what goes away in the view is wrong: $(cat "$tmp/seen/gone")"
+[ -f "$state/staged/usr/local/bin/tw" ] || fail "the tw that passed was not kept"
+[ ! -e "$tmp/root/usr" ] || fail "it was installed before the upgrade"
+nothing_left "a good upgrade"
+mkdir -p "$tmp/root/usr/local/bin"
+echo before >"$tmp/root/usr/local/bin/tw"
+gate_run "$gate" post
+passed "after the upgrade"
+[ "$(cat "$tmp/root/usr/local/bin/tw")" = rebuilt ] || fail "the tw that was tried was not installed"
+[ -x "$tmp/root/usr/local/bin/tw" ] || fail "it cannot be run"
+[ -f "$tmp/root/etc/pacman.d/hooks/20-tw-gate.hook" ] || fail "not all of it was installed"
+[ ! -e "$state/staged" ] || fail "what was installed was kept to be installed again"
+gate_run "$gate" post
+passed "after a transaction that was not tried"
+[ ! -s "$tmp/out" ] || fail "it had something to say with nothing to do"
+
+# --- Packages that go ------------------------------------------------------------
+# One replaced: in the transaction, in no repository.
+good
+transaction -Syu foo old
+passed "a replaced package"
+grep -qx /usr/lib/libold.so.1 "$tmp/seen/gone" || fail "the files of a package on its way out stay in the view"
+! grep -qx /usr/lib/ "$tmp/seen/gone" || fail "a directory was to be removed"
+# One in a conflict: still in a repository, as installed, and not asked for.
+offered old 3-1 /usr/lib/libold.so.1
+transaction '-S foo' foo old
+grep -qx /usr/lib/libold.so.1 "$tmp/seen/gone" || fail "a package removed for a conflict stays in the view"
+# The same asked for by name is installed again.
+transaction '-S old' old
+! grep -qx /usr/lib/libold.so.1 "$tmp/seen/gone" && grep -q old-3-1 "$tmp/seen/packages" ||
+	fail "a package installed again was taken for one removed"
+rm "$db/sync/old"
+
+# Removing by hand: no build, a plain answer.
+transaction -Rns old
+stopped "removing a library tw loads"
+untouched "a removal"
+said 'cannot do without.* old' || fail "it did not name what tw needs"
+transaction -R gcc
+stopped "removing what tw is built with"
+transaction -Rs cowsay
+passed "removing what is nothing to tw"
+transaction -R ffmpeg
+passed "removing what only a feature uses"
+untouched "removing what only a feature uses"
+
+# A package file installed by hand.
+offered foo 3-1 /usr/lib/libfoo.so.3
+cp "$tmp/cache/foo-3-1-x86_64.pkg.tar.zst" "$tmp/foo-3-1-x86_64.pkg.tar.zst"
+offered foo 2-1 /usr/lib/libfoo.so.2 /usr/include/foo.h /usr/lib/libfoo.so
+good
+transaction "-U $tmp/foo-3-1-x86_64.pkg.tar.zst" foo
+passed "pacman -U"
+[ "$(cat "$tmp/seen/packages")" = "$tmp/foo-3-1-x86_64.pkg.tar.zst" ] ||
+	fail "the file given to -U is not what was tried: $(cat "$tmp/seen/packages")"
+grep -qx /usr/include/foo.h "$tmp/seen/gone" || fail "-U: what goes away is wrong"
+
+# --- An upgrade that breaks tw ---------------------------------------------------
+says new 'build failed'
+says old 'build ok'
+transaction -Syu foo
+stopped "tw no longer builds"
+ran 'old view=- tests=none' || fail "it did not ask whether tw builds without the upgrade"
+said 'no longer builds' && said 'nothing on the system has changed' || fail "it did not say what happened"
+said 'tw-gate allow' && said 'tw-gate source' || fail "it did not say what to do"
+[ ! -e "$state/staged" ] || fail "something was kept to be installed"
+nothing_left "a refused upgrade"
+
+# It does not build either way: only whether the installed one still loads.
+says old 'build failed'
+transaction -Syu foo
+passed "tw cannot be built anyway"
+said 'with or without' || fail "it did not warn that tw cannot be built"
+[ ! -e "$state/staged" ] || fail "nothing was built, yet something is to be installed"
+says new 'loads no' 'build failed'
+transaction -Syu foo
+stopped "the installed tw cannot load either"
+
+# A test fails because of the upgrade.
+says new 'build ok' 'failed tw:files' 'failed tw:view' 'tests ok'
+says old 'build ok' 'failed tw:view' 'tests ok'
+transaction -Syu foo
+stopped "a test the upgrade breaks"
+ran 'old view=- tests=tw:files tw:view' || fail "the failed tests were not tried without the upgrade"
+said 'break these of tw.s tests: tw:files,' || fail "it did not name the test the upgrade breaks"
+# Tests that fail anyway are not the upgrade's doing.
+says new 'build ok' 'failed tw:view' 'tests ok'
+transaction -Syu foo
+passed "a test that fails anyway"
+said 'not to blame' || fail "it did not say that a test fails anyway"
+[ -f "$state/staged/usr/local/bin/tw" ] || fail "the rebuilt tw was not kept"
+says new 'build ok' 'flaky tw:idle' 'tests ok'
+transaction -Syu foo
+passed "a test that passes the second time"
+said 'tw:idle' || fail "a flaky test went unmentioned"
+
+# --- Trying that does not come to an end ------------------------------------------
+says new
+transaction -Syu foo
+stopped "a run that said nothing"
+says new 'build ok'
+transaction -Syu foo
+stopped "tests that never finished"
+says new 'view failed'
+transaction -Syu foo
+stopped "no view of the system"
+says new 'build failed'
+says old
+transaction -Syu foo
+stopped "a second run that said nothing"
+good
+mv "$tmp/cache/foo-2-1-x86_64.pkg.tar.zst" "$tmp/away"
+transaction -Syu foo
+stopped "a new package that is not in the cache"
+mv "$tmp/away" "$tmp/cache/foo-2-1-x86_64.pkg.tar.zst"
+
+# --- Letting one through ----------------------------------------------------------
+says new 'build failed'
+says old 'build ok'
+gate_run "$gate" allow
+passed "allow"
+transaction -Syu foo
+passed "the upgrade that was allowed"
+untouched "the upgrade that was allowed"
+transaction -Syu foo
+stopped "the upgrade after it"
+nothing_left "at the end"

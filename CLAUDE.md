@@ -76,6 +76,7 @@ what it would do and starts nothing.
 | `apps/files/` | `tw-files`, the file manager (`quick.c`: Quick Look, the viewer inside the window): Thunar's layout, behaviour and keys (`config.h`) with no daemon. `fs.c`: folders read and sorted, sizes, dates, paths; `jump.c`: the folders the location bar offers as it is typed in (with `common/fuzzy.c`); `bookmarks.c`: the pinned folders, the file GTK shares; `apps.c`: the programs for Open With, from desktop entries; `trash.c`: the freedesktop trash; `ops.c`: copying, moving, trashing, undo as jobs in a child (these and `jump.c`, `bookmarks.c`, `apps.c` pure, unit tested); `probe.c`: what a drive that does not answer would keep the window waiting for, asked beside it; `thumbs.c`, `icons.c`: the shared thumbnail cache and the icon theme (also pure, unit tested, with `apps/common/`'s `mime.c`, `image.c`, `path.c`, `format.c`; SVGs are drawn by `rsvg-convert`, run by `common/proc.c`); `ui.c`: rectangles, text, pictures and the text field; `popup.c`: menus and dialogs drawn over the window; `look.c`: what an entry looks like; `view.c`: icons, detailed and compact lists, selection, scrolling, history; `actions.c`: the clipboard, jobs, rename, the menus; `files.c`: the window and its tabs. Drawn through `apps/common/win.c`, an xdg-shell toplevel (`box.c`'s counterpart for a window). [docs/design.md](docs/design.md#the-file-manager-tw-files) |
 | `apps/view/` | `tw-view`, the viewer: a window of its own or, started by tw-files for Quick Look (Space), drawing into shared memory that tw-files copies over its view (`proto.h`: the messages; `main.c`: the two front ends; `core.c`: the files and the renderer; `text.c` and `highlight.c`: text with colours and a hex dump; `textfind.c`: search, and large files a slice at a time; `textedit.c` and `textmd.c`: an editor for the quick change (`e`; `text_parts.h`: what the four share; the text in `common/buffer.c`, a gap buffer with undo, pure, unit tested); `markdown.c`, `mdlive.c`, `mdview.c`: Markdown as a page, edited in place with the block the caret is in as its text (md4c; `markdown.c` and `mdlive.c` pure, unit tested); `pic.c`, `decode.c`, `exif.c`: pictures, decoded in a child and drawn from a pyramid; `video.c`: video and sound by libmpv's software renderer; `model.c`, `mesh.c`, `raster.c`: 3D meshes (STL, OBJ, PLY, glTF) read in a child and drawn by a software rasterizer (`mesh.c` and `raster.c` pure, unit tested); `drawing.c` and `dxf.c`: DXF drawings; `reader.c`: the child that reads a file and hands the result over in shared memory; `module.c`, `modules/`: WebP, GIF, HEIC and RAW decoders and `video.c`, each a module loaded when a file needs it, so that a renamed library costs one format (`videofiles.c`: which files are videos); `thumb.c`: `--thumbnail`; `highlight.c`, `proto.c`, `decode.c` and `exif.c` pure, unit tested). STEP is staged (needs OpenCASCADE). [docs/design.md](docs/design.md#the-viewer-tw-view) |
 | `data/tw-session` | Session start script: picks the GPUs, points programs at the keyring, keeps the accessibility bus off, runs `tw-check` |
+| `data/tw-gate`, `tw-gate-run`, `tw-gate*.hook.in` | pacman's hooks: each transaction that touches tw is tried first, on an overlay of the system, by building tw and running its tests; stops pacman on a regression, installs the rebuilt tw afterwards. [docs/design.md](docs/design.md#system-updates-tw-gate) |
 | `data/tw-check`, `tw.hook.in` | Names the programs and modules a system update left without a library; run at login and by a pacman hook |
 | `data/tw-gpu`, `tw-power`, `tw-bluetooth` | The three commands that need root. Each comes with a root helper (`*-root`), a system unit (`*@.service.in`) and a polkit rule (`*.rules`) |
 | `data/` (rest) | udev rules, the Bluetooth blacklist, timer and service drop-in, the accessibility drop-in, the logind drop-in for the power key, the sleep keys and the lid, the Thunderbolt rule, the login-screen entry, the portal configuration, the D-Bus entry that starts `tw-notify`, and `post-install.sh`, which `meson install` runs to have the system read all of it |
@@ -170,6 +171,11 @@ In the tests tw's PATH is a private, empty directory, so it never starts a
 program installed on the machine; a test that needs a locker or an X11
 helper puts a stand-in there with `fake_program` (see `tests/lib.sh`).
 
+**The tests stand between the owner and a system upgrade.** `tw-gate` runs
+them as `nobody`, with no network and no session, against packages not yet
+installed: a test that fails by chance holds up `pacman -Syu`. A test that
+needs more than that, or that is flaky under load, is a bug.
+
 **Budgets ratchet down.** They are the three numbers at the bottom of
 `meson.build`. Raising one needs a stated reason. The memory figure swings
 with what else runs on the machine and the allocated one does not: when the
@@ -216,6 +222,9 @@ machines. What they have decided, so that it is not put to them again:
   fontconfig like any program; a font drawn into the binary at build time
   was taken out. Measuring and migration scripts are not kept in the tree
   once their job is done.
+- System updates are plain `pacman -Syu`, guarded by `tw-gate`'s hooks.
+  They declined snapshots, a rollback command, a fallback compositor and
+  keeping an old tw: tw is to be reliable enough not to need them.
 - No sleep on any machine, ever: not when idle, not on lid close, not on
   a low battery. A fullscreen window keeps the screen on. Huge pages stay on, and the list of
   kernel settings they took and declined is closed. See

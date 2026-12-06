@@ -1,0 +1,13 @@
+# pacman: after a transaction that was tried on tw, installs the tw that was
+# built against the new packages (tw-gate).
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Type = Package
+Target = *
+
+[Action]
+Description = Installing the tw that was tried...
+When = PostTransaction
+Exec = @libexecdir@/tw-gate post

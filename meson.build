@@ -209,6 +209,21 @@ configure_file(
 	install: true,
 	install_dir: '/etc/pacman.d/hooks',
 )
+# Before pacman changes anything, tries it on tw: builds and tests against the
+# new packages, stops pacman if that breaks tw, and installs the rebuilt tw
+# afterwards. It keeps a copy of the source to build from (post-install.sh).
+foreach name : ['tw-gate', 'tw-gate-run']
+	install_data('data' / name, install_dir: libexecdir, install_mode: 'rwxr-xr-x')
+endforeach
+foreach name : [['tw-gate.hook.in', '20-tw-gate.hook'], ['tw-gate-install.hook.in', '85-tw-gate-install.hook']]
+	configure_file(
+		input: 'data' / name[0],
+		output: name[1],
+		configuration: {'libexecdir': get_option('prefix') / libexecdir},
+		install: true,
+		install_dir: '/etc/pacman.d/hooks',
+	)
+endforeach
 configure_file(
 	input: 'data/tw.desktop.in',
 	output: 'tw.desktop',
@@ -664,7 +679,8 @@ if not build_notify
 		prefix / datadir / 'dbus-1/services/org.freedesktop.Notifications.service',
 	]
 endif
-meson.add_install_script('data/post-install.sh', left_over)
+meson.add_install_script('data/post-install.sh',
+	'--gate=' + get_option('prefix') / libexecdir / 'tw-gate', left_over)
 
 # --- Tests -------------------------------------------------------------------
 
@@ -894,6 +910,9 @@ headless_tests = {
 	'clipboard': [tw, test_client, test_clip],
 	# the window list and recording a window, as a screen recorder does
 	'capture': [tw, test_client, test_capture],
+	# drawing with the graphics card, where there is one: what an update of
+	# its drivers' libraries replaces
+	'render': [tw, test_client, test_capture],
 	# what tw does on battery and on mains, against made-up power supplies,
 	# and the frame cap on battery
 	'power': [tw, test_client, test_keys],
@@ -937,6 +956,7 @@ script_tests = {
 	'keyboard': 'the built-in keyboard udev rule',
 	'install': 'the step that runs after `meson install`',
 	'check': 'tw-check, which names what a system update broke',
+	'upgrade': 'tw-gate, which tries a system update on tw before it is made',
 }
 foreach name, what : script_tests
 	test(

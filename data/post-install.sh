@@ -1,7 +1,8 @@
 #!/bin/sh
 # Run by `meson install` once the files are in place: removes what an
 # earlier install put there for an option that is now off (the arguments,
-# each under the install prefix), then has systemd, logind, udev and polkit
+# each under the install prefix), keeps a copy of the source for tw-gate
+# (named by --gate=, the first argument), then has systemd, logind, udev and polkit
 # read what is there, so that nothing has to be reloaded by hand before the
 # new units, rules and drop-ins count.
 #
@@ -14,6 +15,14 @@ set -u
 [ -z "${MESON_INSTALL_DRY_RUN:-}" ] || exit 0
 [ "$(id -u)" = 0 ] || exit 0
 
+gate=
+case ${1:-} in
+--gate=*)
+	gate=${1#--gate=}
+	shift
+	;;
+esac
+
 prefix=${MESON_INSTALL_PREFIX:-/usr/local}
 for file in "$@"; do
 	case $file in
@@ -25,6 +34,13 @@ for file in "$@"; do
 			echo "tw: could not remove $file, left from an earlier install" >&2
 	fi
 done
+
+# What tw-gate builds from, and tries each system upgrade against: this source,
+# as it is now, with this build's options.
+if [ -n "$gate" ] && [ -x "$gate" ] && [ -n "${MESON_SOURCE_ROOT:-}" ]; then
+	"$gate" source "$MESON_SOURCE_ROOT" "${MESON_BUILD_ROOT:-}" ||
+		echo "tw: could not keep a copy of the source: system upgrades will not be tried on tw" >&2
+fi
 
 command -v systemctl >/dev/null 2>&1 || exit 0
 

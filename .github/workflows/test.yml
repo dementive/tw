@@ -2,7 +2,8 @@
 # every push to master, and daily, so that a system update that breaks tw
 # shows up before the next rebuild on the laptops. Three builds: the dev one
 # (ASan + UBSan), the optimized one the laptops install, and one with every
-# format of tw-view turned off. tw's own code is built with warnings as
+# format of tw-view turned off. A fourth installs tw and has real pacman
+# change packages under it, through tw's hooks. tw's own code is built with warnings as
 # errors. No actions from elsewhere, no cache. The budget test is left out:
 # its memory figure is the machine's as much as tw's.
 #
@@ -82,9 +83,51 @@ jobs:
         run: |
           runuser -u build -- sh -ec 'cd ~/tw && meson test -C build --suite tw --no-suite budget ||
             { cat build/meson-logs/testlog.txt; grep -h "^FAIL" build/meson-logs/testlog.txt; exit 1; }'
+  # What none of the above can show: pacman running tw's hooks, which try
+  # each transaction on tw first. The container is privileged for the mounts
+  # that make the copy of the system they try it on.
+  upgrade:
+    name: pacman-hooks
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+      options: --init --privileged
+    timeout-minutes: 45
+    steps:
+      - name: Install what tw builds against (docs/setup.md)
+        run: |
+          pacman -Syu --noconfirm --needed meson ninja gcc git pkgconf \
+            wayland wayland-protocols libxkbcommon libinput pixman libdrm \
+            mesa libglvnd systemd-libs seatd hwdata freetype2 fontconfig \
+            noto-fonts pam libpng libjpeg-turbo libwebp giflib libheif libraw \
+            mpv ffmpeg librsvg dbus python patchelf
+          useradd -m build
+          mkdir -p /run/systemd
+          # The copy of the system is an overlay, whose changes cannot be
+          # kept on the container's own overlay.
+          mount -t tmpfs -o size=12g tmpfs /var/tmp
+      - name: Fetch
+        run: |
+          runuser -u build -- sh -ec '
+            cd ~ && git init -q tw && cd tw
+            git fetch -q --depth 1 "$0" "$1" && git checkout -q FETCH_HEAD
+            for try in 1 2 3; do
+              meson subprojects download && exit 0
+              for wrap in subprojects/*.wrap; do rm -rf "${wrap%.wrap}"; done
+              sleep 60
+            done
+            exit 1
+          ' "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+      - name: Build and install
+        run: |
+          runuser -u build -- sh -ec 'cd ~/tw && meson setup build --buildtype=release -Db_lto=true && ninja -C build'
+          meson install -C /home/build/tw/build --no-rebuild --skip-subprojects
+      - name: Upgrade packages under it
+        run: sh /home/build/tw/.github/upgrade-test.sh
+
   report:
     name: report
-    needs: test
+    needs: [test, upgrade]
     if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
@@ -94,7 +137,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RESULT: ${{ needs.test.result }}
+          RESULT: >-
+            ${{ contains(needs.*.result, 'failure') && 'failure' ||
+            contains(needs.*.result, 'cancelled') && 'cancelled' || 'success' }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           # Only master's state is reported: a run by hand of a branch is
           # watched by whoever started it.

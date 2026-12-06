@@ -83,6 +83,8 @@ tests run each script against a made-up machine: a directory standing in for
 | `keyboard` | that the keyboard rule still touches only a built-in keyboard (a `fixed` port, a boot-keyboard interface) and udev accepts it |
 | `install` | `data/post-install.sh`: what it reloads after a real install, that a staged or rootless one reloads nothing, and that it removes what an option now off left, and nothing outside the prefix |
 | `check` | `data/tw-check` against a made-up install and a stand-in `ldd`: silent when all is found and with no `ldd`; a module with a library gone, `tw-lock` with one too old (and the warning not to lock) and `tw` with a symbol gone each named with how to build again; the programs asked about symbols and the modules not; nothing else in the directory looked at |
+| `upgrade` | `data/tw-gate` against a made-up install, stand-ins for pacman and ldd, real package files of a few bytes and a stand-in for `tw-gate-run`: nothing tried with no source kept; the source copied without history or builds, readable by all, with the build's options; an unrelated package not tried; a good upgrade tried with every new package and the files that go, the result installed only afterwards; replaced and conflicting packages taken out of the copy, one installed again not; removals refused or not without a build; `pacman -U`; a build or a test the upgrade breaks stopping pacman, one that fails anyway not, a flaky one named; a trial that does not end, no copy of the system and a package missing from the cache stopping pacman; `allow` letting one through |
+| `render` | tw with the GLES renderer on a graphics card, drawing a window that a recorder reads back; skipped where there is no card, or an NVIDIA one whose libraries and kernel module differ |
 | `budget` | release build only: idle wakeups and memory, see below |
 
 The clipboard, `tw-notify`, `tw-power`, `tw-bluetooth`, the
@@ -176,9 +178,14 @@ must be empty.
 
 ## What no test reaches
 
-- **pacman running the hook** (`data/tw.hook.in`), and `tw-check`'s report as
-  it looks among pacman's own lines. A format module after a real library
-  rename: the tests stand a broken file in for it.
+- **pacman running the hooks** is not in the suite. CI's `pacman-hooks` job
+  does it (`.github/upgrade-test.sh`), as root in a throwaway container: a
+  library renamed by a package is built for and the rebuilt tw installed, a
+  package that takes a library's headers away stops pacman with nothing
+  changed, a removal is refused, `allow` lets one through. Not yet seen on a
+  real machine, with CachyOS's packages and an NVIDIA card. `tw-check`'s
+  report as it looks among pacman's own lines. A format module after a real
+  library rename: the tests stand a broken file in for it.
 - **A workspace switch that slides, and the overview's windows zooming in
   and out.** Both were tried or weighed and are not in. The switch kept the
   outgoing workspace's windows awake and in the scene for the length of the

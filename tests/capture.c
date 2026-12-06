@@ -61,6 +61,22 @@ static void say(const char *format_text, ...) {
 
 static void capture_frame(void);
 
+/* Bytes a pixel of a format this can read; 0 for any other. A graphics card
+ * offers its own: three bytes, or four with red and blue either way round. */
+static int format_bytes(uint32_t shm_format) {
+	switch (shm_format) {
+	case WL_SHM_FORMAT_XRGB8888:
+	case WL_SHM_FORMAT_ARGB8888:
+	case WL_SHM_FORMAT_XBGR8888:
+	case WL_SHM_FORMAT_ABGR8888:
+		return 4;
+	case WL_SHM_FORMAT_RGB888:
+	case WL_SHM_FORMAT_BGR888:
+		return 3;
+	}
+	return 0;
+}
+
 static void frame_transform(void *data, struct ext_image_copy_capture_frame_v1 *frame,
 		uint32_t transform) {
 }
@@ -75,7 +91,14 @@ static void frame_time(void *data, struct ext_image_copy_capture_frame_v1 *frame
 
 static void frame_ready(void *data, struct ext_image_copy_capture_frame_v1 *frame) {
 	ext_image_copy_capture_frame_v1_destroy(frame);
-	uint32_t middle = pixels[(size_t)(height / 2) * (size_t)width + (size_t)(width / 2)];
+	int bytes = format_bytes(format);
+	const uint8_t *at = (const uint8_t *)pixels +
+		((size_t)(height / 2) * (size_t)width + (size_t)(width / 2)) * (size_t)bytes;
+	/* In memory: blue first for the RGB formats, red first for the BGR. */
+	bool red_first = format == WL_SHM_FORMAT_XBGR8888 || format == WL_SHM_FORMAT_ABGR8888 ||
+		format == WL_SHM_FORMAT_BGR888;
+	uint32_t middle = (uint32_t)at[red_first ? 0 : 2] << 16 | (uint32_t)at[1] << 8 |
+		at[red_first ? 2 : 0];
 	say("frame %dx%d %06x", width, height, middle & 0xffffff);
 	/* As a recorder does: ask for the next one straight away. */
 	capture_frame();
@@ -112,7 +135,8 @@ static void session_size(void *data, struct ext_image_copy_capture_session_v1 *s
 
 static void session_shm_format(void *data, struct ext_image_copy_capture_session_v1 *s,
 		uint32_t shm_format) {
-	if (format == UINT32_MAX || shm_format == WL_SHM_FORMAT_XRGB8888) {
+	if (format_bytes(shm_format) != 0 &&
+			(format == UINT32_MAX || shm_format == WL_SHM_FORMAT_XRGB8888)) {
 		format = shm_format;
 	}
 }
@@ -130,7 +154,8 @@ static void session_done(void *data, struct ext_image_copy_capture_session_v1 *s
 	if (buffer != NULL || width <= 0 || height <= 0 || format == UINT32_MAX) {
 		return;
 	}
-	size = (size_t)width * (size_t)height * 4;
+	int bytes = format_bytes(format);
+	size = (size_t)width * (size_t)height * (size_t)bytes;
 	int fd = memfd_create("tw-test-capture", MFD_CLOEXEC);
 	if (fd < 0 || ftruncate(fd, (off_t)size) < 0 ||
 			(pixels = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0)) == MAP_FAILED) {
@@ -138,7 +163,7 @@ static void session_done(void *data, struct ext_image_copy_capture_session_v1 *s
 		exit(1);
 	}
 	struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, (int32_t)size);
-	buffer = wl_shm_pool_create_buffer(pool, 0, width, height, width * 4, format);
+	buffer = wl_shm_pool_create_buffer(pool, 0, width, height, width * bytes, format);
 	wl_shm_pool_destroy(pool);
 	close(fd);
 	capture_frame();

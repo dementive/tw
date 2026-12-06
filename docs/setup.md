@@ -147,9 +147,10 @@ out and in again.
 
 Everything goes under `/usr/local`: `tw`, `tw-session`, `tw-lock`, `tw-notify`,
 `tw-gpu`, `tw-power`, `tw-bluetooth` in `bin`, their root helpers in
-`libexec`, units and rules under `lib` and `share`. Nothing is written
-outside it, so `sudo ninja -C build-release uninstall` takes all of it away
-again.
+`libexec`, units and rules under `lib` and `share`. Outside it go only
+pacman's hooks in `/etc/pacman.d/hooks`, which `sudo ninja -C build-release
+uninstall` takes away with the rest, and the copy of the source the hooks
+build from, which `sudo rm -rf /var/lib/tw /var/log/tw-gate.log` does.
 
 ### Log in
 
@@ -566,23 +567,63 @@ can go.
 
 ## 4. After a system update, and when something is wrong
 
-**After a system update.** tw is built against the system's libraries, and
-an update can replace one with a version of another name. The two under tw
-that change with every release, wlroots and libdisplay-info, are built into
-tw for that reason, and so is md4c under `tw-view`; the rest (Wayland,
-libinput, xkbcommon, Mesa, libdrm, pixman, udev, libseat) have kept their
-names for years. A CachyOS that moves to a new wlroots changes nothing for
-tw: it never uses the system's.
+**Updating the system.** `sudo pacman -Syu`, as ever. Before pacman changes
+anything, tw's hook (`/etc/pacman.d/hooks/20-tw-gate.hook`) tries the new
+packages on tw: it lays them over a copy of the system, builds tw against
+them there and runs its tests. It does so for any transaction that touches
+something tw loads or is built with, which on a system update is nearly
+always, and takes a few minutes at most (a minute and a half on the G615LM).
 
-You are told when something did break. A pacman hook
-(`/etc/pacman.d/hooks/90-tw.hook`, installed with tw) runs `tw-check` after
-packages are upgraded or removed, `tw-session` runs it at login, and you can
-run it whenever you like: it says nothing when all is well, and otherwise
-names each of tw's programs and format modules that cannot find a library,
-with the library. If `tw-lock` is among them, do not lock the session, or
-leave it long enough to lock by itself, before tw is built again. A format
-module (`view-raw.so` and the like) costs that one format in `tw-view`,
-which says "This format needs tw rebuilt"; the rest works meanwhile.
+| It says | What happened |
+| --- | --- |
+| "tw stands up to it" | pacman goes on, and the tw built against the new packages is installed after them. Log out and in when it suits you |
+| "so pacman is stopped here" | the new packages would break tw. Nothing on the system has changed; what failed is in `/var/log/tw-gate.log` |
+| "these tests failed once and then passed", "fail on the system as it is too" | the upgrade went ahead; a test of tw's wants mending |
+
+When pacman is stopped, the whole upgrade waits until tw is mended. To go
+ahead all the same, for that one transaction:
+
+```sh
+sudo /usr/local/libexec/tw-gate allow
+sudo pacman -Syu
+```
+
+Once tw's source has been changed to go with the new packages, give the hook
+the new source (installing it the usual way may not work yet, with the old
+libraries still in place), and upgrade again:
+
+```sh
+sudo /usr/local/libexec/tw-gate source ~/dev/tw
+sudo pacman -Syu
+```
+
+It builds from a copy of the source that `meson install` leaves in
+`/var/lib/tw/source`, which only root can write, with the options of the
+build it was installed from: what you are half way through in your own tree
+is not what an upgrade is tried with. It needs `meson`, `ninja`, `gcc` and
+`python` from pacman (not `uvx meson`), and removing one of them, or a
+library tw loads, is refused as well.
+
+**What this cannot try:** a new kernel, and a new NVIDIA driver, which draws
+only once the machine has booted with its module. Mesa and the other
+libraries under the screen are tried on the graphics card that is there.
+If an update leaves the machine unwell, boot `linux-cachyos-lts`, or from a
+text console install the old packages from `/var/cache/pacman/pkg`.
+
+**You are also told when something did break**, as after an upgrade you let
+through. Another hook runs `tw-check` after packages are upgraded or removed,
+`tw-session` runs it at login, and you can run it whenever you like: it says
+nothing when all is well, and otherwise names each of tw's programs and
+format modules that cannot find a library, with the library. If `tw-lock` is
+among them, do not lock the session, or leave it long enough to lock by
+itself, before tw is built again. A format module (`view-raw.so` and the
+like) costs that one format in `tw-view`, which says "This format needs tw
+rebuilt"; the rest works meanwhile.
+
+The two libraries under tw that change their names with every release,
+wlroots and libdisplay-info, are built into tw, and so is md4c under
+`tw-view`. A CachyOS that moves to a new wlroots changes nothing for tw: it
+never uses the system's.
 
 To build tw again from clean, in its source directory (from a text console if
 tw itself no longer starts):
@@ -624,6 +665,7 @@ same command silences it.
 | tw exits or will not start | run `tw-session` from a text console: what it prints stays on screen. `tw -d` logs everything |
 | a key does nothing | its program is not installed (the table in part 1); `tw -d` logs "not installed" |
 | the session is locked and no lock screen comes | any key starts the locker again. If none comes, `tw-lock` is failing: what it says is on the console tw was started from. To get back in, go to another console (Ctrl+Alt+F3), log in and run `XDG_RUNTIME_DIR="/run/user/$(id -u)" WAYLAND_DISPLAY=wayland-1 tw-lock` (the socket tw logged at start, `ls $XDG_RUNTIME_DIR`), then go back and type your password: any working locker can take over a lock that has none |
+| pacman is stopped at "Seeing that tw stands up to this" | `/var/log/tw-gate.log`; see above |
 | after a system update, one of tw's programs does not start, or `tw-view` says "This format needs tw rebuilt" | `tw-check` names the program or module and the library it misses; build tw again as above |
 | the lock screen says "Cannot authenticate" | PAM refused for a reason other than a wrong password; the modules' messages are on the console tw was started from and in the journal. The stack is `/etc/pam.d/login`, as for a console login |
 | Xwayland keeps running | [Keep the shell from starting Xwayland](system.md#keep-the-shell-from-starting-xwayland) |
