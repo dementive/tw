@@ -114,6 +114,20 @@ mv "$tmp/away" "$system/usr/lib/pam.d/system-auth"
 grep -q 'pam_service\[\] = "login"' "$data/../apps/lock/config.h" && grep -qx 'service=login' "$data/tw-check" ||
 	fail "tw-check does not ask about the service tw-lock asks"
 
+# A stack includes the same service on every line, as the distribution's do:
+# each service is read and each module asked about once. Asked afresh at each
+# include, the real stack took a thousand questions and 15 seconds at login.
+cp "$system/etc/pam.d/login" "$tmp/login.whole"
+for kind in auth account session password; do
+	echo "$kind include system-auth" >>"$system/etc/pam.d/login"
+	echo "$kind required pam_unix.so" >>"$system/etc/pam.d/login"
+done
+echo "auth include login" >>"$system/etc/pam.d/login" # and one that loops
+check "$tmp/tools:$PATH" pam
+[ "$status" -eq 0 ] && [ ! -s "$tmp/out" ] || fail "pam: a stack with includes repeated had something to say"
+[ "$(grep -c 'pam_unix.so' "$tmp/asked")" = 1 ] || fail "a module the stack names often was asked about $(grep -c 'pam_unix.so' "$tmp/asked") times"
+cp "$tmp/login.whole" "$system/etc/pam.d/login"
+
 # No ldd to ask: nothing to say.
 mkdir -p "$tmp/none"
 for tool in dirname grep sed head; do

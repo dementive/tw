@@ -16,51 +16,69 @@ root=${TW_CHECK_ROOT:-} # the tests: a made-up /etc and /usr
 # The PAM service tw-lock asks (pam_service in apps/lock/config.h).
 service=login
 
-# pam_missing <service> <depth>: what its stack, and those it includes, name
-# that cannot be loaded, a line each. A line of the stack that starts with "-"
-# may name what is not there.
-pam_missing() (
-	file=$root/etc/pam.d/$1
-	[ -f "$file" ] || file=$root/usr/lib/pam.d/$1
-	if [ ! -f "$file" ]; then
-		echo "/etc/pam.d/$1 is not there"
-		exit 0
-	fi
-	[ "$2" -lt 8 ] || exit 0
-	# A control in brackets has spaces in it: made one word.
-	sed -e 's/#.*//' -e 's/\[[^]]*\]/[]/' "$file" | while read -r type control module rest; do
-		case $type in
-		'') continue ;;
-		@include)
-			pam_missing "$control" $(($2 + 1))
+# pam_missing <service>: what its stack, and those it includes, name that
+# cannot be loaded, a line each. A line of the stack that starts with "-" may
+# name what is not there. Each service is read once and each module asked
+# about once: a stack includes the same ones on every line, and following
+# each include afresh took a thousand questions to the loader, 15 seconds,
+# at every login.
+pam_missing() {
+	todo=$1
+	seen=
+	asked=
+	while [ -n "$todo" ]; do
+		set -- $todo
+		svc=$1
+		shift
+		todo="$*"
+		case " $seen " in *" $svc "*) continue ;; esac
+		seen="$seen $svc"
+		file=$root/etc/pam.d/$svc
+		[ -f "$file" ] || file=$root/usr/lib/pam.d/$svc
+		if [ ! -f "$file" ]; then
+			echo "/etc/pam.d/$svc is not there"
 			continue
-			;;
-		esac
-		case $control in
-		include | substack)
-			pam_missing "$module" $(($2 + 1))
-			continue
-			;;
-		esac
-		[ -n "$module" ] || continue
-		case $module in
-		/*) path=$root$module ;;
-		*) path=$root/usr/lib/security/$module ;;
-		esac
-		if [ ! -f "$path" ]; then
-			case $type in
-			-*) ;;
-			*) echo "/etc/pam.d/$1 names $module, which is not there" ;;
-			esac
-		elif ldd "$path" 2>&1 | grep -q 'not found'; then
-			echo "$path misses a library"
 		fi
+		# A control in brackets has spaces in it: made one word.
+		stack=$(sed -e 's/#.*//' -e 's/\[[^]]*\]/[]/' "$file")
+		while read -r type control module rest; do
+			case $type in
+			'') continue ;;
+			@include)
+				todo="$todo $control"
+				continue
+				;;
+			esac
+			case $control in
+			include | substack)
+				todo="$todo $module"
+				continue
+				;;
+			esac
+			[ -n "$module" ] || continue
+			case $module in
+			/*) path=$root$module ;;
+			*) path=$root/usr/lib/security/$module ;;
+			esac
+			case " $asked " in *" $path "*) continue ;; esac
+			asked="$asked $path"
+			if [ ! -f "$path" ]; then
+				case $type in
+				-*) ;;
+				*) echo "/etc/pam.d/$svc names $module, which is not there" ;;
+				esac
+			elif ldd "$path" 2>&1 | grep -q 'not found'; then
+				echo "$path misses a library"
+			fi
+		done <<END
+$stack
+END
 	done
-)
+}
 
 pam=
 if [ -f "$bin/tw-lock" ]; then
-	pam=$(pam_missing "$service" 0)
+	pam=$(pam_missing "$service")
 fi
 if [ "${1:-}" = pam ]; then
 	[ -n "$pam" ] || exit 0
