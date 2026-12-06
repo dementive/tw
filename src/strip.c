@@ -2459,6 +2459,8 @@ static void window_return(struct tw_window *window, struct tw_workspace *to) {
  * column of them whole, one shared with other windows one by one. */
 static void workspace_return(struct tw_workspace *from, struct tw_workspace *to) {
 	struct tw_desk *home = to->desk;
+	/* Before taking windows away passes the attention on to others. */
+	struct tw_window *tiled = from->tiled, *focused = from->focused;
 	struct tw_column *column, *next_column;
 	struct tw_window *window, *next;
 	wl_list_for_each_safe(column, next_column, &from->columns, link) {
@@ -2488,10 +2490,20 @@ static void workspace_return(struct tw_workspace *from, struct tw_workspace *to)
 			to->focused = column->active;
 		}
 	}
-	wl_list_for_each_safe(window, next, &from->floating, link) {
+	/* From the bottom up, to be stacked as they were. */
+	wl_list_for_each_reverse_safe(window, next, &from->floating, link) {
 		if (window->home == home) {
 			window_return(window, to);
 		}
+	}
+	/* What had the attention among them keeps it: the column the keys act on
+	 * and the window to be focused. */
+	if (tiled != NULL && tiled->workspace == to && !tiled->floating) {
+		to->tiled = tiled;
+		tiled->column->active = tiled;
+	}
+	if (focused != NULL && focused->workspace == to) {
+		to->focused = focused;
 	}
 }
 
@@ -2523,8 +2535,7 @@ void strip_output_enter(struct tw_output *output) {
 		}
 	}
 	if (focused != NULL && focused->workspace->desk == desk) {
-		focused->workspace->focused = focused;
-		workspace_activate(server, focused->workspace);
+		window_focus(server, focused);
 	} else if (server->active->desk->output == NULL ||
 			(desk->focus_fell != NULL && desk->focus_fell == server->active)) {
 		/* The first monitor, or the one the focus fell from, back

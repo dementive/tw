@@ -184,6 +184,27 @@ expect_state r2 "$visible" "the screen back to show its workspace 2"
 expect_state r1 "$hidden" "its workspace 1 to be out of view"
 expect_state l1 "$on" "the focus to stay where it was"
 
+# A workspace comes back as it was left: the column the keys act on is the one
+# that had the focus, not the first.
+stop_tw
+rm -f "$kept"
+start_tw -m 1
+press super+shift+l
+start_client c1
+start_client c2
+start_client c3
+press super+j
+expect_state c2 "$on" "the middle column to have the focus"
+point=$(lines c2)
+right_off
+wait_until "its windows to come over" entered_since c2 "$point" HEADLESS-2
+point=$(lines c2)
+right_on
+wait_until "its windows to go back" entered_since c2 "$point" HEADLESS-1
+press super+f
+wait_until "Mod+F to widen the column that had the focus" \
+	last_line_matches c2 configure "configure 1280x720 activated=1 suspended=0"
+
 stop_tw
 for log in "$run_dir"/*.log; do
 	! grep -q 'Sanitizer\|runtime error' "$log" || fail "sanitizer report in $(basename "$log")"
