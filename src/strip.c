@@ -96,11 +96,17 @@ static bool column_fullscreen(const struct tw_column *column) {
 	return column_first(column)->fullscreen;
 }
 
-/* A floating window that goes fullscreen joins the strip for that time. */
+/* A floating window that goes fullscreen joins the strip for that time.
+ * Several columns can be fullscreen at once: what counts is one on screen,
+ * which one scrolled away or out of sight is not. */
 struct tw_window *workspace_fullscreen(const struct tw_workspace *workspace) {
+	if (workspace->tiled != NULL && workspace->tiled->fullscreen &&
+			workspace->tiled->scene_tree->node.enabled) {
+		return workspace->tiled;
+	}
 	struct tw_column *column;
 	wl_list_for_each(column, &workspace->columns, link) {
-		if (column_fullscreen(column)) {
+		if (column_fullscreen(column) && column_first(column)->scene_tree->node.enabled) {
 			return column_first(column);
 		}
 	}

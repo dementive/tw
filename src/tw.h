@@ -842,7 +842,7 @@ void strip_each_window(struct tw_server *server,
 /* Shows a workspace (1 to 9, or 10 for the scratchpad) of the monitor with
  * this connector name, and moves the focus there; nothing for none. */
 void strip_show_workspace(struct tw_server *server, const char *monitor, unsigned number);
-/* A fullscreen window of this workspace, or NULL. */
+/* A fullscreen window of this workspace that is on screen, or NULL. */
 struct tw_window *workspace_fullscreen(const struct tw_workspace *workspace);
 /* Whether a window of this workspace that a rule has keep the screen on
  * (`inhibit_idle`) is on screen. */

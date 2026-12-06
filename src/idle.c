@@ -214,9 +214,7 @@ static bool held_shown(struct tw_server *server) {
 		if (workspace == NULL) {
 			continue;
 		}
-		struct tw_window *window = workspace_fullscreen(workspace);
-		if ((window != NULL && window->scene_tree->node.enabled) ||
-				workspace_holds_idle(workspace)) {
+		if (workspace_fullscreen(workspace) != NULL || workspace_holds_idle(workspace)) {
 			return true;
 		}
 	}

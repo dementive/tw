@@ -223,8 +223,7 @@ static struct tw_window *output_fullscreen(const struct tw_output *output) {
 		 * direct scanout, VRR or tearing while it lasts. */
 		return NULL;
 	}
-	struct tw_window *window = workspace_fullscreen(workspace);
-	return window != NULL && window->scene_tree->node.enabled ? window : NULL;
+	return workspace_fullscreen(workspace);
 }
 
 struct content_look {

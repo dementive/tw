@@ -248,6 +248,16 @@ press super+shift+f
 expect_state movie "$on fullscreen=0" "Mod+Shift+F to leave fullscreen"
 expect_state movie "suspended=1" "the screen to turn off once the window left fullscreen"
 stop_tw
+# With two fullscreen windows beside each other, the one on screen counts,
+# whichever it is.
+start_tw -b 2
+start_client first --fullscreen
+start_client second --fullscreen
+expect_state second "$on fullscreen=1" "a second window to start fullscreen"
+sleep 3.5
+last_line_matches second configure "suspended=0" ||
+	fail "the screen turned off under the second of two fullscreen windows"
+stop_tw
 [ ! -e "$run_dir/suspend.log" ] || fail "tw ran systemctl: $(cat "$run_dir/suspend.log")"
 
 # As the screen goes off, tw runs tw-power away, and back as it comes on: the
