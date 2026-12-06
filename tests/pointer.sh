@@ -423,5 +423,14 @@ press down pause:100 "move:$(($3 + 50)),$(($4 + 30 + 25)):$screen_size" pause:10
 let_go() { since picker "$point" | sed -n '/^pointer enter menu/,$p' | grep -q '^button 272 released'; }
 wait_until "the menu to hear the button let go on it" let_go
 
+# --- A virtual keyboard that goes with a modifier down -------------------------
+# As a program typing for the user does that dies halfway: the window is told
+# the modifier is up again, or every key and click after would carry it.
+press super+6
+start_client typed
+press hold:ctrl
+wait_until "the window to hear Ctrl held" grep -qx 'modifiers 4' "$run_dir/typed.log"
+wait_until "the window to hear it is up again" last_line_matches typed modifiers 'modifiers 0'
+
 stop_tw
 echo "ok: pointer focus, click to focus, focus following the mouse, the cursor following the focus, lock, raw movement, cursor hint, confinement, locked session, a glide under the pointer, screens off, a held button, a bar's menu"

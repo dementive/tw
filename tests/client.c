@@ -12,6 +12,7 @@
  *   lock configure <w>x<h>, locked, lock denied         with --lock
  *   keyboard enter | keyboard leave                     keyboard focus; "with
  *                      <n> keys held" if it is told keys are down as it enters
+ *   modifiers <mask>   the modifiers held or latched, as they change
  *   key <code> <pressed|released>                       keys it received
  *   pointer enter <x> <y> | pointer leave               pointer focus; "pointer
  *                      enter menu <x> <y>" when it enters the menu (--menu)
@@ -820,6 +821,13 @@ static void keyboard_key(void *data, struct wl_keyboard *wl_keyboard, uint32_t s
 
 static void keyboard_modifiers(void *data, struct wl_keyboard *wl_keyboard, uint32_t serial,
 		uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group) {
+	/* Said as they change, so that a window that never sees one says nothing. */
+	static uint32_t held;
+	if ((depressed | latched) != held) {
+		held = depressed | latched;
+		printf("modifiers %u\n", held);
+		fflush(stdout);
+	}
 }
 
 static void keyboard_repeat_info(void *data, struct wl_keyboard *wl_keyboard,

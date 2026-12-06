@@ -477,6 +477,17 @@ static void handle_modifiers(struct wl_listener *listener, void *data) {
 
 static void handle_keyboard_destroy(struct wl_listener *listener, void *data) {
 	struct tw_keyboard *keyboard = wl_container_of(listener, keyboard, destroy);
+	struct wlr_seat *seat = keyboard->server->seat;
+	/* Gone with a modifier down (a program typing for the user that died
+	 * halfway): the window it was typing into would go on believing so, as
+	 * no key will come from it to say otherwise. */
+	struct wlr_keyboard *last = wlr_seat_get_keyboard(seat);
+	if ((last == NULL || last == keyboard->wlr_keyboard) &&
+			(keyboard->wlr_keyboard->modifiers.depressed != 0 ||
+			keyboard->wlr_keyboard->modifiers.latched != 0)) {
+		struct wlr_keyboard_modifiers none = {0};
+		wlr_seat_keyboard_notify_modifiers(seat, &none);
+	}
 	wl_list_remove(&keyboard->modifiers.link);
 	wl_list_remove(&keyboard->key.link);
 	wl_list_remove(&keyboard->destroy.link);
