@@ -10,8 +10,11 @@
  *                            <rrggbb>" for each frame, with the colour of
  *                            its middle pixel, and "stopped" if the
  *                            recording ends (the window went)
+ *   tw-test-capture screen <name> <x> <y>
+ *                            records the screen of that name: the same
+ *                            lines, with the colour of the pixel at x,y
  *
- * Both run until they are killed.
+ * Each runs until it is killed.
  */
 #define _GNU_SOURCE
 #include <stdarg.h>
@@ -33,6 +36,12 @@ static struct ext_foreign_toplevel_list_v1 *list;
 static struct ext_foreign_toplevel_image_capture_source_manager_v1 *sources;
 static struct ext_image_copy_capture_manager_v1 *copier;
 static bool record;
+/* The screen to record, if one is: its name, the pixel to look at, and the
+ * screen once it has been found. */
+static const char *screen_name;
+static int probe_x = -1, probe_y = -1;
+static struct wl_output *screen;
+static struct ext_output_image_capture_source_manager_v1 *screen_sources;
 
 /* The window being recorded, and the buffer its frames are copied into. */
 static struct ext_image_copy_capture_session_v1 *session;
@@ -92,8 +101,10 @@ static void frame_time(void *data, struct ext_image_copy_capture_frame_v1 *frame
 static void frame_ready(void *data, struct ext_image_copy_capture_frame_v1 *frame) {
 	ext_image_copy_capture_frame_v1_destroy(frame);
 	int bytes = format_bytes(format);
+	int x = probe_x >= 0 && probe_x < width ? probe_x : width / 2;
+	int y = probe_y >= 0 && probe_y < height ? probe_y : height / 2;
 	const uint8_t *at = (const uint8_t *)pixels +
-		((size_t)(height / 2) * (size_t)width + (size_t)(width / 2)) * (size_t)bytes;
+		((size_t)y * (size_t)width + (size_t)x) * (size_t)bytes;
 	/* In memory: blue first for the RGB formats, red first for the BGR. */
 	bool red_first = format == WL_SHM_FORMAT_XBGR8888 || format == WL_SHM_FORMAT_ABGR8888 ||
 		format == WL_SHM_FORMAT_BGR888;
@@ -243,6 +254,42 @@ static const struct ext_foreign_toplevel_list_v1_listener list_listener = {
 	.finished = list_finished,
 };
 
+/* --- Screens ------------------------------------------------------------------ */
+
+static void output_geometry(void *data, struct wl_output *output, int32_t x, int32_t y,
+		int32_t w, int32_t h, int32_t subpixel, const char *make, const char *model,
+		int32_t transform) {
+}
+
+static void output_mode(void *data, struct wl_output *output, uint32_t flags,
+		int32_t w, int32_t h, int32_t refresh) {
+}
+
+static void output_done(void *data, struct wl_output *output) {
+}
+
+static void output_scale(void *data, struct wl_output *output, int32_t factor) {
+}
+
+static void output_name(void *data, struct wl_output *output, const char *name) {
+	if (screen_name != NULL && strcmp(name, screen_name) == 0) {
+		screen = output;
+	}
+}
+
+static void output_description(void *data, struct wl_output *output,
+		const char *description) {
+}
+
+static const struct wl_output_listener output_listener = {
+	.geometry = output_geometry,
+	.mode = output_mode,
+	.done = output_done,
+	.scale = output_scale,
+	.name = output_name,
+	.description = output_description,
+};
+
 static void registry_global(void *data, struct wl_registry *registry, uint32_t name,
 		const char *interface, uint32_t version) {
 	if (strcmp(interface, wl_shm_interface.name) == 0) {
@@ -255,6 +302,13 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t n
 			&ext_foreign_toplevel_image_capture_source_manager_v1_interface, 1);
 	} else if (strcmp(interface, ext_image_copy_capture_manager_v1_interface.name) == 0) {
 		copier = wl_registry_bind(registry, name, &ext_image_copy_capture_manager_v1_interface, 1);
+	} else if (strcmp(interface,
+			ext_output_image_capture_source_manager_v1_interface.name) == 0) {
+		screen_sources = wl_registry_bind(registry, name,
+			&ext_output_image_capture_source_manager_v1_interface, 1);
+	} else if (strcmp(interface, wl_output_interface.name) == 0 && version >= 4) {
+		wl_output_add_listener(wl_registry_bind(registry, name, &wl_output_interface, 4),
+			&output_listener, NULL);
 	}
 }
 
@@ -267,11 +321,16 @@ static const struct wl_registry_listener registry_listener = {
 };
 
 int main(int argc, char *argv[]) {
-	if (argc != 2 || (strcmp(argv[1], "list") != 0 && strcmp(argv[1], "record") != 0)) {
-		fprintf(stderr, "usage: %s list|record\n", argv[0]);
+	if (argc == 5 && strcmp(argv[1], "screen") == 0) {
+		screen_name = argv[2];
+		probe_x = atoi(argv[3]);
+		probe_y = atoi(argv[4]);
+	} else if (argc != 2 || (strcmp(argv[1], "list") != 0 && strcmp(argv[1], "record") != 0)) {
+		fprintf(stderr, "usage: %s list|record|screen <name> <x> <y>\n", argv[0]);
 		return 1;
+	} else {
+		record = strcmp(argv[1], "record") == 0;
 	}
-	record = strcmp(argv[1], "record") == 0;
 	struct wl_display *display = wl_display_connect(NULL);
 	if (display == NULL) {
 		fprintf(stderr, "cannot connect to a Wayland display\n");
@@ -284,7 +343,18 @@ int main(int argc, char *argv[]) {
 		fprintf(stderr, "compositor is missing a required global\n");
 		return 1;
 	}
-	ext_foreign_toplevel_list_v1_add_listener(list, &list_listener, NULL);
+	if (screen_name != NULL) {
+		wl_display_roundtrip(display); /* the screens' names */
+		if (screen == NULL || screen_sources == NULL) {
+			fprintf(stderr, "no screen %s to record\n", screen_name);
+			return 1;
+		}
+		session = ext_image_copy_capture_manager_v1_create_session(copier,
+			ext_output_image_capture_source_manager_v1_create_source(screen_sources, screen), 0);
+		ext_image_copy_capture_session_v1_add_listener(session, &session_listener, NULL);
+	} else {
+		ext_foreign_toplevel_list_v1_add_listener(list, &list_listener, NULL);
+	}
 	while (wl_display_dispatch(display) != -1) {
 	}
 	return 1;

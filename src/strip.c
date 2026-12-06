@@ -2589,6 +2589,12 @@ void strip_output_leave(struct tw_output *output) {
 	desk->output = NULL;
 	output->desk = NULL;
 	output->animating = output->fading = false;
+	/* The overview's dim, which is placed where this monitor was: another
+	 * may move there. Nor would a fade that was under way ever end. */
+	if (output->overview_backdrop != NULL) {
+		wlr_scene_node_destroy(&output->overview_backdrop->node);
+		output->overview_backdrop = NULL;
+	}
 	if (server->active->desk == desk) {
 		struct tw_output *heir = output_oldest(server, output);
 		struct tw_workspace *to = heir != NULL ? output_workspace(heir) : NULL;

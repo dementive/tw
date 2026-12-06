@@ -957,7 +957,7 @@ headless_tests = {
 	# tw-launch against made-up desktop entries
 	'launch': [tw, test_client, test_keys, tw_launch],
 	# setting the screens from a program, and tw-monitors
-	'monitors': [tw, test_client, test_keys, tw_monitors],
+	'monitors': [tw, test_client, test_keys, tw_monitors, test_capture],
 	# tw-control against stand-ins for what it runs
 	'control': [tw, test_client, test_keys, tw_control, test_radios, tw_light],
 	# the volume keys and tw-control's sound rows against the PipeWire and

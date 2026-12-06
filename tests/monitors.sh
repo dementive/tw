@@ -6,11 +6,12 @@
 # the focus, HEADLESS-1 on the right. Headless screens have one mode and no
 # make or model, so modes and names are not covered here.
 #
-# $3 = tw-test-keys, $4 = tw-monitors.
+# $3 = tw-test-keys, $4 = tw-monitors, $5 = tw-test-capture.
 set -eu
 . "$(dirname "$0")/lib.sh"
 keys_bin=$3
 monitors_bin=$(cd "$(dirname "$4")" && pwd)/$(basename "$4")
+capture_bin=$(cd "$(dirname "$5")" && pwd)/$(basename "$5")
 export WLR_HEADLESS_OUTPUTS=2
 screen_size=2560,720
 
@@ -239,6 +240,35 @@ point=$(lines v2)
 monitors --apply
 wait_until "the windows to go to the new screen" entered_since v2 "$point" HEADLESS-1
 expect_state v2 "$on" "workspace 2 to come into view there, its window focused"
+
+# A screen turned off in the overview takes its dim with it: left behind, it
+# would lie over the screen that moves into its place, dimming that one twice.
+stop_tw
+rm -f "$kept"
+start_tw -m 30
+press super+shift+l
+spawn_client bar --bar-menu
+expect_line bar "menu shown" "a bar on the right screen"
+XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 "$capture_bin" screen HEADLESS-1 900 10 \
+	>"$run_dir/screen.log" 2>&1 &
+client_pids="$client_pids $!"
+pixel() { sed -n 's/^frame [0-9x]* //p' "$run_dir/screen.log" | tail -n 1; }
+colour_is() { [ "$(pixel)" = "$1" ]; }
+wait_until "a picture of the screen" grep -q '^frame ' "$run_dir/screen.log"
+bright=$(pixel)
+press super+o
+wait_until "the overview to dim the bar" eval "! colour_is $bright"
+sleep 0.4 # the dim fades in
+dim=$(pixel)
+[ "$dim" != "$bright" ] || fail "the overview did not dim the bar"
+keep "HEADLESS-1 on 1280x720@0 1.00 0,0" "HEADLESS-2 off"
+point=$(lines screen)
+monitors --apply
+wait_until "one screen to be off" listed "HEADLESS-2 HEADLESS-2 off"
+wait_until "a picture of the screen that stays, where the other was" \
+	eval "since screen $point | grep -q '^frame '"
+sleep 0.2
+colour_is "$dim" || fail "the screen that stays is dimmed $(pixel), not $dim: the other's dim was left on it"
 
 stop_tw
 for log in "$run_dir"/*.log; do
