@@ -201,6 +201,13 @@ static struct tw_window *column_take(struct tw_window *window) {
 	return heir != NULL ? heir->active : NULL;
 }
 
+/* A new column as wide as the one its window comes from. */
+static void column_copy_width(struct tw_column *column, const struct tw_column *from) {
+	column->width_idx = from->width_idx;
+	column->permille = from->permille;
+	column->maximized = from->maximized;
+}
+
 /* Moves a window that shares its column into a new column on that side. */
 static bool window_expel(struct tw_window *window, int direction) {
 	struct tw_column *old = window->column;
@@ -209,7 +216,7 @@ static bool window_expel(struct tw_window *window, int direction) {
 	if (column == NULL) {
 		return false;
 	}
-	column->width_idx = old->width_idx;
+	column_copy_width(column, old);
 	column_take(window);
 	column_insert(column, window, &column->windows);
 	column->active = window;
@@ -2453,7 +2460,7 @@ static void window_return(struct tw_window *window, struct tw_workspace *to) {
 		if (column == NULL) {
 			return;
 		}
-		column->width_idx = window->column->width_idx;
+		column_copy_width(column, window->column);
 		window_remove(window);
 		column_insert(column, window, &column->windows);
 		column->active = window;

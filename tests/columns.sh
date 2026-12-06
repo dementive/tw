@@ -309,5 +309,18 @@ start_client side
 expect_state side "$on" "a window opened beside a centred column to be in view"
 expect_state mid "activated=0 suspended=0" "both columns to be in view"
 
+# --- A window leaving a column takes its width ---------------------------------
+press super+2
+start_client e1
+start_client e2
+press super+bracketleft
+wait_until "the second window to join the first" halved e2
+press super+equal
+wait_until "Mod+= to make the column of both a tenth wider" wide e1 768
+press super+period
+wait_until "the window leaving the column to get its height back" full e2
+wait_until "it to keep the column's width" wide e2 768
+wide e1 768 || fail "the column it left changed width"
+
 stop_tw
 echo "ok: stacked columns, floating dialogs, mapping again, a remapped dialog in front, a game fullscreen without the focus, a dialog's shadow, resizing, filling and centring a column"
