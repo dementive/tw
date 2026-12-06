@@ -1,0 +1,35 @@
+Two ways a program can end the session, one by asserting and one by
+dereferencing NULL: repositioning a menu before it is first shown, and giving
+a bar a menu whose parent has gone.
+
+diff --git a/types/wlr_layer_shell_v1.c b/types/wlr_layer_shell_v1.c
+index 2d83849..fafeba3 100644
+--- a/types/wlr_layer_shell_v1.c
++++ b/types/wlr_layer_shell_v1.c
+@@ -245,7 +245,8 @@ static void layer_surface_handle_get_popup(struct wl_client *client,
+ 	struct wlr_xdg_popup *popup =
+ 		wlr_xdg_popup_from_resource(popup_resource);
+ 
+-	if (!parent) {
++	// tw: a popup whose parent has gone is inert, and is NULL here.
++	if (!parent || !popup) {
+ 		return;
+ 	}
+ 	if (popup->parent != NULL) {
+diff --git a/types/xdg_shell/wlr_xdg_popup.c b/types/xdg_shell/wlr_xdg_popup.c
+index 0c3b9fe..0152d65 100644
+--- a/types/xdg_shell/wlr_xdg_popup.c
++++ b/types/xdg_shell/wlr_xdg_popup.c
+@@ -337,6 +337,12 @@ static void xdg_popup_handle_reposition(
+ 	popup->scheduled.fields |= WLR_XDG_POPUP_CONFIGURE_REPOSITION_TOKEN;
+ 	popup->scheduled.reposition_token = token;
+ 
++	// tw: before the first commit, or after an unmap, there is nothing to
++	// configure yet; that waits for the commit. Configuring now asserts.
++	if (!popup->base->initialized) {
++		return;
++	}
++
+ 	wlr_xdg_surface_schedule_configure(popup->base);
+ 
+ 	wl_signal_emit_mutable(&popup->events.reposition, NULL);

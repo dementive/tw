@@ -2302,6 +2302,17 @@ idle do nothing ([No sleep](#screen-off-and-lock)).
 polkit, udev, logind and the installing user's systemd read the new files,
 and does nothing for a staged install.
 
+## The patch to wlroots
+
+The pinned wlroots carries one patch of tw's
+(`subprojects/packagefiles/wlroots/popup-checks.patch`), for two requests
+that ended it, and with it the session: a menu moved before it is first
+shown or after it is hidden (an assertion), and a bar given a menu whose
+window has gone (a null pointer). Neither can be guarded against from tw,
+since wlroots fails before telling it. `meson.build` refuses a copy of
+wlroots without the patch. Upstream had neither fix when this was written;
+moving the pin means looking again.
+
 ## System updates: tw-gate
 
 An update of the system must not leave tw broken, and the owner keeps plain

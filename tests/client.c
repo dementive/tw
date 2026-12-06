@@ -91,6 +91,10 @@
  *                 Once shown, the menu asks to be moved far off to the right,
  *                 as a menu that follows what it belongs to does; "menu at
  *                 <x> <y>" for each place it is given, relative to the window
+ *   --odd-menus   a window that, once mapped, does with menus what a careless
+ *                 program may: moves one before first showing it, moves it
+ *                 again after hiding it, then loses its window under another
+ *                 and hands that one to a bar: "odd menus done"
  *   --copy-late   a window that, the first time it loses the keyboard, copies
  *                 "copied late" with the serial of the keyboard focus it had,
  *                 as a program does that copies when an action started
@@ -204,7 +208,7 @@ static struct wl_registry *own_registry;
 static struct wl_surface *surface;
 static struct wl_buffer *buffer;
 static struct xdg_surface *window_xdg_surface;
-static bool open_menu, menu_opened, bar_menu;
+static bool open_menu, menu_opened, bar_menu, odd_menus;
 static struct wl_surface *menu_surface;
 static struct wl_buffer *menu_buffer;
 
@@ -297,9 +301,15 @@ static const struct wl_callback_listener frame_listener = {.done = frame_done};
 
 /* "mapped", once the compositor has had the first picture: an initial
  * configure comes before there is a window. */
+static void odd_menus_try(void);
+
 static void mapped_done(void *data, struct wl_callback *callback, uint32_t time) {
 	wl_callback_destroy(callback);
 	say("mapped");
+	if (odd_menus) {
+		odd_menus = false;
+		odd_menus_try();
+	}
 }
 
 static const struct wl_callback_listener mapped_listener = {.done = mapped_done};
@@ -396,6 +406,43 @@ static void bar_menu_open(struct zwlr_layer_surface_v1 *layer_surface) {
 	zwlr_layer_surface_v1_get_popup(layer_surface, popup);
 	xdg_positioner_destroy(positioner);
 	wl_surface_commit(menu_surface);
+}
+
+static void silent_configure(void *data, struct xdg_surface *xdg_surface, uint32_t serial) {
+}
+
+static const struct xdg_surface_listener silent_surface_listener = {
+	.configure = silent_configure,
+};
+
+/* Each of these has ended a compositor that assumed better: the last two
+ * answers say it is still there. What is made here is left to the exit. */
+static void odd_menus_try(void) {
+	struct xdg_positioner *positioner = menu_positioner(10);
+	struct wl_surface *menu = wl_compositor_create_surface(compositor);
+	struct xdg_surface *xdg_surface = xdg_wm_base_get_xdg_surface(wm_base, menu);
+	xdg_surface_add_listener(xdg_surface, &silent_surface_listener, NULL);
+	struct xdg_popup *popup = xdg_surface_get_popup(xdg_surface, window_xdg_surface, positioner);
+	/* Moved before it was ever committed. */
+	xdg_popup_reposition(popup, positioner, 2);
+	wl_surface_commit(menu);
+	wl_display_roundtrip(display);
+	/* Moved after being hidden. */
+	wl_surface_attach(menu, NULL, 0, 0);
+	wl_surface_commit(menu);
+	xdg_popup_reposition(popup, positioner, 3);
+	wl_display_roundtrip(display);
+	/* Its window goes, and a bar is given the menu that went with it. */
+	wl_surface_attach(surface, NULL, 0, 0);
+	wl_surface_commit(surface);
+	struct wl_surface *bar = wl_compositor_create_surface(compositor);
+	struct zwlr_layer_surface_v1 *layer = zwlr_layer_shell_v1_get_layer_surface(layer_shell,
+		bar, NULL, ZWLR_LAYER_SHELL_V1_LAYER_TOP, "tw-test");
+	zwlr_layer_surface_v1_get_popup(layer, popup);
+	if (wl_display_roundtrip(display) >= 0) {
+		say("odd menus done");
+	}
+	xdg_positioner_destroy(positioner);
 }
 
 /* --- Asking for the focus --------------------------------------------------- */
@@ -1472,6 +1519,7 @@ int main(int argc, char *argv[]) {
 	lock_pointer = strcmp(mode, "--lock-pointer") == 0;
 	confine_pointer = strcmp(mode, "--confine-pointer") == 0;
 	open_menu = strcmp(mode, "--menu") == 0;
+	odd_menus = strcmp(mode, "--odd-menus") == 0;
 	drag_source = strcmp(mode, "--drag") == 0;
 	drop_target = strcmp(mode, "--drop") == 0;
 	copy_late = strcmp(mode, "--copy-late") == 0;

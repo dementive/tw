@@ -200,6 +200,15 @@ expect_line menu "menu closed" "the lock to close the menu"
 press Return
 expect_line locker2 unlocked "the lock screen to get the keyboard although a menu was open"
 
+# --- Menus handled carelessly ---------------------------------------------------
+# A menu moved before it is shown or after it is hidden, and one whose window
+# has gone given to a bar: each ended tw, with the session. (The fixes are in
+# the pinned wlroots, subprojects/packagefiles/wlroots.)
+start_client odd --odd-menus
+expect_line odd "odd menus done" "tw to go on after a program's careless menus"
+kill "$last_client_pid"
+wait "$last_client_pid" 2>/dev/null || true
+
 # --- The strip glides under a resting pointer -----------------------------------
 # The pointer goes to whatever the glide brings under it, without moving.
 # Mod+End sends the cursor to where the last column comes to rest, the middle

@@ -665,6 +665,7 @@ same command silences it.
 | Symptom | Look at |
 | --- | --- |
 | tw exits or will not start | run `tw-session` from a text console: what it prints stays on screen. `tw -d` logs everything |
+| building says "subprojects/wlroots lacks tw's patch" | the copy of wlroots there was fetched before tw patched it: `meson subprojects update --reset wlroots` in tw's directory, then build again |
 | a key does nothing | its program is not installed (the table in part 1); `tw -d` logs "not installed" |
 | the session is locked and no lock screen comes | any key starts the locker again. If none comes, `tw-lock` is failing: what it says is on the console tw was started from. To get back in, go to another console (Ctrl+Alt+F3), log in and run `XDG_RUNTIME_DIR="/run/user/$(id -u)" WAYLAND_DISPLAY=wayland-1 tw-lock` (the socket tw logged at start, `ls $XDG_RUNTIME_DIR`), then go back and type your password: any working locker can take over a lock that has none |
 | pacman is stopped at "Seeing that tw stands up to this" | `/var/log/tw-gate.log`; see above |
