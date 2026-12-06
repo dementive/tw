@@ -54,10 +54,16 @@ if [ "$view" != - ]; then
 	# read through, and looking first for what it has under /usr and /etc, and
 	# then again for each, was three or four readings.
 	while IFS= read -r package; do
-		# Kernels, firmware and module sources are nothing tw builds on.
-		bsdtar -xpf "$package" -C "$dir/up" --include 'usr/*' --include 'etc/*' \
+		# Kernels, firmware and module sources are nothing tw builds on. A
+		# package with nothing under /etc makes bsdtar complain of it, and
+		# that alone is no failure.
+		if ! said=$(bsdtar -xpf "$package" -C "$dir/up" --include 'usr/*' --include 'etc/*' \
 			--exclude 'usr/lib/modules/*' --exclude 'usr/lib/firmware/*' \
-			--exclude 'usr/src/*' || give_up "$package would not unpack"
+			--exclude 'usr/src/*' 2>&1); then
+			printf '%s\n' "$said" | grep -v -e ': Not found in archive$' \
+				-e '^bsdtar: Error exit delayed from previous errors' | grep -q . &&
+				give_up "$package would not unpack: $said"
+		fi
 	done <"$view/packages"
 	# Configuration of the packages' goes over the system's as pacman puts it
 	# there: what was changed by hand stays.
