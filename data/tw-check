@@ -84,7 +84,7 @@ $(printf '%s\n' "$said" | sed 's/^[[:space:]]*/      /' | head -n 5)
 # The programs are asked about symbols too (-r): a library may lose one and
 # keep its name. The modules are not: what they take from tw-view would count
 # as missing.
-for name in tw tw-launch tw-notify tw-monitors tw-control tw-files tw-view tw-lock; do
+for name in tw tw-light tw-launch tw-notify tw-monitors tw-control tw-files tw-view tw-lock; do
 	look "$bin/$name" -r
 done
 for module in "$bin"/../lib*/tw/view/*.so "$bin"/../lib/*/tw/view/*.so; do

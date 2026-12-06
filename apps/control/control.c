@@ -21,9 +21,9 @@
  *
  * Wi-Fi is iwd's and Bluetooth BlueZ's, asked over the system bus with no
  * library (apps/common/dbus.c); a network's password is typed here, when iwd
- * asks for it. Volume goes through wpctl, light through brightnessctl, the
- * power mode through tw-power and Bluetooth on and off through tw-bluetooth;
- * the battery is read from /sys.
+ * asks for it. Volume goes through wpctl, the power mode through tw-power and
+ * Bluetooth on and off through tw-bluetooth; the screen's light and the
+ * battery are read from /sys, and logind is asked to set the light.
  */
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -44,6 +44,8 @@
 #include "config.h"
 #include "parse.h"
 #include "dbus.h"
+#include "light.h"
+#include "set.h"
 #include "draw.h"
 #include "proc.h"
 #include "say.h"
@@ -136,8 +138,9 @@ static struct {
 
 static struct {
 	enum answer state;
+	struct light light;
 	int percent;
-	bool asking, again;
+	int setting; /* levels asked of logind and not answered yet */
 } screen;
 
 /*
@@ -148,13 +151,14 @@ static struct {
  */
 static struct {
 	bool busy;
-	bool sound, light;  /* what is to be looked at again afterwards */
-	int volume, light_steps, output; /* steps, + up; places along the list */
+	bool sound;         /* to be looked at again afterwards */
+	int volume, output; /* steps, + up; places along the list */
 	bool mute, mic;     /* an odd number of toggles */
 } queued;
 
 static void sound_read(void);
 static void light_read(void);
+static const char *sys_root(void);
 static void changes_next(void);
 
 static void sound_answered(void) {
@@ -216,31 +220,29 @@ static void sound_read(void) {
 	sound.asking += proc_run(status_of, ask_limit_ms, 65535, outputs_answer, NULL);
 }
 
-/* A machine with no backlight: brightnessctl fails, or says nothing. */
-static void light_answer(enum proc_end end, const char *text, void *data) {
-	int now, percent = 0, most;
-	enum answer answer = end == PROC_OVERDUE ? ANSWER_UNREAD :
-		end != PROC_OK || text[0] == '\0' ? ANSWER_NONE :
-		light_parse(text, &now, &percent, &most) ? ANSWER_READ : ANSWER_UNREAD;
-	if (!(queued.busy && queued.light)) {
-		screen.state = installed("brightnessctl") ? answer : ANSWER_NONE;
-		screen.percent = percent;
+/* The screen's light, from /sys; a machine with no backlight has no row. */
+static void light_read(void) {
+	/* With a level on its way, what /sys says is old news. */
+	if (screen.setting > 0) {
+		return;
 	}
-	screen.asking = false;
-	if (screen.again) {
-		screen.again = false;
-		light_read();
-	}
+	enum light_found found = light_find(sys_root(), LIGHT_SCREEN, &screen.light);
+	screen.state = found == LIGHT_FOUND ? ANSWER_READ : found == LIGHT_UNREAD ? ANSWER_UNREAD :
+		ANSWER_NONE;
+	screen.percent = light_percent(&screen.light);
+	say("light %s %d%%", screen.light.name, screen.percent);
 	box_redraw();
 }
 
-static void light_read(void) {
-	if (screen.asking) {
-		screen.again = true;
-		return;
+static void light_answered(const struct bus_message *reply, void *data) {
+	(void)data;
+	bool refused = reply == NULL || reply->type != BUS_RETURN;
+	if (refused) {
+		tell("The brightness could not be set.");
 	}
-	static const char *const info[] = {"brightnessctl", "-m", screen_light, "info", NULL};
-	screen.asking = proc_run(info, ask_limit_ms, 511, light_answer, NULL);
+	if (--screen.setting == 0) {
+		light_read();
+	}
 }
 
 static void changed(enum proc_end end, const char *output, void *data) {
@@ -248,19 +250,13 @@ static void changed(enum proc_end end, const char *output, void *data) {
 	if (end == PROC_OVERDUE) {
 		/* What waits would only wait the same. */
 		tell("It did not answer.");
-		queued.volume = queued.light_steps = queued.output = 0;
+		queued.volume = queued.output = 0;
 		queued.mute = queued.mic = false;
 	}
 	changes_next();
-	if (!queued.busy) {
-		bool of_sound = queued.sound, of_light = queued.light;
-		queued.sound = queued.light = false;
-		if (of_sound) {
-			sound_read();
-		}
-		if (of_light) {
-			light_read();
-		}
+	if (!queued.busy && queued.sound) {
+		queued.sound = false;
+		sound_read();
 	}
 }
 
@@ -302,18 +298,6 @@ static void changes_next(void) {
 		sound.outputs[next].chosen = true;
 		snprintf(step, sizeof(step), "%d", sound.outputs[next].id);
 		change((const char *const[]){"wpctl", "set-default", step, NULL});
-	} else if (queued.light_steps != 0) {
-		int to = screen.percent; /* shown already, as it was asked for */
-		bool least = queued.light_steps < 0 && screen.state == ANSWER_READ && to <= brightness_least;
-		if (least) {
-			snprintf(step, sizeof(step), "%d%%", brightness_least);
-		} else {
-			snprintf(step, sizeof(step), "%d%%%c", abs(queued.light_steps) * brightness_step,
-				queued.light_steps > 0 ? '+' : '-');
-		}
-		queued.light_steps = 0;
-		queued.light = true;
-		change((const char *const[]){"brightnessctl", "-q", screen_light, "set", step, NULL});
 	} else {
 		queued.output = 0;
 	}
@@ -329,10 +313,28 @@ static void volume_change(int by) {
 	changes_next();
 }
 
+/* Asked of logind at once, however many are still on their way: it takes them
+ * in order, and each says the whole level. */
 static void light_change(int by) {
-	queued.light_steps += by;
-	screen.percent = percent_within(screen.percent + by * brightness_step, brightness_least);
-	changes_next();
+	if (screen.state != ANSWER_READ) {
+		return;
+	}
+	char step[16];
+	snprintf(step, sizeof(step), "%d%%%c", abs(by) * brightness_step, by > 0 ? '+' : '-');
+	long level = light_changed(&screen.light, step, brightness_least);
+	if (level < 0 || level == screen.light.now) {
+		return;
+	}
+	if (dbus_fd() < 0) {
+		tell("No system bus to set the brightness with.");
+		return;
+	}
+	say("brightness %s %ld", screen.light.name, level);
+	screen.light.now = level;
+	screen.percent = light_percent(&screen.light);
+	screen.setting++;
+	light_set(&screen.light, level, light_answered, NULL);
+	box_redraw();
 }
 
 static void output_change(int by) {
@@ -1456,8 +1458,7 @@ static void item_line(enum item item, struct line *line) {
 	case ITEM_BRIGHTNESS:
 		line->changes = true;
 		if (screen.state != ANSWER_READ) {
-			copy(line->value, sizeof(line->value),
-				screen.state == ANSWER_PENDING ? "reading…" : "cannot read brightnessctl");
+			copy(line->value, sizeof(line->value), "cannot read the backlight");
 			break;
 		}
 		snprintf(line->value, sizeof(line->value), "%d%%", screen.percent);
@@ -1969,7 +1970,6 @@ int main(int argc, char *argv[]) {
 	}
 	proc_at_once(8); /* none of them is heavy, and one that hangs holds its place */
 	sound.speakers = sound.mic = installed("wpctl") ? ANSWER_PENDING : ANSWER_NONE;
-	screen.state = installed("brightnessctl") ? ANSWER_PENDING : ANSWER_NONE;
 	copy(profile, sizeof(profile), installed(profile_command) ? "…" : "");
 	sound_read();
 	light_read();

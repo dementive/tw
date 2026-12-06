@@ -73,14 +73,3 @@ size_t outputs_parse(const char *text, struct sound_output *outputs, size_t room
 	}
 	return count;
 }
-
-/* brightnessctl -m: "intel_backlight,backlight,400,40%,1000" */
-bool light_parse(const char *text, int *now, int *percent, int *most) {
-	char device[64], class[32];
-	int used = 0;
-	if (sscanf(text, "%63[^,\n],%31[^,\n],%d,%d%%,%d%n", device, class, now, percent, most, &used) != 5 ||
-			used == 0 || *most <= 0 || *now < 0 || *percent < 0 || *percent > 100) {
-		return false;
-	}
-	return true;
-}

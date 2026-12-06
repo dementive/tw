@@ -314,6 +314,20 @@ fontconfig = dependency('fontconfig', required: get_option('notify').enabled())
 freetype = dependency('freetype2', required: get_option('notify').enabled())
 libpng = dependency('libpng', version: '>=1.6')
 libdl = cc.find_library('dl', required: false)
+# The screen's and the keyboard's light, for tw's keys: read from /sys, set by
+# asking logind.
+tw_light = executable(
+	'tw-light',
+	'apps/light/main.c',
+	'apps/light/light.c',
+	'apps/light/set.c',
+	'apps/common/bus.c',
+	'apps/common/dbus.c',
+	'apps/common/say.c',
+	include_directories: ['apps/common', 'apps/light'],
+	install: true,
+)
+
 apps_draw = fontconfig.found() and freetype.found()
 build_notify = apps_draw and not get_option('notify').disabled()
 app_protocols = [
@@ -457,6 +471,8 @@ if apps_draw
 		'apps/common/surface.c',
 		'apps/control/control.c',
 		'apps/control/parse.c',
+		'apps/light/light.c',
+		'apps/light/set.c',
 		'apps/common/box.c',
 		'apps/common/bus.c',
 		'apps/common/dbus.c',
@@ -464,7 +480,7 @@ if apps_draw
 		app_protocols,
 		client_header['tw-windows-v1'],
 		protocol_code['tw-windows-v1'],
-		include_directories: 'apps/common',
+		include_directories: ['apps/common', 'apps/light'],
 		dependencies: [wayland_client, xkbcommon, fontconfig, freetype],
 		install: true,
 	)
@@ -746,7 +762,7 @@ test('buffer', executable(
 	include_directories: 'apps/common',
 ))
 
-# What tw-control reads of wpctl's and brightnessctl's output.
+# What tw-control reads of wpctl's output.
 test('control-parse', executable(
 	'control-parse-test',
 	'tests/control_test.c',
@@ -778,6 +794,14 @@ test('dbus', executable(
 	'apps/common/dbus.c',
 	'apps/common/say.c',
 	include_directories: 'apps/common',
+))
+
+# The screen's and the keyboard's light, against made-up devices.
+test('light', executable(
+	'light-test',
+	'tests/light_test.c',
+	'apps/light/light.c',
+	include_directories: 'apps/light',
 ))
 
 # What reads files and messages from outside, under libFuzzer: built when
@@ -852,7 +876,8 @@ test_capture = executable(
 	dependencies: wayland_client,
 )
 # Copies and pastes the way a clipboard tool does.
-# iwd and BlueZ, as much of them as tw-control asks, on a test's own bus.
+# iwd, BlueZ and logind, as much of them as tw-control and tw-light ask, on a
+# test's own bus.
 test_radios = executable(
 	'tw-test-radios',
 	'tests/radios.c',
@@ -923,7 +948,7 @@ headless_tests = {
 	# setting the screens from a program, and tw-monitors
 	'monitors': [tw, test_client, test_keys, tw_monitors],
 	# tw-control against stand-ins for what it runs
-	'control': [tw, test_client, test_keys, tw_control, test_radios],
+	'control': [tw, test_client, test_keys, tw_control, test_radios, tw_light],
 	# tw-files: keys, the mouse and folders, against a made-up tree
 	'files': [tw, test_client, test_keys, tw_files, tw_view, test_clip],
 	# tw-view in a window of its own: files, arrows, search, information
@@ -942,7 +967,9 @@ foreach name, args : headless_tests
 		env: {'TW_VIEW_FORMATS': ' '.join(view_args)},
 		depends: view_modules,
 		is_parallel: name != 'x11',
-		timeout: 120,
+		# Time for a hung one to be given up on; 'files' alone takes a minute,
+		# and several times that on a machine busy with other things.
+		timeout: name == 'files' ? 400 : 120,
 	)
 endforeach
 

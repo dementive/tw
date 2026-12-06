@@ -1,12 +1,17 @@
 /*
  * Stand-ins for iwd and BlueZ on a test's own bus, as much of them as
- * tw-control asks: `tw-test-radios iwd|bluez <file>`, with
+ * tw-control asks, and for logind setting a light: `tw-test-radios
+ * iwd|bluez <file>` or `logind <made-up /sys>`, with
  * DBUS_SYSTEM_BUS_ADDRESS naming the bus. The file says how things are, and
  * is read at every question:
  *
  *   powered 1
  *   network <id> <name> <open|psk> <strength, in dBm> <connected> <known>
  *   device <id> <name> <rssi> <paired> <connected>
+ *
+ * As logind it takes SetBrightness, writes the level where the kernel would
+ * and prints "light <subsystem> <name> <level>"; with a file `refuse` in the
+ * made-up /sys it says no instead.
  *
  * It prints "ready" once the name is its own, and "call <member> <path>" for
  * every call. Connecting to a psk network that is not known asks the caller's
@@ -31,6 +36,36 @@
 
 static const char *file;
 static int wifi; /* iwd, else BlueZ */
+static int logind;
+
+/* As the kernel takes a level, for whoever logind lets set it. */
+static void light_asked(const struct bus_message *call) {
+	struct bus_reader body = call->body;
+	const char *subsystem = bus_read_string(&body);
+	const char *name = bus_read_string(&body);
+	uint32_t level = bus_read_u32(&body);
+	char path[1024];
+	snprintf(path, sizeof(path), "%s/refuse", file);
+	FILE *refuse = fopen(path, "r");
+	snprintf(path, sizeof(path), "%s/class/%s/%s/brightness", file, subsystem, name);
+	FILE *stream = refuse == NULL && !body.failed && strchr(name, '/') == NULL ?
+		fopen(path, "r+") : NULL;
+	if (refuse != NULL) {
+		fclose(refuse);
+	}
+	if (stream == NULL) {
+		printf("light refused\n");
+		dbus_answer_error(call, "org.freedesktop.DBus.Error.Failed", "no");
+		return;
+	}
+	fclose(stream);
+	stream = fopen(path, "w");
+	fprintf(stream, "%u\n", (unsigned)level);
+	fclose(stream);
+	printf("light %s %s %u\n", subsystem, name, (unsigned)level);
+	dbus_answer(call, NULL);
+	dbus_send(NULL, NULL);
+}
 
 /* The Connect that waits for its answer. */
 static struct {
@@ -222,7 +257,9 @@ static void incoming(const struct bus_message *message) {
 		return;
 	}
 	printf("call %s %s\n", message->member, message->path);
-	if (strcmp(message->member, "GetManagedObjects") == 0) {
+	if (logind && strcmp(message->member, "SetBrightness") == 0) {
+		light_asked(message);
+	} else if (strcmp(message->member, "GetManagedObjects") == 0) {
 		objects(message);
 	} else if (strcmp(message->member, "GetOrderedNetworks") == 0) {
 		ordered(message);
@@ -242,12 +279,14 @@ static void named(const struct bus_message *reply, void *data) {
 }
 
 int main(int argc, char *argv[]) {
-	if (argc != 3 || (strcmp(argv[1], "iwd") != 0 && strcmp(argv[1], "bluez") != 0)) {
-		fprintf(stderr, "usage: %s iwd|bluez <file>\n", argv[0]);
+	if (argc != 3 || (strcmp(argv[1], "iwd") != 0 && strcmp(argv[1], "bluez") != 0 &&
+			strcmp(argv[1], "logind") != 0)) {
+		fprintf(stderr, "usage: %s iwd|bluez <file>, or logind <sys>\n", argv[0]);
 		return 2;
 	}
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	wifi = strcmp(argv[1], "iwd") == 0;
+	logind = strcmp(argv[1], "logind") == 0;
 	file = argv[2];
 	if (!dbus_open(DBUS_SYSTEM, incoming, NULL)) {
 		fprintf(stderr, "%s: no bus\n", argv[0]);
@@ -255,7 +294,7 @@ int main(int argc, char *argv[]) {
 	}
 	struct bus_writer *writer = dbus_call("org.freedesktop.DBus", "/org/freedesktop/DBus",
 		"org.freedesktop.DBus", "RequestName", "su");
-	bus_write_string(writer, wifi ? IWD : BLUEZ);
+	bus_write_string(writer, logind ? "org.freedesktop.login1" : wifi ? IWD : BLUEZ);
 	bus_write_u32(writer, 4); /* do not queue */
 	dbus_send(named, NULL);
 	for (;;) {

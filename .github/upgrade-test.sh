@@ -66,7 +66,23 @@ ln -s libxkbcommon.so.98.0.0 p/usr/lib/libxkbcommon.so.98
 ln -s libxkbcommon.so.98 p/usr/lib/libxkbcommon.so
 pack 98-1
 needs libxkbcommon.so.0 || fail "tw does not need the library before"
-pacman_does -U libxkbcommon-98-1-x86_64.pkg.tar.zst
+# libmpv, which tw-view plays video with, asks for the old name too, and one
+# package alone does not rebuild it: that upgrade breaks video, which tw's
+# tests find. (If mpv stops linking it, there is no such upgrade to try.)
+if ldd /usr/lib/libmpv.so.2 | grep -q 'libxkbcommon\.so\.0'; then
+	echo "--- one that leaves another library tw loads behind"
+	pacman_does -U libxkbcommon-98-1-x86_64.pkg.tar.zst
+	[ "$status" -ne 0 ] || fail "pacman went on with an upgrade that breaks video"
+	said "break these of tw's tests" && said 'nothing on the system has changed' ||
+		fail "it did not say why"
+	[ "$(version)" = "$real" ] || fail "the package was changed all the same"
+fi
+# As a real rename comes, with all else rebuilt in the same transaction; here
+# the old name stays for them.
+ln -s libxkbcommon.so.98.0.0 p/usr/lib/libxkbcommon.so.0
+sed -i 's/^pkgver = .*/pkgver = 98-2/' p/.PKGINFO
+pack 98-2
+pacman_does -U libxkbcommon-98-2-x86_64.pkg.tar.zst
 tried_and_installed "a renamed library"
 needs libxkbcommon.so.98 || fail "the installed tw was not built against the new name"
 /usr/local/bin/tw-check || fail "something of tw cannot load after the upgrade"

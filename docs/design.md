@@ -1982,11 +1982,14 @@ counter, never reused, that `focus` names it by. It lists at most 64 windows
 on 4 monitors.
 
 **Where each thing comes from.** Most rows read a short command each time
-something changes: `wpctl` for sound (the outputs from `wpctl status`),
-`brightnessctl -m` for light, `tw-power` for the power mode, and the battery
-from `/sys/class/power_supply` (time left from energy and power, or charge
-and current). Changing a row runs the command that tw's own keys run. Every
-one of them runs beside the box (`proc.h`), which goes on taking keys: the
+something changes: `wpctl` for sound (the outputs from `wpctl status`) and
+`tw-power` for the power mode. The battery is read from
+`/sys/class/power_supply` (time left from energy and power, or charge and
+current), and the screen's light from `/sys/class/backlight`, set by asking
+logind over the box's own connection
+([the lights](#the-screens-and-the-keyboards-light-tw-light)). Changing the
+sound or the power mode runs the command that tw's own keys run. Every one
+of those runs beside the box (`proc.h`), which goes on taking keys: the
 box waits 300 ms for the first answers, which as good as always come far
 sooner, then opens, and a row still unanswered says "reading…", and after 3 s
 "cannot read wpctl". A change is shown at once; one runs at a time, what is
@@ -1994,13 +1997,13 @@ asked for meanwhile is added up into the next, and the programs are asked how
 things stand once none is left. A change just asked for as the box closes has
 a second to be made. Bluetooth and the power mode wait for a system unit:
 they are left to finish however soon the box closes.
-`wpctl` and `brightnessctl` write for people, and a release may write
-something else: their output is read by pure functions
-(`apps/control/parse.c`) tested against what they print, and a program that
-is there but says what cannot be read keeps its row, which says "cannot
-read wpctl" or "cannot read brightnessctl". A row goes only where there is
+`wpctl` writes for people, and a release may write something else: its
+output is read by pure functions (`apps/control/parse.c`) tested against
+what it prints, and a program that is there but says what cannot be read
+keeps its row, which says "cannot read wpctl"; a backlight that says what
+is no level, "cannot read the backlight". A row goes only where there is
 nothing to show: no program, no microphone (`wpctl` prints nothing), no
-backlight (`brightnessctl` fails).
+backlight.
 Bluetooth goes on and off through `tw-bluetooth`, and BlueZ
 is not asked anything while no adapter is in `/sys/class/bluetooth`: with
 the driver unloaded, a call would only start the Bluetooth service.
@@ -2040,13 +2043,30 @@ list open, looking for devices starts again when the radio comes back.
 
 **The volume and light keys** are tw's (`action_set_level()`). While
 something is bound to `tw_windows_v1`, tw watches the command and says
-`levels_changed` when it ends, and the box asks `wpctl` and `brightnessctl`
-again. With the box closed nothing is watched: it costs nothing. A level
+`levels_changed` when it ends, and the box asks `wpctl` and reads the
+backlight again. With the box closed nothing is watched: it costs nothing. A level
 another program changes while the box is up is not followed.
 
 **The wheel** goes down a list. On the first page it changes what is under
 the pointer, as Left and Right do, but switches nothing on or off (Wi-Fi,
 Bluetooth, the microphone): a wheel passes over rows it does not mean.
+
+## The screen's and the keyboard's light (tw-light)
+
+The brightness keys run `tw-light screen 5%+`, the keyboard-light keys
+`tw-light keyboard 1+` (`src/config.h`), and the notification asks it for
+the level. It is tw's own because what it replaced is one more program
+whose output and permissions an update can change, for very little: reading
+two numbers under `/sys` and making one call.
+
+**Which light** (`apps/light/light.c`, pure): of several backlights the
+firmware's, then a platform's, then the graphics driver's own, as the
+kernel's documentation asks; the keyboard's is the LED named
+`*::kbd_backlight`. **Setting it** (`set.c`) is
+`org.freedesktop.login1.Session.SetBrightness` on the caller's session,
+which logind allows whoever is at the seat: no udev rule, group or setuid.
+`tw-light` runs for that one call. `tw-control` uses the same two files and
+its own bus connection.
 
 ## Notifications: tw-notify
 
@@ -2243,7 +2263,12 @@ What it does besides starting tw:
   `ldd`, and any that misses a library, a library version or, for the
   programs, a symbol is named with it, along with how to build tw again. A
   broken `tw-lock` gets a warning of its own: tw still finds it installed and
-  would lock to a curtain nobody can open. pacman runs the same script after
+  would lock to a curtain nobody can open. The same goes for its password
+  check: the script walks the PAM service the locker names, through what it
+  includes, and looks that every module is there and finds its libraries
+  (`tw-check pam` for that alone). It does not ask PAM to check anything: a
+  made-up wrong password counts against the account, and enough of them lock
+  it. pacman runs the same script after
   upgrading or removing packages (`data/tw.hook.in`, installed in
   `/etc/pacman.d/hooks`), which is when the owner can still act on it with
   the session up; nothing watches for it in between. Before that comes
@@ -2295,8 +2320,10 @@ what is removed.
 
 **The copy of the system** (`data/tw-gate-run`). In a mount namespace of its
 own, overlays on `/usr` and `/etc`: the new packages are unpacked into the
-upper directory, the files that go are removed, and `ldconfig` is run. No
-package scripts run. Nothing outside sees any of it, and the namespaces take
+upper directories, the files that go are removed, and `ldconfig` is run.
+Configuration comes from the packages as pacman will put it there: a file
+changed by hand (asked of `pacman -Qii`) is kept, since the new one only
+lands beside it. No package scripts run. Nothing outside sees any of it, and the namespaces take
 it, and every process started, with them. In there tw is built as `nobody`
 from the kept source, installed into a staging directory, and its test suite
 run, the budget test aside. The hook has no network, and needs none: the
@@ -2307,7 +2334,9 @@ A test that fails is run once more (one that then passes is named and does
 not stop anything). What still fails is run again on the system as it is,
 and only what passes there stops pacman; likewise a build that fails there
 too does not, as long as the installed tw still loads in the copy
-(`tw-check`). A new library name is not a failure at all: tw is built against
+(`tw-check`). Packages that would leave the lock screen unable to check a
+password (`tw-check pam` in the copy, where it passes on the system) stop
+pacman whatever the tests say. A new library name is not a failure at all: tw is built against
 it and installed afterwards. Anything that keeps the trial from coming to an
 end stops pacman, with how to go past it (`tw-gate allow`).
 
@@ -2596,7 +2625,7 @@ the kernel (`asus::kbd_backlight`), whose `hid-asus` driver sends the level
 to the keyboard without waking it first. While the keyboard sleeps the
 send is refused (`Asus failed to set keyboard backlight: -113` in the
 kernel log, -113 being what the USB core says of a suspended device), so
-`brightnessctl` changes the number and not the light. It sleeps whenever
+`tw-light` changes the number and not the light. It sleeps whenever
 the typing is on another keyboard. The keyboard's own Fn keys work, since
 it handles them itself, awake from the key press; `tw-control` has no
 keyboard-light row for that reason. Waking the device before the send is

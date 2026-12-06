@@ -1,21 +1,23 @@
 #!/bin/sh
-# tw-control against stand-ins: wpctl, brightnessctl, tw-power, tw-bluetooth,
-# systemctl, tw-lock and tw-monitors keep their state in files and write
-# down how they were run, and the battery is a made-up one. What each row
+# tw-control against stand-ins: wpctl, tw-power, tw-bluetooth, systemctl,
+# tw-lock and tw-monitors keep their state in files and write down how they
+# were run, and the battery and the screen's backlight are made-up ones. The
+# real tw-light runs for tw's keys, against that backlight. What each row
 # shows, Left, Right and Return on each, the session actions and the second
 # Return they ask for, one box at a time, and logging out.
 #
-# Mostly no system bus is given, so Wi-Fi is "not available" and BlueZ is
-# never asked. Where dbus-daemon is there, tests/radios.c stands in for iwd
-# and BlueZ on a bus of the test's own; the real ones are not covered
-# (docs/testing.md).
+# Where dbus-daemon is there, tests/radios.c stands in for logind, which sets
+# the light, and later for iwd and BlueZ, each on a bus of the test's own; the
+# real ones are not covered (docs/testing.md). Without it no light is changed,
+# and until then Wi-Fi is "not available" either way.
 #
-# $3 = tw-test-keys, $4 = tw-control, $5 = tw-test-radios.
+# $3 = tw-test-keys, $4 = tw-control, $5 = tw-test-radios, $6 = tw-light.
 set -eu
 . "$(dirname "$0")/lib.sh"
 keys_bin=$3
 control_bin=$(cd "$(dirname "$4")" && pwd)/$(basename "$4")
 radios_bin=$(cd "$(dirname "$5")" && pwd)/$(basename "$5")
+light_bin=$(cd "$(dirname "$6")" && pwd)/$(basename "$6")
 
 state=$run_dir/state
 ran=$run_dir/ran
@@ -28,7 +30,11 @@ echo 40 >"$state/volume"
 echo 0 >"$state/muted"
 echo 0 >"$state/mic"
 echo 48 >"$state/output"
-echo 500 >"$state/light"
+light=$sys/class/backlight/intel_backlight
+mkdir -p "$light"
+echo raw >"$light/type"
+echo 500 >"$light/brightness"
+echo 1000 >"$light/max_brightness"
 echo balanced >"$state/profile"
 
 # stand_in <name> <script>: a program for tw-control's PATH, with $state,
@@ -80,15 +86,6 @@ status)
 	echo 'Video' ;;
 esac
 EOF
-stand_in brightnessctl <<'EOF'
-read light <"$state/light"
-case "$*" in
-*info) echo "intel_backlight,backlight,$light,$((light / 10))%,1000" ;;
-*set\ 5%+) echo $((light + 50)) >"$state/light" ;;
-*set\ 5%-) echo $((light - 50)) >"$state/light" ;;
-*set\ *%) value=${4%\%}; echo $((value * 10)) >"$state/light" ;;
-esac
-EOF
 stand_in tw-power <<'EOF'
 read profile <"$state/profile"
 [ $# = 0 ] && echo "Power profile: $profile (platform: quiet, CPUs: power)" || echo "$1" >"$state/profile"
@@ -115,6 +112,47 @@ expect_row() { wait_until "the row '$2'" row "$1" "$2"; }
 was_run() { grep -qxF "$1" "$ran"; }
 gone() { ! kill -0 "$1" 2>/dev/null; }
 
+# bus <name>: a bus of the test's own at $run_dir/<name>.
+bus() {
+	cat >"$run_dir/$1.conf" <<EOF
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <listen>unix:path=$run_dir/$1</listen>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+EOF
+	rm -f "$run_dir/$1"
+	dbus-daemon --config-file="$run_dir/$1.conf" --nofork >"$run_dir/$1.log" 2>&1 &
+	bus_pid=$!
+	client_pids="$client_pids $bus_pid"
+	wait_until "the bus $1" test -S "$run_dir/$1"
+}
+# stands_in <name> <bus> <file>: tests/radios.c as <name> on that bus.
+stands_in() {
+	DBUS_SYSTEM_BUS_ADDRESS="unix:path=$run_dir/$2" \
+		"$radios_bin" "$1" "$3" >"$run_dir/radios-$1.log" 2>&1 &
+	client_pids="$client_pids $!"
+	wait_until "the stand-in for $1" grep -qx ready "$run_dir/radios-$1.log"
+}
+login=
+system_bus=
+if command -v dbus-daemon >/dev/null 2>&1; then
+	bus login-bus
+	stands_in logind login-bus "$sys"
+	login=$run_dir/login-bus
+	system_bus=$login
+fi
+# The real tw-light, for tw's keys.
+stand_in tw-light <<EOF
+TW_SYS="$sys" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$run_dir/login-bus" exec "$light_bin" "\$@"
+EOF
+
 start_tw
 
 # --- What it shows ---------------------------------------------------------------
@@ -131,10 +169,12 @@ press XF86AudioRaiseVolume
 expect_row a "Volume: 45%"
 press XF86AudioLowerVolume
 expect_row a "Volume: 40%"
-press XF86MonBrightnessUp
-expect_row a "Brightness: 55%"
-press XF86MonBrightnessDown
-expect_row a "Brightness: 50%"
+if [ -n "$login" ]; then
+	press XF86MonBrightnessUp
+	expect_row a "Brightness: 55%"
+	press XF86MonBrightnessDown
+	expect_row a "Brightness: 50%"
+fi
 
 # --- Changing it -------------------------------------------------------------------
 # Down past Wi-Fi and Bluetooth to Volume; Right raises it, Return mutes.
@@ -146,8 +186,19 @@ press Down Right
 expect_row a "Output: Headphones"
 press Down Return
 expect_row a "Microphone: muted"
-press Down Left
-expect_row a "Brightness: 45%"
+press Down
+if [ -n "$login" ]; then
+	press Left
+	expect_row a "Brightness: 45%"
+	grep -qx "light backlight intel_backlight 450" "$run_dir/radios-logind.log" ||
+		fail "logind was not asked for that level"
+	: >"$sys/refuse"
+	press Left
+	wait_until "to be told it was refused" \
+		grep -qx "status: The brightness could not be set." "$run_dir/a.log"
+	expect_row a "Brightness: 45%"
+	rm "$sys/refuse"
+fi
 # Past the battery to the power mode, which tw-power changes.
 press Down Down Right
 expect_row a "Power mode: performance"
@@ -300,21 +351,19 @@ expect_line two closed "Mod+Q to close the other"
 press super+1
 
 # --- Programs that say what it cannot read ---------------------------------------
-# A release of wpctl or brightnessctl that prints something else: the row says
-# so instead of going. A source that prints nothing is no microphone.
+# A release of wpctl that prints something else, and a backlight that says
+# what is no level: the row says so instead of going. A source that prints nothing is no microphone.
 cp "$bin_dir/wpctl" "$run_dir/wpctl.real"
-cp "$bin_dir/brightnessctl" "$run_dir/brightnessctl.real"
 stand_in wpctl <<'EOF'
 case "$1 ${2-}" in
 "get-volume @DEFAULT_AUDIO_SINK@") echo 'Level: forty percent' ;;
 esac
 EOF
-stand_in brightnessctl <<'EOF'
-echo 'Device intel_backlight: 40%'
-EOF
+cp "$light/brightness" "$run_dir/brightness.real"
+echo lots >"$light/brightness"
 control unread
 expect_row unread "Volume: cannot read wpctl"
-expect_row unread "Brightness: cannot read brightnessctl"
+expect_row unread "Brightness: cannot read the backlight"
 ! grep -q '^row Microphone' "$run_dir/unread.log" || fail "a row for a microphone that is not there"
 press Escape
 wait_until "the box to go" gone "$box"
@@ -327,7 +376,15 @@ expect_row silent "Volume: cannot read wpctl"
 press Escape
 wait_until "the box to go" gone "$box"
 mv "$run_dir/wpctl.real" "$bin_dir/wpctl"
-mv "$run_dir/brightnessctl.real" "$bin_dir/brightnessctl"
+mv "$run_dir/brightness.real" "$light/brightness"
+# A machine with no backlight has no row for one.
+mv "$light" "$run_dir/no-light"
+control dark
+expect_row dark "Battery: 74%, 4 h 0 min left"
+! grep -q '^row Brightness' "$run_dir/dark.log" || fail "a row for a backlight that is not there"
+press Escape
+wait_until "the box to go" gone "$box"
+mv "$run_dir/no-light" "$light"
 
 # A status as long as a desktop full of programs makes it: the outputs, which
 # come after the programs, are still found.
@@ -394,24 +451,8 @@ mv "$run_dir/wpctl.real" "$bin_dir/wpctl"
 # The system bus restarting, as with an update: the box says what it can no
 # longer reach and goes back to waiting, rather than spinning on the dead
 # connection.
-if command -v dbus-daemon >/dev/null 2>&1; then
-	cat >"$run_dir/bus.conf" <<EOF
-<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
- "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
-<busconfig>
-  <type>session</type>
-  <listen>unix:path=$run_dir/system-bus</listen>
-  <policy context="default">
-    <allow send_destination="*" eavesdrop="true"/>
-    <allow eavesdrop="true"/>
-    <allow own="*"/>
-  </policy>
-</busconfig>
-EOF
-	dbus-daemon --config-file="$run_dir/bus.conf" --nofork >"$run_dir/system-bus.log" 2>&1 &
-	bus_pid=$!
-	client_pids="$client_pids $bus_pid"
-	wait_until "the bus" test -S "$run_dir/system-bus"
+if [ -n "$login" ]; then
+	bus system-bus
 	system_bus=$run_dir/system-bus control bus
 	kill "$bus_pid"
 	wait_until "the box to hear that the bus has gone" grep -qx "the system bus has gone" "$run_dir/bus.log"
@@ -425,10 +466,7 @@ EOF
 	wait_until "the box to go" gone "$box"
 
 	# --- Wi-Fi and Bluetooth ------------------------------------------------
-	rm -f "$run_dir/system-bus"
-	dbus-daemon --config-file="$run_dir/bus.conf" --nofork >"$run_dir/radio-bus.log" 2>&1 &
-	client_pids="$client_pids $!"
-	wait_until "the bus again" test -S "$run_dir/system-bus"
+	bus system-bus
 	cat >"$run_dir/iwd" <<EOF
 powered 1
 network alpha Alpha psk -50 0 1
@@ -440,10 +478,7 @@ device one Mouse -40 1 0
 device two Keys -60 1 0
 EOF
 	for radio in iwd bluez; do
-		DBUS_SYSTEM_BUS_ADDRESS="unix:path=$run_dir/system-bus" \
-			"$radios_bin" "$radio" "$run_dir/$radio" >"$run_dir/radios-$radio.log" 2>&1 &
-		client_pids="$client_pids $!"
-		wait_until "the stand-in for $radio" grep -qx ready "$run_dir/radios-$radio.log"
+		stands_in "$radio" system-bus "$run_dir/$radio"
 	done
 	radio() { # <destination> <member>
 		busctl --address="unix:path=$run_dir/system-bus" call "$1" / test.Radios "$2" >/dev/null

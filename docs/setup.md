@@ -52,7 +52,7 @@ or feature does nothing without its program:
 
 ```sh
 sudo pacman -S foot xwayland-satellite \
-    grim slurp brightnessctl wl-clipboard wireplumber libnotify \
+    grim slurp wl-clipboard wireplumber libnotify \
     xdg-desktop-portal xdg-desktop-portal-gtk xdg-desktop-portal-wlr librsvg \
     ffmpeg micro xdg-utils breeze-icons
 sudo pacman -D --asexplicit librsvg ffmpeg micro xdg-utils breeze-icons
@@ -64,7 +64,7 @@ sudo pacman -D --asexplicit librsvg ffmpeg micro xdg-utils breeze-icons
 | xwayland-satellite | X11 programs; started when one runs, stopped when the last has gone |
 | grim, slurp | screenshots (Print, Shift+Print) |
 | wl-clipboard | `wl-copy` and `wl-paste`, the clipboard from a terminal |
-| brightnessctl, wireplumber | brightness, keyboard-light and volume keys |
+| wireplumber | volume keys |
 | librsvg | `rsvg-convert`, which `tw-files` runs to draw an icon's SVG the first time (Breeze's are all SVG; without it only PNG icons show), and `tw-view` to show an SVG |
 | ffmpeg | the pictures `tw-view` has no library for: JPEG XL, BMP, TIFF, ICO and the rest |
 | micro | the editor `tw-view` hands a file to (`editor_command` in `apps/view/config.h`) |
@@ -177,6 +177,7 @@ without the hardware it is about.
 | `tw-power` | power-saver profile on battery, balanced on mains; plugged-in keyboards and mice asleep while the screen is off | `tw-power` says which profile is set |
 | `tw-notify` | shows notifications, and runs only while one shows | `notify-send Hello there` |
 | `tw-lock` | the lock screen: every screen covered, a box for the password, checked through PAM | Mod+Alt+L, then type your password |
+| `tw-light` | the brightness and keyboard-light keys; `brightnessctl` is not needed any more (`sudo pacman -Rns brightnessctl` removes it, if nothing else wants it) | `tw-light screen` says how bright a laptop's screen is |
 | Keyboard rule | lets a laptop's built-in USB keyboard sleep two seconds after the last key | nothing to do |
 | Power key | a short press does nothing; hold it for five seconds, or type `systemctl poweroff`, to power off | a short press leaves everything running |
 
@@ -577,7 +578,7 @@ always, and takes a few minutes at most (a minute and a half on the G615LM).
 | It says | What happened |
 | --- | --- |
 | "tw stands up to it" | pacman goes on, and the tw built against the new packages is installed after them. Log out and in when it suits you |
-| "so pacman is stopped here" | the new packages would break tw. Nothing on the system has changed; what failed is in `/var/log/tw-gate.log` |
+| "so pacman is stopped here" | the new packages would break tw, or leave its lock screen unable to check your password. Nothing on the system has changed; what failed is in `/var/log/tw-gate.log` |
 | "these tests failed once and then passed", "fail on the system as it is too" | the upgrade went ahead; a test of tw's wants mending |
 
 When pacman is stopped, the whole upgrade waits until tw is mended. To go
@@ -614,8 +615,9 @@ text console install the old packages from `/var/cache/pacman/pkg`.
 through. Another hook runs `tw-check` after packages are upgraded or removed,
 `tw-session` runs it at login, and you can run it whenever you like: it says
 nothing when all is well, and otherwise names each of tw's programs and
-format modules that cannot find a library, with the library. If `tw-lock` is
-among them, do not lock the session, or leave it long enough to lock by
+format modules that cannot find a library, with the library, and any module
+the lock screen's password check names that is missing or cannot load. If
+`tw-lock` or its password check is among them, do not lock the session, or leave it long enough to lock by
 itself, before tw is built again. A format module (`view-raw.so` and the
 like) costs that one format in `tw-view`, which says "This format needs tw
 rebuilt"; the rest works meanwhile.

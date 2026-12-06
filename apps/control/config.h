@@ -36,8 +36,9 @@ static const uint32_t colour_selected_text = 0xffffff;
 static const char clock_format[] = "%A %e %B   %H:%M";
 
 /*
- * What each part runs. Volume and the microphone go through WirePlumber,
- * brightness through brightnessctl, as tw's own keys do (src/config.h);
+ * What each part runs. Volume and the microphone go through WirePlumber, as
+ * tw's own keys do (src/config.h); the screen's light is the kernel's,
+ * set by asking logind (apps/light/);
  * Wi-Fi and Bluetooth devices are iwd's and BlueZ's, asked over the system
  * bus. There is no keyboard light: on ASUS laptops the kernel cannot set it
  * while the built-in keyboard sleeps (docs/design.md, "The built-in
@@ -45,7 +46,6 @@ static const char clock_format[] = "%A %e %B   %H:%M";
  */
 #define SPEAKERS "@DEFAULT_AUDIO_SINK@"
 #define MICROPHONE "@DEFAULT_AUDIO_SOURCE@"
-static const char screen_light[] = "--class=backlight";
 /* Bluetooth on and off, and the power profiles, through tw's commands. */
 static const char bluetooth_command[] = "tw-bluetooth";
 static const char profile_command[] = "tw-power";

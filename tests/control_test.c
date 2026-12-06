@@ -1,6 +1,6 @@
 /*
  * Unit tests for what tw-control reads of other programs' output
- * (apps/control/parse.c): wpctl's and brightnessctl's, as they print it.
+ * (apps/control/parse.c): wpctl's, as it prints it.
  */
 #include <stdio.h>
 #include <string.h>
@@ -76,19 +76,10 @@ int main(void) {
 	CHECK(outputs_parse("", outputs, 8) == 0);
 	CHECK(outputs_parse("something else entirely\n", outputs, 8) == 0);
 
-	int now = 0, most = 0;
-	CHECK(light_parse("intel_backlight,backlight,400,40%,1000\n", &now, &percent, &most) &&
-		now == 400 && percent == 40 && most == 1000);
-	CHECK(light_parse("nvidia_0,backlight,0,0%,100\n", &now, &percent, &most) && percent == 0);
-	CHECK(!light_parse("", &now, &percent, &most));
-	CHECK(!light_parse("Device 'intel_backlight' of class 'backlight':\n", &now, &percent, &most));
-	CHECK(!light_parse("intel_backlight,backlight,400,40,1000\n", &now, &percent, &most));
-	CHECK(!light_parse("intel_backlight,backlight,400,40%,0\n", &now, &percent, &most));
-
 	if (failures != 0) {
 		fprintf(stderr, "%d check(s) failed\n", failures);
 		return 1;
 	}
-	puts("ok: wpctl's volumes and outputs and brightnessctl's line, and what is not them");
+	puts("ok: wpctl's volumes and outputs, and what is not them");
 	return 0;
 }

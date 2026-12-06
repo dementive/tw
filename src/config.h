@@ -318,11 +318,10 @@ static const char screenshot_region[] = "grim -g \"$(slurp)\"";
 	" --hint=string:x-canonical-private-synchronous:" tag " \"" text "\""
 #define VOLUME(device) "$(wpctl get-volume " device \
 	" | awk '{printf \"%d%%%s\", $2 * 100 + 0.5, $3 ? \", muted\" : \"\"}')"
-#define LEVEL(device) "$(brightnessctl -m " device " info | cut -d, -f4)"
+/* tw-light is tw's own: it reads /sys and asks logind. */
+#define LEVEL(light) "$(tw-light " light ")"
 #define SPEAKERS "@DEFAULT_AUDIO_SINK@"
 #define MICROPHONE "@DEFAULT_AUDIO_SOURCE@"
-#define SCREEN "--class=backlight"
-#define KEYBOARD "--device='*::kbd_backlight'" /* the usual name of its light */
 
 static const char volume_up[] = "wpctl set-volume -l 1.0 " SPEAKERS " 5%+"
 	SHOW("volume", "Volume " VOLUME(SPEAKERS));
@@ -332,22 +331,20 @@ static const char volume_mute[] = "wpctl set-mute " SPEAKERS " toggle"
 	SHOW("volume", "Volume " VOLUME(SPEAKERS));
 static const char mic_mute[] = "wpctl set-mute " MICROPHONE " toggle"
 	SHOW("microphone", "Microphone " VOLUME(MICROPHONE));
-static const char brightness_up[] = "brightnessctl -q " SCREEN " set 5%+"
-	SHOW("brightness", "Brightness " LEVEL(SCREEN));
-static const char brightness_down[] = "brightnessctl -q " SCREEN " set 5%-"
-	SHOW("brightness", "Brightness " LEVEL(SCREEN));
+static const char brightness_up[] = "tw-light screen 5%+"
+	SHOW("brightness", "Brightness " LEVEL("screen"));
+static const char brightness_down[] = "tw-light screen 5%-"
+	SHOW("brightness", "Brightness " LEVEL("screen"));
 /* A keyboard light has a few steps (three on the G533ZW), not a scale. */
-static const char keyboard_light_up[] = "brightnessctl -q " KEYBOARD " set 1+"
-	SHOW("keyboard-light", "Keyboard light " LEVEL(KEYBOARD));
-static const char keyboard_light_down[] = "brightnessctl -q " KEYBOARD " set 1-"
-	SHOW("keyboard-light", "Keyboard light " LEVEL(KEYBOARD));
+static const char keyboard_light_up[] = "tw-light keyboard 1+"
+	SHOW("keyboard-light", "Keyboard light " LEVEL("keyboard"));
+static const char keyboard_light_down[] = "tw-light keyboard 1-"
+	SHOW("keyboard-light", "Keyboard light " LEVEL("keyboard"));
 #undef SHOW
 #undef VOLUME
 #undef LEVEL
 #undef SPEAKERS
 #undef MICROPHONE
-#undef SCREEN
-#undef KEYBOARD
 
 /*
  * Programs started with the session, as shell commands; the list ends with
