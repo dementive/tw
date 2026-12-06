@@ -369,5 +369,16 @@ glide super+Home
 glide super+End
 for w in r1 r2 r3; do never_on $w $left; done
 
+# --- Opening the overview -------------------------------------------------------
+# A window is shown on its card, on its own monitor, and is nowhere else on the
+# way there: not where its card would lie at full size, which is at the top
+# left of the whole layout.
+point=$(lines r3)
+press super+o
+expect_keyboard r3 leave "the overview to open"
+press super+o
+expect_keyboard r3 enter "the overview to close"
+for w in r1 r2 r3; do never_on $w $left; done
+
 stop_tw
 echo "ok: two monitors, focus and columns between them and across the ends of the strip, workspaces, mouse, moving with the mouse, a bar, fullscreen, trimming"

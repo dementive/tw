@@ -180,6 +180,12 @@ static void window_resize(struct tw_window *window, int width, int height, bool 
 	}
 }
 
+void window_fit(struct tw_window *window, int width, int height, bool configure) {
+	window_resize(window, width, height, configure);
+	window->cut_left = window->cut_right = window->cut_bottom = 0;
+	window_update_clip(window);
+}
+
 void window_place(struct tw_window *window, const struct wlr_box *box, bool configure,
 		int cut_left, int cut_right) {
 	/* Cut by the more of what it was and what it will be while it moves,
@@ -336,10 +342,12 @@ void window_scale(struct tw_window *window, const struct wlr_box *box, double zo
 	}
 	window->overview_box = *box;
 	window->overview_zoom = zoom;
-	wlr_scene_node_set_position(&window->scene_tree->node, box->x, box->y);
+	/* Made small before it is moved: at full size at its card's place it
+	 * could reach the monitor beside, and be told it entered it. */
 	overview_mark_unseen(window);
 	overview_walk(window, &window->surface_tree->node, zoom);
 	overview_prune(window);
+	wlr_scene_node_set_position(&window->scene_tree->node, box->x, box->y);
 }
 
 void window_scale_apply(struct tw_window *window) {

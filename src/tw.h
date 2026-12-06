@@ -752,6 +752,9 @@ void popup_attach(struct wlr_xdg_popup *popup, struct wlr_scene_tree *parent);
  */
 void window_place(struct tw_window *window, const struct wlr_box *box, bool configure,
 	int cut_left, int cut_right);
+/* The size of window_place() and none of its cuts, leaving the window where
+ * it is: for the overview, where window_scale() then takes it to its card. */
+void window_fit(struct tw_window *window, int width, int height, bool configure);
 /* Centres a dialog in `area`, at whatever size its client chose. */
 void window_centre(struct tw_window *window, const struct wlr_box *area);
 /*

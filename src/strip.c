@@ -582,8 +582,10 @@ static void window_explode(struct tw_server *server, struct tw_window *window,
 		return;
 	}
 	window_apply_fullscreen(window);
-	window->cut_bottom = 0;
-	window_place(window, box, configure, 0, 0);
+	/* Not by way of `box`, which as a place would be at the top left of the
+	 * whole layout: on another monitor, which the window would be told it
+	 * entered, at every arrange. */
+	window_fit(window, box->width, box->height, configure);
 	struct tw_box mapped = tw_overview_map(
 		(struct tw_box){box->x, box->y, box->width, box->height}, *card, zoom);
 	window_scale(window, &(struct wlr_box){mapped.x, mapped.y, mapped.width,
