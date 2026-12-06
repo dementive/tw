@@ -350,6 +350,10 @@ must be empty.
   idle. Closing the lid with a monitor plugged in has not been tried on
   the G533ZW, nor has a lid opened while on another VT (the switch coming
   back with no event, `new_switch()`).
+- **Modes.** A headless output takes no mode of a list (wlroots asserts),
+  so nothing here picks one: not the battery's slower mode, nor that a
+  program is told the mode it stands in for, so that applying anything on
+  battery neither fails nor leaves the screen at 60 Hz on mains.
 - **Plugging in an output.** `hotplug` unplugs screens; nothing here can
   plug one in. What unplugging shares with a screen turned off is tested in
   `monitors` (the desk out of sight, the wait, the windows going over and

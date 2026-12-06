@@ -103,14 +103,18 @@ static float output_scale(struct tw_output *output) {
 	return output->chosen.scale > 0 ? output->chosen.scale : output_rule(output)->scale;
 }
 
-/*
- * The mode an output should be in now: the one the monitors tool chose, else
- * its preferred one; on battery the slowest of that size that config.h
- * allows. NULL for an output without modes (a nested or headless one).
- */
-static struct wlr_output_mode *output_mode(struct tw_output *output) {
-	struct wlr_output_mode *best = output->chosen.mode != NULL ? output->chosen.mode :
+/* The mode an output is to be in on mains: the one the monitors tool chose,
+ * else its preferred one. NULL for an output without modes (a nested or
+ * headless one). */
+static struct wlr_output_mode *mains_mode(struct tw_output *output) {
+	return output->chosen.mode != NULL ? output->chosen.mode :
 		wlr_output_preferred_mode(output->wlr_output);
+}
+
+/* The mode an output should be in now: on mains that one, on battery the
+ * slowest of its size that config.h allows. */
+static struct wlr_output_mode *output_mode(struct tw_output *output) {
+	struct wlr_output_mode *best = mains_mode(output);
 	if (best == NULL || !output->server->on_battery || battery_refresh_hz <= 0) {
 		return best;
 	}
@@ -810,6 +814,14 @@ static void outputs_publish(struct tw_server *server) {
 		}
 		/* On while in use, also while the screens are off for idleness. */
 		head->state.enabled = output_in_use(output);
+		/* Where the battery's slower mode stands in, the program is told the
+		 * mode it stands in for: told the other, it would hand that back as
+		 * the choice, and the screen would keep it on mains. An output that
+		 * is off takes its mode as it comes on. */
+		if (head->state.enabled && head->state.mode != NULL &&
+				(!output->wlr_output->enabled || head->state.mode == output_mode(output))) {
+			head->state.mode = mains_mode(output);
+		}
 		struct wlr_box box;
 		wlr_output_layout_get_box(server->output_layout, output->wlr_output, &box);
 		head->state.x = box.x;
@@ -912,9 +924,10 @@ static bool outputs_configure(struct tw_server *server,
 			done = wlr_output_commit_state(wlr_output, &state) && done;
 			wlr_output_state_finish(&state);
 		}
-		/* A screen that is off for idleness takes its mode when it comes on. */
+		/* A screen that is off for idleness takes its mode when it comes on.
+		 * On battery the mode asked for may have its stand-in. */
 		done = done && (server->blanked || ((head->state.mode == NULL ||
-			wlr_output->current_mode == head->state.mode) &&
+			wlr_output->current_mode == output_mode(output)) &&
 			wlr_output->scale == head->state.scale));
 	}
 	outputs_lid(server, server->lid.closed);

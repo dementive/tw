@@ -976,7 +976,10 @@ as it turns one on. If the output refuses it, it gets its preferred mode,
 then its old one, then the first of its modes it takes:
 a dock, a hub or a cable may not carry the preferred mode, and a monitor
 just plugged in has no old one. A dark screen is the one failure this must
-not have.
+not have. Programs that set the screens are told the mode the battery's one
+stands in for (`outputs_publish()`): a program hands back the mode it was
+told with everything it applies, and the slow one would then be the choice,
+on mains too.
 
 **Fewer frames.** A screen's self-refresh (PSR) starts only once the
 picture has stood still for about 100 ms (six frames at 60 Hz). A program
