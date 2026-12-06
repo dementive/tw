@@ -82,5 +82,21 @@ sleep 0.3
 last_line_matches alpha configure "$on" || fail "the lock screen moved the focus while locked"
 last_line_matches beta configure "$hidden" || fail "the lock screen showed workspace 2 while locked"
 
+# --- A very long title ---------------------------------------------------------
+# A web page chooses its own: the list still comes, with as much of it as
+# tells the window apart, and no letter cut in half.
+long=$(printf 'e\303\251%.0s' $(seq 1360)) # 4080 bytes
+open long org.example.long "$long"
+peek after
+expect_line after "windows done" "the snapshot to come with a window of a very long title open"
+sent=$(sed -n 's/^windows window .* org\.example\.long | //p' "$run_dir/after.log")
+case $long in
+"$sent"*) ;;
+*) fail "what came of the long title is not its beginning" ;;
+esac
+[ "$(printf %s "$sent" | wc -c)" -ge 200 ] && [ "$(printf %s "$sent" | wc -c)" -le 255 ] ||
+	fail "the long title came as $(printf %s "$sent" | wc -c) bytes"
+printf %s "$sent" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1 || fail "a letter was cut in half"
+
 stop_tw
 echo "ok: tw_windows_v1: the snapshot by workspace, with flags and ids; going somewhere refused without the keyboard and while locked"

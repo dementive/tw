@@ -846,6 +846,22 @@ static void handle_request_activate(struct wl_listener *listener, void *data) {
 /* The state of the world, said on request and kept nowhere: the windows
  * and workspaces tw-control lists, and the requests to go to one. */
 
+/* As much of a window's title or app_id as the list takes: a whole one can
+ * fill more than a message holds, and whoever asked would be disconnected.
+ * Cut between letters of UTF-8. */
+static const char *shortened(const char *text, char (*to)[256]) {
+	if (text == NULL || strnlen(text, sizeof(*to)) < sizeof(*to)) {
+		return text;
+	}
+	size_t length = sizeof(*to) - 1;
+	for (int i = 0; i < 3 && ((unsigned char)text[length] & 0xc0) == 0x80; i++) {
+		length--;
+	}
+	memcpy(*to, text, length);
+	(*to)[length] = '\0';
+	return *to;
+}
+
 static void windows_send_window(struct tw_window *window, void *data) {
 	struct wl_resource *resource = data;
 	struct tw_workspace *workspace = window->workspace;
@@ -853,9 +869,11 @@ static void windows_send_window(struct tw_window *window, void *data) {
 	const char *monitor = workspace->desk->output->wlr_output->name;
 	uint32_t flags = (window == server->focused ? TW_WINDOWS_V1_FLAGS_FOCUSED : 0) |
 		(window->floating ? TW_WINDOWS_V1_FLAGS_FLOATING : 0);
+	char app_id[256], title[256];
 	tw_windows_v1_send_window(resource, window->id, monitor,
 		(uint32_t)workspace_index(workspace) + 1, flags,
-		window->xdg_toplevel->app_id, window->xdg_toplevel->title);
+		shortened(window->xdg_toplevel->app_id, &app_id),
+		shortened(window->xdg_toplevel->title, &title));
 }
 
 static void windows_list(struct wl_client *client, struct wl_resource *resource) {
