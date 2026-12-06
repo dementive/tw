@@ -2535,6 +2535,14 @@ void strip_output_enter(struct tw_output *output) {
 	}
 	desk->output = output;
 	output->desk = desk;
+	/* The overview has no card for the scratchpad: a monitor that left
+	 * showing it comes back to the workspace under it. */
+	if (server->overview_open && desk->shown == TW_SCRATCH) {
+		desk_show(desk, desk->previous);
+		if (server->active == &desk->workspaces[TW_SCRATCH]) {
+			server->active = &desk->workspaces[desk->shown];
+		}
+	}
 
 	/* The focused window goes along if it is one coming back. */
 	struct tw_window *focused = server->active->focused;

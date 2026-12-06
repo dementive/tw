@@ -205,6 +205,24 @@ press super+f
 wait_until "Mod+F to widen the column that had the focus" \
 	last_line_matches c2 configure "configure 1280x720 activated=1 suspended=0"
 
+# A screen that left showing its scratchpad and returns with the overview open
+# shows a workspace instead: the overview has no card for the scratchpad.
+stop_tw
+rm -f "$kept"
+start_tw -d -m 30
+press super+shift+l
+start_client p1
+press super+s
+expect_state p1 "$hidden" "the scratchpad to cover the right screen's window"
+right_off
+wait_until "the right screen to go" grep -q 'desk HEADLESS-1 out of sight' "$run_dir/tw.log"
+press super+o
+right_on
+back() { [ "$(grep -c 'output HEADLESS-1: desk HEADLESS-1, workspace' "$run_dir/tw.log")" -ge 2 ]; }
+wait_until "the right screen to come back" back
+press super+l Escape
+expect_state p1 "$on" "its window to be in view, and focused as before the scratchpad"
+
 stop_tw
 for log in "$run_dir"/*.log; do
 	! grep -q 'Sanitizer\|runtime error' "$log" || fail "sanitizer report in $(basename "$log")"
