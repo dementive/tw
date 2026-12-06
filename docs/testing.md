@@ -362,6 +362,12 @@ must be empty.
   untested: a monitor plugged in while the screens are off (and two of them
   each taking a workspace of their own), and `tw-notify` showing its list
   again on a monitor plugged in after its own went away.
+- **A leak in libwayland.** 1.26.0 leaks a proxy when it hands over an
+  event naming an object destroyed since the event arrived (seen with a
+  small program of a client and a server). `hotplug`'s inner tw meets it now
+  and then as a screen is unplugged, and suppresses leaks of surface proxies,
+  which nothing of tw's makes. A program of tw's own could lose the same 96
+  bytes to the same race.
 - **The lock being presented.** That `locked` waits for the curtain to be
   presented is seen only in that it still arrives: the headless backend
   presents every frame at once.

@@ -12,18 +12,26 @@ tw_abs=$(cd "$(dirname "$tw_bin")" && pwd)/$(basename "$tw_bin")
 
 start_tw
 
+# libwayland (1.26.0) leaks a proxy when it hands over an event that names an
+# object destroyed since the event arrived: for the inner tw, a screen's
+# window as it is unplugged under the pointer. Nothing of tw's makes surfaces
+# of that kind. Telling that leak apart takes the whole stack.
+echo 'leak:wl_compositor_create_surface' >"$run_dir/lsan.supp"
+
 # start_inner [VARIABLE=value...]: a tw with two screens, WL-1 and WL-2, left
 # and right in the outer one. Its Mod is Alt, as for any tw run in a session.
 start_inner() {
 	: >"$run_dir/inner.log"
 	env -u DISPLAY XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 PATH="$bin_dir" \
 		TW_SYS="$run_dir/sys" WLR_BACKENDS=wayland WLR_WL_OUTPUTS=2 WLR_RENDERER=pixman \
+		ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}fast_unwind_on_malloc=0" \
+		LSAN_OPTIONS="suppressions=$run_dir/lsan.supp:print_suppressions=0" \
 		"$@" "$tw_abs" -d >"$run_dir/inner.log" 2>&1 &
 	inner_pid=$!
 	client_pids="$client_pids $inner_pid"
 	wait_until "the inner tw and its screens" grep -q "output WL-2: desk" "$run_dir/inner.log"
 	wait_until "the inner tw's socket" grep -q "running on WAYLAND_DISPLAY=" "$run_dir/inner.log"
-	display=$(sed -n 's/.*running on WAYLAND_DISPLAY=//p' "$run_dir/inner.log")
+	wayland_display=$(sed -n 's/.*running on WAYLAND_DISPLAY=//p' "$run_dir/inner.log")
 }
 stop_inner() {
 	kill "$inner_pid"
@@ -31,7 +39,7 @@ stop_inner() {
 	wait "$inner_pid" || code=$?
 	[ "$code" = 0 ] || fail "the inner tw exited with status $code"
 	cp "$run_dir/inner.log" "$run_dir/inner-$1.log"
-	display=wayland-0
+	wayland_display=wayland-0
 }
 inner_said() { grep -q "$1" "$run_dir/inner.log"; }
 # unplug: closes the outer window that has the focus, the screen on the right
@@ -42,7 +50,7 @@ unplug() {
 }
 # screen_off <n>: the inner tw's screen in place n, as a monitors program does.
 screen_off() {
-	XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY="$display" "$client_bin" --screen-off "$1" ||
+	XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY="$wayland_display" "$client_bin" --screen-off "$1" ||
 		fail "tw refused turning screen $1 off"
 }
 
