@@ -409,5 +409,19 @@ pointer_by 1 0
 wait_until "the pointer still on the window" last_line_matches full pointer "pointer (enter|motion) 321 300"
 since full "$point" | grep -q '^pointer leave' && fail "leaving fullscreen took the window from under the pointer"
 
+# --- Pressed on the window, let go on its menu -----------------------------------
+# A menu that holds the pointer is reached with the button held, and hears it
+# let go: an item is picked by dragging to it.
+press super+5
+start_client picker --menu
+wait_until "the menu to be placed again" menu_placed picker
+set -- $(grep '^menu at' "$run_dir/picker.log" | tail -n 1)
+pointer_to 100 300
+wait_until "the pointer on the window" last_line_matches picker pointer "pointer (enter|motion) 100 270"
+point=$(lines picker)
+press down pause:100 "move:$(($3 + 50)),$(($4 + 30 + 25)):$screen_size" pause:100 up
+let_go() { since picker "$point" | sed -n '/^pointer enter menu/,$p' | grep -q '^button 272 released'; }
+wait_until "the menu to hear the button let go on it" let_go
+
 stop_tw
 echo "ok: pointer focus, click to focus, focus following the mouse, the cursor following the focus, lock, raw movement, cursor hint, confinement, locked session, a glide under the pointer, screens off, a held button, a bar's menu"

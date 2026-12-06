@@ -710,21 +710,37 @@ static void pointer_enter(struct tw_server *server, uint32_t time_msec,
 	if (server->moving && !server->locked) {
 		return;
 	}
-	if (server->seat->drag != NULL) {
+	struct wlr_seat *seat = server->seat;
+	if (seat->drag != NULL) {
 		wlr_scene_node_set_position(&server->drag_icon_tree->node,
 			(int)server->cursor->x, (int)server->cursor->y);
 	}
+	/* A button held while a menu has the pointer: pressed on the window,
+	 * to be let go on the menu. Asked to enter, the grab is, but past
+	 * wlroots' wrapper, which forgets the buttons as the pointer changes
+	 * surface: the menu would never hear the release. */
+	struct wlr_seat_pointer_grab *grab = seat->pointer_state.grab;
+	bool held = seat->drag == NULL && grab != seat->pointer_state.default_grab &&
+		seat->pointer_state.button_count > 0;
 	if (surface == NULL) {
 		cursor_set_name(server, "default");
 		/* Through the grab, like the enter below: a drag over nothing
 		 * must leave the window it was over, or it would drop there. */
-		wlr_seat_pointer_notify_clear_focus(server->seat);
+		if (held) {
+			grab->interface->clear_focus(grab);
+		} else {
+			wlr_seat_pointer_notify_clear_focus(seat);
+		}
 		return;
 	}
 	/* wlroots drops duplicate enter/motion events for us. During a drag
 	 * these go to the drag, which tells the window under it. */
-	wlr_seat_pointer_notify_enter(server->seat, surface, sx, sy);
-	wlr_seat_pointer_notify_motion(server->seat, time_msec, sx, sy);
+	if (held) {
+		grab->interface->enter(grab, surface, sx, sy);
+	} else {
+		wlr_seat_pointer_notify_enter(seat, surface, sx, sy);
+	}
+	wlr_seat_pointer_notify_motion(seat, time_msec, sx, sy);
 	/* Moving within a surface can take the pointer into the region of
 	 * a constraint, or out of it once the client shrinks the region. */
 	pointer_constraint_update(server);
