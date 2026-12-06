@@ -309,6 +309,15 @@ start_client side
 expect_state side "$on" "a window opened beside a centred column to be in view"
 expect_state mid "activated=0 suspended=0" "both columns to be in view"
 
+# --- Fullscreen asked for out of sight -------------------------------------------
+# The answer says what was granted, though nothing places the window until it
+# is looked at again.
+press super+4
+start_client unseen --fullscreen-hidden
+press super+3
+expect_line unseen "ask fullscreen" "the hidden window to ask for fullscreen"
+expect_state unseen "suspended=1 fullscreen=1" "it to be told that it is fullscreen"
+
 # --- A window leaving a column takes its width ---------------------------------
 press super+2
 start_client e1

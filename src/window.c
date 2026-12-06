@@ -761,6 +761,8 @@ static void handle_request_fullscreen(struct wl_listener *listener, void *data) 
 	if (window->mapped) {
 		window_set_fullscreen(window, toplevel->requested.fullscreen);
 		strip_arrange(window->server);
+		/* Out of sight nothing places it: it is told here. */
+		window_apply_fullscreen(window);
 	}
 	/* xdg-shell wants a configure in reply even if nothing changed. A request
 	 * made before mapping is picked up from `requested` when the window maps. */

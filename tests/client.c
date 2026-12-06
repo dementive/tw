@@ -53,6 +53,8 @@
  *   --game-late   the game, asking for fullscreen the first time it loses
  *                 the keyboard ("ask fullscreen"), as one does that goes
  *                 fullscreen when its loading is done
+ *   --fullscreen-hidden  a window that asks for fullscreen the first time it
+ *                 is suspended ("ask fullscreen"), while nobody can see it
  *   --inhibit     a window that asks to keep the screen on, like a video player
  *   --shortcuts   a window that asks for the keyboard for itself, as a virtual
  *                 machine does (keyboard-shortcuts-inhibit): "shortcuts active"
@@ -222,6 +224,7 @@ static size_t output_count;
 static int32_t pending_width, pending_height;
 static bool pending_activated, pending_suspended, pending_fullscreen, pending_tiled;
 static bool fixed_size, game, fickle, remap, remap_on_leave, game_late, shadow;
+static bool fullscreen_hidden;
 static int32_t fixed_width = 300, fixed_height = 200;
 static struct xdg_toplevel *window_toplevel;
 static bool running = true;
@@ -512,6 +515,11 @@ static void xdg_surface_configure(void *data, struct xdg_surface *xdg_surface, u
 		pending_width, pending_height, pending_activated, pending_suspended,
 		pending_fullscreen, pending_tiled);
 	fflush(stdout);
+	if (fullscreen_hidden && pending_suspended) {
+		fullscreen_hidden = false;
+		xdg_toplevel_set_fullscreen(window_toplevel, NULL);
+		say("ask fullscreen");
+	}
 	/* Unmapped here, once this configure is acked: one acked after the window
 	 * started over would be refused. */
 	if ((remap && pending_suspended) ||
@@ -1617,6 +1625,7 @@ int main(int argc, char *argv[]) {
 		remap = strcmp(mode, "--remap") == 0;
 		remap_on_leave = strcmp(mode, "--remap-on-leave") == 0;
 		shadow = strcmp(mode, "--shadow") == 0;
+		fullscreen_hidden = strcmp(mode, "--fullscreen-hidden") == 0;
 		if (fickle) {
 			xdg_toplevel_set_fullscreen(toplevel, NULL);
 		}
