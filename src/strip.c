@@ -392,14 +392,10 @@ static void workspace_slide(struct tw_workspace *workspace, const struct wlr_box
 		int count = wl_list_length(&column->windows), index = 0;
 		int avail = area->height - 2 * gap, y = area->y + gap;
 		wl_list_for_each(window, &column->windows, link) {
-			if (window->fullscreen) {
-				window->slid = false;
-				window->slide_off_y = window->slide_cut_y = 0;
-				index++;
-				continue;
-			}
 			int height = tw_stack_height(avail, gap, count, index++);
-			if (!slide || fresh) {
+			/* A fullscreen window is noted at the place it will come back
+			 * to: it is in view as it leaves fullscreen, not new there. */
+			if (!slide || fresh || window->fullscreen) {
 				window->slid = true;
 				window->slide_y = y;
 				window->slide_h = height;
@@ -413,7 +409,9 @@ static void workspace_slide(struct tw_workspace *workspace, const struct wlr_box
 			} else if (window->slide_y != y || window->slide_h != height) {
 				changed = true;
 			}
-			y += height + gap;
+			if (!window->fullscreen) {
+				y += height + gap;
+			}
 		}
 		x += width + gap;
 	}

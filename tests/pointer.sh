@@ -391,5 +391,23 @@ pointer_by 1 0
 wait_until "the cursor to be on the column that moved" \
 	last_line_matches s2 pointer "pointer (enter|motion) 321 330"
 
+# --- Leaving fullscreen --------------------------------------------------------
+# The window stays in view on its way back into the strip: it is not taken off
+# the screen and uncovered again from the top, which would take the pointer
+# from it.
+press super+7
+start_client full
+wait_settled
+pointer_to 320 330
+wait_until "the pointer on the window" last_line_matches full pointer "pointer (enter|motion) 320 300"
+glide super+shift+f
+expect_state full "$on fullscreen=1" "Mod+Shift+F to make it fullscreen"
+point=$(lines full)
+glide super+shift+f
+expect_state full "$on fullscreen=0" "Mod+Shift+F to leave fullscreen"
+pointer_by 1 0
+wait_until "the pointer still on the window" last_line_matches full pointer "pointer (enter|motion) 321 300"
+since full "$point" | grep -q '^pointer leave' && fail "leaving fullscreen took the window from under the pointer"
+
 stop_tw
 echo "ok: pointer focus, click to focus, focus following the mouse, the cursor following the focus, lock, raw movement, cursor hint, confinement, locked session, a glide under the pointer, screens off, a held button, a bar's menu"
