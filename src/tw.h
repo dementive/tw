@@ -1009,6 +1009,8 @@ void idle_init(struct tw_server *server);
 void idle_finish(struct tw_server *server);
 /* The user did something: restarts the idle clock and wakes the outputs. */
 void idle_activity(struct tw_server *server);
+/* The session has been unlocked: the idle clock starts over. */
+void idle_unlocked(struct tw_server *server);
 /* Re-checks whether a visible surface or fullscreen window is keeping the
  * screen on. */
 void idle_update_inhibited(struct tw_server *server);

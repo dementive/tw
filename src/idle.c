@@ -190,6 +190,12 @@ void action_blank(struct tw_server *server, const union tw_arg *arg) {
 	set_blanked(server, true);
 }
 
+void idle_unlocked(struct tw_server *server) {
+	/* Locked, the timer had no lock to wait for, and may have had nothing. */
+	idle_clock_restart(server);
+	idle_timer_start(server);
+}
+
 void idle_wake(struct tw_server *server) {
 	if (away(server)) {
 		return;

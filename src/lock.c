@@ -191,6 +191,7 @@ static void handle_unlock(struct wl_listener *listener, void *data) {
 	server->locked = false;
 	wlr_scene_node_set_enabled(&server->lock_tree->node, false);
 	wlr_log(WLR_DEBUG, "session unlocked");
+	idle_unlocked(server);
 }
 
 static void handle_destroy(struct wl_listener *listener, void *data) {

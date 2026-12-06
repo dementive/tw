@@ -206,6 +206,19 @@ expect_state d "$on" "the locker to unlock again"
 
 stop_tw
 
+# With blanking off the lock is all the clock waits for, and it waits again
+# after each unlock.
+locked_before=$(grep -c '^locked' "$run_dir/locker.log")
+start_tw -b 0 -l 2
+start_client h
+wait_until "tw to lock after two seconds without input" locks $((locked_before + 1))
+press Return
+expect_state h "$on" "the locker to unlock"
+wait_until "tw to lock again, two seconds later" locks $((locked_before + 2))
+press Return
+expect_state h "$on" "the locker to unlock again"
+stop_tw
+
 # A notification turns the screen on but is not input: it does not put the
 # lock off. Without input since tw started, the lock is due at four seconds;
 # counted from the notification it would come one and a half later.
