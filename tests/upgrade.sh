@@ -7,6 +7,7 @@
 # $1 = the data/ directory of the source tree.
 set -eu
 data=$1
+here=$PWD
 tmp=$(mktemp -d "$PWD/upgrade-test.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 prefix=$tmp/usr/local
@@ -39,7 +40,7 @@ END
 # The package database: db/local/<name> the version installed, db/files/<name>
 # its files, db/sync/<name> "version|file" in a repository.
 db=$tmp/db
-mkdir -p "$db/local" "$db/files" "$db/sync"
+mkdir -p "$db/local" "$db/files" "$db/sync" "$db/backup"
 cat >"$tmp/tools/pacman" <<END
 #!/bin/sh
 db='$db'
@@ -51,10 +52,17 @@ case \$1 in
 	done ;;
 -Qlq) cat "\$db/files/\$2" ;;
 -Q) [ -f "\$db/local/\$2" ] && echo "\$2 \$(cat "\$db/local/\$2")" ;;
+-Qii)
+	echo "Name            : \$2"
+	[ ! -f "\$db/backup/\$2" ] || cat "\$db/backup/\$2"
+	echo "Extended Data   : pkgtype=pkg" ;;
 -Sddp)
 	[ -f "\$db/sync/\$4" ] || { echo "error: target not found: \$4" >&2; exit 1; }
 	echo "\$4|\$(cat "\$db/sync/\$4")" ;;
-*) # a transaction: the hook runs, with its targets
+*) # a transaction: the hook runs, with its targets, and pacman stands in
+	# "/" meanwhile, the directory it was started in held open
+	exec 7<.
+	cd /
 	'$gate' pre <'$tmp/targets' ;;
 esac
 END
@@ -207,6 +215,7 @@ grep -qx "$tmp/cache/foo-2-1-x86_64.pkg.tar.zst" "$tmp/seen/packages" &&
 [ "$(cat "$tmp/seen/gone")" = /usr/lib/libfoo.so.1 ] ||
 	fail "what goes away in the view is wrong: $(cat "$tmp/seen/gone")"
 [ -f "$state/staged/usr/local/bin/tw" ] || fail "the tw that passed was not kept"
+[ ! -s "$tmp/seen/keep" ] || fail "something was to be kept with nothing changed by hand"
 [ ! -e "$tmp/root/usr" ] || fail "it was installed before the upgrade"
 nothing_left "a good upgrade"
 mkdir -p "$tmp/root/usr/local/bin"
@@ -220,6 +229,29 @@ passed "after the upgrade"
 gate_run "$gate" post
 passed "after a transaction that was not tried"
 [ ! -s "$tmp/out" ] || fail "it had something to say with nothing to do"
+
+# Configuration changed by hand is not replaced in the view.
+printf 'Backup Files    : /etc/foo.conf [modified]\n                  /etc/foo.d/new [unmodified]\n                  /etc/foo.d/mine [modified]\n' >"$db/backup/foo"
+good
+transaction -Syu foo
+[ "$(cat "$tmp/seen/keep")" = "$(printf '/etc/foo.conf\n/etc/foo.d/mine')" ] ||
+	fail "what was changed by hand is not what is kept: $(cat "$tmp/seen/keep")"
+rm "$db/backup/foo"
+
+# A password check the new packages break stops pacman, whatever is built.
+cat >"$prefix/bin/tw-check" <<END
+#!/bin/sh
+[ ! -e '$tmp/pam-broken-already' ]
+END
+chmod +x "$prefix/bin/tw-check"
+says new 'pam no' 'build ok' 'tests ok'
+transaction -Syu foo
+stopped "a password check the upgrade breaks"
+said 'could not check your password' || fail "it did not say that unlocking would fail"
+: >"$tmp/pam-broken-already"
+transaction -Syu foo
+passed "a password check broken as things are"
+rm "$tmp/pam-broken-already" "$prefix/bin/tw-check"
 
 # --- Packages that go ------------------------------------------------------------
 # One replaced: in the transaction, in no repository.
@@ -261,6 +293,15 @@ passed "pacman -U"
 [ "$(cat "$tmp/seen/packages")" = "$tmp/foo-3-1-x86_64.pkg.tar.zst" ] ||
 	fail "the file given to -U is not what was tried: $(cat "$tmp/seen/packages")"
 grep -qx /usr/include/foo.h "$tmp/seen/gone" || fail "-U: what goes away is wrong"
+# Named from where pacman was started, as one is.
+mkdir -p "$tmp/downloads"
+cp "$tmp/foo-3-1-x86_64.pkg.tar.zst" "$tmp/downloads/"
+cd "$tmp/downloads"
+transaction "-U foo-3-1-x86_64.pkg.tar.zst" foo
+cd "$here"
+passed "pacman -U with a file named from its directory"
+[ "$(cat "$tmp/seen/packages")" = "$tmp/downloads/foo-3-1-x86_64.pkg.tar.zst" ] ||
+	fail "the file was not found: $(cat "$tmp/seen/packages")"
 
 # --- An upgrade that breaks tw ---------------------------------------------------
 says new 'build failed'

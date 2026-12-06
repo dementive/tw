@@ -1,9 +1,10 @@
 #!/bin/sh
 # Says which of tw's programs have lost a library they were built against, as
-# a system update can do (a library's file name carries its version), and what
-# to do about it. Run by pacman once packages are upgraded or removed
-# (tw.hook), by tw-session at login, and by hand. Silent when all is well;
-# exits 1 when something is broken.
+# a system update can do (a library's file name carries its version), and
+# whether the lock screen can still check a password, and what to do about it.
+# Run by pacman once packages are upgraded or removed (tw.hook), by tw-session
+# at login, and by hand. Silent when all is well; exits 1 when something is
+# broken. `tw-check pam` looks at the password check alone (tw-gate).
 #
 # It looks at the tw it is installed with: the programs beside it and the
 # modules of tw-view under the library directory next to that.
@@ -11,6 +12,61 @@ set -u
 
 command -v ldd >/dev/null 2>&1 || exit 0
 bin=$(dirname "$0")
+root=${TW_CHECK_ROOT:-} # the tests: a made-up /etc and /usr
+# The PAM service tw-lock asks (pam_service in apps/lock/config.h).
+service=login
+
+# pam_missing <service> <depth>: what its stack, and those it includes, name
+# that cannot be loaded, a line each. A line of the stack that starts with "-"
+# may name what is not there.
+pam_missing() (
+	file=$root/etc/pam.d/$1
+	[ -f "$file" ] || file=$root/usr/lib/pam.d/$1
+	if [ ! -f "$file" ]; then
+		echo "/etc/pam.d/$1 is not there"
+		exit 0
+	fi
+	[ "$2" -lt 8 ] || exit 0
+	# A control in brackets has spaces in it: made one word.
+	sed -e 's/#.*//' -e 's/\[[^]]*\]/[]/' "$file" | while read -r type control module rest; do
+		case $type in
+		'') continue ;;
+		@include)
+			pam_missing "$control" $(($2 + 1))
+			continue
+			;;
+		esac
+		case $control in
+		include | substack)
+			pam_missing "$module" $(($2 + 1))
+			continue
+			;;
+		esac
+		[ -n "$module" ] || continue
+		case $module in
+		/*) path=$root$module ;;
+		*) path=$root/usr/lib/security/$module ;;
+		esac
+		if [ ! -f "$path" ]; then
+			case $type in
+			-*) ;;
+			*) echo "/etc/pam.d/$1 names $module, which is not there" ;;
+			esac
+		elif ldd "$path" 2>&1 | grep -q 'not found'; then
+			echo "$path misses a library"
+		fi
+	done
+)
+
+pam=
+if [ -f "$bin/tw-lock" ]; then
+	pam=$(pam_missing "$service" 0)
+fi
+if [ "${1:-}" = pam ]; then
+	[ -n "$pam" ] || exit 0
+	echo "$pam"
+	exit 1
+fi
 
 broken=
 found=
@@ -35,7 +91,16 @@ for module in "$bin"/../lib*/tw/view/*.so "$bin"/../lib/*/tw/view/*.so; do
 	look "$module"
 done
 
-[ -n "$broken" ] || exit 0
+if [ -n "$pam" ]; then
+	echo "tw: the lock screen could not check your password:"
+	printf '%s\n' "$pam" | sed 's/^/      /'
+	echo "DO NOT LOCK THE SESSION until that is mended, and do not leave it for"
+	echo "15 minutes, after which it locks by itself."
+fi
+if [ -z "$broken" ]; then
+	[ -z "$pam" ] || exit 1
+	exit 0
+fi
 
 echo "tw: these no longer find all they were built against, most likely since"
 echo "a system update replaced a library with a newer version:"

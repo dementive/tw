@@ -4,8 +4,9 @@
 #
 #   tw-gate-run <dir> <source> <options> <view|-> <prefix> [<test>...|none]
 #
-# <view> is a directory with `packages` (package files to lay over /usr) and
-# `gone` (files that go away); "-" is the system as it is. The view is made
+# <view> is a directory with `packages` (package files to lay over /usr and
+# /etc), `gone` (files that go away) and `keep` (configuration changed by hand,
+# which a package does not replace); "-" is the system as it is. The view is made
 # in a mount namespace of this script's own: overlays on /usr and /etc that
 # nothing else sees and that end with it, as does every process it started.
 # <options> holds meson options, one a line. With tests named, only those
@@ -14,6 +15,7 @@
 # <dir>/result says what came of it, a line each:
 #   view failed     the view could not be made
 #   loads no        a program installed under <prefix> cannot load in it
+#   pam no          the lock screen could not check a password in it
 #   build ok, or build failed
 #   tests ok        all that was asked for ran to its end
 #   failed <test>   and again when run once more
@@ -41,18 +43,28 @@ give_up() { echo "tw-gate-run: $*" >&2; note 'view failed'; exit 1; }
 if [ "$view" != - ]; then
 	mkdir -p "$dir/up/usr" "$dir/up/etc" "$dir/work/usr" "$dir/work/etc" || give_up "no room"
 	while IFS= read -r package; do
-		bsdtar -tqf "$package" 'usr/*' >/dev/null 2>&1 || continue # nothing under /usr
-		# Kernels, firmware and module sources are nothing tw builds on.
-		bsdtar -xpf "$package" -C "$dir/up" --exclude 'usr/lib/modules/*' \
-			--exclude 'usr/lib/firmware/*' --exclude 'usr/src/*' 'usr/*' || give_up "$package would not unpack"
+		for part in usr etc; do
+			bsdtar -tqf "$package" "$part/*" >/dev/null 2>&1 || continue
+			# Kernels, firmware and module sources are nothing tw builds on.
+			bsdtar -xpf "$package" -C "$dir/up" --exclude 'usr/lib/modules/*' \
+				--exclude 'usr/lib/firmware/*' --exclude 'usr/src/*' "$part/*" ||
+				give_up "$package would not unpack"
+		done
 	done <"$view/packages"
+	# Configuration of the packages' goes over the system's as pacman puts it
+	# there: what was changed by hand stays.
+	while IFS= read -r file; do
+		case $file in
+		/etc/*) rm -f "$dir/up$file" ;;
+		esac
+	done <"$view/keep"
 	for part in usr etc; do
 		mount -t overlay overlay -o "lowerdir=/$part,upperdir=$dir/up/$part,workdir=$dir/work/$part" "/$part" ||
 			give_up "no overlay on /$part"
 	done
 	while IFS= read -r file; do
 		case $file in
-		/usr/*) rm -f "$file" || give_up "$file could not be taken away" ;;
+		/usr/* | /etc/*) rm -f "$file" || give_up "$file could not be taken away" ;;
 		esac
 	done <"$view/gone"
 	# The loader's cache, rebuilt in the copy.
@@ -60,7 +72,10 @@ if [ "$view" != - ]; then
 		mount -t tmpfs tmpfs /var/cache/ldconfig
 	fi
 	ldconfig || give_up "ldconfig failed"
-	[ ! -x "$prefix/bin/tw-check" ] || "$prefix/bin/tw-check" || note 'loads no'
+	if [ -x "$prefix/bin/tw-check" ]; then
+		"$prefix/bin/tw-check" || note 'loads no'
+		"$prefix/bin/tw-check" pam || note 'pam no'
+	fi
 fi
 
 mkdir -p "$dir/home" "$dir/build" "$dir/stage" && cp -R "$source" "$dir/src" &&

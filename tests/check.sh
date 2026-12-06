@@ -33,10 +33,27 @@ true
 END
 chmod +x "$tmp/tools/ldd"
 
-check() { # [PATH]: runs it, leaving what it said in $tmp/out
+# The PAM stack the lock screen asks: login, which includes another.
+system=$tmp/system
+mkdir -p "$system/etc/pam.d" "$system/usr/lib/pam.d" "$system/usr/lib/security"
+cat >"$system/etc/pam.d/login" <<END
+#%PAM-1.0
+auth       requisite    pam_nologin.so
+auth       include      system-auth
+-auth      optional     pam_missing_but_optional.so
+END
+cat >"$system/usr/lib/pam.d/system-auth" <<END
+auth  [success=1 default=bad]  pam_unix.so  try_first_pass
+# auth required pam_commented_out.so
+END
+: >"$system/usr/lib/security/pam_nologin.so"
+: >"$system/usr/lib/security/pam_unix.so"
+
+check() { # [PATH [argument]]: runs it, leaving what it said in $tmp/out
 	: >"$tmp/asked"
 	status=0
-	env -i PATH="${1:-$tmp/tools:$PATH}" /bin/sh "$bin/tw-check" >"$tmp/out" 2>&1 || status=$?
+	env -i PATH="${1:-$tmp/tools:$PATH}" TW_CHECK_ROOT="$tmp/system" /bin/sh "$bin/tw-check" ${2:-} \
+		>"$tmp/out" 2>&1 || status=$?
 }
 said() { grep -q "$1" "$tmp/out"; }
 
@@ -71,6 +88,32 @@ check
 said 'tw itself cannot start' || fail "it did not say that tw cannot start"
 ! said 'DO NOT LOCK' || fail "it took tw for tw-lock"
 
+rm -f "$tmp/says/tw"
+
+# The password check: a module the stack names that is gone, one that misses
+# a library, an included service that is gone.
+check "$tmp/tools:$PATH" pam
+[ "$status" -eq 0 ] && [ ! -s "$tmp/out" ] || fail "pam: it had something to say although the stack is whole"
+mv "$system/usr/lib/security/pam_unix.so" "$tmp/away"
+check
+[ "$status" -eq 1 ] && said 'pam_unix.so, which is not there' && said 'DO NOT LOCK' ||
+	fail "a PAM module that is gone was not reported"
+! said 'pam_missing_but_optional' || fail "a module the stack may do without was reported"
+! said 'meson setup' || fail "it advised building again, which mends no PAM"
+check "$tmp/tools:$PATH" pam
+[ "$status" -eq 1 ] && said 'pam_unix.so' || fail "pam alone did not fail"
+mv "$tmp/away" "$system/usr/lib/security/pam_unix.so"
+printf '\tlibcrypt.so.9 => not found\n' >"$tmp/says/pam_unix.so"
+check
+[ "$status" -eq 1 ] && said 'pam_unix.so misses a library' || fail "a module that cannot load was not reported"
+rm "$tmp/says/pam_unix.so"
+mv "$system/usr/lib/pam.d/system-auth" "$tmp/away"
+check
+[ "$status" -eq 1 ] && said 'system-auth is not there' || fail "an included service that is gone was not reported"
+mv "$tmp/away" "$system/usr/lib/pam.d/system-auth"
+grep -q 'pam_service\[\] = "login"' "$data/../apps/lock/config.h" && grep -qx 'service=login' "$data/tw-check" ||
+	fail "tw-check does not ask about the service tw-lock asks"
+
 # No ldd to ask: nothing to say.
 mkdir -p "$tmp/none"
 for tool in dirname grep sed head; do
@@ -81,7 +124,7 @@ check "$tmp/none"
 
 # The real ldd on a program that is whole.
 cp /bin/true "$bin/tw"
-rm "$tmp/says/tw"
+rm -f "$tmp/says/tw"
 check "$PATH"
 [ "$status" -eq 0 ] && [ ! -s "$tmp/out" ] || fail "the real ldd had tw-check report a whole program"
 

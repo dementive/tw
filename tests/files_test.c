@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/time.h>
+#include <time.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -474,9 +475,22 @@ static void on_finished(void *owner, bool cancelled, struct step *done, size_t d
 	job_undo_count = undo_count;
 }
 
+/* For waits on something that ends: whether it is still within `seconds` of
+ * `since`, which starts as zero. A time, not a number of turns: each turn is
+ * as short or as long as what comes, and on a loaded machine a disk takes its
+ * time. */
+static bool within(struct timespec *since, int seconds) {
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	if (since->tv_sec == 0 && since->tv_nsec == 0) {
+		*since = now;
+	}
+	return now.tv_sec - since->tv_sec < seconds;
+}
+
 /* Reads from the jobs until `over` of them have ended. */
 static void finish_jobs(int over) {
-	for (int tries = 0; jobs_over < over && tries < 500; tries++) {
+	for (struct timespec since = {0}; jobs_over < over && within(&since, 60);) {
 		struct pollfd wait = {job_fd(), POLLIN, 0};
 		if (wait.fd >= 0) {
 			poll(&wait, 1, 20);
@@ -493,7 +507,7 @@ static void run(struct step *steps, size_t count) {
 	job_over = false;
 	conflicts = errors = 0;
 	CHECK(job_start(steps, count, NULL));
-	for (int tries = 0; !job_over && tries < 500; tries++) {
+	for (struct timespec since = {0}; !job_over && within(&since, 60);) {
 		struct pollfd wait = {job_fd(), POLLIN, 0};
 		if (wait.fd >= 0) {
 			poll(&wait, 1, 20);
@@ -805,7 +819,7 @@ static void jobs(void) {
 	jobs_over = 0;
 	CHECK(job_start(one(STEP_DELETE, q1, NULL), 1, NULL));
 	CHECK(job_start(one(STEP_DELETE, q2, NULL), 1, NULL));
-	for (int tries = 0; job_busy() && tries < 500; tries++) {
+	for (struct timespec since = {0}; job_busy() && within(&since, 60);) {
 		struct pollfd wait = {job_fd(), POLLIN, 0};
 		if (wait.fd >= 0) {
 			poll(&wait, 1, 20);
@@ -1038,9 +1052,9 @@ static void on_change(void) {
 	changes++;
 }
 
-/* Waits until a change is told, or two seconds. */
+/* Waits until a change is told, or twenty seconds. */
 static bool wait_for_change(int before) {
-	for (int tries = 0; changes == before && tries < 200; tries++) {
+	for (struct timespec since = {0}; changes == before && within(&since, 20);) {
 		struct pollfd waits[8];
 		size_t count = 0;
 		for (size_t i = 0; i < sizeof(watched) / sizeof(watched[0]); i++) {

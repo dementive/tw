@@ -101,12 +101,12 @@ among() {
 }
 
 # What pacman was told to do: sets `operation` (S, R or U) and writes its
-# other arguments, one a line, to $work/args; `its_directory` is where it runs.
+# other arguments, one a line, to $work/args; `its_process` is its number.
 # Another front end to its library is taken for -S, which reads any
 # transaction, if more slowly than need be for a removal.
 read_pacman() {
 	operation=
-	its_directory=/
+	its_process=
 	: >"$work/args"
 	pid=$PPID
 	while [ "${pid:-1}" -gt 1 ]; do
@@ -133,12 +133,23 @@ read_pacman() {
 			esac
 		done <"$work/cmdline"
 		if [ -n "$found" ]; then
-			its_directory=$(readlink "/proc/$pid/cwd" 2>/dev/null || echo /)
+			its_process=$pid
 			break
 		fi
 		pid=$(sed -n 's/^PPid:[[:space:]]*//p' "/proc/$pid/status" 2>/dev/null)
 	done
 	operation=${operation:-S}
+}
+
+# its_file <path as given to pacman>: where that file is. While hooks run,
+# pacman stands in "/" and keeps the directory it was started in open.
+its_file() {
+	for base in "/proc/$its_process/cwd" "/proc/$its_process"/fd/*; do
+		if [ -n "$its_process" ] && [ -f "$base/$1" ]; then
+			readlink -f "$base/$1"
+			return
+		fi
+	done
 }
 
 # cached <file name>: where pacman downloaded it to.
@@ -160,12 +171,21 @@ gone_with() {
 	fi
 }
 
-# Works out the new package files ($work/view/packages) and what goes away
-# ($work/view/gone) from the targets in $work/targets.
+# changed_by_hand <package>: its configuration files that are not as it brought
+# them, which an upgrade leaves in place.
+changed_by_hand() {
+	LC_ALL=C pacman -Qii "$1" 2>/dev/null |
+		sed -n '/^Backup Files/,/^Extended Data/{/\[unmodified\]/!s/^[^/]*\(\/[^ ]*\).*/\1/p}'
+}
+
+# Works out the new package files ($work/view/packages), what goes away
+# ($work/view/gone) and what stays as it is ($work/view/keep) from the targets
+# in $work/targets.
 read_transaction() {
 	mkdir -p "$work/view"
 	: >"$work/view/packages"
 	: >"$work/view/gone"
+	: >"$work/view/keep"
 	: >"$work/named"
 	if [ "$operation" = U ]; then
 		while IFS= read -r argument; do
@@ -177,13 +197,14 @@ read_transaction() {
 			case $argument in
 			*://*) file=$(cached "${argument##*/}") ;;
 			/*) file=$argument ;;
-			*) file=${its_directory%/}/$argument ;;
+			*) file=$(its_file "$argument") ;;
 			esac
 			[ -f "$file" ] || refuse "the package file $argument could not be found,"
 			name=$(bsdtar -xOqf "$file" .PKGINFO | sed -n 's/^pkgname = //p')
 			printf '%s\n' "$file" >>"$work/view/packages"
 			printf '%s\n' "$name" >>"$work/named"
 			gone_with "$name" "$file" >>"$work/view/gone"
+			changed_by_hand "$name" >>"$work/view/keep"
 		done <"$work/args"
 	fi
 	sed 's|.*/||' "$work/args" >"$work/asked"
@@ -205,7 +226,10 @@ read_transaction() {
 		file=$(cached "${line##*|}")
 		[ -n "$file" ] || refuse "the new package of $target is not in pacman's cache,"
 		printf '%s\n' "$file" >>"$work/view/packages"
-		[ -z "$installed" ] || gone_with "$target" "$file" >>"$work/view/gone"
+		if [ -n "$installed" ]; then
+			gone_with "$target" "$file" >>"$work/view/gone"
+			changed_by_hand "$target" >>"$work/view/keep"
+		fi
 	done <"$work/targets"
 }
 
@@ -273,6 +297,10 @@ pre() {
 	try new "$work/view"
 	result_has new 'view failed' && refuse "a copy of the system with the new packages could not be made,"
 	came_to_an_end new
+	# No rebuild mends a password check that cannot be made.
+	if result_has new 'pam no' && "$prefix/bin/tw-check" pam >/dev/null 2>&1; then
+		refuse "the lock screen could not check your password with these packages,"
+	fi
 	flaky=$(result_list new flaky | tr '\n' ' ')
 	[ -z "$flaky" ] || say "these tests failed once and then passed: $flaky"
 
