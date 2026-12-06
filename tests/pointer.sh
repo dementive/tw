@@ -371,5 +371,25 @@ expect_line vm2 "shortcuts given up" "the program to give the shortcuts up"
 press super+q
 expect_line vm2 closed "Mod+Q to work once the program has given the shortcuts up"
 
+# --- The cursor stays with a column that is moved -------------------------------
+# Moved right past the edge, a column ends where it was on the screen, the
+# strip scrolling with it: the cursor is in it already and does not move. Its
+# place while the columns still slide would send the cursor onto another.
+press super+8
+start_client s1
+start_client s2
+start_client s3
+wait_settled
+glide super+Home
+# Onto the middle column, on the right of the screen. The bar of before leaves
+# the windows the screen below 30.
+pointer_to 960 360
+wait_until "the cursor to be on the second window" \
+	last_line_matches s2 pointer "pointer (enter|motion) 320 330"
+glide super+ctrl+l
+pointer_by 1 0
+wait_until "the cursor to be on the column that moved" \
+	last_line_matches s2 pointer "pointer (enter|motion) 321 330"
+
 stop_tw
 echo "ok: pointer focus, click to focus, focus following the mouse, the cursor following the focus, lock, raw movement, cursor hint, confinement, locked session, a glide under the pointer, screens off, a held button, a bar's menu"

@@ -1800,14 +1800,20 @@ bool strip_focus_box(struct tw_server *server, struct tw_window **window, struct
 		*box = area;
 		return true;
 	}
-	/* Placed where the view is drawn now; a tiled window ends up as far
-	 * along as the view still has to glide. */
-	int x, y;
-	wlr_scene_node_coords(&(*window)->scene_tree->node, &x, &y);
-	if (!(*window)->floating) {
-		x += (int)lround(workspace->view_pos) - workspace->view_x;
+	/* Where a tiled window comes to rest: its node may be on the way there,
+	 * the view gliding or its column sliding. A dialog is where it is. */
+	const struct tw_window *at = *window;
+	if (at->floating) {
+		int x, y;
+		wlr_scene_node_coords(&at->scene_tree->node, &x, &y);
+		*box = (struct wlr_box){x, y, at->width, at->height};
+	} else if (at->fullscreen) {
+		*box = (struct wlr_box){full.x + at->column->x - workspace->view_x, full.y,
+			full.width, full.height};
+	} else {
+		*box = (struct wlr_box){area.x + at->column->x - workspace->view_x,
+			at->slide_y, at->column->w, at->slide_h};
 	}
-	*box = (struct wlr_box){x, y, (*window)->width, (*window)->height};
 	return true;
 }
 
