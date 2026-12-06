@@ -906,6 +906,10 @@ program exited first.
   paste it has begun. So a reader that stops reading and keeps its pipe open
   keeps that format in memory beyond `clipboard_keep_bytes` until it closes
   the pipe or tw exits. It costs no wakeup: the pipe never becomes writable.
+- At most 32 pastes are under way at once (`pastes_most`); the next one ends
+  the oldest. Each holds two file descriptors, and a program asking for
+  paste after paste and reading none would otherwise leave tw without any,
+  and so unable to take a new program's connection.
 - No timer and no polling: with a copy held and nothing happening tw does
   not wake.
 

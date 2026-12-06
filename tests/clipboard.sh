@@ -242,6 +242,34 @@ expect_line late copied "the late copier to copy"
 wait_until "the late copy to take the place of tw's offer" \
 	pasted text/plain 'paste text/plain: copied late'
 
+# --- Readers that never read --------------------------------------------------
+# Each paste under way holds its pipe open in tw. A program that asks for one
+# after another and reads none must not run tw out of descriptors, which
+# would end every program's chance to connect: past a number, the oldest ends.
+copy s 'text/plain=@2900000'
+wait_until "tw to have read the copy" tw_said 'clipboard: kept 1 formats in 2900000 bytes'
+stalled=$(content s text/plain)
+quit "$copier"
+wait_until "the copy to be offered" formats_are text/plain
+pipes() { ls -l "/proc/$tw_pid/fd" 2>/dev/null | grep -c 'pipe:' || true; }
+before=$(pipes)
+stallers=
+for n in $(seq 1 40); do
+	XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 \
+		"$clip_bin" paste-stall text/plain >"$run_dir/stall$n.log" 2>&1 &
+	stallers="$stallers $!"
+	wait_until "reader $n to be stalled" said "stall$n" stalled
+done
+client_pids="$client_pids $stallers"
+# A pipe and the event source's duplicate of it for each of 32.
+[ "$(pipes)" -le $((before + 64)) ] ||
+	fail "tw holds $(($(pipes) - before)) pipes for 40 readers that never read"
+pasted text/plain "paste text/plain: $stalled" || fail "a reader that reads is not served among them"
+for staller in $stallers; do
+	quit "$staller"
+done
+wait_until "the stalled pastes to end with their readers" eval '[ "$(pipes)" -le "$before" ]'
+
 # --- Leaving ------------------------------------------------------------------
 # Whatever tw holds as it exits is freed; a sanitizer build says so if not.
 # With a copy on offer and a paste under way:

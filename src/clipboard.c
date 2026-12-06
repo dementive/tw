@@ -53,6 +53,13 @@ struct tw_copy {
  * begun after its copy is replaced too, and cutting it would hand the reader
  * a part for the whole. A reader that stops reading and keeps the pipe open
  * keeps those bytes with it; it costs memory, never a wakeup. */
+enum {
+	/* The most pastes under way at once. Each holds two file descriptors,
+	 * and a program that asks for one after another and reads none would
+	 * use up tw's: past this many, the oldest is ended. */
+	pastes_most = 32,
+};
+
 struct tw_paste {
 	struct wl_list link; /* tw_clipboard.pastes */
 	struct wl_event_source *writable;
@@ -363,6 +370,10 @@ static void copy_send(struct wlr_data_source *source, const char *mime, int32_t 
 	paste->sent = sent;
 	blob->users++;
 	wl_list_insert(&clip->pastes, &paste->link);
+	if (wl_list_length(&clip->pastes) > pastes_most) {
+		struct tw_paste *oldest = wl_container_of(clip->pastes.prev, oldest, link);
+		paste_end(oldest);
+	}
 }
 
 /* Another copy took its place, a program emptied the clipboard, or tw is
