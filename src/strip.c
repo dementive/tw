@@ -2556,10 +2556,14 @@ void strip_output_enter(struct tw_output *output) {
 	}
 	if (focused != NULL && focused->workspace->desk == desk) {
 		window_focus(server, focused);
-	} else if (server->active->desk->output == NULL ||
-			(desk->focus_fell != NULL && desk->focus_fell == server->active)) {
-		/* The first monitor, or the one the focus fell from, back
-		 * before it moved on. */
+	} else if (server->active->desk->output == NULL) {
+		/* The first monitor here: the focus falls to it, as from a monitor
+		 * that leaves while another stays (one swapped for another in one
+		 * go). */
+		server->active->desk->focus_fell = output_workspace(output);
+		server->active = output_workspace(output);
+	} else if (desk->focus_fell != NULL && desk->focus_fell == server->active) {
+		/* The one the focus fell from, back before it moved on. */
 		server->active = output_workspace(output);
 	}
 	desk->focus_fell = NULL;

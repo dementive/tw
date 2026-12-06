@@ -223,6 +223,23 @@ wait_until "the right screen to come back" back
 press super+l Escape
 expect_state p1 "$on" "its window to be in view, and focused as before the scratchpad"
 
+# One screen taken for another in one go, as tw-monitors does: what was in view
+# comes into view on the new one, once the old one has been waited for.
+stop_tw
+rm -f "$kept"
+start_tw -m 1
+keep "HEADLESS-1 off" "HEADLESS-2 on 1280x720@0 1.00 0,0"
+monitors --apply
+wait_until "one screen to be off" listed "HEADLESS-1 HEADLESS-1 off"
+start_client v1
+press super+2
+start_client v2
+keep "HEADLESS-1 on 1280x720@0 1.00 0,0" "HEADLESS-2 off"
+point=$(lines v2)
+monitors --apply
+wait_until "the windows to go to the new screen" entered_since v2 "$point" HEADLESS-1
+expect_state v2 "$on" "workspace 2 to come into view there, its window focused"
+
 stop_tw
 for log in "$run_dir"/*.log; do
 	! grep -q 'Sanitizer\|runtime error' "$log" || fail "sanitizer report in $(basename "$log")"
