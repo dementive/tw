@@ -49,6 +49,7 @@ tests run each script against a made-up machine: a directory standing in for
 | --- | --- |
 | `layout` | `src/layout.c`: column widths, stacking, scrolling, the spring, the column slide's easing (ends, never goes back, ease-out), the spring under critical damping (passes its target once, settles, the same at any frame rate) and the rubber band's resistance, the overview's packing (cards in rows and centred at one zoom, the largest that fits; empty workspaces left out; no overlap or overflow, a card wider than the screen, the zoom clamp, edge-rounding mapping, the card under a point), the refresh-rate choice, what the power supplies call for (the cable moving, a low battery), the lid decisions, which connector is the laptop's own, an output rule naming a connector or a monitor by make, model and serial |
 | `control-parse` | `apps/control/parse.c`: `wpctl get-volume` and `wpctl status` as PipeWire 1.6.12 printed them (sinks told from sources, clients and Video's own sinks), and text that is neither refused |
+| `sound` | the volume keys and `tw-control`'s sound rows against the installed `wpctl`, PipeWire and WirePlumber: a pair of the test's own with made-up speakers, headphones and microphone, WirePlumber on its `policy` profile, which opens no sound card, and the test failing before it changes anything if other devices show; what each key sets and what its notification says, no louder than 100%, the rows, muting, the level and the default output changed from the box; skipped where those programs are not installed |
 | `light` | `apps/light/light.c` against made-up devices: which backlight and which keyboard light are taken, levels read, what `5%+`, `1-` and the like ask for (a coarse device still moving, a least level that going down stops at), wrong requests and devices that say no level refused |
 | `monitors-ids` | `apps/monitors/ids.c`: what a screen is called in the file kept: by make, model and serial, by connector without them, and two alike told apart by connector |
 | `bus` | `apps/common/bus.c`: messages written and read back, cut short, damaged; nothing may be read past its end; big-endian ones passed over by their length; what a broken header still says; `Notify` bodies read to the byte by the same `bus_notify_read()` tw-notify uses; strings, signatures and 16-bit numbers as tw-control reads them |
@@ -183,16 +184,20 @@ must be empty.
   logind. The real one was asked on 2026-12-05 for a device that does not
   exist, and answered that: the method and the session are right. No real
   backlight or keyboard light has been set by it yet.
+- **Real sound devices.** `sound` makes its own: what `wpctl status` lists
+  for real cards, Bluetooth headsets and their profiles is only the recorded
+  output in `control-parse`.
 - **A real PAM stack.** `tw-check pam` passed on the owner's system; that it
   catches what a broken update does there is shown only with made-up stacks.
-- **pacman running the hooks** is not in the suite. CI's `pacman-hooks` job
-  does it (`.github/upgrade-test.sh`), as root in a throwaway container: a
+- **pacman running the hooks** is not in the suite. CI's `pacman-hooks` jobs
+  do it (`.github/upgrade-test.sh`), on Arch and on CachyOS, as root in a
+  throwaway container: a
   library renamed by a package is built for and the rebuilt tw installed, the
   same rename without the rebuild of another library that asks for the old
   name stops pacman on the tests that fail (video, through libmpv), a
   package that takes a library's headers away stops pacman with nothing
   changed, a removal is refused, `allow` lets one through. Not yet seen on a
-  real machine, with CachyOS's packages and an NVIDIA card. `tw-check`'s
+  real machine, nor with an NVIDIA card. `tw-check`'s
   report as it looks among pacman's own lines. A format module after a real
   library rename: the tests stand a broken file in for it.
 - **A workspace switch that slides, and the overview's windows zooming in

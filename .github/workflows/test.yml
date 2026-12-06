@@ -1,9 +1,10 @@
-# Builds tw and runs its tests on Arch Linux, which CachyOS is built on: on
-# every push to master, and daily, so that a system update that breaks tw
-# shows up before the next rebuild on the laptops. Three builds: the dev one
-# (ASan + UBSan), the optimized one the laptops install, and one with every
-# format of tw-view turned off. A fourth installs tw and has real pacman
-# change packages under it, through tw's hooks. tw's own code is built with warnings as
+# Builds tw and runs its tests on Arch Linux and on CachyOS, the system it
+# runs on: on every push to master, and daily, so that a system update that
+# breaks tw shows up before it reaches a laptop. On Arch three builds: the dev
+# one (ASan + UBSan), the optimized one the laptops install, and one with
+# every format of tw-view turned off; on CachyOS, with its packages, the
+# optimized one. And on each, tw installed and real pacman changing packages
+# under it, through tw's hooks. tw's own code is built with warnings as
 # errors. No actions from elsewhere, no cache. The budget test is left out:
 # its memory figure is the machine's as much as tw's.
 #
@@ -29,10 +30,16 @@ jobs:
       matrix:
         include:
           - name: sanitizers
+            image: archlinux:latest
             options: -Db_sanitize=address,undefined
           - name: release
+            image: archlinux:latest
+            options: --buildtype=release -Db_lto=true
+          - name: cachyos
+            image: cachyos/cachyos-v3:latest
             options: --buildtype=release -Db_lto=true
           - name: no-codecs
+            image: archlinux:latest
             options: >-
               -Djpeg=disabled -Dwebp=disabled -Dgif=disabled -Dheif=disabled
               -Draw=disabled -Dmpv=disabled
@@ -40,7 +47,7 @@ jobs:
     # --init: something has to reap what tw leaves behind, as systemd does
     # on a real machine; the tests wait for its helpers to be gone.
     container:
-      image: archlinux:latest
+      image: ${{ matrix.image }}
       options: --init
     timeout-minutes: 30
     env:
@@ -52,7 +59,7 @@ jobs:
             wayland wayland-protocols libxkbcommon libinput pixman libdrm \
             mesa libglvnd systemd-libs seatd hwdata freetype2 fontconfig \
             noto-fonts pam libpng libjpeg-turbo libwebp giflib libheif libraw \
-            mpv ffmpeg librsvg dbus
+            mpv ffmpeg librsvg dbus python pipewire wireplumber
           useradd -m build
           # systemd-analyze, which a test asks about a unit's condition,
           # reads nothing where this is missing, and no systemd runs here.
@@ -87,10 +94,18 @@ jobs:
   # each transaction on tw first. The container is privileged for the mounts
   # that make the copy of the system they try it on.
   upgrade:
-    name: pacman-hooks
+    name: pacman-hooks-${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: arch
+            image: archlinux:latest
+          - name: cachyos
+            image: cachyos/cachyos-v3:latest
     runs-on: ubuntu-latest
     container:
-      image: archlinux:latest
+      image: ${{ matrix.image }}
       options: --init --privileged
     timeout-minutes: 45
     steps:
@@ -100,7 +115,7 @@ jobs:
             wayland wayland-protocols libxkbcommon libinput pixman libdrm \
             mesa libglvnd systemd-libs seatd hwdata freetype2 fontconfig \
             noto-fonts pam libpng libjpeg-turbo libwebp giflib libheif libraw \
-            mpv ffmpeg librsvg dbus python patchelf
+            mpv ffmpeg librsvg dbus python pipewire wireplumber patchelf
           useradd -m build
           mkdir -p /run/systemd
           # The copy of the system is an overlay, whose changes cannot be

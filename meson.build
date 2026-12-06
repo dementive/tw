@@ -949,6 +949,9 @@ headless_tests = {
 	'monitors': [tw, test_client, test_keys, tw_monitors],
 	# tw-control against stand-ins for what it runs
 	'control': [tw, test_client, test_keys, tw_control, test_radios, tw_light],
+	# the volume keys and tw-control's sound rows against the PipeWire and
+	# WirePlumber installed, with made-up devices; skipped where there are none
+	'sound': [tw, test_client, test_keys, tw_control],
 	# tw-files: keys, the mouse and folders, against a made-up tree
 	'files': [tw, test_client, test_keys, tw_files, tw_view, test_clip],
 	# tw-view in a window of its own: files, arrows, search, information

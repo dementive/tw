@@ -2312,7 +2312,7 @@ was tried. By then pacman has downloaded the packages and nothing is changed.
 **What is tried** (`data/tw-gate`). A transaction that touches a package
 owning something tw's programs or modules load (asked of `ldd` each time, not
 listed by hand), one they read or load as they run (Mesa, the keyboard
-layouts, PAM and so on) or one tw is built with. The new package files are
+layouts, PAM, PipeWire and so on) or one tw is built with. The new package files are
 found in pacman's cache (`pacman -Sp`, or the files given to `-U`), and the
 files that go away by comparing each package's list with the installed one.
 A removal by hand is not built: it is refused if tw loads or is built with
