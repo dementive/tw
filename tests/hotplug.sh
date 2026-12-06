@@ -4,10 +4,11 @@
 # screen away as pulling its cable does. TW_PANEL makes one of them a
 # laptop's own.
 #
-# $3 = tw-test-keys.
+# $3 = tw-test-keys, $4 = tw-monitors.
 set -eu
 . "$(dirname "$0")/lib.sh"
 keys_bin=$3
+monitors_bin=$(cd "$(dirname "$4")" && pwd)/$(basename "$4")
 tw_abs=$(cd "$(dirname "$tw_bin")" && pwd)/$(basename "$tw_bin")
 
 start_tw
@@ -82,8 +83,37 @@ press alt+q
 expect_line x closed "Mod+Q to reach the window there is no screen for"
 stop_inner none
 
+# --- A screen unplugged while tw-monitors asks to keep a change ------------------
+# The change still waits for its answer, and Escape takes it back. Then the
+# last screen goes with the box on it.
+start_inner
+XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY="$wayland_display" XDG_CONFIG_HOME="$run_dir/config" \
+	"$monitors_bin" -d >"$run_dir/box.log" 2>&1 &
+box_pid=$!
+client_pids="$client_pids $box_pid"
+box_said() { grep -qx "$1" "$run_dir/box.log"; }
+wait_until "the box to have the keyboard" box_said keyboard
+# The scale of the screen on the left, which stays.
+press Tab Down Down Down Right Return
+wait_until "a change of scale to be applied" box_said applied
+grep -q '^screen WL-1 .* scale 1\.25 ' "$run_dir/box.log" || fail "the left screen's scale was not changed"
+unplug
+wait_until "the right screen to go" inner_said "output WL-2: desk WL-2 out of sight"
+screen_gone() { [ "$(grep -c '^screen WL-' "$run_dir/box.log")" -ge 5 ]; }
+wait_until "the box to hear of it" screen_gone
+press Escape
+wait_until "Escape to take the change back" box_said back
+at_one() { tail -n 3 "$run_dir/box.log" | grep -q '^screen WL-1 .* scale 1\.00 '; }
+wait_until "the screen at its old scale" at_one
+unplug
+wait_until "the last screen to go" inner_said "output WL-1: desk WL-1 out of sight"
+sleep 0.5
+kill -0 "$inner_pid" || fail "tw went with the last screen under the box"
+stop_inner monitors
+wait "$box_pid" || true
+
 stop_tw
 for log in "$run_dir"/*.log; do
 	! grep -q 'Sanitizer\|runtime error' "$log" || fail "sanitizer report in $(basename "$log")"
 done
-echo "ok: the laptop's own screen back when the last other goes, and every screen gone"
+echo "ok: the laptop's own screen back when the last other goes, every screen gone, and tw-monitors through it"
