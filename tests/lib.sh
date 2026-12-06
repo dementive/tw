@@ -17,6 +17,8 @@ tw_bin=$1
 # Absolute, because the stand-ins run it from wherever tw starts them.
 client_bin=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
 keys_bin=
+# The socket that clients and keys go to: the test's tw, or one run inside it.
+display=wayland-0
 # XDG_RUNTIME_DIR must be absolute; Meson passes the binaries as ./tw.
 run_dir=$(mktemp -d "$(cd "$(dirname "$tw_bin")" && pwd)/test.XXXXXX")
 bin_dir=$run_dir/bin
@@ -83,7 +85,7 @@ spawn_client() {
 	# Emptied here, not by the child in its own time: what a client of the
 	# same name said before must not be read as this one's.
 	: >"$run_dir/$name.log"
-	XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 \
+	XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY="$display" \
 		"$client_bin" "$@" >"$run_dir/$name.log" 2>&1 &
 	last_client_pid=$!
 	client_pids="$client_pids $last_client_pid"
@@ -120,7 +122,7 @@ expect_line() {
 
 # press <combo...>: e.g. `press super+ctrl+l super+2`. See tests/keys.c.
 press() {
-	XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 "$keys_bin" "$@" ||
+	XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY="$display" "$keys_bin" "$@" ||
 		fail "could not press: $*"
 }
 

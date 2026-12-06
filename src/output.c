@@ -538,8 +538,10 @@ void outputs_lid(struct tw_server *server, bool closed) {
 		if (!any && output->chosen.off) {
 			wlr_log(WLR_DEBUG, "output %s: back on, the last one left", output->wlr_output->name);
 			output->chosen.off = false;
-			if (!output->builtin) {
-				output_enter(output); /* the lid decides about the laptop's own */
+			if (output->builtin) {
+				output->lid_off = true; /* out of use until the lid loop below says */
+			} else {
+				output_enter(output);
 			}
 		}
 	}
@@ -598,7 +600,10 @@ static void handle_new_output(struct wl_listener *listener, void *data) {
 	}
 	output->server = server;
 	output->wlr_output = wlr_output;
-	output->builtin = tw_connector_builtin(wlr_output->name);
+	/* TW_PANEL names an output the tests have tw take for a laptop's own. */
+	const char *panel = getenv("TW_PANEL");
+	output->builtin = tw_connector_builtin(wlr_output->name) ||
+		(panel != NULL && strcmp(panel, wlr_output->name) == 0);
 	/* Without it the output is simply never capped. */
 	output->frame_timer = wl_event_loop_add_timer(server->loop, handle_frame_timer, output);
 	wlr_output->data = output;

@@ -1,0 +1,81 @@
+#!/bin/sh
+# Screens that are really unplugged: a tw run as a window inside the test's
+# own, whose screens are that one's windows, so that closing one takes the
+# screen away as pulling its cable does. TW_PANEL makes one of them a
+# laptop's own.
+#
+# $3 = tw-test-keys.
+set -eu
+. "$(dirname "$0")/lib.sh"
+keys_bin=$3
+tw_abs=$(cd "$(dirname "$tw_bin")" && pwd)/$(basename "$tw_bin")
+
+start_tw
+
+# start_inner [VARIABLE=value...]: a tw with two screens, WL-1 and WL-2, left
+# and right in the outer one. Its Mod is Alt, as for any tw run in a session.
+start_inner() {
+	: >"$run_dir/inner.log"
+	env -u DISPLAY XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 PATH="$bin_dir" \
+		TW_SYS="$run_dir/sys" WLR_BACKENDS=wayland WLR_WL_OUTPUTS=2 WLR_RENDERER=pixman \
+		"$@" "$tw_abs" -d >"$run_dir/inner.log" 2>&1 &
+	inner_pid=$!
+	client_pids="$client_pids $inner_pid"
+	wait_until "the inner tw and its screens" grep -q "output WL-2: desk" "$run_dir/inner.log"
+	wait_until "the inner tw's socket" grep -q "running on WAYLAND_DISPLAY=" "$run_dir/inner.log"
+	display=$(sed -n 's/.*running on WAYLAND_DISPLAY=//p' "$run_dir/inner.log")
+}
+stop_inner() {
+	kill "$inner_pid"
+	code=0
+	wait "$inner_pid" || code=$?
+	[ "$code" = 0 ] || fail "the inner tw exited with status $code"
+	cp "$run_dir/inner.log" "$run_dir/inner-$1.log"
+	display=wayland-0
+}
+inner_said() { grep -q "$1" "$run_dir/inner.log"; }
+# unplug: closes the outer window that has the focus, the screen on the right
+# while both are there.
+unplug() {
+	XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 "$keys_bin" super+q ||
+		fail "could not press Mod+Q"
+}
+# screen_off <n>: the inner tw's screen in place n, as a monitors program does.
+screen_off() {
+	XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY="$display" "$client_bin" --screen-off "$1" ||
+		fail "tw refused turning screen $1 off"
+}
+
+# --- The laptop's own screen, turned off, and the other unplugged ---------------
+# It comes back: there is never no screen at all.
+start_inner TW_PANEL=WL-1
+start_client w
+expect_line w "output enter WL-1" "a window on the panel"
+screen_off 1 # announced after the other
+wait_until "the panel to be turned off" inner_said "output WL-1: desk WL-1 out of sight"
+unplug
+wait_until "the panel to be turned on again" inner_said "output WL-1: back on, the last one left"
+shown() { [ "$(grep -c 'output WL-1: desk WL-1, workspace' "$run_dir/inner.log")" -ge 2 ]; }
+wait_until "the panel to show its workspaces again" shown
+wait_until "the window to be in view again" last_line_matches w configure "activated=1 suspended=0"
+stop_inner panel
+
+# --- Every screen unplugged -----------------------------------------------------
+# tw goes on with none, takes keys, and leaves cleanly.
+start_inner
+start_client x
+unplug
+wait_until "the right screen to go" inner_said "output WL-2: desk WL-2 out of sight"
+unplug
+wait_until "the left screen to go" inner_said "output WL-1: desk WL-1 out of sight"
+press alt+o alt+o alt+j alt+l alt+f alt+shift+f alt+2 alt+1 alt+s alt+s alt+shift+l
+kill -0 "$last_client_pid" || fail "the program went with the screens"
+press alt+q
+expect_line x closed "Mod+Q to reach the window there is no screen for"
+stop_inner none
+
+stop_tw
+for log in "$run_dir"/*.log; do
+	! grep -q 'Sanitizer\|runtime error' "$log" || fail "sanitizer report in $(basename "$log")"
+done
+echo "ok: the laptop's own screen back when the last other goes, and every screen gone"

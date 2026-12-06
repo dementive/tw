@@ -925,6 +925,8 @@ headless_tests = {
 	'outputs': [tw, test_client, test_keys],
 	# the overview: Mod+O, its keys, cards, the hot corner, fullscreen, lock
 	'overview': [tw, test_client, test_keys],
+	# screens really unplugged, with a tw run inside the test's own
+	'hotplug': [tw, test_client, test_keys],
 	# window rules, the scratchpad, back to the previous workspace and window
 	'rules': [tw, test_client, test_keys],
 	# screen blanking, inhibitors, locking on idle, with a two-second timeout

@@ -58,6 +58,7 @@ tests run each script against a made-up machine: a directory standing in for
 | `columns` | windows sharing a column, floating dialogs; a dialog that maps again drawn in front; a game that goes fullscreen without the focus leaving it where it was, and getting it when the dialog in front closes; a game of a fixed size going fullscreen in the strip and floating again after, and one that asks to start fullscreen and changes its mind before its first frame; a tiled window's menu drawn above a dialog; a hidden window that unmaps and maps again as a dialog told it is neither suspended nor tiled from its first configure; a dialog's client-drawn shadow not cropped (the pointer reaches it); Mod+= and Mod+- resizing a column by a tenth from a preset, from a width of its own and from maximized, and stopping at a tenth and at the whole output; Mod+R from a width of its own; Mod+C centring a lone column and putting it back, and a window opened beside one; Mod+Ctrl+F filling what a third leaves (two thirds, a pixel short), and taking the whole output when the other columns are out of view |
 | `pointer` | pointer focus, click to focus; focus following the pointer onto another window but not within the one a resting pointer was left over, nor onto windows a glide carries under it, nor while a button is held; a focus key taking the cursor to the middle of the window it focuses; pointer lock, confinement, which waits until the pointer is inside its region; a window opening under a resting pointer gets it, and so does one the strip glides under it, its motion closed by a frame; the window under the pointer loses it while the screens are off and gets it back; a lock screen appearing under a resting pointer gets it, and a click without moving reaches it and no window; the window under the pointer gets it back as the session unlocks, with nothing in between; and an open menu gives the keyboard up to the lock screen; a menu its client moves off the screen is kept on it; drag and drop between two windows, and a drag carried to an empty workspace landing nowhere, the keyboard following the focus once it is over; a button held as the session locks keeps nothing on the window behind the curtain; a held button keeps the pointer on its window past the edge, and the release reaches it; the menu of a bar on the bottom layer drawn over the window below the bar, and getting the pointer there; the pointer hidden by a key and shown by the mouse, hidden after a second still (`-c 1`) and not while a button is held; a program holding the keyboard (keyboard-shortcuts-inhibit) getting Mod+Q and Mod+1 until Mod+Shift+Escape lets go, and again after it is pressed twice |
 | `mouse` | the wheel: without Mod reaching the window under the pointer, with Mod a column a notch, two notches in one event two columns, Mod+Shift through the workspaces with the cooldown making two notches at once one step, the tilt along the strip with Mod and to the next and previous workspace with Mod+Shift, no window hearing any of it; a button held as Mod (G6) with no key held; Mod and the middle button holding the strip and dragging it both ways, the focus staying, no window hearing the button; Mod and the right button cycling the width; the back button reaching the window without Mod and going left with it; G9 starting the launcher; while locked, Mod and the wheel and G9 reaching the lock screen and running nothing |
+| `hotplug` | screens really unplugged: a `tw` run as a window inside the test's own, its two screens being that one's windows, `TW_PANEL` naming one a laptop's own: the panel, turned off, coming back when the other screen is unplugged, with its windows; every screen unplugged, keys then taken, a window still reached, and a clean exit |
 | `outputs` | two monitors: nine workspaces each, Mod and a number and Mod+Page_Up/Down staying on the focused one, focus and columns between them, the focus following the pointer onto a window on the other monitor and onto an empty one, a key to the other monitor taking the cursor there, also by Mod and Mod+Ctrl past the end of the strip and back, and across an empty strip, but not Mod and the wheel; Mod and the left button carrying a window to an empty part of the other monitor and beside a column there, nothing moving when let go on itself, the window never hearing that button, a plain drag still reaching it, and nothing moving while locked; a window on one monitor told nothing while workspaces, a bar and fullscreen change on the other; a rule sending a window to a monitor, and to a workspace of it, without taking the focus; a bar keeping its room on its own monitor only, from the frame it maps, and giving it back as it goes; columns gliding in from past one edge and out over the other never drawn on the monitor beside theirs |
 | `rules` | window rules (a dialog by app_id, by app_id and title, another title tiled; a window for the scratchpad opening out of sight at its rule's width without taking the focus; a maximized rule, an unfocused one for a tiled window and for a dialog; Mod+B going to a window of a program on another workspace, on to the next of two (a dialog after the strip), round again, and starting the program only when none is left); the scratchpad (Mod+S there and back, a window opened in it, Mod+Shift+S putting a column away without taking the focus and bringing it back, the overview leaving it and refusing it while open); Mod+Tab and Mod+Shift+Tab to the previous window and workspace, also from an empty workspace and with the window gone |
 | `overview` | Mod+O taking the keyboard (typing reaches no window) and giving it back; plain Up/Down, Escape and Return; Mod+Page stepping only to workspaces with windows; Mod+Ctrl moving a column while open, the card following the strip; a click on a card focusing its window and closing, on the backdrop focusing the monitor and staying open, on another workspace's card switching to it; no pointer focus on a card; the wheel moving the workspace of the monitor under the pointer, skipping an empty one, and Mod+wheel keeping its binding; a fullscreen window showing the column beside it (awake, and clicked to focus it) instead of covering it; a drag dropping its column on a window on another workspace (from a frozen card), between two columns beside the nearer, and off every card (nothing moves); the overview staying open after a drop and the dropped window getting the keyboard on close; the hot corner opening on entry only, not re-toggling while the pointer sits in it, re-arming after it leaves, and not opening over a fullscreen window while Mod+O still does; locking with it open and the window getting the keyboard and pointer back; the wheel on a monitor with two workspaces, a click on the other monitor's card and a drag carrying a window to the other monitor's card (all in `outputs`) |
@@ -275,8 +276,7 @@ must be empty.
   refresh rate and no make or model, cannot be unplugged and have no lid,
   so these are untested: picking a mode, a screen known by its name, the
   file's block for one set of screens among several, a monitor plugged in
-  running `--apply`, a screen turned off coming back when the last other one
-  is unplugged, and a screen turned off while the lid closes. The click and
+  running `--apply`, and a screen turned off while the lid closes. The click and
   the wheel in the box are untested too. Of the lid: that a change made or
   put back while it is closed leaves the laptop's screen to come on as it
   opens, and that one kept off stays off then. A change waiting to be kept
@@ -340,9 +340,9 @@ must be empty.
   `surfaces_redraw()`, which ends the repaint loop a picture without a
   texture starts. Nor can a headless output
   be one that is not for a desktop (`non_desktop`).
-- **The lid switch.** A lid cannot be emulated, and no headless output is
-  a laptop's own screen, so the handler in `input.c` and `outputs_lid()`
-  in `output.c` are untested: the laptop's own screen leaving the layout
+- **The lid switch.** A lid cannot be emulated, so the handler in
+  `input.c` is untested, and so is what `outputs_lid()` in `output.c` does
+  as it closes: the laptop's own screen leaving the layout
   and coming back, its workspace and layer surfaces, blanking passing it
   over, and the lock not waiting for it or putting its lock surface on
   another screen. What decides (`tw_lid_look()`, `tw_connector_builtin()`)
@@ -350,18 +350,14 @@ must be empty.
   idle. Closing the lid with a monitor plugged in has not been tried on
   the G533ZW, nor has a lid opened while on another VT (the switch coming
   back with no event, `new_switch()`).
-- **Plugging and unplugging an output.** Headless outputs are all there
-  from the start and cannot be unplugged, so `handle_destroy()` in
-  `output.c` is untested. What it shares with a screen turned off is
-  tested in `monitors` (the desk out of sight, the wait, the windows going
-  over and back); a monitor known by its make, model and serial, and two
-  alike told apart by connector, are not, since headless outputs have
-  none. Also untested: a
-  monitor plugged in while the screens are off (and two of them each
-  taking a workspace of their own), and `tw-notify` showing its list again
-  on a monitor plugged in after its own went away are untested. Every test
-  exits through `output_finish()`, but with no output there that could
-  bring another back as it goes.
+- **Plugging in an output.** `hotplug` unplugs screens; nothing here can
+  plug one in. What unplugging shares with a screen turned off is tested in
+  `monitors` (the desk out of sight, the wait, the windows going over and
+  back); a monitor known by its make, model and serial, and two alike told
+  apart by connector, are not, since headless outputs have none. Also
+  untested: a monitor plugged in while the screens are off (and two of them
+  each taking a workspace of their own), and `tw-notify` showing its list
+  again on a monitor plugged in after its own went away.
 - **The lock being presented.** That `locked` waits for the curtain to be
   presented is seen only in that it still arrives: the headless backend
   presents every frame at once.
