@@ -2368,7 +2368,12 @@ working tree, which any program of the user's can write, is never built by
 the hook: that would hand every such program root at the next upgrade.
 
 **What it costs:** nothing until pacman runs, then a build and the tests:
-about 5 s and 90 s on the G615LM.
+about 5 s and 60 s on the G615LM. The tests wait on timers (blanking, the
+lock, the frame cap) and their wall time is that of the longest, so the ones
+that waited most are split in several (`idle`, `power`) to run side by side.
+Each package is read once as it is laid over the copy. `/var/log/tw-gate.log`
+says how long each step took (reading the transaction, making the copy,
+building, the tests): where a try is slow, look there first.
 
 **What it cannot try:** the kernel, and the NVIDIA driver, whose libraries
 work only with the module of their own version (the `render` test skips

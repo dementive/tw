@@ -938,8 +938,13 @@ headless_tests = {
 	'hotplug': [tw, test_client, test_keys, tw_monitors],
 	# window rules, the scratchpad, back to the previous workspace and window
 	'rules': [tw, test_client, test_keys],
-	# screen blanking, inhibitors, locking on idle, with a two-second timeout
+	# screen blanking, inhibitors, locking on idle, with a two-second timeout:
+	# in four, as they wait on timers and the slowest part is the whole
+	# suite's wait
 	'idle': [tw, test_client, test_keys],
+	'idlerules': [tw, test_client, test_keys],
+	'idlelock': [tw, test_client, test_keys],
+	'idlefull': [tw, test_client, test_keys],
 	# tw_windows_v1: the snapshot of windows and workspaces, and going to one
 	'windows': [tw, test_client, test_keys],
 	# a copy outlives the program it was made in
@@ -950,8 +955,10 @@ headless_tests = {
 	# its drivers' libraries replaces
 	'render': [tw, test_client, test_capture],
 	# what tw does on battery and on mains, against made-up power supplies,
-	# and the frame cap on battery
+	# and the frame cap on battery (a test of its own: the two wait on timers)
 	'power': [tw, test_client, test_keys],
+	'powercap': [tw, test_client, test_keys],
+	'powercap2': [tw, test_client, test_keys],
 	# tw-notify on a private session bus; skipped where it is not built
 	'notify': [tw, test_client, test_keys, tw_notify],
 	# tw-launch against made-up desktop entries

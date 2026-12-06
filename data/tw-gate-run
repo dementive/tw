@@ -38,18 +38,26 @@ tests=$*
 result=$dir/result
 : >"$result"
 note() { echo "$*" >>"$result"; }
+# lap <what>: says in the log how long the step just done took, so that a
+# slow try can be told where.
+lap_from=$(date +%s)
+lap() {
+	lap_now=$(date +%s)
+	echo "tw-gate-run: $1 took $((lap_now - lap_from)) s" >&2
+	lap_from=$lap_now
+}
 give_up() { echo "tw-gate-run: $*" >&2; note 'view failed'; exit 1; }
 
 if [ "$view" != - ]; then
 	mkdir -p "$dir/up/usr" "$dir/up/etc" "$dir/work/usr" "$dir/work/etc" || give_up "no room"
+	# Each package is read once: a large one (CUDA is 2.5 GB) takes seconds to
+	# read through, and looking first for what it has under /usr and /etc, and
+	# then again for each, was three or four readings.
 	while IFS= read -r package; do
-		for part in usr etc; do
-			bsdtar -tqf "$package" "$part/*" >/dev/null 2>&1 || continue
-			# Kernels, firmware and module sources are nothing tw builds on.
-			bsdtar -xpf "$package" -C "$dir/up" --exclude 'usr/lib/modules/*' \
-				--exclude 'usr/lib/firmware/*' --exclude 'usr/src/*' "$part/*" ||
-				give_up "$package would not unpack"
-		done
+		# Kernels, firmware and module sources are nothing tw builds on.
+		bsdtar -xpf "$package" -C "$dir/up" --include 'usr/*' --include 'etc/*' \
+			--exclude 'usr/lib/modules/*' --exclude 'usr/lib/firmware/*' \
+			--exclude 'usr/src/*' || give_up "$package would not unpack"
 	done <"$view/packages"
 	# Configuration of the packages' goes over the system's as pacman puts it
 	# there: what was changed by hand stays.
@@ -72,6 +80,7 @@ if [ "$view" != - ]; then
 		mount -t tmpfs tmpfs /var/cache/ldconfig
 	fi
 	ldconfig || give_up "ldconfig failed"
+	lap "making the copy of the system"
 	if [ -x "$prefix/bin/tw-check" ]; then
 		"$prefix/bin/tw-check" || note 'loads no'
 		"$prefix/bin/tw-check" pam || note 'pam no'
@@ -98,6 +107,7 @@ if ! { as_nobody meson setup "$dir/build" "$dir/src" --wrap-mode=nodownload "$@"
 	exit 0
 fi
 note 'build ok'
+lap "building tw"
 [ "$tests" != none ] || exit 0
 
 # run_tests <name...>: runs them (none: all of tw's) and prints those that
@@ -131,3 +141,4 @@ if [ -n "$failed" ]; then
 	done
 fi
 note 'tests ok'
+lap "the tests"

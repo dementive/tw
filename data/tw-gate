@@ -293,8 +293,11 @@ pre() {
 
 	: >"$log"
 	say "trying this on tw first, on a copy of the system: a few minutes at most."
+	started=$(date +%s)
 	read_transaction
+	echo "tw-gate: reading the transaction took $(($(date +%s) - started)) s" >>"$log"
 	try new "$work/view"
+	echo "tw-gate: trying the new packages took $(($(date +%s) - started)) s in all" >>"$log"
 	result_has new 'view failed' && refuse "a copy of the system with the new packages could not be made,"
 	came_to_an_end new
 	# No rebuild mends a password check that cannot be made.

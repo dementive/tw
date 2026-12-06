@@ -573,7 +573,7 @@ anything, tw's hook (`/etc/pacman.d/hooks/20-tw-gate.hook`) tries the new
 packages on tw: it lays them over a copy of the system, builds tw against
 them there and runs its tests. It does so for any transaction that touches
 something tw loads or is built with, which on a system update is nearly
-always, and takes a few minutes at most (a minute and a half on the G615LM).
+always, and takes a few minutes at most (about a minute and a half on the G615LM); the log says what took the time.
 
 | It says | What happened |
 | --- | --- |
