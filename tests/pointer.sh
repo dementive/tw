@@ -355,6 +355,12 @@ press super+1
 wait_until "Mod+1 to reach the program that holds the shortcuts again" \
 	sh -c "tail -n +$((point + 1)) '$run_dir/vm2.log' | grep -q '^key '"
 last_line_matches vm2 configure "activated=1" || fail "Mod+1 left a program that holds the shortcuts"
+# A program that gives them up and keeps the keyboard, as a virtual machine
+# whose grab is released: the bindings are tw's again at once.
+press g
+expect_line vm2 "shortcuts given up" "the program to give the shortcuts up"
+press super+q
+expect_line vm2 closed "Mod+Q to work once the program has given the shortcuts up"
 
 stop_tw
 echo "ok: pointer focus, click to focus, focus following the mouse, the cursor following the focus, lock, raw movement, cursor hint, confinement, locked session, a glide under the pointer, screens off, a held button, a bar's menu"

@@ -569,10 +569,11 @@ carried.
 **Programs that hold the keyboard** (keyboard-shortcuts-inhibit). A virtual
 machine or remote desktop asks for every key while its window has the
 keyboard. `shortcuts_inhibit_update()` activates the inhibitor of the surface
-with the keyboard, and `focus_update()` calls it as that changes; while one
-is in force `run_bindings()` skips every binding but Mod+Shift+Escape
-(`action_shortcuts_override()`), which toggles `inhibitor->data` so a program
-that holds on forever can be left. The virtual terminal switch and a locked
+with the keyboard; `focus_update()` calls it as that changes, and each
+inhibitor is followed so that it is called as one goes, too. While one is in
+force `run_bindings()` skips every binding but Mod+Shift+Escape
+(`action_shortcuts_override()`), which turns it off and on, so a program that
+holds on forever can be left. The virtual terminal switch and a locked
 session are checked before it and unaffected.
 
 **Drag and drop.** A client starts a drag from a button press; tw lets it

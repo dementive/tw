@@ -185,15 +185,24 @@ static void cursor_typing(struct tw_server *server) {
  * which is the way out of a program that holds on to them. That key turns the
  * holding off for that program's inhibitor, and on again. Nothing is held
  * for a program that has not asked, and nothing is polled: this is worked out
- * as the keyboard focus changes (focus_update()) and as an inhibitor appears.
- * An inhibitor's `data` is set while the way out was used on it.
+ * as the keyboard focus changes (focus_update()) and as an inhibitor appears
+ * or goes.
  */
+struct tw_shortcuts { /* one inhibitor, which is its `data` */
+	struct tw_server *server;
+	struct wlr_keyboard_shortcuts_inhibitor_v1 *inhibitor;
+	struct wl_listener destroy;
+	bool overridden; /* the way out was used on it */
+};
+
 void shortcuts_inhibit_update(struct tw_server *server) {
 	struct wlr_surface *focus = server->seat->keyboard_state.focused_surface;
 	bool inhibited = false;
 	struct wlr_keyboard_shortcuts_inhibitor_v1 *inhibitor;
 	wl_list_for_each(inhibitor, &server->shortcuts_inhibit_manager->inhibitors, link) {
-		bool hold = focus != NULL && inhibitor->surface == focus && inhibitor->data == NULL;
+		const struct tw_shortcuts *asked = inhibitor->data;
+		bool hold = focus != NULL && inhibitor->surface == focus && asked != NULL &&
+			!asked->overridden;
 		if (hold && !inhibitor->active) {
 			wlr_keyboard_shortcuts_inhibitor_v1_activate(inhibitor);
 		} else if (!hold && inhibitor->active) {
@@ -211,15 +220,40 @@ void action_shortcuts_override(struct tw_server *server, const union tw_arg *arg
 	struct wlr_surface *focus = server->seat->keyboard_state.focused_surface;
 	struct wlr_keyboard_shortcuts_inhibitor_v1 *inhibitor;
 	wl_list_for_each(inhibitor, &server->shortcuts_inhibit_manager->inhibitors, link) {
-		if (focus != NULL && inhibitor->surface == focus) {
-			inhibitor->data = inhibitor->data == NULL ? inhibitor : NULL;
+		struct tw_shortcuts *asked = inhibitor->data;
+		if (focus != NULL && inhibitor->surface == focus && asked != NULL) {
+			asked->overridden = !asked->overridden;
 		}
 	}
 	shortcuts_inhibit_update(server);
 }
 
+static void handle_shortcuts_gone(struct wl_listener *listener, void *data) {
+	struct tw_shortcuts *asked = wl_container_of(listener, asked, destroy);
+	struct tw_server *server = asked->server;
+	/* Still in the manager's list, on its way out: it holds nothing, and is
+	 * told nothing more. */
+	asked->inhibitor->data = NULL;
+	asked->inhibitor->active = false;
+	wl_list_remove(&asked->destroy.link);
+	free(asked);
+	shortcuts_inhibit_update(server);
+}
+
 static void handle_new_shortcuts_inhibitor(struct wl_listener *listener, void *data) {
 	struct tw_server *server = wl_container_of(listener, server, new_shortcuts_inhibitor);
+	struct wlr_keyboard_shortcuts_inhibitor_v1 *inhibitor = data;
+	/* One that cannot be followed is not granted: its going would not be
+	 * noticed, and the bindings would stay off. */
+	struct tw_shortcuts *asked = calloc(1, sizeof(*asked));
+	if (asked == NULL) {
+		return;
+	}
+	asked->server = server;
+	asked->inhibitor = inhibitor;
+	asked->destroy.notify = handle_shortcuts_gone;
+	wl_signal_add(&inhibitor->events.destroy, &asked->destroy);
+	inhibitor->data = asked;
 	shortcuts_inhibit_update(server);
 }
 

@@ -56,7 +56,8 @@
  *   --inhibit     a window that asks to keep the screen on, like a video player
  *   --shortcuts   a window that asks for the keyboard for itself, as a virtual
  *                 machine does (keyboard-shortcuts-inhibit): "shortcuts active"
- *                 and "shortcuts inactive" as the compositor holds its keys
+ *                 and "shortcuts inactive" as the compositor holds its keys.
+ *                 On G it gives them up and stays: "shortcuts given up"
  *                 or lets them go
  *   --video       a window that says it shows a video (content-type-v1), as
  *                 a browser playing one does
@@ -168,8 +169,9 @@
 #include "xdg-activation-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
-#define KEY_RETURN 28 /* evdev codes of the Return and F keys */
+#define KEY_RETURN 28 /* evdev codes of the Return, F and G keys */
 #define KEY_F 33
+#define KEY_G 34
 
 static struct wl_display *display;
 static struct wl_compositor *compositor;
@@ -745,6 +747,11 @@ static void keyboard_key(void *data, struct wl_keyboard *wl_keyboard, uint32_t s
 			xdg_toplevel_set_fullscreen(window_toplevel, NULL);
 			say("ask fullscreen");
 		}
+	}
+	if (shortcuts_inhibitor != NULL && key == KEY_G && pressed) {
+		zwp_keyboard_shortcuts_inhibitor_v1_destroy(shortcuts_inhibitor);
+		shortcuts_inhibitor = NULL;
+		say("shortcuts given up");
 	}
 	if (session_lock != NULL && key == KEY_RETURN && pressed) {
 		/* "Password accepted". */
