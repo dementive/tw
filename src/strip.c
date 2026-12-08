@@ -583,7 +583,19 @@ static void window_explode(struct tw_server *server, struct tw_window *window,
 		bool live, bool configure) {
 	if (overview_drags(server, window)) {
 		/* Carried: where the pointer has it. Its place is kept free in
-		 * the card until it is dropped. */
+		 * the card until it is dropped. A window opening or closing may
+		 * change the zoom meanwhile; it shrinks or grows about the
+		 * pointer, so as not to lie over the others at the old size. */
+		if (window->overview_zoom != zoom) {
+			double by = zoom / window->overview_zoom;
+			int px = server->overview_drag_last_x, py = server->overview_drag_last_y;
+			struct wlr_box at = window->overview_box;
+			at.x = px + (int)lround((at.x - px) * by);
+			at.y = py + (int)lround((at.y - py) * by);
+			at.width = (int)lround(at.width * by);
+			at.height = (int)lround(at.height * by);
+			window_scale(window, &at, zoom);
+		}
 		return;
 	}
 	window_apply_fullscreen(window);
@@ -658,7 +670,7 @@ static struct tw_box workspace_explode(struct tw_server *server,
 }
 
 /* What the overview makes of one monitor: where each workspace's card is (an
- * empty cell for one with no windows), at what zoom, and the natural space
+ * empty cell for one that has no row), at what zoom, and the natural space
  * between windows and between cards. */
 struct overview_layout {
 	struct tw_box cells[TW_WORKSPACES];
@@ -679,6 +691,14 @@ static bool overview_layout_make(struct tw_output *output, struct wlr_box *area,
 	for (size_t i = 0; i < TW_WORKSPACES; i++) {
 		sizes[i] = workspace_explode(output->server, &output->desk->workspaces[i],
 			area, full, layout->space, NULL, 0, false);
+	}
+	/* The shown workspace has a row even with no windows, the size of one:
+	 * nothing is drawn there, but the room says where one is. */
+	size_t shown = output->desk->shown;
+	if (shown < TW_WORKSPACES && sizes[shown].width == 0) {
+		sizes[shown] = (struct tw_box){0, 0,
+			tw_column_width(area->width, gap, column_widths[default_column_width]),
+			tw_stack_height(area->height - 2 * gap, gap, 1, 0)};
 	}
 	int margin = 2 * layout->space;
 	layout->zoom = tw_overview_pack((struct tw_box){full->x + margin, full->y + margin,
@@ -1284,6 +1304,9 @@ void strip_remove(struct tw_window *window) {
 	if (server->overview_press_window == window) {
 		server->overview_press_window = NULL;
 	}
+	if (server->overview_return_window == window) {
+		server->overview_return_window = NULL;
+	}
 	if (server->overview_dragging && overview_drags(server, window)) {
 		/* What was being carried is gone: let go of it, and of what was
 		 * raised with it, before its column goes too. */
@@ -1792,7 +1815,7 @@ bool strip_focus_box(struct tw_server *server, struct tw_window **window, struct
 		if (*window != NULL && (*window)->overviewed) {
 			*box = (*window)->overview_box;
 		} else {
-			/* A workspace with no windows has no card: the monitor. */
+			/* A workspace with no windows: its row. */
 			const struct tw_box *card = &cells[workspace->desk->shown];
 			*box = card->width > 0 ?
 				(struct wlr_box){card->x, card->y, card->width, card->height} : full;
@@ -1841,19 +1864,10 @@ static struct tw_workspace *workspace_numbered(struct tw_server *server, int ind
 }
 
 /* The workspace before (direction < 0) or after the one at `index` on a desk,
- * or NULL past the first or the last. The overview draws only workspaces
- * with windows, so there it is the nearest that has some. */
-static struct tw_workspace *desk_step(struct tw_server *server, struct tw_desk *desk,
-		int index, int direction) {
-	int step = direction < 0 ? -1 : +1;
-	for (int i = index + step; i >= 0 && i < TW_WORKSPACES; i += step) {
-		struct tw_workspace *workspace = &desk->workspaces[i];
-		if (!server->overview_open || !wl_list_empty(&workspace->columns) ||
-				!wl_list_empty(&workspace->floating)) {
-			return workspace;
-		}
-	}
-	return NULL;
+ * or NULL past the first or the last. */
+static struct tw_workspace *desk_step(struct tw_desk *desk, int index, int direction) {
+	int to = index + (direction < 0 ? -1 : +1);
+	return to >= 0 && to < TW_WORKSPACES ? &desk->workspaces[to] : NULL;
 }
 
 /* The previous (direction < 0) or next workspace of the focused monitor, or
@@ -1862,8 +1876,8 @@ static struct tw_workspace *workspace_relative(struct tw_server *server, int dir
 	if (workspace_index(server->active) == TW_SCRATCH) {
 		return NULL;
 	}
-	return desk_step(server, server->active->desk,
-		(int)workspace_index(server->active), direction);
+	return desk_step(server->active->desk, (int)workspace_index(server->active),
+		direction);
 }
 
 /* The workspace in a direction (enum wlr_direction): the one on the monitor
@@ -2070,7 +2084,41 @@ void overview_drag_cancel(struct tw_server *server) {
 	strip_arrange(server);
 }
 
-void strip_overview_close(struct tw_server *server) {
+/* Notes what each monitor shows as the overview opens, for Escape. */
+static void overview_remember(struct tw_desk *desk) {
+	desk->overview_shown = desk->shown;
+	desk->overview_previous = desk->previous;
+	desk->overview_view_x = desk->workspaces[desk->shown].view_x;
+}
+
+/* Back to what was there when the overview opened. */
+static void overview_go_back(struct tw_server *server) {
+	struct tw_desk *desk;
+	wl_list_for_each(desk, &server->desks, link) {
+		if (desk->output == NULL) {
+			continue;
+		}
+		desk->shown = desk->overview_shown;
+		desk->previous = desk->overview_previous;
+		struct tw_workspace *workspace = &desk->workspaces[desk->shown];
+		workspace->view_x = desk->overview_view_x;
+		workspace->view_pos = workspace->view_x;
+		workspace->view_velocity = 0;
+	}
+	struct tw_desk *to = server->overview_return_desk;
+	if (to->output != NULL) {
+		server->active = &to->workspaces[to->shown];
+	}
+	/* The window itself, wherever it has been moved to; one put away in the
+	 * scratchpad meanwhile stays there. */
+	struct tw_window *window = server->overview_return_window;
+	if (window != NULL && (workspace_index(window->workspace) != TW_SCRATCH ||
+			to->overview_shown == TW_SCRATCH)) {
+		window_focus(server, window);
+	}
+}
+
+static void overview_close(struct tw_server *server, bool back) {
 	if (!server->overview_open) {
 		return;
 	}
@@ -2083,6 +2131,10 @@ void strip_overview_close(struct tw_server *server) {
 	wl_list_for_each_safe(window, tmp, &server->overviewed, overview_link) {
 		window_unscale(window);
 	}
+	if (back) {
+		overview_go_back(server);
+	}
+	server->overview_return_window = NULL;
 	/* Closed costs nothing, not even the dim's or the cards' nodes: it fades
 	 * out first, if there is a screen to see it on, and is gone with the
 	 * last frame of the fade. */
@@ -2105,6 +2157,16 @@ void strip_overview_close(struct tw_server *server) {
 	wlr_log(WLR_DEBUG, "overview closed");
 }
 
+void strip_overview_close(struct tw_server *server) {
+	overview_close(server, false);
+}
+
+void action_overview_cancel(struct tw_server *server, const union tw_arg *arg) {
+	if (!server->locked) {
+		overview_close(server, true);
+	}
+}
+
 void action_overview(struct tw_server *server, const union tw_arg *arg) {
 	if (server->locked) {
 		return;
@@ -2119,6 +2181,8 @@ void action_overview(struct tw_server *server, const union tw_arg *arg) {
 		return;
 	}
 
+	server->overview_return_desk = server->active->desk;
+	server->overview_return_window = server->active->focused;
 	/* The cards show the settled view; a glide is finished at once rather
 	 * than frozen mid-way, since the overview does not animate. */
 	struct tw_desk *desk;
@@ -2126,6 +2190,7 @@ void action_overview(struct tw_server *server, const union tw_arg *arg) {
 		if (desk->output == NULL) {
 			continue;
 		}
+		overview_remember(desk);
 		if (desk->shown == TW_SCRATCH) {
 			/* The overview has no card for the scratchpad: leave it. */
 			desk_show(desk, desk->previous);
@@ -2152,17 +2217,49 @@ void action_overview(struct tw_server *server, const union tw_arg *arg) {
 	wlr_log(WLR_DEBUG, "overview open");
 }
 
+/* In the row of `workspace`, the column nearest across to `from`: its top
+ * window going down (direction > 0), its bottom one going up. NULL if it has
+ * no columns. */
+static struct tw_window *row_nearest(struct tw_workspace *workspace,
+		const struct tw_window *from, int direction) {
+	int middle = from->overview_box.x + from->overview_box.width / 2;
+	struct tw_window *nearest = NULL;
+	int best = 0;
+	struct tw_column *column;
+	wl_list_for_each(column, &workspace->columns, link) {
+		struct wl_list *end = direction > 0 ? column->windows.next : column->windows.prev;
+		struct tw_window *window = wl_container_of(end, window, link);
+		int away = abs(window->overview_box.x + window->overview_box.width / 2 - middle);
+		if (nearest == NULL || away < best) {
+			nearest = window;
+			best = away;
+		}
+	}
+	return nearest;
+}
+
 void action_focus_window_or_workspace(struct tw_server *server, const union tw_arg *arg) {
 	struct tw_window *window = strip_window(server);
-	if (window != NULL) {
-		struct tw_window *sibling = window_sibling(window, arg->i);
-		if (sibling != NULL) {
-			window_focus(server, sibling);
-			strip_arrange(server);
+	struct tw_window *to = window != NULL ? window_sibling(window, arg->i) : NULL;
+	if (to == NULL) {
+		/* The next row there is to see: a workspace with windows. */
+		struct tw_desk *desk = server->active->desk;
+		struct tw_workspace *row = server->active;
+		do {
+			row = desk_step(desk, (int)workspace_index(row), arg->i);
+		} while (row != NULL && wl_list_empty(&row->columns) &&
+			wl_list_empty(&row->floating));
+		if (row == NULL) {
+			return;
+		}
+		to = window != NULL ? row_nearest(row, window, arg->i) : NULL;
+		if (to == NULL) {
+			workspace_show(server, row);
 			return;
 		}
 	}
-	action_workspace_relative(server, arg);
+	window_focus(server, to);
+	strip_arrange(server);
 }
 
 static bool box_contains_window(const struct tw_window *window, double lx, double ly) {
@@ -2259,8 +2356,8 @@ void overview_scroll_workspace(struct tw_server *server, struct tw_output *outpu
 		action_workspace_relative(server, &arg);
 		return;
 	}
-	struct tw_workspace *to = desk_step(server, output->desk,
-		(int)output->desk->shown, direction);
+	struct tw_workspace *to = desk_step(output->desk, (int)output->desk->shown,
+		direction);
 	if (to == NULL) {
 		return;
 	}
@@ -2549,6 +2646,9 @@ void strip_output_enter(struct tw_output *output) {
 		if (server->active == &desk->workspaces[TW_SCRATCH]) {
 			server->active = &desk->workspaces[desk->shown];
 		}
+	}
+	if (server->overview_open) {
+		overview_remember(desk); /* what Escape leaves it showing */
 	}
 
 	/* The focused window goes along if it is one coming back. */

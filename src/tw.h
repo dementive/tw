@@ -105,6 +105,9 @@ struct tw_desk {
 	/* Where the focus went when the output went with it, or NULL: the
 	 * focus comes back if it is still there when the monitor does. */
 	struct tw_workspace *focus_fell;
+	/* What it showed when the overview opened, for Escape to go back to. */
+	size_t overview_shown, overview_previous;
+	int overview_view_x;
 	struct tw_workspace workspaces[TW_SLOTS]; /* the last is the scratchpad */
 };
 
@@ -370,9 +373,13 @@ struct tw_server {
 	struct tw_window *previous; /* the one before it, or NULL; for going back */
 
 	/* The overview is one state for every monitor: each shows its own
-	 * desk's column, centred on the workspace that desk shows. It opens and
-	 * closes at once; the rest is the pointer's business (below). */
+	 * desk's workspaces, one row each. It opens and closes at once; the
+	 * rest is the pointer's business (below). */
 	bool overview_open;
+	/* The monitor and window that had the focus when it opened, for Escape;
+	 * the window is NULL if there was none or it has since closed. */
+	struct tw_desk *overview_return_desk;
+	struct tw_window *overview_return_window;
 	/* When the overview's dim began to fade, and whether in (opening) or out. */
 	int64_t overview_fade_ms;
 	bool overview_fade_in;
@@ -937,8 +944,11 @@ void action_scratchpad_move(struct tw_server *server, const union tw_arg *arg);
 
 /* The overview (Mod+O, the hot corner, and the overview's own keys). */
 void action_overview(struct tw_server *server, const union tw_arg *arg);
+/* Escape in the overview: closes it and goes back to the window, and to what
+ * each monitor showed, when it was opened. What was moved stays moved. */
+void action_overview_cancel(struct tw_server *server, const union tw_arg *arg);
 /* Plain Up/Down in the overview: the window above or below in its column, else
- * the previous or next workspace. */
+ * into the row above or below, to the column nearest across. */
 void action_focus_window_or_workspace(struct tw_server *server, const union tw_arg *arg);
 /* Closes the overview if it is open, putting every window back. */
 void strip_overview_close(struct tw_server *server);

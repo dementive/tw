@@ -277,6 +277,9 @@ static void overview_node_apply(struct tw_overview_node *entry, double zoom) {
 	}
 	int width = (int)lround(entry->base_w * zoom);
 	int height = (int)lround(entry->base_h * zoom);
+	/* Never down to 0: wlroots takes that for the buffer's own size. */
+	width = width < 1 && entry->base_w > 0 ? 1 : width;
+	height = height < 1 && entry->base_h > 0 ? 1 : height;
 	wlr_scene_buffer_set_dest_size(buffer, width, height);
 	entry->applied_w = width;
 	entry->applied_h = height;

@@ -119,13 +119,14 @@ static const int monitor_wait_seconds = 5;
  * and the workspaces are told apart by the space between them, which is
  * overview_card_spacing times the space between windows. That space,
  * overview_gap, is a fraction of the monitor's height before the zoom. The
- * workspaces go in rows, all at one zoom, the largest up to overview_zoom at
- * which they all fit. It is a view: clients keep their sizes and are not
- * configured. The shown workspace of each monitor keeps drawing; the others
- * stay suspended and show their last frame. overview_backdrop_color is drawn
+ * workspaces are one row each, from the top, all at one zoom, the largest up
+ * to overview_zoom at which they all fit. It is a view: clients keep their
+ * sizes and are not configured. The shown workspace of each monitor keeps
+ * drawing; the others stay suspended and show their last frame.
+ * overview_backdrop_color is drawn
  * behind the windows (premultiplied, as wlroots takes it; alpha 0 draws
- * nothing). The hot corner does nothing while a fullscreen window is showing
- * on any monitor; Mod+O still works there.
+ * nothing). The hot corner does not open it while a fullscreen window is
+ * showing on any monitor; Mod+O still works there.
  */
 static const bool overview_hot_corner = true;
 static const struct tw_fraction overview_zoom = {1, 2};

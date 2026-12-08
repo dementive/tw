@@ -221,7 +221,7 @@ press super+o
 right_on
 back() { [ "$(grep -c 'output HEADLESS-1: desk HEADLESS-1, workspace' "$run_dir/tw.log")" -ge 2 ]; }
 wait_until "the right screen to come back" back
-press super+l Escape
+press super+l Return
 expect_state p1 "$on" "its window to be in view, and focused as before the scratchpad"
 
 # One screen taken for another in one go, as tw-monitors does: what was in view

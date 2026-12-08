@@ -268,8 +268,12 @@ static void draw_on(struct wl_surface *target, struct wl_buffer **current,
 		perror("mmap");
 		exit(1);
 	}
+	/* TW_TEST_COLOR (rrggbb) tells one window from another in a picture. */
+	const char *color = getenv("TW_TEST_COLOR");
+	uint32_t pixel = 0xff000000u |
+		(color != NULL ? (uint32_t)strtoul(color, NULL, 16) : 0x336699u);
 	for (size_t i = 0; i < size / 4; i++) {
-		pixels[i] = 0xff336699;
+		pixels[i] = pixel;
 	}
 	munmap(pixels, size);
 

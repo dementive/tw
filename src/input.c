@@ -314,17 +314,23 @@ static bool binding_mods_match(struct tw_server *server, uint32_t binding_mods, 
 
 /*
  * Keys the overview adds while it has the keyboard, after every configured
- * binding has had its turn: Escape and Return close it, the arrows move the
- * same focus the normal bindings move. Only unmodified keys, as in niri.
+ * binding has had its turn: Return closes it where the focus now is, Escape
+ * back where it was opened from, and the arrows go as the picture does. Only
+ * unmodified keys, as in niri.
  */
 static const struct tw_binding overview_bindings[] = {
-	{0, XKB_KEY_Escape, action_overview,                   {0}},
+	{0, XKB_KEY_Escape, action_overview_cancel,            {0}},
 	{0, XKB_KEY_Return, action_overview,                   {0}},
 	{0, XKB_KEY_Left,   action_focus,                      {.i = -1}},
 	{0, XKB_KEY_Right,  action_focus,                      {.i = +1}},
 	{0, XKB_KEY_Up,     action_focus_window_or_workspace,  {.i = -1}},
 	{0, XKB_KEY_Down,   action_focus_window_or_workspace,  {.i = +1}},
 };
+
+/* Whether the action opens or closes the overview: its key does not repeat. */
+static bool toggles_overview(tw_action action) {
+	return action == action_overview || action == action_overview_cancel;
+}
 
 static bool run_bindings(struct tw_keyboard *keyboard, xkb_keycode_t keycode, bool repeat) {
 	struct tw_server *server = keyboard->server;
@@ -364,10 +370,10 @@ static bool run_bindings(struct tw_keyboard *keyboard, xkb_keycode_t keycode, bo
 				continue;
 			}
 			if (binding->sym == syms[i] && binding_mods_match(server, binding->mods, mods)) {
-				if (repeat && binding->action == action_overview) {
+				if (repeat && toggles_overview(binding->action)) {
 					return true;
 				}
-				if (binding->action == action_overview) {
+				if (toggles_overview(binding->action)) {
 					server->no_repeat_key = keycode;
 				}
 				binding_run(server, binding->action, &binding->arg);
@@ -382,10 +388,10 @@ static bool run_bindings(struct tw_keyboard *keyboard, xkb_keycode_t keycode, bo
 				const struct tw_binding *binding = &overview_bindings[j];
 				if (binding->sym == syms[i] &&
 						binding_mods_match(server, binding->mods, mods)) {
-					if (repeat && binding->action == action_overview) {
+					if (repeat && toggles_overview(binding->action)) {
 						return true;
 					}
-					if (binding->action == action_overview) {
+					if (toggles_overview(binding->action)) {
 						server->no_repeat_key = keycode;
 					}
 					binding_run(server, binding->action, &binding->arg);
@@ -1038,8 +1044,9 @@ static void handle_new_constraint(struct wl_listener *listener, void *data) {
 /*
  * The hot corner: the top-left pixel of a monitor, on entering it only (a
  * pointer that sits there does nothing more), toggling the overview. Not
- * while a button or a move holds the pointer, and, unlike niri, not while a
- * fullscreen window is showing on any monitor: the user asked for that.
+ * while a button or a move holds the pointer, and, unlike niri, it does not
+ * open while a fullscreen window is showing on any monitor: the user asked
+ * for that.
  */
 static bool overview_hot_corner_check(struct tw_server *server) {
 	bool was = server->pointer_in_hot_corner;
@@ -1071,10 +1078,13 @@ static bool overview_hot_corner_check(struct tw_server *server) {
 			seat->pointer_state.grab != seat->pointer_state.default_grab) {
 		return false;
 	}
+	/* In the overview a fullscreen window is a card like any other, and the
+	 * corner closes it. */
 	struct tw_output *other;
 	wl_list_for_each(other, &server->outputs, link) {
 		struct tw_workspace *workspace = output_workspace(other);
-		if (workspace != NULL && workspace_fullscreen(workspace) != NULL) {
+		if (!server->overview_open && workspace != NULL &&
+				workspace_fullscreen(workspace) != NULL) {
 			return false;
 		}
 	}

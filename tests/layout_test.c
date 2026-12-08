@@ -2,6 +2,7 @@
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 #include "layout.h"
 
@@ -151,48 +152,34 @@ int main(void) {
 	for (int i = 0; i < 9; i++) {
 		CHECK(i == 3 || (cells[i].width == 0 && cells[i].height == 0));
 	}
-	/* Two whole screens are drawn side by side at just under the largest
-	 * zoom, as that is the largest at which they fit. */
+	/* Two whole screens go one under the other, never side by side, and the
+	 * zoom shrinks until both fit the height. */
 	struct tw_box two[9] = {[0] = {0, 0, 1280, 720}, [5] = {0, 0, 1280, 720}};
 	zoom = tw_overview_pack(screen, two, 9, 40, 0.5, cells);
-	CHECK(zoom < 0.5 && zoom > 0.49);
-	CHECK(cells[0].y == cells[5].y && cells[0].x == 0);
-	CHECK(cells[5].x - (cells[0].x + cells[0].width) == (int)lround(40 * zoom));
-	CHECK(cells[5].x + cells[5].width == 1280);
-	/* A third goes on a row of its own, under the first two, and the zoom
-	 * shrinks until the rows fit the height. */
-	struct tw_box three[9] = {[0] = {0, 0, 1280, 720}, [5] = {0, 0, 1280, 720},
-		[7] = {0, 0, 1280, 720}};
-	zoom = tw_overview_pack(screen, three, 9, 40, 0.5, cells);
 	CHECK(zoom < 0.49 && zoom > 0.48);
-	CHECK(cells[0].y == cells[5].y && cells[7].y > cells[0].y + cells[0].height);
-	CHECK(cells[7].y + cells[7].height <= 720 && cells[0].y >= 0);
-	CHECK(cells[7].x > cells[0].x && cells[7].x < cells[5].x);
-	/* Several narrow cards share a row, centred, in order. */
-	struct tw_box row[9] = {[1] = {0, 0, 400, 300}, [2] = {0, 0, 400, 300},
-		[4] = {0, 0, 400, 300}};
-	zoom = tw_overview_pack(screen, row, 9, 40, 0.5, cells);
+	CHECK(cells[0].x == cells[5].x && cells[0].y == 0);
+	CHECK(abs(cells[5].y - (cells[0].y + cells[0].height) - (int)lround(40 * zoom)) <= 1);
+	CHECK(cells[5].y + cells[5].height == 720);
+	/* So do narrow ones that would fit beside each other. The rows share
+	 * their left edge, and the widest of them is centred. */
+	struct tw_box rows[9] = {[1] = {0, 0, 400, 300}, [2] = {0, 0, 800, 300},
+		[4] = {0, 0, 200, 300}};
+	zoom = tw_overview_pack(screen, rows, 9, 40, 0.5, cells);
 	CHECK(zoom == 0.5);
-	CHECK(cells[1].y == cells[2].y && cells[2].y == cells[4].y);
-	CHECK(cells[1].x < cells[2].x && cells[2].x < cells[4].x);
-	CHECK(cells[1].x - 0 == 1280 - (cells[4].x + cells[4].width));
-	/* Nine cards of a whole screen each still all fit, in a grid. */
+	CHECK(cells[1].x == 440 && cells[2].x == 440 && cells[4].x == 440);
+	CHECK(cells[1].y == 115 && cells[2].y == 285 && cells[4].y == 455);
+	CHECK(cells[1].width == 200 && cells[2].width == 400 && cells[4].width == 100);
+	/* Nine rows of a whole screen each still all fit, in order. */
 	struct tw_box nine[9];
 	for (int i = 0; i < 9; i++) {
 		nine[i] = (struct tw_box){0, 0, 1280, 720};
 	}
 	zoom = tw_overview_pack(screen, nine, 9, 40, 0.5, cells);
-	CHECK(zoom > 0.2 && zoom < 0.4);
+	CHECK(zoom > 0.1 && zoom < 0.11);
 	for (int i = 0; i < 9; i++) {
 		CHECK(cells[i].x >= 0 && cells[i].y >= 0);
 		CHECK(cells[i].x + cells[i].width <= 1281 && cells[i].y + cells[i].height <= 721);
-		for (int j = 0; j < i; j++) {
-			bool apart = cells[i].x >= cells[j].x + cells[j].width ||
-				cells[j].x >= cells[i].x + cells[i].width ||
-				cells[i].y >= cells[j].y + cells[j].height ||
-				cells[j].y >= cells[i].y + cells[i].height;
-			CHECK(apart);
-		}
+		CHECK(i == 0 || cells[i].y >= cells[i - 1].y + cells[i - 1].height);
 	}
 	/* A card wider than the output makes the zoom smaller, not the card
 	 * leave it. */
@@ -221,7 +208,7 @@ int main(void) {
 	/* A point is in the card that holds it, and the cards left out hold
 	 * nothing. */
 	CHECK(tw_overview_card_at(cells, 9, 100, 100) == -1);
-	tw_overview_pack(screen, row, 9, 40, 0.5, cells);
+	tw_overview_pack(screen, rows, 9, 40, 0.5, cells);
 	CHECK(tw_overview_card_at(cells, 9, cells[2].x, cells[2].y) == 2);
 	CHECK(tw_overview_card_at(cells, 9, cells[2].x + cells[2].width - 1,
 		cells[2].y + cells[2].height - 1) == 2);

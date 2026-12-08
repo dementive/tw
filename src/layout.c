@@ -87,91 +87,38 @@ double tw_overview_zoom(struct tw_fraction zoom) {
 	return z > 0.0001 ? z : 0.0001;
 }
 
-/* Lays the cards out in rows for a block `avail` natural pixels wide: where
- * each card's top-left goes, with its row starting at x 0, and the height of
- * the whole. False if a card is wider than the block. */
-static bool overview_rows(const struct tw_box *sizes, size_t count, int spacing,
-		double avail, struct tw_box *at, int *height) {
-	int x = 0, y = 0, row = 0;
-	for (size_t i = 0; i < count; i++) {
-		if (sizes[i].width <= 0 || sizes[i].height <= 0) {
-			at[i] = (struct tw_box){0};
-			continue;
-		}
-		if (sizes[i].width > avail) {
-			return false;
-		}
-		if (x > 0 && x + sizes[i].width > avail) {
-			y += row + spacing;
-			x = 0;
-			row = 0;
-		}
-		at[i] = (struct tw_box){x, y, sizes[i].width, sizes[i].height};
-		x += sizes[i].width + spacing;
-		row = sizes[i].height > row ? sizes[i].height : row;
-	}
-	*height = y + row;
-	return true;
-}
-
-static bool overview_fits(struct tw_box full, const struct tw_box *sizes, size_t count,
-		int spacing, double zoom, struct tw_box *at, int *height) {
-	return overview_rows(sizes, count, spacing, full.width / zoom, at, height) &&
-		*height * zoom <= full.height;
-}
-
 double tw_overview_pack(struct tw_box full, const struct tw_box *sizes, size_t count,
 		int spacing, double max_zoom, struct tw_box *cells) {
-	int height = 0;
-	double zoom = max_zoom;
-	if (full.width < 1 || full.height < 1 || max_zoom <= 0) {
-		memset(cells, 0, count * sizeof(*cells));
-		return max_zoom;
-	}
-	if (!overview_fits(full, sizes, count, spacing, zoom, cells, &height)) {
-		/* Smaller until it fits: a zoom that fits is kept, one that does
-		 * not is ruled out. */
-		double low = 0;
-		for (int i = 0; i < 30; i++) {
-			double mid = (low + zoom) / 2;
-			if (overview_fits(full, sizes, count, spacing, mid, cells, &height)) {
-				low = mid;
-			} else {
-				zoom = mid;
-			}
-		}
-		zoom = low > 0.0001 ? low : 0.0001;
-		overview_fits(full, sizes, count, spacing, zoom, cells, &height);
-	}
-
-	double top = full.y + (full.height - height * zoom) / 2;
-	for (size_t start = 0; start < count;) {
-		if (cells[start].width <= 0) {
-			start++;
+	/* The size of all the rows together, unscaled. */
+	long widest = 0, height = 0;
+	for (size_t i = 0; i < count; i++) {
+		cells[i] = (struct tw_box){0};
+		if (sizes[i].width <= 0 || sizes[i].height <= 0) {
 			continue;
 		}
-		/* One row: the cards from here that share this one's top. */
-		int row_y = cells[start].y, right = 0;
-		size_t end = start;
-		for (; end < count && (cells[end].width <= 0 || cells[end].y == row_y); end++) {
-			if (cells[end].width > 0) {
-				right = cells[end].x + cells[end].width;
-			}
+		widest = sizes[i].width > widest ? sizes[i].width : widest;
+		height += (height > 0 ? spacing : 0) + sizes[i].height;
+	}
+	if (full.width < 1 || full.height < 1 || max_zoom <= 0 || widest == 0) {
+		return max_zoom;
+	}
+	double zoom = max_zoom;
+	zoom = zoom * widest > full.width ? (double)full.width / widest : zoom;
+	zoom = zoom * height > full.height ? (double)full.height / height : zoom;
+	zoom = zoom > 0.0001 ? zoom : 0.0001;
+
+	double left = full.x + (full.width - widest * zoom) / 2;
+	double top = full.y + (full.height - height * zoom) / 2;
+	long y = 0;
+	for (size_t i = 0; i < count; i++) {
+		if (sizes[i].width <= 0 || sizes[i].height <= 0) {
+			continue;
 		}
-		double left = full.x + (full.width - right * zoom) / 2;
-		for (size_t i = start; i < end; i++) {
-			if (cells[i].width <= 0) {
-				continue;
-			}
-			int width = (int)lround(cells[i].width * zoom);
-			int cell_height = (int)lround(cells[i].height * zoom);
-			cells[i] = (struct tw_box){
-				(int)lround(left + cells[i].x * zoom),
-				(int)lround(top + cells[i].y * zoom),
-				width > 1 ? width : 1, cell_height > 1 ? cell_height : 1,
-			};
-		}
-		start = end;
+		int width = (int)lround(sizes[i].width * zoom);
+		int row = (int)lround(sizes[i].height * zoom);
+		cells[i] = (struct tw_box){(int)lround(left), (int)lround(top + y * zoom),
+			width > 1 ? width : 1, row > 1 ? row : 1};
+		y += sizes[i].height + spacing;
 	}
 	return zoom;
 }

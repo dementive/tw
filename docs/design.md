@@ -398,18 +398,21 @@ column left to right with `overview_gap` between them, then its dialogs, each
 window at the size it really has (`workspace_explode()`). So a fullscreen
 window is drawn as big as its output beside the other columns, not over them,
 and columns that are scrolled out of view are there. A workspace with no
-windows is not shown, and the scratchpad never is. Nothing is drawn around
-the windows: they sit on the dimmed background, and which belong to one
-workspace shows only in the space between them, `overview_card_spacing` times
-`overview_gap`. The workspaces are packed by `tw_overview_pack()` (pure, unit
-tested): left to right in workspace order, on to a new row when the next does
-not fit, all at one zoom, the largest up to `overview_zoom` (0.5) at which
-every one fits the monitor, the rows centred. `overview_gap` is a fraction of
-the monitor's height before the zoom. It is one state for all monitors, as in
-niri: `server->overview_open`, not one per output. Clients are not resized or
-configured by the overview: they keep the size they have in the workspace.
-`window_scale()` moves each window's scene tree into its place and scales
-every node and buffer under it, and `window_unscale()` puts them back.
+windows is not shown unless it is the one the monitor shows, which then has
+a blank row the size of a window, and the scratchpad never is. Nothing is
+drawn around the windows: they sit on the dimmed background, and the
+workspaces are one row each, workspace order from the top, with
+`overview_card_spacing` times `overview_gap` between rows. They are laid out
+by `tw_overview_pack()` (pure, unit tested): all at one zoom, the largest up
+to `overview_zoom` (0.5) at which every row fits the monitor, the rows
+sharing their left edge and centred together. Packing them side by side was
+tried and rejected: which workspace a window was on could not be told.
+`overview_gap` is a fraction of the monitor's height before the
+zoom. It is one state for all monitors, as in niri: `server->overview_open`,
+not one per output. Clients are not resized or configured by the overview:
+they keep the size they have in the workspace. `window_scale()` moves each
+window's scene tree into its place and scales every node and buffer under it,
+and `window_unscale()` puts them back.
 
 wlroots' scene has no per-node scale, but a buffer can be drawn at another
 destination size, so that is what a card is: for every buffer in a window's
@@ -432,34 +435,38 @@ nodes exists only while the overview is open.
 
 The keyboard is the overview's: `focus_update()` gives it to no surface
 unless a top or overlay layer surface asked for it, so typing reaches no
-window. All configured bindings still run first; on top of them, and only
-while the overview has the keyboard, Escape and Return toggle it closed and
-the unmodified arrows move the focus column or the window above or below
-(else the workspace). Pointer focus is the same: a top or overlay layer
-under the pointer can be clicked, and everything else is the overview's.
-A left click on a card (a press that moved less than
-`overview_drag_threshold`) focuses its window and closes; a click on the
-backdrop focuses that monitor and stays; a plain wheel steps the workspace
-of the monitor under the pointer (50 ms apart), Shift or a tilted wheel
-steps a column, and with Mod the wheel keeps its normal bindings. The
-workspace steps, the arrows' and Mod+Page_Up/Down's too, go to the next
-workspace with windows (`desk_step()`): the others are not drawn, and
-stepping onto one would show nothing. A press that moves carries the window:
-its column, or the dialog itself, is drawn above the other cards and follows
-the pointer (the drag wakes it if its workspace was frozen), and nothing marks where it
-would land. Let go, the
-column goes to that workspace beside the column under the pointer, on the
-side its middle is on, or, over a gap or past the last, beside the nearest
-column; a drop outside every card puts it back, and the carried column's own
-place drops where it was. There is no card for an empty workspace to drop on:
-Mod+Ctrl+1 to 9 carries a column to one. `window_carry()` does the
-move, so the dropped window is focused and its workspace comes to the
-middle; the overview stays open. A key cancels the carry before its binding
-runs. The hot corner is the top-left pixel of a monitor, entering it only
-(sitting there does nothing more), and it toggles the overview. It does
-nothing while any monitor shows a fullscreen window, nor under a pointer a
-program keeps in its window (a game that scrolls at the screen's edge);
-Mod+O still opens the overview there, as over any window.
+window. All configured bindings still run first and do what they do outside
+it, onto empty workspaces too; on top of them, and only while the overview
+has the keyboard, the unmodified Left and Right move along the strip, Up and
+Down to the window above or below and past a column's end into the next row
+with windows, to the column nearest across (`row_nearest()`). Return closes
+where the focus is. Escape (`action_overview_cancel()`) closes and goes back:
+each monitor to the workspace and scroll it had when the overview opened, and
+the focus to the window it had, wherever that has since been moved (not into
+the scratchpad). What was moved stays moved.
+Pointer focus is the same: a top or overlay layer under the pointer can be
+clicked, and everything else is the overview's. A left click on a card (a
+press that moved less than `overview_drag_threshold`) focuses its window and
+closes; a click on the backdrop focuses that monitor and stays; a plain wheel
+steps the workspace of the monitor under the pointer (50 ms apart), Shift or
+a tilted wheel steps a column, and with Mod the wheel keeps its normal
+bindings. A press that moves carries the window: its column, or the dialog
+itself, is drawn above the other cards and follows the pointer (the drag
+wakes it if its workspace was frozen), and nothing marks where it would land.
+Should the zoom change meanwhile (a window opens), it is scaled with the rest
+about the pointer. Let go, the column goes to that workspace beside the
+column under the pointer, on the side its middle is on, or, over a gap or
+past the last, beside the nearest column; a drop outside every card puts it
+back, and the carried column's own place drops where it was. Of the empty
+workspaces only a shown one has a row to drop on: Mod+Ctrl+1 to 9 carries a
+column to any. `window_carry()` does the move, so the dropped window is
+focused and its workspace shown; the overview stays open. A key cancels the
+carry before its binding runs. The hot corner is the top-left pixel of a
+monitor, entering it only (sitting there does nothing more), and it toggles
+the overview. It does not open it while any monitor shows a fullscreen
+window, nor does anything under a pointer a program keeps in its window (a
+game that scrolls at the screen's edge); Mod+O still opens the overview
+there, as over any window.
 
 A fullscreen window may be in the overview: `Mod+O` works over it, its
 window is moved into the ordinary window layer for the duration so top and

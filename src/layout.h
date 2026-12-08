@@ -74,8 +74,9 @@ bool tw_column_visible(int view_x, int view_width, int col_x, int col_width);
 
 /*
  * The overview, exploded: each monitor's workspaces that have windows, each a
- * card holding all of its windows at once, side by side with gaps, and all the
- * cards in view together. All boxes are in layout coordinates.
+ * card holding all of its windows at once, side by side with gaps, one card
+ * under another and all in view together. All boxes are in layout
+ * coordinates.
  */
 struct tw_box {
 	int x, y, width, height;
@@ -87,11 +88,11 @@ double tw_overview_zoom(struct tw_fraction zoom);
 /*
  * Packs the cards into `full`. `sizes` are the cards' natural sizes (what
  * they would measure unscaled); a card with no width or no height is left
- * out and gets an empty cell. The cards go left to right in order, on to a
- * new row when the next does not fit, `spacing` natural pixels apart, all at
- * one zoom: the largest not above `max_zoom` at which every card fits in
- * `full`. Each row, and the rows together, are centred. Fills `cells[0..count)`
- * and returns the zoom.
+ * out and gets an empty cell. Each card is a row of its own, in order from
+ * the top, `spacing` natural pixels apart, all at one zoom: the largest not
+ * above `max_zoom` at which every card fits in `full`. The rows share their
+ * left edge, and together they are centred. Fills `cells[0..count)` and
+ * returns the zoom.
  */
 double tw_overview_pack(struct tw_box full, const struct tw_box *sizes, size_t count,
 	int spacing, double max_zoom, struct tw_box *cells);

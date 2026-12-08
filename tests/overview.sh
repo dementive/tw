@@ -1,14 +1,15 @@
 #!/bin/sh
 # The overview: Mod+O, the hot corner, its own keys, clicking and dragging
-# its cards, fullscreen, and the lock. $3 = tw-test-keys.
+# its cards, fullscreen, and the lock. $3 = tw-test-keys, $4 = tw-test-capture.
 #
-# The geometry on the one 1280x720 headless output: the shown workspace is
-# 640x360 at (320,180), the one above it is 544x306 at (368,-162), so its
-# visible part is the top 144 pixels. A window of a 1/2 column is 640 wide,
-# mapped to the left half of its card and 360 tall.
+# The geometry on the one 1280x720 headless output: a window of a 1/2 column
+# is 640 by 720, there are 15 pixels between windows and 60 between rows, and
+# the margin is 30. Each workspace with windows, and the one shown, is a row;
+# the zoom is 0.5 or whatever fits them all.
 set -eu
 . "$(dirname "$0")/lib.sh"
 keys_bin=$3
+capture_bin=$(cd "$(dirname "$4")" && pwd)/$(basename "$4")
 
 on='activated=1 suspended=0'
 visible='activated=0 suspended=0'
@@ -53,13 +54,13 @@ press Down
 expect_state b "$on" "Down to show workspace 2 again"
 expect_state a "suspended=1" "workspace 1 to freeze again"
 
-# Mod+Page_Up and Mod+Page_Down still move between workspaces with the overview
-# open, but only to those it shows: there is nothing to see on the empty
-# workspace 3 below.
+# Mod+Page_Up and Mod+Page_Down move between workspaces as outside the overview,
+# onto the empty workspace 3 below too.
 point=$(lines b)
 press super+Page_Down
-sleep 0.1
-expect_state b "$on" "Mod+Page_Down to stay where no workspace with windows follows"
+expect_state b "$frozen" "Mod+Page_Down to show the empty workspace 3"
+press super+Page_Up
+expect_state b "$on" "Mod+Page_Up to come back from it"
 press super+Page_Up
 expect_state b "$frozen" "Mod+Page_Up to show workspace 1"
 expect_state a "$on" "workspace 1 to be shown"
@@ -96,7 +97,7 @@ expect_keyboard c enter "the keyboard to come back to the moved column"
 press super+o
 expect_keyboard c leave "Mod+O to open the overview"
 point=$(lines c)
-pointer_to 600 300
+pointer_to 750 200
 sleep 0.1
 no_keyboard_since c "$point" || fail "a card took the keyboard by itself"
 ! since c "$point" | grep -q '^pointer enter' ||
@@ -116,12 +117,14 @@ expect_state c "$on" "the backdrop click to leave the window active"
 press super+o
 expect_keyboard c enter "Mod+O to close it"
 
-# Clicking a card on the workspace above switches to it and closes.
+# Clicking a card on the workspace above switches to it and closes. Workspace 1
+# is the upper row (a at 355 to 637, c at 643 to 925, 30 to 347 down), workspace
+# 2 the lower (b, 373 to 690 down).
 press super+2
 expect_state b "$on" "b back on workspace 2"
 press super+o
 expect_keyboard b leave "Mod+O to show both workspaces"
-pointer_to 300 300
+pointer_to 450 200
 click
 expect_keyboard a enter "a click on the other workspace's card to focus its window"
 
@@ -161,18 +164,24 @@ expect_state c "suspended=1" "the other column to be out of sight behind the ful
 press super+o
 expect_keyboard a leave "Mod+O to work over a fullscreen window"
 expect_state c "suspended=0" "the overview to show the column beside the fullscreen window"
-# The fullscreen window is drawn at its own size (593 wide from 30) and the
-# column beside it (296 wide from 630), not under it.
-pointer_to 780 360
+# The fullscreen window is drawn at its own size (214 to 777) and the column
+# beside it (784 to 1066), not under it.
+pointer_to 900 200
 click
 expect_keyboard c enter "a click on the column beside the fullscreen window to focus it"
 expect_state a "fullscreen=1" "the window to stay fullscreen"
 press super+o
 expect_keyboard c leave "Mod+O to open it again"
-pointer_to 300 360
+pointer_to 400 200
 click
 expect_keyboard a enter "a click on the fullscreen window to focus it again"
 expect_state a "fullscreen=1" "the window to stay fullscreen after the overview"
+# The corner closes an overview that a fullscreen window is a card of.
+press super+o
+expect_keyboard a leave "Mod+O to open it over the fullscreen window"
+pointer_to 10 10
+pointer_to 0 0
+expect_keyboard a enter "the hot corner to close the overview"
 press super+shift+f
 expect_state a "fullscreen=0" "Mod+Shift+F to leave fullscreen"
 
@@ -191,16 +200,16 @@ sleep 0.1
 press hold:super wheel:1
 expect_state c "$on" "Mod and the wheel to focus the next column"
 no_keyboard_since a "$point" || fail "Mod and the wheel closed the overview"
-press Escape
-expect_keyboard c enter "Escape to close after the wheel"
+press Return
+expect_keyboard c enter "Return to close after the wheel"
 
 # --- Carrying windows between workspaces --------------------------------------
 # A drag carries the window's column, as Mod and the mouse do outside the
 # overview. Dropped on another workspace's card it goes there beside the
 # column under it; the overview stays open, and what was left behind freezes.
 # Workspace 1 holds a and c, workspace 3 holds b, 2 is empty and not shown:
-# a is at 141 to 461, c at 469 to 789 and b at 819 to 1139, 180 to 540 down,
-# the windows 8 pixels apart and the workspaces 30.
+# a is at 355 to 637 and c at 643 to 925, 30 to 347 down, and b under a, 373
+# to 690 down.
 press super+2
 expect_state b "$on" "b on workspace 2"
 press super+ctrl+3
@@ -209,22 +218,25 @@ press super+1
 expect_state c "$on" "c focused on workspace 1"
 press super+o
 expect_keyboard c leave "Mod+O to open the overview to carry a window"
-# The wheel goes by the workspaces the overview shows, so it skips the empty
-# workspace 2.
+# The wheel goes workspace by workspace, as the keys do, the empty one too.
 pointer_to 640 600
 press wheel:1
-expect_state b "$on" "the wheel to skip the empty workspace 2 and show workspace 3"
-expect_state c "suspended=1" "workspace 1 to freeze"
+expect_state c "suspended=1" "the wheel to show the empty workspace 2"
+sleep 0.1
+press wheel:1
+expect_state b "$on" "the wheel to show workspace 3"
+sleep 0.1
+press wheel:-1
 sleep 0.1
 press wheel:-1
 expect_state c "$on" "the wheel up to show workspace 1 again"
 point=$(lines c)
-press "move:600,360:$screen_size" down "move:700,380:$screen_size" "move:900,360:$screen_size" up
+press "move:784,190:$screen_size" down "move:700,300:$screen_size" "move:420,530:$screen_size" up
 expect_state c "$on" "the window dropped on the other card to be there"
 expect_state a "suspended=1" "the workspace it left to freeze"
 no_keyboard_since c "$point" || fail "a drop closed the overview"
-press Escape
-expect_keyboard c enter "Escape to close after the drop"
+press Return
+expect_keyboard c enter "Return to close after the drop"
 press super+1
 expect_state c "suspended=1" "the carried window to be off workspace 1"
 press super+3
@@ -233,17 +245,18 @@ expect_state c "$on" "the carried window to be on workspace 3"
 # Carried from a frozen card (another workspace) onto the shown one: it joins
 # that workspace between the two columns it drops in the gap of, the overview
 # stays open, and the workspace it came from has nothing drawn any more.
-# Workspace 1 (a) is at 141 to 461 and workspace 3 (c, b) from 491.
+# Workspace 1 (a) is the upper row, workspace 3 (c at 355 to 637, b at 643 to
+# 925) the lower.
 press super+o
 expect_keyboard c leave "Mod+O to open it again"
 point=$(lines c)
-press "move:300,360:$screen_size" down "move:400,380:$screen_size" "move:820,360:$screen_size" up
+press "move:496,190:$screen_size" down "move:500,300:$screen_size" "move:639,530:$screen_size" up
 expect_state a "$on" "the window carried from the other card to be focused"
 expect_state b "$visible" "the window already there to stay on screen"
 expect_state c "$visible" "the other window already there to stay on screen"
 no_keyboard_since c "$point" || fail "a drop from a frozen card closed the overview"
-press Escape
-expect_keyboard a enter "Escape to close on the dropped window"
+press Return
+expect_keyboard a enter "Return to close on the dropped window"
 press super+1
 expect_state a "suspended=1" "workspace 1 to be empty and a to be on workspace 3"
 press super+3
@@ -293,6 +306,160 @@ wait_until "the pointer to reach the window" \
 
 stop_tw
 
+# --- Up, Down and Escape ------------------------------------------------------
+# Workspace 1 holds p and q, workspace 2 holds r, s and t. The rows share a left
+# edge, so p is over r and q over s, and q is the nearest to t.
+start_tw
+start_client p
+start_client q
+press super+j
+expect_state p "$on" "p to be what workspace 1 remembers"
+press super+2
+start_client r
+start_client s
+start_client t
+expect_state t "$on" "t focused on workspace 2"
+
+press super+o
+expect_keyboard t leave "Mod+O to open the overview"
+press Up
+expect_state q "$on" "Up to go to the column nearest across, not the remembered one"
+press Down
+expect_state s "$on" "Down to go to the column under, not the remembered one"
+press Escape
+expect_keyboard t enter "Escape to go back to where the overview was opened"
+expect_state t "$on" "t to have the focus again"
+
+press super+o
+expect_keyboard t leave "Mod+O to open it again"
+press Left
+press Return
+expect_keyboard s enter "Return to keep where the focus went"
+press super+l
+expect_state t "$on" "t focused again"
+
+# A Mod key moves a column in the overview as it does outside it, onto an empty
+# workspace too, and Escape keeps the move: it follows the window.
+press super+o
+expect_keyboard t leave "Mod+O to move a column"
+press super+ctrl+Page_Down
+expect_state t "$on" "Mod+Ctrl+Page_Down to carry the column to the empty workspace 3"
+expect_state r "suspended=1" "workspace 2 to be left"
+press super+shift+k
+expect_state t "suspended=1" "Mod+Shift+K to show the empty workspace 4"
+press super+shift+i
+expect_state t "$on" "Mod+Shift+I to come back"
+press super+Page_Up
+expect_state s "suspended=0" "workspace 2 shown"
+press Escape
+expect_keyboard t enter "Escape to follow the window that was moved"
+press super+2
+expect_state t "suspended=1" "the column to have stayed on workspace 3"
+press super+3
+expect_state t "$on" "t to be on workspace 3"
+
+# The window it was opened from closes: Escape goes back to its workspace.
+start_client u
+u_pid=$last_client_pid
+expect_state u "$on" "u beside t"
+press super+o
+expect_keyboard u leave "Mod+O from a window that will close"
+press super+Page_Up
+expect_state t "suspended=1" "workspace 2 shown"
+point=$(lines t)
+kill "$u_pid"
+wait "$u_pid" 2>/dev/null || true
+sleep 0.2
+press Escape
+expect_keyboard t enter "Escape to go back to the workspace of the closed window"
+
+# Opened from the scratchpad, Escape goes back into it.
+press super+s
+start_client v
+expect_state v "$on" "v in the scratchpad"
+press super+o
+expect_state v "suspended=1" "the overview to leave the scratchpad"
+press Escape
+expect_keyboard v enter "Escape to go back into the scratchpad"
+stop_tw
+
+# --- What is drawn ------------------------------------------------------------
+# The tests above find cards where tw says they are. These look at the screen:
+# a fullscreen window covers its own card and nothing else.
+# pixel <x> <y> <rrggbb> <what>: what the screen shows there, looked at again
+# until it does: a picture may be of the frame before.
+grab() { # <x> <y>: sets got
+	XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 "$capture_bin" screen HEADLESS-1 \
+		"$1" "$2" >"$run_dir/pixel.log" 2>&1 &
+	pixel_pid=$!
+	wait_until "a picture of the screen" grep -q '^frame ' "$run_dir/pixel.log"
+	got=$(sed -n 's/^frame [0-9x]* //p' "$run_dir/pixel.log" | head -n 1)
+	kill "$pixel_pid" 2>/dev/null || true
+	wait "$pixel_pid" 2>/dev/null || true
+}
+pixel() {
+	looks=0
+	grab "$1" "$2"
+	while [ "$got" != "$3" ]; do
+		looks=$((looks + 1))
+		[ "$looks" -le 200 ] || fail "$4: $got at $1,$2, not $3"
+		sleep 0.05
+		grab "$1" "$2"
+	done
+}
+coloured() { # <name> <rrggbb>
+	TW_TEST_COLOR=$2
+	export TW_TEST_COLOR
+	start_client "$1"
+	unset TW_TEST_COLOR
+}
+start_tw
+coloured red ff0000
+coloured green 00ff00
+press super+j super+shift+f
+expect_state red "fullscreen=1" "the first window to go fullscreen"
+press super+2
+coloured blue 0000ff
+press super+1
+expect_state red "$on" "back on workspace 1"
+press super+o
+expect_keyboard red leave "Mod+O to look at the cards"
+# red 214 to 777 and green 784 to 1066, 30 to 347 down; blue 214 to 496, 373
+# to 690 down.
+pixel 400 200 ff0000 "the fullscreen window"
+pixel 900 200 00ff00 "the column beside it"
+pixel 780 200 000000 "the gap between them"
+pixel 400 360 000000 "the gap between the rows"
+pixel 400 500 0000ff "the other workspace's row"
+pixel 600 500 000000 "beside the other workspace's row"
+pixel 100 200 000000 "beside the fullscreen window"
+
+# Opened again, with windows that have drawn nothing since, it is the same.
+press super+o
+expect_keyboard red enter "Mod+O to close it"
+press super+o
+expect_keyboard red leave "Mod+O to open it again"
+pixel 780 200 000000 "the gap between them, the second time"
+pixel 600 500 000000 "beside the other workspace's row, the second time"
+
+# A window carried as others open is drawn at the new zoom, not left at the
+# size it was picked up at.
+# The button is held until the end of the test, however slow the machine.
+XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 "$keys_bin" \
+	"move:900,190:$screen_size" down "move:900,600:$screen_size" pause:600000 up &
+drag_pid=$!
+client_pids="$client_pids $drag_pid"
+pixel 1040 600 00ff00 "the carried window at the pointer"
+# Opened with no key, which would end the drag.
+for i in 1 2 3; do
+	coloured more$i ffff00
+done
+# The row is now 3900 wide, so the zoom is 1220 / 3900 and the carried card 200
+# by 225 about the pointer (818 to 1018), where it was 282 by 317 (784 to 1066).
+pixel 900 600 00ff00 "the carried window still at the pointer"
+pixel 1040 600 000000 "the carried window to have shrunk with the rest"
+stop_tw
+
 # --- The hot corner and a confined pointer ------------------------------------
 # A pointer a program keeps in its window (a game scrolling its map at the
 # edge) reaches the corner of the screen there without opening anything.
@@ -309,4 +476,4 @@ since held "$point" | grep -q '^keyboard leave' &&
 	fail "the hot corner opened under a confined pointer"
 
 stop_tw
-echo "ok: Mod+O, its keys, moving, clicking, the hot corner, fullscreen, the wheel, drag, lock"
+echo "ok: Mod+O, its keys, moving, clicking, the hot corner, fullscreen, the wheel, drag, lock, Escape, what is drawn"
