@@ -109,6 +109,9 @@ control() {
 # row <name> <line>: the box shows that row now, as its last change said.
 row() { grep '^row ' "$run_dir/$1.log" | grep "^row ${2%%:*}:" | tail -n 1 | grep -qxF "row $2"; }
 expect_row() { wait_until "the row '$2'" row "$1" "$2"; }
+# whole <name>: every row is there, before moving or clicking by where rows are.
+# The outputs are the last that wpctl is asked, and make a row of their own.
+whole() { wait_until "the box to be whole" grep -q '^row Output: ' "$run_dir/$1.log"; }
 was_run() { grep -qxF "$1" "$ran"; }
 gone() { ! kill -0 "$1" 2>/dev/null; }
 
@@ -157,10 +160,12 @@ start_tw
 
 # --- What it shows ---------------------------------------------------------------
 control a
+# It waits only a moment for the programs it asks before it opens: on a loaded
+# machine rows come after, and a key moves by the rows that are there.
 for line in "Windows: none" "Wi-Fi: not available" "Bluetooth: off" "Volume: 40%" "Output: Speakers" \
 		"Microphone: on" "Brightness: 50%" \
 		"Battery: 74%, 4 h 0 min left" "Power mode: balanced" "Monitors: open" "Session: Lock"; do
-	row a "$line" || fail "no row '$line': $(grep '^row' "$run_dir/a.log")"
+	expect_row a "$line"
 done
 
 # The volume and light keys, which tw handles, while the box is up: it reads the
@@ -190,8 +195,9 @@ press Down
 if [ -n "$login" ]; then
 	press Left
 	expect_row a "Brightness: 45%"
-	grep -qx "light backlight intel_backlight 450" "$run_dir/radios-logind.log" ||
-		fail "logind was not asked for that level"
+	# The row changes as the key is taken; logind hears of it after.
+	wait_until "logind to be asked for that level" \
+		grep -qx "light backlight intel_backlight 450" "$run_dir/radios-logind.log"
 	: >"$sys/refuse"
 	press Left
 	wait_until "to be told it was refused" \
@@ -262,6 +268,7 @@ wait_until "the box to go" gone "$box"
 # The wheel over what is only on or off does not switch it: a list scrolled
 # past Bluetooth must not turn it off, nor mute the microphone.
 control w
+whole w
 expect_row w "Microphone: muted"
 pointer_to 640 276 # Bluetooth, the third row
 press wheel:1 wheel:1
@@ -275,6 +282,7 @@ wait_until "the box to go" gone "$box"
 
 # Lock needs one Return and locks through the locker.
 control b
+whole b
 press Up Up Up Up Up Up Up Up Up Up Up Up
 for n in 1 2 3 4 5 6 7 8 9 10 11; do press Down; done
 expect_row b "Session: Lock"
@@ -284,6 +292,7 @@ wait_until "the box to go" gone "$box"
 
 # Monitors opens tw-monitors.
 control c
+whole c
 for n in 1 2 3 4 5 6 7 8 9; do press Down; done
 press Return
 wait_until "tw-monitors to be run" was_run "tw-monitors"
@@ -330,6 +339,7 @@ expect_state one "suspended=1" "the workspace it was on to be left"
 expect_keyboard two enter "the window to have the keyboard once the box is gone"
 # The wheel over a list goes down it, wherever the pointer is.
 control scrolled
+expect_row scrolled "Windows: 2 open"
 press Return Up Up Up
 pointer_to 640 220 # the first row of the list
 press wheel:1 wheel:1 wheel:1 Return
@@ -339,6 +349,7 @@ press super+1
 expect_state one "$on" "back on workspace 1"
 # A workspace row shows that workspace: workspace 1, which is two rows up.
 control h
+expect_row h "Windows: 2 open"
 press Return Up Up Up Return
 wait_until "the box to go" gone "$box"
 expect_state one "$on" "Return on a workspace to show it, with the focus on what it had"
@@ -364,7 +375,9 @@ echo lots >"$light/brightness"
 control unread
 expect_row unread "Volume: cannot read wpctl"
 expect_row unread "Brightness: cannot read the backlight"
-! grep -q '^row Microphone' "$run_dir/unread.log" || fail "a row for a microphone that is not there"
+# "reading…" is what its row may say before the source has answered.
+! grep '^row Microphone' "$run_dir/unread.log" | grep -qv 'reading' ||
+	fail "a row for a microphone that is not there"
 press Escape
 wait_until "the box to go" gone "$box"
 # wpctl failing altogether, as with PipeWire gone.
