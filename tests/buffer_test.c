@@ -80,14 +80,14 @@ static void line_endings(void) {
 	CHECK(buffer_crlf(buffer) && is(buffer, "a\nb\nc") && buffer_lines(buffer) == 3);
 	size_t caret;
 	buffer_replace(buffer, 1, 0, "!", 1, &caret);
-	int fd = open("/tmp/tw-buffer-test", O_RDWR | O_CREAT | O_TRUNC, 0600);
+	/* An unnamed file: another run of this, or another user, cannot be in its way. */
+	int fd = open("/tmp", O_RDWR | O_TMPFILE, 0600);
 	CHECK(fd >= 0 && buffer_write(buffer, fd));
 	char back[64] = "";
 	lseek(fd, 0, SEEK_SET);
 	ssize_t got = read(fd, back, sizeof(back) - 1);
 	CHECK(got == 8 && memcmp(back, "a!\r\nb\r\nc", 8) == 0);   /* as the file had it, no final break kept missing */
 	close(fd);
-	unlink("/tmp/tw-buffer-test");
 	/* A mix is kept as it is, the CRs being text. */
 	CHECK(buffer_load(buffer, "a\r\nb\nc", 6) && !buffer_crlf(buffer) && buffer_length(buffer) == 6);
 	CHECK(buffer_load(buffer, "plain\n", 6) && !buffer_crlf(buffer));

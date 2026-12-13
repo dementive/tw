@@ -60,6 +60,20 @@ capture rec2 record
 wait_until "a recording to start" grep -q '^frame ' "$run_dir/rec2.log"
 quit "$one"
 expect_line rec2 "stopped" "the recording to stop as its window goes"
+
+# Locked, no window is recorded: one being recorded stops as the lock comes,
+# and one asked for afterwards gets a source that records nothing. The
+# curtain does not do this: a window draws into a scene of its own.
+capture rec3 record
+wait_until "a recording to start" grep -q '^frame ' "$run_dir/rec3.log"
+spawn_client locker --lock
+expect_line locker locked "the session to lock"
+expect_line rec3 "stopped" "the recording to stop as the session locks"
+capture rec4 record
+expect_line rec4 "stopped" "a recording asked for while locked to get nothing"
+if grep -q '^frame ' "$run_dir/rec4.log"; then
+	fail "a window was recorded while the session was locked"
+fi
 stop_tw
 
 echo "ok: the window list, recording a window, off screen and as it goes"

@@ -99,13 +99,18 @@ void spawn(const char *cmd) {
 		setsid();
 		/* Fork twice so the command is reparented to init: no zombies to
 		 * reap, so no SIGCHLD handler and no wakeups when children exit. */
-		if (fork() == 0) {
+		pid_t command = fork();
+		if (command == 0) {
 			execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
 			_exit(127);
 		}
-		_exit(0);
+		_exit(command < 0 ? 1 : 0);
 	}
-	while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {
+	int status = 0;
+	while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+	}
+	if (WIFEXITED(status) && WEXITSTATUS(status) != 0) {
+		wlr_log(WLR_ERROR, "not started (fork failed): %s", cmd);
 	}
 }
 

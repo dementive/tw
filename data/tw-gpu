@@ -27,7 +27,7 @@ set -u
 
 sys=${TW_SYS:-/sys} # the tests point these at a made-up machine
 dev=${TW_DEV:-/dev}
-runtime=${XDG_RUNTIME_DIR:-/tmp}
+runtime=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} # the user's own, never one that others can write to
 # Left by the root helper while the GPU is off the bus; names the port above.
 flag=${TW_RUN:-/run}/tw-gpu-off
 # Held shared by every program started with run, for as long as it or

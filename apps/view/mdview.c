@@ -173,7 +173,7 @@ static void image_child(const char *path, int socket) {
 						(uint32_t)(a / count) << 24 | (uint32_t)(r / a) << 16 | (uint32_t)(g / a) << 8 | (uint32_t)(b / a);
 				}
 			}
-			fd = memfd_create("tw-view-md-image", MFD_CLOEXEC);
+			fd = memfd_create("tw-view-md-image", MFD_CLOEXEC | MFD_ALLOW_SEALING);
 			size_t bytes = (size_t)out_w * (size_t)out_h * 4, done = 0;
 			bool ok = fd >= 0;
 			while (ok && done < bytes) {
@@ -284,9 +284,9 @@ static void image_ready(void) {
 		image->pid = 0;
 		image->state = IMG_FAILED;
 		if (got > 0 && result.ok && fd >= 0 && result.width > 0 && result.height > 0) {
-			size_t bytes = (size_t)result.width * (size_t)result.height * 4;
-			void *map = images_held() + bytes <= (size_t)images_memory_max ?
-				mmap(NULL, bytes, PROT_READ, MAP_PRIVATE, fd, 0) : MAP_FAILED;
+			size_t bytes = 0;
+			void *map = reader_map(fd, &bytes, (size_t)images_memory_max - MIN(images_held(), (size_t)images_memory_max),
+				(size_t)result.width, (size_t)result.height, 4);
 			if (map != MAP_FAILED) {
 				image->pixels = map;
 				image->map_size = bytes;

@@ -70,7 +70,7 @@ static void child_work(const char *path, int socket) {
 		snprintf(reply.error, sizeof(reply.error), "%s", error);
 	} else {
 		size_t bytes = drawing.count * sizeof(struct segment);
-		fd = memfd_create("tw-view-drawing", MFD_CLOEXEC);
+		fd = memfd_create("tw-view-drawing", MFD_CLOEXEC | MFD_ALLOW_SEALING);
 		size_t done = 0;
 		bool ok = fd >= 0;
 		while (ok && done < bytes) {
@@ -119,8 +119,9 @@ static void ready(void) {
 		reply.error[sizeof(reply.error) - 1] = '\0';
 		snprintf(v->error, sizeof(v->error), "%s", reply.error);
 	} else if (fd >= 0) {
-		size_t bytes = (size_t)reply.count * sizeof(struct segment);
-		void *map = reply.count > 0 && reply.count <= dxf_segments_max ? mmap(NULL, bytes, PROT_READ, MAP_PRIVATE, fd, 0) : MAP_FAILED;
+		size_t bytes = 0;
+		void *map = reply.count > 0 && reply.count <= dxf_segments_max ?
+			reader_map(fd, &bytes, (size_t)dxf_segments_max * sizeof(struct segment), (size_t)reply.count, sizeof(struct segment), 1) : MAP_FAILED;
 		if (map != MAP_FAILED) {
 			v->map = map;
 			v->map_size = bytes;

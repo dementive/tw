@@ -322,7 +322,15 @@ static int resolve(const char *source, char **target, bool folder, bool *replaci
  * renamed over the target at the end, so that a copy that stops half way
  * leaves nothing and a replaced file is replaced only by a whole one. */
 static bool copy_file(const char *source, const char *target, const struct stat *info) {
-	int in = open(source, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+	/* Not blocking: what was a file when it was looked at may be a pipe by
+	 * now, and opening that would wait for ever. */
+	int in = open(source, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+	struct stat opened;
+	if (in >= 0 && (fstat(in, &opened) != 0 || !S_ISREG(opened.st_mode))) {
+		close(in);
+		in = -1;
+		errno = EINVAL;
+	}
 	if (in < 0) {
 		failed(source, errno);
 		return false;
@@ -589,7 +597,12 @@ static void step_move(const struct step *step) {
 		report(path_base(step->a), true);
 		bool moved = false;
 		if (!merge) {
-			if (rename(step->a, target) == 0) {
+			/* A name that appeared since it was asked about is not taken over. */
+			int renamed = renameat2(AT_FDCWD, step->a, AT_FDCWD, target, replacing ? 0 : RENAME_NOREPLACE);
+			if (renamed != 0 && !replacing && (errno == EINVAL || errno == ENOSYS)) {
+				renamed = rename(step->a, target); /* a filesystem that has no such flag */
+			}
+			if (renamed == 0) {
 				moved = true;
 				if (!replacing) {
 					did(STEP_MOVE, step->a, target, NULL);

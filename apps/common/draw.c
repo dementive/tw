@@ -20,7 +20,7 @@
 bool picture_open(struct picture *picture, int width, int height) {
 	*picture = (struct picture){.width = width, .height = height, .fd = -1};
 	picture->size = (size_t)width * (size_t)height * 4;
-	picture->fd = memfd_create(program_invocation_short_name, MFD_CLOEXEC);
+	picture->fd = memfd_create(program_invocation_short_name, MFD_CLOEXEC | MFD_ALLOW_SEALING);
 	void *pixels = MAP_FAILED;
 	if (picture->fd >= 0 && ftruncate(picture->fd, (off_t)picture->size) == 0) {
 		pixels = mmap(NULL, picture->size, PROT_READ | PROT_WRITE, MAP_SHARED, picture->fd, 0);

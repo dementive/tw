@@ -82,6 +82,19 @@ sleep 0.3
 last_line_matches alpha configure "$on" || fail "the lock screen moved the focus while locked"
 last_line_matches beta configure "$hidden" || fail "the lock screen showed workspace 2 while locked"
 
+# --- The list while locked -------------------------------------------------------
+# Titles are not for whoever asks while the session is locked: the snapshot
+# comes, and it is empty.
+spawn_client locker2 --lock
+expect_line locker2 locked "the session to lock"
+peek sneak
+expect_line sneak "windows done" "the snapshot to come while locked"
+if grep -q '^windows window ' "$run_dir/sneak.log"; then
+	fail "the list of windows was sent while the session was locked"
+fi
+press Return
+expect_line locker2 unlocked "the session to unlock"
+
 # --- A very long title ---------------------------------------------------------
 # A web page chooses its own: the list still comes, with as much of it as
 # tells the window apart, and no letter cut in half.

@@ -93,7 +93,7 @@ static void child_work(const char *path, int socket) {
 		snprintf(result.error, sizeof(result.error), "%s", error);
 	} else {
 		size_t bytes = (size_t)decoded.width * (size_t)decoded.height * (size_t)decoded.frames * 4;
-		fd = memfd_create("tw-view-pixels", MFD_CLOEXEC);
+		fd = memfd_create("tw-view-pixels", MFD_CLOEXEC | MFD_ALLOW_SEALING);
 		size_t done = 0;
 		bool ok = fd >= 0;
 		while (ok && done < bytes) {
@@ -244,9 +244,9 @@ static void ready(void) {
 			result.error[sizeof(result.error) - 1] = '\0';
 			snprintf(slot->error, sizeof(slot->error), "%s", result.error);
 		} else if (fd >= 0) {
-			size_t bytes = (size_t)result.width * (size_t)result.height * (size_t)result.frames * 4;
+			size_t bytes = 0;
 			void *map = result.width > 0 && result.height > 0 && result.frames > 0 && result.frames <= decode_frames_max ?
-				mmap(NULL, bytes, PROT_READ, MAP_PRIVATE, fd, 0) : MAP_FAILED;
+				reader_map(fd, &bytes, decode_bytes_max, (size_t)result.width, (size_t)result.height, (size_t)result.frames * 4) : MAP_FAILED;
 			if (map != MAP_FAILED) {
 				slot->pixels = map;
 				slot->map_size = bytes;

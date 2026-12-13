@@ -306,6 +306,20 @@ wait_until "the pointer to reach the window" \
 
 stop_tw
 
+# --- Windows as big as one can claim -------------------------------------------
+# Two dialogs a billion pixels wide, as a client can have with a viewport,
+# side by side are wider than an int holds: the overview lays them out
+# without its sums overflowing (a report of the sanitizers fails this).
+start_tw
+start_client a
+start_client big --huge
+start_client bigger --huge
+press super+o
+expect_keyboard bigger leave "Mod+O to open the overview with huge dialogs"
+press Escape
+expect_keyboard bigger enter "Escape to close it again"
+stop_tw
+
 # --- Up, Down and Escape ------------------------------------------------------
 # Workspace 1 holds p and q, workspace 2 holds r, s and t. The rows share a left
 # edge, so p is over r and q over s, and q is the nearest to t.

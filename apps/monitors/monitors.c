@@ -473,8 +473,10 @@ static void kept_take(const char *block, const char *end) {
 				}
 			}
 		}
-		if (scale != NULL && strtod(scale, NULL) > 0) {
-			wanted->scale = strtod(scale, NULL);
+		/* A scale tw would refuse (the file is read back at every start) is not taken. */
+		double kept_scale = scale != NULL ? strtod(scale, NULL) : 0;
+		if (kept_scale > 0 && kept_scale <= 16) {
+			wanted->scale = kept_scale;
 		}
 		if (place != NULL && sscanf(place, "%d,%d", &x, &y) == 2) {
 			wanted->x = x;

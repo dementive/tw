@@ -653,9 +653,9 @@ static struct tw_box workspace_explode(struct tw_server *server,
 	}
 
 	wl_list_for_each(window, &workspace->floating, link) {
-		const struct wlr_box *geometry = &window->xdg_toplevel->base->geometry;
-		struct wlr_box box = {x, 0, geometry->width > 0 ? geometry->width : 1,
-			geometry->height > 0 ? geometry->height : 1};
+		struct wlr_box geometry = window_geometry(window);
+		struct wlr_box box = {x, 0, geometry.width > 0 ? geometry.width : 1,
+			geometry.height > 0 ? geometry.height : 1};
 		x += box.width + space;
 		bottom = box.height > bottom ? box.height : bottom;
 		any = true;

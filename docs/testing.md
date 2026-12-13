@@ -52,6 +52,8 @@ tests run each script against a made-up machine: a directory standing in for
 | `sound` | the volume keys and `tw-control`'s sound rows against the installed `wpctl`, PipeWire and WirePlumber: a pair of the test's own with made-up speakers, headphones and microphone, WirePlumber on its `policy` profile, which opens no sound card, and the test failing before it changes anything if other devices show; what each key sets and what its notification says, no louder than 100%, the rows, muting, the level and the default output changed from the box; skipped where those programs are not installed |
 | `light` | `apps/light/light.c` against made-up devices: which backlight and which keyboard light are taken, levels read, what `5%+`, `1-` and the like ask for (a coarse device still moving, a least level that going down stops at), wrong requests and devices that say no level refused |
 | `monitors-ids` | `apps/monitors/ids.c`: what a screen is called in the file kept: by make, model and serial, by connector without them, and two alike told apart by connector |
+| `hardening` | what the build did to the programs, not what it was asked: `tw`, `tw-lock` and `tw-view` position independent, with read-only relocations done at start (`-z relro -z now`) and no executable stack. A toolchain that drops one fails here |
+| `soak` | a hundred rounds of a window, a dialog and a layer surface coming and going: tw has no more descriptors open afterwards than after twenty rounds before, and, in a build with no sanitizer (whose allocator keeps what is freed), no more than 256 kB more memory held |
 | `bus` | `apps/common/bus.c`: messages written and read back, cut short, damaged; nothing may be read past its end; big-endian ones passed over by their length; what a broken header still says; `Notify` bodies read to the byte by the same `bus_notify_read()` tw-notify uses; strings, signatures and 16-bit numbers as tw-control reads them |
 | `dbus` | `apps/common/dbus.c` against a bus that is the test: a hundred calls waiting at once all answered; those waiting when the bus goes told so, and the app told with the socket still open; a bus going while what it sent is being handled, one of the handlers making a call; a session bus at an abstract name |
 | `smoke` | everything a client can observe: no file tw was handed open reaching a program it starts; sizes, focus, every key binding (the level keys with stand-ins for `wpctl`, `tw-light` and `notify-send`), workspaces, layer surfaces (and no configure to one that nothing changed for), fullscreen, the lock, command-line options, a clean exit; no window told a binding's key is held; windows offered fullscreen and nothing else; focus requests with a made-up token or one naming no surface refused |
@@ -115,9 +117,16 @@ before `wait_until` starts, and passes or times out on that one reading.
 ## Fuzzing
 
 What reads files and messages from outside has a target in `tests/fuzz/`:
-Exif, meshes, drawings, Markdown, D-Bus messages, file types and desktop
-entries. They are not part of the test run: build and run them by hand
-after changing one of those readers, with clang.
+Exif, meshes, drawings, Markdown, D-Bus messages, file types, desktop
+entries, the messages between tw-files and tw-view (with descriptors, as a
+peer may send any number) and what `wpctl` prints. They are not part of the
+test run: build and run them by hand after changing one of those readers,
+with clang. CI builds and runs each for a minute, from nothing, on every
+run (the `fuzz` job), which keeps them building and finds what a new change
+made easy to find; the long runs from a kept corpus are still by hand. Not
+fuzzed yet, and worth it: the picture decoders' modules, the trash and
+bookmark files, the thumbnailer files, and `reader_map()`'s caller, once
+split out of each viewer's `ready()`.
 
 ```sh
 CC=clang meson setup build-fuzz -Dfuzz=true
@@ -186,6 +195,25 @@ must be empty.
 
 ## What no test reaches
 
+- **Hardening changes of 2026-12-13 that only a real machine, or a race, can
+  show.** `tw-gate-run` now unshares the network as well (`--net`): CI's
+  `pacman-hooks` jobs are its test, and it has not run on a laptop. Trash
+  folders must be the user's own and no link (`own_folder()` in `trash.c`):
+  nothing here has a second user or a mounted drive to try it on. The
+  move that must not replace a name that appeared meanwhile
+  (`RENAME_NOREPLACE` in `ops.c`) and the file that became a pipe between
+  looking and opening (`O_NONBLOCK`) are races a test cannot make. A second
+  `fork` that fails in `spawn()` is logged and not tried.
+- **Not done, on purpose.** A lock client is accepted from any program
+  (the takeover of a lock that was abandoned is how a crashed `tw-lock` is
+  replaced), so a program that is quick can take the lock tw has put up
+  before `tw-lock` arrives and unlock it itself; checking the peer's
+  executable would break using another locker and about a dozen tests that
+  stand a test client in. A refused drag with no data source leaks its
+  `wlr_drag` (wlroots has no call to free one, and the way round it starts a
+  drag); the root helpers' units have no sandboxing options (`ProtectSystem`
+  and the like), which would be tried with `systemd-analyze security` on a
+  machine, not guessed.
 - **A real light.** `tw-light`'s call is tried against a stand-in for
   logind. The real one was asked on 2026-12-05 for a device that does not
   exist, and answered that: the method and the session are right. No real

@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -166,6 +167,8 @@ static unsigned char *command_output(char *const argv[], size_t *size) {
 		return NULL;
 	}
 	if (pid == 0) {
+		/* Goes with the reader that started it, whatever it was doing. */
+		prctl(PR_SET_PDEATHSIG, SIGKILL);
 		signal(SIGPIPE, SIG_DFL);
 		int null = open("/dev/null", O_RDWR);
 		dup2(null, 0);
@@ -228,7 +231,9 @@ static bool decode_svg(const char *path, struct decoded *d, char *error, size_t 
 /* Anything ffmpeg reads: the first picture of it, as PNG. */
 static bool decode_ffmpeg(const char *path, struct decoded *d, const char *format, char *error, size_t error_length) {
 	size_t size;
-	unsigned char *png = command_output((char *[]){"ffmpeg", "-v", "error", "-i", (char *)path, "-frames:v", "1",
+	/* A file may be a playlist that names others, on the network too: only files are read. */
+	unsigned char *png = command_output((char *[]){"ffmpeg", "-v", "error", "-nostdin", "-protocol_whitelist", "file",
+		"-i", (char *)path, "-frames:v", "1",
 		"-f", "image2pipe", "-c:v", "png", "-compression_level", "1", "-", NULL}, &size);
 	if (png == NULL) {
 		decode_fail(error, error_length, "Nothing here reads this picture (ffmpeg did not either)");

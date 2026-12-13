@@ -10,7 +10,7 @@
 
 enum {
 	pixels_max = 400 * 1000 * 1000,       /* a picture bigger than this is refused */
-	bytes_max = 1 << 30,                  /* frames and all */
+	bytes_max = decode_bytes_max,         /* frames and all */
 	file_max = 512 << 20,
 };
 

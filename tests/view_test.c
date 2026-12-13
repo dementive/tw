@@ -3,6 +3,7 @@
  * the file manager and the viewer send each other.
  */
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <fcntl.h>
 #include <math.h>
 #include <stdio.h>
@@ -20,6 +21,7 @@
 #include "mesh.h"
 #include "markdown.h"
 #include "proto.h"
+#include "reader.h"
 #include "view_fixtures.h"
 
 static int failures;
@@ -214,6 +216,33 @@ static void other_kinds(void) {
 	CHECK(out[0] == '0' && out[10] == '0');
 }
 
+/* How many descriptors this process has open. */
+static long open_descriptors(void) {
+	long count = 0;
+	DIR *dir = opendir("/proc/self/fd");
+	while (dir != NULL && readdir(dir) != NULL) {
+		count++;
+	}
+	if (dir != NULL) {
+		closedir(dir);
+	}
+	return count;
+}
+
+/* A datagram with descriptors, as a peer that ignores vp_send()'s limit sends it. */
+static bool send_with(int socket, const void *data, size_t size, const int *fds, int count) {
+	struct iovec iov = {(void *)data, size};
+	char control[CMSG_SPACE(sizeof(int) * 4)] = {0};
+	struct msghdr header = {.msg_iov = &iov, .msg_iovlen = 1, .msg_control = control,
+		.msg_controllen = CMSG_SPACE(sizeof(int) * (size_t)count)};
+	struct cmsghdr *cmsg = CMSG_FIRSTHDR(&header);
+	cmsg->cmsg_level = SOL_SOCKET;
+	cmsg->cmsg_type = SCM_RIGHTS;
+	cmsg->cmsg_len = CMSG_LEN(sizeof(int) * (size_t)count);
+	memcpy(CMSG_DATA(cmsg), fds, sizeof(int) * (size_t)count);
+	return sendmsg(socket, &header, MSG_NOSIGNAL) == (ssize_t)size;
+}
+
 static void messages(void) {
 	int pair[2];
 	CHECK(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair) == 0);
@@ -266,6 +295,26 @@ static void messages(void) {
 	lying.text_length = 100;
 	CHECK(send(pair[0], &lying, offsetof(struct vp_msg, text) + 3, MSG_NOSIGNAL) > 0);
 	CHECK(vp_recv(pair[1], &in, fds, &count) == 1 && in.text_length == 0 && in.text[0] == '\0');
+	/* Descriptors that come with what is dropped, or that are more than are
+	 * wanted, are closed: none is left open for a peer to fill the table with. */
+	int spare[3];
+	for (int i = 0; i < 3; i++) {
+		spare[i] = memfd_create("spare", MFD_CLOEXEC);
+	}
+	long open_before = open_descriptors();
+	CHECK(send_with(pair[0], "xy", 2, spare, 3));
+	CHECK(vp_recv(pair[1], &in, fds, &count) == -1 && count == 0);
+	CHECK(open_descriptors() == open_before);
+	out = vp_make(VP_BUFFERS, 8, 8, 0, 0, 0);
+	CHECK(send_with(pair[0], &out, offsetof(struct vp_msg, text), spare, 3));
+	CHECK(vp_recv(pair[1], &in, fds, &count) == 1 && count == vp_fds_max);
+	for (int i = 0; i < count; i++) {
+		close(fds[i]);
+	}
+	CHECK(open_descriptors() == open_before);
+	for (int i = 0; i < 3; i++) {
+		close(spare[i]);
+	}
 	/* The end of the conversation is told apart from silence. */
 	close(pair[0]);
 	CHECK(vp_recv(pair[1], &in, fds, &count) == 0);
@@ -1400,7 +1449,48 @@ static void live_blocks(void) {
 }
 
 
+/* What a reader child hands over is taken only if it is all there. */
+static int sealed_memfd(size_t size, unsigned flags) {
+	int fd = memfd_create("tw-view-test", MFD_CLOEXEC | flags);
+	if (fd >= 0 && ftruncate(fd, (off_t)size) != 0) {
+		close(fd);
+		return -1;
+	}
+	return fd;
+}
+
+static void reader_maps(void) {
+	size_t bytes = 0;
+	int fd = sealed_memfd(4096, MFD_ALLOW_SEALING);
+	CHECK(fd >= 0);
+	/* As much as it holds: taken, whole. */
+	void *map = reader_map(fd, &bytes, 1 << 20, 32, 32, 4);
+	CHECK(map != MAP_FAILED && bytes == 4096);
+	if (map != MAP_FAILED) {
+		munmap(map, bytes);
+	}
+	/* The memfd cannot be cut short from now on. */
+	CHECK(ftruncate(fd, 10) != 0);
+	/* More than it holds, over the limit, nothing, or a product that wraps. */
+	CHECK(reader_map(fd, &bytes, 1 << 20, 33, 32, 4) == MAP_FAILED);
+	CHECK(reader_map(fd, &bytes, 1000, 32, 32, 4) == MAP_FAILED);
+	CHECK(reader_map(fd, &bytes, 1 << 20, 0, 32, 4) == MAP_FAILED);
+	CHECK(reader_map(fd, &bytes, SIZE_MAX, (size_t)1 << 31, (size_t)1 << 31, 4) == MAP_FAILED);
+	CHECK(reader_map(fd, &bytes, SIZE_MAX, SIZE_MAX, 2, 1) == MAP_FAILED);
+	close(fd);
+	/* A memfd that does not allow sealing, a pipe: not taken. */
+	fd = sealed_memfd(4096, 0);
+	CHECK(fd >= 0 && reader_map(fd, &bytes, 1 << 20, 32, 32, 4) == MAP_FAILED);
+	close(fd);
+	int pipes[2];
+	CHECK(pipe(pipes) == 0);
+	CHECK(reader_map(pipes[0], &bytes, 1 << 20, 1, 1, 1) == MAP_FAILED);
+	close(pipes[0]);
+	close(pipes[1]);
+}
+
 int main(void) {
+	reader_maps();
 	finding();
 	code();
 	other_kinds();

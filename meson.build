@@ -8,10 +8,32 @@ project(
 		'c_std=c11',
 		'warning_level=2',
 		'b_ndebug=if-release',
+		'b_pie=true',
 	],
 )
 
 cc = meson.get_compiler('c')
+
+# What makes a memory error harder to use, at no cost in memory or time that
+# the budget test sees: stack probes and protectors, control-flow
+# protection, relocations done and made read-only at start, checked copies
+# (not under a sanitizer, which replaces them, and not unoptimized, where
+# glibc cannot check). These reach tw's own code only, not the pinned
+# subprojects', which are built as they come.
+hardening = cc.get_supported_arguments([
+	'-fstack-protector-strong',
+	'-fstack-clash-protection',
+	'-fcf-protection=full',
+	'-Wformat-security',
+])
+if get_option('optimization') != '0' and get_option('b_sanitize') == 'none'
+	hardening += ['-U_FORTIFY_SOURCE', '-D_FORTIFY_SOURCE=3']
+endif
+add_project_arguments(hardening, language: 'c')
+add_project_link_arguments(
+	cc.get_supported_link_arguments(['-Wl,-z,relro', '-Wl,-z,now', '-Wl,-z,noexecstack']),
+	language: 'c',
+)
 
 add_project_arguments(
 	'-D_POSIX_C_SOURCE=200809L',
@@ -745,6 +767,7 @@ test('files-fs', executable(
 test('view-parts', executable(
 	'view-test',
 	'tests/view_test.c',
+	'apps/view/reader.c',
 	'apps/view/module.c',
 	'apps/view/highlight.c',
 	'apps/view/proto.c',
@@ -822,6 +845,8 @@ if get_option('fuzz')
 		'dxf': ['apps/view/dxf.c', 'apps/common/path.c'],
 		'markdown': ['apps/view/markdown.c', 'apps/view/mdlive.c', 'apps/view/highlight.c'],
 		'bus': ['apps/common/bus.c'],
+		'proto': ['apps/view/proto.c'],
+		'control': ['apps/control/parse.c'],
 		'mime': ['apps/common/mime.c', 'apps/common/path.c'],
 		'desktop': ['apps/files/apps.c', 'apps/common/mime.c', 'apps/common/path.c',
 			'apps/common/file.c', 'apps/common/proc.c', 'apps/common/trash.c'],
@@ -831,7 +856,7 @@ if get_option('fuzz')
 		executable(
 			'fuzz-' + name,
 			['tests/fuzz/' + name + '.c'] + sources,
-			include_directories: ['tests/fuzz', 'apps/view', 'apps/files', 'apps/common'],
+			include_directories: ['tests/fuzz', 'apps/view', 'apps/files', 'apps/common', 'apps/control'],
 			c_args: fuzz_args,
 			link_args: fuzz_args,
 			dependencies: [libm, md4c],
@@ -862,6 +887,8 @@ test_client = executable(
 	protocol_code['relative-pointer-unstable-v1'],
 	client_header['fractional-scale-v1'],
 	protocol_code['fractional-scale-v1'],
+	client_header['viewporter'],
+	protocol_code['viewporter'],
 	client_header['content-type-v1'],
 	protocol_code['content-type-v1'],
 	client_header['tearing-control-v1'],
@@ -978,6 +1005,9 @@ headless_tests = {
 	'edit': [tw, test_client, test_keys, tw_view, test_clip],
 	# the lock screen: tw-lock against a PAM stack of the test's own
 	'lock': [tw, test_client, test_keys, tw_lock],
+	# windows coming and going leave no descriptor behind (nor, where the
+	# allocator is not a sanitizer's, memory)
+	'soak': [tw, test_client, get_option('b_sanitize') == 'none' ? 'memory' : 'descriptors'],
 }
 foreach name, args : headless_tests
 	test(
@@ -1014,6 +1044,14 @@ foreach name, what : script_tests
 		timeout: 120,
 	)
 endforeach
+
+# What the build did to the programs (flags in effect, not just asked for).
+test(
+	'hardening',
+	find_program('tests/hardening.sh'),
+	args: [tw, tw_lock, tw_view],
+	timeout: 30,
+)
 
 # Budgets only mean something for an optimized build. Ratchet these down as
 # the numbers improve; raising one needs a reason in the commit message.

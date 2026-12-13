@@ -764,6 +764,9 @@ void window_place(struct tw_window *window, const struct wlr_box *box, bool conf
 void window_fit(struct tw_window *window, int width, int height, bool configure);
 /* Centres a dialog in `area`, at whatever size its client chose. */
 void window_centre(struct tw_window *window, const struct wlr_box *area);
+/* The window geometry its client claims, held to a size no sum of a layout
+ * can overflow on (a viewport lets a client claim 2 billion pixels). */
+struct wlr_box window_geometry(const struct tw_window *window);
 /*
  * `on_screen`: draw it. `wanted`: it is, or is about to be, on screen, so the
  * client should be drawing. The two differ while the strip is moving.

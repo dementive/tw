@@ -380,5 +380,17 @@ press super+o
 expect_keyboard r3 enter "the overview to close"
 for w in r1 r2 r3; do never_on $w $left; done
 
+# --- A screen put where none can be -----------------------------------------------
+# What a program asks of the screens is held to what sums can hold: a place
+# two billion pixels off is refused, and the screens stay as they were.
+if XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY="$wayland_display" "$client_bin" --place 2000000000 0; then
+	fail "screens were put two billion pixels to the right"
+fi
+if XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY="$wayland_display" "$client_bin" --place 0 -2000000000; then
+	fail "screens were put two billion pixels up"
+fi
+start_client after
+expect_state after "$on" "a window to open on a screen that was not moved"
+
 stop_tw
 echo "ok: two monitors, focus and columns between them and across the ends of the strip, workspaces, mouse, moving with the mouse, a bar, fullscreen, trimming"

@@ -79,7 +79,7 @@ static void child_work(const char *path, int socket) {
 		snprintf(reply.error, sizeof(reply.error), "%s", error);
 	} else {
 		size_t corners = mesh.triangles > 0 ? mesh.triangles * 3 : mesh.points;
-		fd = memfd_create("tw-view-mesh", MFD_CLOEXEC);
+		fd = memfd_create("tw-view-mesh", MFD_CLOEXEC | MFD_ALLOW_SEALING);
 		bool ok = fd >= 0 && write(fd, mesh.positions, corners * 12) == (ssize_t)(corners * 12);
 		if (ok && mesh.triangles > 0) {
 			ok = write(fd, mesh.normals, corners * 12) == (ssize_t)(corners * 12);
@@ -127,9 +127,13 @@ static void ready(void) {
 		reply.error[sizeof(reply.error) - 1] = '\0';
 		snprintf(m->error, sizeof(m->error), "%s", reply.error);
 	} else if (fd >= 0) {
-		size_t corners = reply.triangles > 0 ? (size_t)reply.triangles * 3 : (size_t)reply.points;
-		size_t bytes = corners * 12 + (reply.triangles > 0 ? corners * 12 : 0) + (reply.has_colours ? corners * 4 : 0);
-		void *map = corners > 0 && corners <= (size_t)mesh_triangles_max * 3 ? mmap(NULL, bytes, PROT_READ, MAP_PRIVATE, fd, 0) : MAP_FAILED;
+		/* Counts the child gives are held to what a mesh may be before they are multiplied. */
+		bool counts_ok = reply.triangles <= (uint64_t)mesh_triangles_max && reply.points <= (uint64_t)mesh_triangles_max * 3;
+		size_t corners = !counts_ok ? 0 : reply.triangles > 0 ? (size_t)reply.triangles * 3 : (size_t)reply.points;
+		size_t bytes = 0;
+		void *map = corners > 0 && corners <= (size_t)mesh_triangles_max * 3 ?
+			reader_map(fd, &bytes, (size_t)mesh_triangles_max * 3 * 28, corners,
+				12 + (reply.triangles > 0 ? 12 : 0) + (reply.has_colours ? 4 : 0), 1) : MAP_FAILED;
 		if (map != MAP_FAILED) {
 			m->map = map;
 			m->map_size = bytes;

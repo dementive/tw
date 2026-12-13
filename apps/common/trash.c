@@ -96,6 +96,13 @@ static bool trash_prepare(const char *trash) {
 	return ok;
 }
 
+/* Whether `path` is a folder of the user's own and not a link to one: on a
+ * filesystem others write to, anyone can have made .Trash-<uid> first. */
+static bool own_folder(const char *path) {
+	struct stat info;
+	return lstat(path, &info) == 0 && S_ISDIR(info.st_mode) && info.st_uid == getuid();
+}
+
 /* The highest folder above `path` on the filesystem `path` is on: where that
  * filesystem is mounted. */
 static char *top_directory(const char *path) {
@@ -181,7 +188,7 @@ static char *trash_for(const char *path, char **topdir) {
 			(shared_info.st_mode & S_ISVTX) != 0) {
 		snprintf(name, sizeof(name), "%u", (unsigned)getuid());
 		char *own = path_join(shared, name);
-		if (own != NULL && file_make_path(own, 0700) && trash_prepare(own)) {
+		if (own != NULL && file_make_path(own, 0700) && own_folder(own) && trash_prepare(own)) {
 			free(shared);
 			*topdir = top;
 			return own;
@@ -191,7 +198,7 @@ static char *trash_for(const char *path, char **topdir) {
 	free(shared);
 	snprintf(name, sizeof(name), ".Trash-%u", (unsigned)getuid());
 	char *own = path_join(top, name);
-	if (own != NULL && file_make_path(own, 0700) && trash_prepare(own)) {
+	if (own != NULL && file_make_path(own, 0700) && own_folder(own) && trash_prepare(own)) {
 		*topdir = top;
 		return own;
 	}
@@ -477,14 +484,14 @@ static void mount_trashes(const char *mount, void *data) {
 	char *shared = path_join(mount, ".Trash"), *own = shared != NULL ? path_join(shared, name) : NULL;
 	struct stat info;
 	if (own != NULL && lstat(shared, &info) == 0 && S_ISDIR(info.st_mode) &&
-			(info.st_mode & S_ISVTX) != 0 && stat(own, &info) == 0) {
+			(info.st_mode & S_ISVTX) != 0 && own_folder(own)) {
 		visit->each(own, mount, visit->data);
 	}
 	free(own);
 	free(shared);
 	snprintf(name, sizeof(name), ".Trash-%u", (unsigned)getuid());
 	own = path_join(mount, name);
-	if (own != NULL && stat(own, &info) == 0) {
+	if (own != NULL && own_folder(own)) {
 		visit->each(own, mount, visit->data);
 	}
 	free(own);
@@ -662,14 +669,14 @@ static void mount_empty(const char *mount, void *data) {
 	char *shared = path_join(mount, ".Trash"), *own = shared != NULL ? path_join(shared, name) : NULL;
 	struct stat info;
 	if (own != NULL && lstat(shared, &info) == 0 && S_ISDIR(info.st_mode) &&
-			(info.st_mode & S_ISVTX) != 0 && stat(own, &info) == 0) {
+			(info.st_mode & S_ISVTX) != 0 && own_folder(own)) {
 		empty_trash(own, gone);
 	}
 	free(own);
 	free(shared);
 	snprintf(name, sizeof(name), ".Trash-%u", (unsigned)getuid());
 	own = path_join(mount, name);
-	if (own != NULL && stat(own, &info) == 0) {
+	if (own != NULL && own_folder(own)) {
 		empty_trash(own, gone);
 	}
 	free(own);

@@ -90,6 +90,52 @@ jobs:
         run: |
           runuser -u build -- sh -ec 'cd ~/tw && meson test -C build --suite tw --no-suite budget ||
             { cat build/meson-logs/testlog.txt; grep -h "^FAIL" build/meson-logs/testlog.txt; exit 1; }'
+  # What reads files and messages from outside, under libFuzzer, a minute
+  # each, from nothing: it keeps the targets building and finds what a change
+  # to a reader made easy to find. Long runs from a kept corpus are by hand
+  # (docs/testing.md).
+  fuzz:
+    name: fuzz
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+      options: --init
+    timeout-minutes: 40
+    steps:
+      - name: Install what tw builds against (docs/setup.md), and clang
+        run: |
+          pacman -Syu --noconfirm --needed meson ninja gcc clang compiler-rt git pkgconf \
+            wayland wayland-protocols libxkbcommon libinput pixman libdrm \
+            mesa libglvnd systemd-libs seatd hwdata freetype2 fontconfig \
+            noto-fonts pam libpng libjpeg-turbo libwebp giflib libheif libraw \
+            mpv ffmpeg librsvg dbus python pipewire wireplumber
+          useradd -m build
+      - name: Fetch
+        run: |
+          runuser -u build -- sh -ec '
+            cd ~ && git init -q tw && cd tw
+            git fetch -q --depth 1 "$0" "$1" && git checkout -q FETCH_HEAD
+            for try in 1 2 3; do
+              meson subprojects download && exit 0
+              for wrap in subprojects/*.wrap; do rm -rf "${wrap%.wrap}"; done
+              sleep 60
+            done
+            exit 1
+          ' "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+      - name: Build and run each target
+        run: |
+          runuser -u build -- sh -ec '
+            cd ~/tw
+            CC=clang meson setup build-fuzz -Dfuzz=true
+            ninja -C build-fuzz $(ninja -C build-fuzz -t targets all | sed -n "s/^\(fuzz-[a-z]*\):.*/\1/p")
+            for target in build-fuzz/fuzz-*; do
+              [ -f "$target" ] && [ -x "$target" ] || continue
+              corpus=build-fuzz/corpus-${target##*/fuzz-}
+              mkdir -p "$corpus"
+              "$target" -max_total_time=60 -timeout=20 -rss_limit_mb=3000 \
+                -artifact_prefix=build-fuzz/ "$corpus"
+            done
+          '
   # What none of the above can show: pacman running tw's hooks, which try
   # each transaction on tw first. The container is privileged for the mounts
   # that make the copy of the system they try it on.
@@ -142,7 +188,7 @@ jobs:
 
   report:
     name: report
-    needs: [test, upgrade]
+    needs: [test, upgrade, fuzz]
     if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-latest
     permissions:

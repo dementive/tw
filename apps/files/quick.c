@@ -7,6 +7,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -25,6 +26,10 @@ static struct {
 	size_t size;
 } buffers[2];
 static int buffer_width, buffer_height;
+enum {
+	quick_pixels_max = 16384, /* of a picture the viewer draws: a side */
+	quick_clip_max = 1 << 30, /* of the text the viewer copies */
+};
 static int shown = -1;                 /* the buffer on show, which the viewer may not draw on */
 static int sent_width, sent_height, sent_scale;
 /* The files in the list the viewer was given, by their ids: it says which it
@@ -116,6 +121,15 @@ static void select_entry(int index) {
 	view_reveal(view, entry);
 }
 
+/* Whether what the viewer handed over holds `size` bytes and will go on
+ * doing so: a viewer that cut its picture short would be a SIGBUS here. A
+ * memfd that does not allow sealing is not taken. */
+static bool handed_over(int fd, size_t size) {
+	struct stat info;
+	return fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW) == 0 && fstat(fd, &info) == 0 &&
+		S_ISREG(info.st_mode) && (unsigned long long)info.st_size >= size;
+}
+
 static void ready(void) {
 	struct vp_msg message;
 	int fds[vp_fds_max], fd_count, got;
@@ -123,11 +137,12 @@ static void ready(void) {
 		switch ((enum vp_type)message.type) {
 		case VP_BUFFERS:
 			buffers_drop();
-			buffer_width = message.a;
-			buffer_height = message.b;
-			for (int i = 0; i < fd_count && i < 2; i++) {
+			/* Both ways at most as big as a screen can be, so that the size is no overflow. */
+			buffer_width = message.a > 0 && message.a <= quick_pixels_max ? message.a : 0;
+			buffer_height = message.b > 0 && message.b <= quick_pixels_max ? message.b : 0;
+			for (int i = 0; i < fd_count && i < 2 && buffer_width > 0 && buffer_height > 0; i++) {
 				size_t size = (size_t)buffer_width * (size_t)buffer_height * 4;
-				void *pixels = mmap(NULL, size, PROT_READ, MAP_SHARED, fds[i], 0);
+				void *pixels = handed_over(fds[i], size) ? mmap(NULL, size, PROT_READ, MAP_SHARED, fds[i], 0) : MAP_FAILED;
 				if (pixels != MAP_FAILED) {
 					buffers[i].pixels = pixels;
 					buffers[i].size = size;
@@ -164,7 +179,7 @@ static void ready(void) {
 			modified = message.a != 0;
 			break;
 		case VP_CLIP_SET:
-			if (fd_count == 1 && message.a > 0) {
+			if (fd_count == 1 && message.a > 0 && message.a <= quick_clip_max && handed_over(fds[0], (size_t)message.a)) {
 				char *text = malloc((size_t)message.a + 1);
 				if (text != NULL && pread(fds[0], text, (size_t)message.a, 0) == (ssize_t)message.a) {
 					text[message.a] = '\0';

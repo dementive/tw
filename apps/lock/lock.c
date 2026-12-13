@@ -32,6 +32,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/random.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -868,6 +870,10 @@ int main(int argc, char *argv[]) {
 		fprintf(stderr, "%s: setuid is not supported\n", program_invocation_short_name);
 		return 1;
 	}
+	/* The password is typed into this process's memory: no core file of it,
+	 * and no other program of the user reads it with ptrace or /proc. */
+	prctl(PR_SET_DUMPABLE, 0);
+	setrlimit(RLIMIT_CORE, &(const struct rlimit){0, 0});
 
 	whole_load();
 	seen_load();

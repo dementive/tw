@@ -863,6 +863,12 @@ is the window's: `handle_capture_session()`), and while there are any the
 window is not suspended (`window_show()`). It is not drawn on screen either
 way.
 
+Locked, nothing is recorded. The curtain does not hide a window from a
+recording (its scene is the window's own), so `lock_enter()` ends every one
+(`windows_capture_stop()`), `handle_capture_request()` hands a source that
+records nothing while `server->locked`, and `tw_windows_v1`'s list is empty
+then (titles are not for whoever asks).
+
 The recording is at scale 1: wlroots' source renders the window at its size
 in logical pixels, so on a screen at scale 1.25 a window comes out with 80%
 of the pixels it shows. Recording the whole output has no such loss.
@@ -1888,7 +1894,19 @@ about the pointer, `f` fits, `+` and `-` zoom, Shift with the arrows moves.
 The child plumbing the pictures, models and drawings share is `reader.c`:
 a fork that closes everything but its end of a socketpair and dies with the
 viewer, an answer and a memfd back, `reader_cancel()` for a file looked away
-from.
+from. What the child sends is not trusted: `reader_map()` seals the memfd
+against shrinking and growing (a child made it with `MFD_ALLOW_SEALING`, or it
+is refused), checks that it holds what the answer says, with the product of
+the sizes checked for overflow and held to a limit, and maps it read-only; so a
+child that is compromised or crashed half way costs the viewer a refused file,
+not a SIGBUS or a read past a map. Its contents can still change under the
+viewer, so they are only ever pixels and numbers. The child has no core file
+and cannot gain privileges (`PR_SET_NO_NEW_PRIVS`); no seccomp filter, since
+it starts `ffmpeg` and `rsvg-convert`, and loads format modules. `ffmpeg` is
+told to read files only (`-protocol_whitelist file`), so a playlist cannot send
+it to the network, and dies with the child. tw-files treats the viewer's
+pictures in Quick Look alike (`handed_over()` in `quick.c`: sealed, as big as
+claimed, a side no more than 16384).
 
 **Thumbnails by the viewer** (`thumb.c`). `tw-view --thumbnail -s SIZE file out.png`
 is a thumbnailer in the freedesktop.org sense, with no window and no
@@ -1927,7 +1945,11 @@ of sight as when a monitor is unplugged, its layer surfaces closed (`output_leav
 It does not count for the lid either, and if it is all that is left, it
 comes back on (`outputs_lid()`): there is always a screen. The laptop's own
 screen behind a closed lid is published as off too, and a program sending
-that back chooses nothing about it.
+that back chooses nothing about it. What a program asks is held to what no
+sum can overflow on: a scale up to 16, a place within a million pixels of the
+origin, a size up to 65536 (`output_scale_max` and the others in `output.c`);
+more is refused as a whole. `tw-monitors` ignores a kept scale outside that,
+since it reads the file back at every start.
 
 tw saves none of it. As the session starts and whenever an output comes or
 goes, and as the lid opens, it runs `monitors_command`

@@ -125,6 +125,16 @@ void window_apply_fullscreen(struct tw_window *window) {
 	wlr_xdg_toplevel_set_fullscreen(window->xdg_toplevel, window->fullscreen);
 }
 
+struct wlr_box window_geometry(const struct tw_window *window) {
+	enum { most = 1 << 16 };
+	struct wlr_box box = window->xdg_toplevel->base->geometry;
+	box.x = box.x < -most ? -most : box.x > most ? most : box.x;
+	box.y = box.y < -most ? -most : box.y > most ? most : box.y;
+	box.width = box.width > most ? most : box.width;
+	box.height = box.height > most ? most : box.height;
+	return box;
+}
+
 static int at_least_zero(int value) {
 	return value > 0 ? value : 0;
 }
@@ -138,11 +148,11 @@ static int at_least_zero(int value) {
 static void window_update_clip(struct tw_window *window) {
 	struct wlr_box clip = {0};
 	if (!window->floating) {
-		const struct wlr_box *geometry = &window->xdg_toplevel->base->geometry;
+		struct wlr_box geometry = window_geometry(window);
 		int left = window->cut_left, right = window->cut_right;
 		clip = (struct wlr_box){
-			.x = geometry->x + left,
-			.y = geometry->y,
+			.x = geometry.x + left,
+			.y = geometry.y,
 			.width = at_least_zero(window->width - left - right),
 			.height = at_least_zero(window->height - window->cut_bottom),
 		};
@@ -204,9 +214,9 @@ void window_place(struct tw_window *window, const struct wlr_box *box, bool conf
 }
 
 void window_centre(struct tw_window *window, const struct wlr_box *area) {
-	const struct wlr_box *geometry = &window->xdg_toplevel->base->geometry;
-	int width = geometry->width > 0 ? geometry->width : 1;
-	int height = geometry->height > 0 ? geometry->height : 1;
+	struct wlr_box geometry = window_geometry(window);
+	int width = geometry.width > 0 ? geometry.width : 1;
+	int height = geometry.height > 0 ? geometry.height : 1;
 	int x = area->x + (area->width - width) / 2;
 	int y = area->y + (area->height - height) / 2;
 	struct wlr_box box = {x > area->x ? x : area->x, y > area->y ? y : area->y, width, height};
@@ -513,12 +523,17 @@ static void handle_capture_request(struct wl_listener *listener, void *data) {
 	struct wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request *request = data;
 	/* A handle exists only while its window is mapped. */
 	struct tw_window *window = request->toplevel_handle->data;
-	if (window->capture_scene == NULL && !window_capture_start(window)) {
-		wlr_log(WLR_ERROR, "out of memory, a window cannot be recorded");
+	struct wlr_ext_image_capture_source_v1 *source = NULL;
+	/* The curtain hides nothing from this: the window draws into a scene of
+	 * its own. Locked, nobody gets a source. */
+	if (!server->locked) {
+		if (window->capture_scene == NULL && !window_capture_start(window)) {
+			wlr_log(WLR_ERROR, "out of memory, a window cannot be recorded");
+		}
+		source = window->capture_source;
 	}
 	/* Without a source the recorder gets one that records nothing. */
-	wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request_accept(request,
-		window->capture_source);
+	wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request_accept(request, source);
 }
 
 static void handle_capture_destroy(struct wl_listener *listener, void *data) {
@@ -891,6 +906,11 @@ static void windows_send_window(struct tw_window *window, void *data) {
 
 static void windows_list(struct wl_client *client, struct wl_resource *resource) {
 	struct tw_server *server = wl_resource_get_user_data(resource);
+	if (server->locked) {
+		/* Titles are not for whoever asks while the session is locked. */
+		tw_windows_v1_send_done(resource);
+		return;
+	}
 	struct tw_output *output;
 	wl_list_for_each(output, &server->outputs, link) {
 		if (output->desk != NULL) {
@@ -1043,8 +1063,9 @@ static void popup_unconstrain(struct tw_popup *popup) {
 				workspace_boxes(popup->server, window->workspace, &area, &full)) {
 			int lx, ly;
 			wlr_scene_node_coords(&window->popup_tree->node, &lx, &ly);
-			area.x -= lx - window->xdg_toplevel->base->geometry.x;
-			area.y -= ly - window->xdg_toplevel->base->geometry.y;
+			struct wlr_box geometry = window_geometry(window);
+			area.x -= lx - geometry.x;
+			area.y -= ly - geometry.y;
 			wlr_xdg_popup_unconstrain_from_box(xdg_popup, &area);
 		}
 	} else if (layer_popup_box(popup->server, xdg_popup, &area)) {

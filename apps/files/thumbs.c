@@ -338,7 +338,10 @@ static char **exec_words(const char *exec, const char *input, const char *uri, c
 		if (*at == '\0') {
 			break;
 		}
-		char *word = calloc(1, strlen(exec) + strlen(input) + strlen(uri) + strlen(output) + 64);
+		/* A code is two characters and may come as often as it likes in a word. */
+		size_t longest = strlen(input) > strlen(uri) ? strlen(input) : strlen(uri);
+		longest = longest > strlen(output) ? longest : strlen(output);
+		char *word = calloc(1, strlen(exec) + (strlen(exec) / 2 + 1) * (longest + 12) + 64);
 		if (word == NULL) {
 			break;
 		}

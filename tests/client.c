@@ -37,6 +37,9 @@
  *   --fullscreen  a window that asks to start fullscreen
  *   --fixed [<w>x<h>]  a window that cannot be resized, like a dialog;
  *                 300x200 unless given
+ *   --huge        the 300x200 dialog of --fixed stretched by a viewport, and
+ *                 its window geometry, to a billion pixels each way: two of
+ *                 them are wider than any sum of tw's can hold
  *   --shadow      the 300x200 dialog of --fixed drawing a 20-pixel shadow
  *                 around its window geometry while it is not told it is
  *                 tiled, as GTK does
@@ -127,6 +130,8 @@
  *   --refresh <mHz>    every screen, headless ones being 1280x720, to draw at
  *                      that rate, 1000 being once a second
  *   --screen-off <n>   turns off the screen announced in place n, from 0
+ *   --place <x> <y>    puts every screen, headless ones being 1280x720, at x,y
+ *                      and exits 0 if tw took that, 1 if it refused
  *
  * Without a Wayland connection, for the X11 socket tests:
  *   --x11 <path|abstract> <:N>   connects to X11 display N the way an X11
@@ -165,6 +170,7 @@
 #include "content-type-v1-client-protocol.h"
 #include "ext-session-lock-v1-client-protocol.h"
 #include "fractional-scale-v1-client-protocol.h"
+#include "viewporter-client-protocol.h"
 #include "idle-inhibit-unstable-v1-client-protocol.h"
 #include "keyboard-shortcuts-inhibit-unstable-v1-client-protocol.h"
 #include "pointer-constraints-unstable-v1-client-protocol.h"
@@ -195,6 +201,7 @@ static struct xdg_activation_v1 *activation;
 static struct zwp_pointer_constraints_v1 *constraints;
 static struct zwp_relative_pointer_manager_v1 *relative_manager;
 static struct wp_fractional_scale_manager_v1 *scale_manager;
+static struct wp_viewporter *viewporter;
 static struct wp_content_type_manager_v1 *content_type_manager;
 static struct wp_tearing_control_manager_v1 *tearing_manager;
 static struct wl_pointer *pointer;
@@ -224,7 +231,7 @@ static size_t output_count;
 
 static int32_t pending_width, pending_height;
 static bool pending_activated, pending_suspended, pending_fullscreen, pending_tiled;
-static bool fixed_size, game, fickle, remap, remap_on_leave, game_late, shadow;
+static bool fixed_size, game, fickle, remap, remap_on_leave, game_late, shadow, huge;
 static bool fullscreen_hidden;
 static int32_t fixed_width = 300, fixed_height = 200;
 static struct xdg_toplevel *window_toplevel;
@@ -558,6 +565,14 @@ static void xdg_surface_configure(void *data, struct xdg_surface *xdg_surface, u
 		xdg_surface_set_window_geometry(window_xdg_surface, margin, margin, width, height);
 		width += 2 * margin;
 		height += 2 * margin;
+	}
+	if (huge && viewporter != NULL) {
+		static struct wp_viewport *viewport;
+		if (viewport == NULL) {
+			viewport = wp_viewporter_get_viewport(viewporter, surface);
+		}
+		wp_viewport_set_destination(viewport, 1 << 30, 1 << 30);
+		xdg_surface_set_window_geometry(window_xdg_surface, 0, 0, 1 << 30, 1 << 30);
 	}
 	draw(width, height);
 }
@@ -1236,6 +1251,8 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t n
 	} else if (strcmp(interface, zwp_relative_pointer_manager_v1_interface.name) == 0) {
 		relative_manager = wl_registry_bind(registry, name,
 			&zwp_relative_pointer_manager_v1_interface, 1);
+	} else if (strcmp(interface, wp_viewporter_interface.name) == 0) {
+		viewporter = wl_registry_bind(registry, name, &wp_viewporter_interface, 1);
 	} else if (strcmp(interface, wp_fractional_scale_manager_v1_interface.name) == 0) {
 		scale_manager = wl_registry_bind(registry, name,
 			&wp_fractional_scale_manager_v1_interface, 1);
@@ -1323,6 +1340,8 @@ static const struct wl_registry_listener manager_listener = {
 
 /* Sets every screen to 1280x720 at `millihertz`, or with `off` >= 0 turns off
  * the one announced in that place and leaves the others as they are. */
+static bool placing;
+static int place_x, place_y;
 static int screens_set(int off, int millihertz) {
 	struct wl_display *connection = wl_display_connect(NULL);
 	if (connection == NULL) {
@@ -1348,6 +1367,9 @@ static int screens_set(int off, int millihertz) {
 			zwlr_output_configuration_v1_enable_head(configuration, heads[i]);
 		if (off < 0) {
 			zwlr_output_configuration_head_v1_set_custom_mode(head, 1280, 720, millihertz);
+		}
+		if (placing) {
+			zwlr_output_configuration_head_v1_set_position(head, place_x, place_y);
 		}
 	}
 	zwlr_output_configuration_v1_apply(configuration);
@@ -1519,6 +1541,12 @@ int main(int argc, char *argv[]) {
 	if (strcmp(mode, "--refresh") == 0 && argc == 3) {
 		return screens_set(-1, atoi(argv[2]));
 	}
+	if (strcmp(mode, "--place") == 0 && argc == 4) {
+		placing = true;
+		place_x = atoi(argv[2]);
+		place_y = atoi(argv[3]);
+		return screens_set(-1, 60000);
+	}
 	if (strcmp(mode, "--screen-off") == 0 && argc == 3) {
 		return screens_set(atoi(argv[2]), 0);
 	}
@@ -1637,11 +1665,12 @@ int main(int argc, char *argv[]) {
 		remap = strcmp(mode, "--remap") == 0;
 		remap_on_leave = strcmp(mode, "--remap-on-leave") == 0;
 		shadow = strcmp(mode, "--shadow") == 0;
+		huge = strcmp(mode, "--huge") == 0;
 		fullscreen_hidden = strcmp(mode, "--fullscreen-hidden") == 0;
 		if (fickle) {
 			xdg_toplevel_set_fullscreen(toplevel, NULL);
 		}
-		if (strcmp(mode, "--fixed") == 0 || game || remap_on_leave || shadow) {
+		if (strcmp(mode, "--fixed") == 0 || game || remap_on_leave || shadow || huge) {
 			fixed_size = true;
 			if (argc > 2 && sscanf(argv[2], "%dx%d", &fixed_width, &fixed_height) != 2) {
 				fprintf(stderr, "--fixed takes <width>x<height>\n");

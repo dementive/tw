@@ -22,6 +22,14 @@ void reader_reply(int socket, const void *data, size_t size, int fd) __attribute
  * went without answering. Either way but 0 the child is done with and its
  * socket closed. */
 int reader_receive(int socket, pid_t pid, void *data, size_t size, int *fd);
+/* In the viewer: the memfd a child handed over, mapped read-only, of `a * b * c`
+ * bytes (all of them, at most `limit`). MAP_FAILED, with `*bytes` unset, if
+ * that does not fit in a size, is more than `limit` or more than the memfd
+ * holds, or if the descriptor is not a memfd that allows sealing. The memfd
+ * is sealed against shrinking and growing, so that a child cannot cut it
+ * short under the viewer's feet (a SIGBUS); what is in it, it can still
+ * change, so it must be read as pixels and numbers, never as structure. */
+void *reader_map(int fd, size_t *bytes, size_t limit, size_t a, size_t b, size_t c);
 /* Ends a child that has not answered. */
 void reader_cancel(int socket, pid_t pid);
 

@@ -17,6 +17,7 @@
 
 enum {
 	decode_frames_max = 512,
+	decode_bytes_max = 1 << 30, /* a picture's frames and all */
 };
 
 struct decoded {

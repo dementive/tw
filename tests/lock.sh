@@ -60,6 +60,11 @@ expect_state a "suspended=1" "the window to be hidden behind the lock screen"
 expect_keyboard a leave "the window to lose the keyboard"
 expect_line lock keyboard "the lock screen to take the keyboard"
 
+# What is typed lives in its memory: no core file, and what is in /proc/<pid> is root's,
+# which keeps ptrace and /proc/<pid>/mem from the user's other programs.
+[ "$(stat -c %u "/proc/$locker_pid/status")" = 0 ] || fail "tw-lock can be read through /proc by other programs"
+grep -q '^Max core file size *0 *0' "/proc/$locker_pid/limits" || fail "tw-lock may write a core file"
+
 # Return with nothing typed checks nothing: no PAM, no attempt.
 press Return
 sleep 0.2

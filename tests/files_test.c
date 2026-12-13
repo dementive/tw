@@ -1125,6 +1125,10 @@ static void thumbnails_and_icons(void) {
 	snprintf(script, sizeof(script),
 		"[Thumbnailer Entry]\nExec=%s/bad-thumb %%u %%o\nMimeType=application/x-bad;\n", bin);
 	touch(path, "bad.thumbnailer", script);
+	/* A code more than once in a word: the word is as long as all of them. */
+	snprintf(script, sizeof(script),
+		"[Thumbnailer Entry]\nExec=%s/make-thumb %%i%%i%%i%%i%%i%%i%%i%%i%%i%%i%%i%%i %%o %%s\nMimeType=application/x-twice;\n", bin);
+	touch(path, "twice.thumbnailer", script);
 	touch(path, "missing.thumbnailer",
 		"[Thumbnailer Entry]\nTryExec=/nowhere/at/all\nExec=/nowhere/at/all %i %o\nMimeType=video/x-none;\n");
 	snprintf(path, sizeof(path), "%s/a b.png", files);
@@ -1176,6 +1180,12 @@ static void thumbnails_and_icons(void) {
 	CHECK(wait_for_change(before));
 	snprintf(command, sizeof(command), "%s/thumbnails/large", cache);
 	CHECK(access(command, R_OK) == 0);
+	/* The code repeated in one word is filled in whole (the sanitizers see an overflow). */
+	before = changes;
+	CHECK(thumb_get(path, "application/x-twice", info.st_mtime, info.st_size, 100, &state) == NULL && state == THUMB_PENDING);
+	CHECK(wait_for_change(before));
+	snprintf(command, sizeof(command), "%s/ran", root);
+	CHECK(line_count(command) == 4);
 	/* A failure is remembered, and the program not run again. */
 	snprintf(path, sizeof(path), "%s/odd.bad", files);
 	touch(files, "odd.bad", "x");

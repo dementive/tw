@@ -4,7 +4,10 @@
 #include <linux/close_range.h>
 #include <signal.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
@@ -26,6 +29,10 @@ bool reader_start(const char *path, void (*work)(const char *path, int socket), 
 	}
 	if (child == 0) {
 		prctl(PR_SET_PDEATHSIG, SIGKILL);
+		/* It reads what anyone sends the viewer: no core file of it, and
+		 * nothing it starts (ffmpeg) gains privileges. */
+		prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
+		setrlimit(RLIMIT_CORE, &(const struct rlimit){0, 0});
 		/* Nothing of the viewer's is the child's but its end of the pair. */
 		dup2(pair[1], 3);
 		syscall(SYS_close_range, 4, ~0u, 0);
@@ -55,7 +62,7 @@ void reader_reply(int socket, const void *data, size_t size, int fd) {
 }
 
 int reader_receive(int socket, pid_t pid, void *data, size_t size, int *fd) {
-	char control[CMSG_SPACE(sizeof(int))];
+	char control[CMSG_SPACE(sizeof(int))] = {0};
 	struct iovec iov = {data, size};
 	struct msghdr header = {.msg_iov = &iov, .msg_iovlen = 1, .msg_control = control, .msg_controllen = sizeof(control)};
 	ssize_t got = recvmsg(socket, &header, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
@@ -63,7 +70,7 @@ int reader_receive(int socket, pid_t pid, void *data, size_t size, int *fd) {
 		return 0;
 	}
 	*fd = -1;
-	for (struct cmsghdr *cmsg = CMSG_FIRSTHDR(&header); cmsg != NULL; cmsg = CMSG_NXTHDR(&header, cmsg)) {
+	for (struct cmsghdr *cmsg = got >= 0 ? CMSG_FIRSTHDR(&header) : NULL; cmsg != NULL; cmsg = CMSG_NXTHDR(&header, cmsg)) {
 		if (cmsg->cmsg_level == SOL_SOCKET && cmsg->cmsg_type == SCM_RIGHTS) {
 			memcpy(fd, CMSG_DATA(cmsg), sizeof(int));
 		}
@@ -78,6 +85,22 @@ int reader_receive(int socket, pid_t pid, void *data, size_t size, int *fd) {
 		return -1;
 	}
 	return 1;
+}
+
+void *reader_map(int fd, size_t *bytes, size_t limit, size_t a, size_t b, size_t c) {
+	size_t size;
+	struct stat info;
+	/* Sealed first, measured after: the size cannot change in between. */
+	if (__builtin_mul_overflow(a, b, &size) || __builtin_mul_overflow(size, c, &size) || size == 0 ||
+			size > limit || fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW) != 0 ||
+			fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || (unsigned long long)info.st_size < size) {
+		return MAP_FAILED;
+	}
+	void *map = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
+	if (map != MAP_FAILED) {
+		*bytes = size;
+	}
+	return map;
 }
 
 void reader_cancel(int socket, pid_t pid) {

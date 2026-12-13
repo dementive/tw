@@ -835,6 +835,12 @@ static void outputs_publish(struct tw_server *server) {
  * output offers are taken; the transform and the variable refresh rate stay
  * tw's.
  */
+enum {
+	output_scale_max = 16,
+	output_place_max = 1 << 20,
+	output_size_max = 1 << 16,
+};
+
 static bool outputs_configure(struct tw_server *server,
 		struct wlr_output_configuration_v1 *config, bool apply) {
 	struct wlr_output_configuration_head_v1 *head;
@@ -849,8 +855,13 @@ static bool outputs_configure(struct tw_server *server,
 			continue;
 		}
 		any = any || !output->lid_off;
+		/* Whatever a program asks for is held to what no sum of tw's, or
+		 * of wlroots, overflows on. */
 		if ((head->state.mode == NULL && !wl_list_empty(&wlr_output->modes)) ||
-				head->state.scale <= 0) {
+				!(head->state.scale > 0 && head->state.scale <= output_scale_max) ||
+				abs(head->state.x) > output_place_max || abs(head->state.y) > output_place_max ||
+				head->state.custom_mode.width > output_size_max ||
+				head->state.custom_mode.height > output_size_max) {
 			return false;
 		}
 		struct wlr_output_state state;

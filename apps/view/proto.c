@@ -4,6 +4,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
+#include <unistd.h>
 
 #include "proto.h"
 
@@ -71,12 +72,18 @@ int vp_recv(int socket, struct vp_msg *message, int *fds, int *fd_count) {
 			for (size_t i = 0; i < count; i++) {
 				if (*fd_count < vp_fds_max) {
 					fds[(*fd_count)++] = taken[i];
+				} else {
+					close(taken[i]);
 				}
 			}
 		}
 	}
 	/* A datagram cut short, or longer than we know of, is the end of the line. */
 	if (got == 0 || (size_t)got < offsetof(struct vp_msg, text) || (header.msg_flags & MSG_TRUNC) != 0) {
+		for (int i = 0; i < *fd_count; i++) {
+			close(fds[i]);
+		}
+		*fd_count = 0;
 		return got == 0 ? 0 : -1;
 	}
 	if (message->text_length >= vp_text_max ||

@@ -25,7 +25,7 @@ set -u
 umask 022
 
 if [ "${1:-}" != --inside ]; then
-	exec unshare --mount --pid --fork --kill-child --mount-proc -- "$0" --inside "$@"
+	exec unshare --mount --pid --net --fork --kill-child --mount-proc -- "$0" --inside "$@"
 fi
 shift
 dir=$1

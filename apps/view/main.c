@@ -444,7 +444,7 @@ void core_clipboard_set(const char *text, size_t length) {
 		win_clipboard_set(types, 2);
 		return;
 	}
-	int fd = memfd_create("tw-view-clip", MFD_CLOEXEC);
+	int fd = memfd_create("tw-view-clip", MFD_CLOEXEC | MFD_ALLOW_SEALING);
 	if (fd >= 0 && (ftruncate(fd, (off_t)length) != 0 || write(fd, text, length) != (ssize_t)length)) {
 		close(fd);
 		fd = -1;
