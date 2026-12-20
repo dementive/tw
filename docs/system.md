@@ -82,9 +82,10 @@ To find some other program doing this, look for X11 tools in your shell's
 startup files: `grep -rn 'xprop\|xdotool\|xset\|xrdb' ~/.config/fish`.
 Failing that, run a second tw headless with `-d`, start a terminal in it
 with the environment of one from the real session, and watch its log for
-"started xwayland-satellite". Xwayland still running with no X11 window
-open means a program without a window is connected, or one left and no X11
-window has closed since.
+"started xwayland-satellite". Another known one is the Claude desktop
+app, which connects to X11 for a moment as it starts. Xwayland still running
+with no X11 window open means a program without a window is connected, or
+one left and no X11 window has closed since.
 
 ### The kernel's memory reserves
 
@@ -197,8 +198,8 @@ plugged in. Should a cable ever go unnoticed, delete the file and reboot.
 ### Tell applications to keep still
 
 Programs that honour the desktop's "reduce motion" setting stop animating
-for decoration. One Electron program's working animation alone had the
-screen redrawn 64 times a second for as long as it worked, which cost 2 to
+for decoration. The Claude app's working animation alone had the screen
+redrawn 64 times a second for as long as Claude worked, which cost 2 to
 3 W on battery; with the setting it is redrawn 5 times a second:
 
 ```sh
@@ -210,6 +211,12 @@ and it is kept across logins. Scrolling in those programs may jump where it
 used to glide. To undo it:
 `gsettings reset org.gnome.desktop.interface enable-animations`.
 
+Claude Code in a terminal does not read that setting and has its own:
+"Reduce motion" in `/config`, or `"prefersReducedMotion": true` in
+`~/.claude/settings.json`. Without it, its spinner's shimmer had the screen
+redrawn 35 to 40 times a second while Claude worked; with it, about 10, and
+the G615LM drew 0.7 W less. It takes effect at once.
+
 ## 2. Replacing KDE's parts
 
 For a machine that came with KDE Plasma (or another desktop) and is to run
@@ -220,7 +227,7 @@ next one takes away the way back.
 
 ### The keyring: oo7
 
-Programs such as VS Code need a keyring to stay signed
+Programs such as the Claude app and VS Code need a keyring to stay signed
 in. oo7 is a small one (8 MB in `btop`, 1.3 MB of its own) that your login
 password unlocks as you log in. On a machine that came with KDE it takes
 the place of the KDE wallet (`ksecretd`, 53 MB in `btop`), and takes the

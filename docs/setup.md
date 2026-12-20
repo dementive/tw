@@ -523,19 +523,21 @@ recorded even while it is scrolled out of sight, at scale 1: on a screen
 at 1.25 it comes out with 80% of the pixels it shows there, which sharing
 the whole screen avoids.
 
-### The screen back on when an agent is done
+### The screen back on when Claude Code is done
 
 The screen goes off 5 minutes after the last input, and a notification
-turns it back on. A coding agent can send one when it finishes or needs an
-answer, from whatever it runs at the end of a turn (Codex has a `notify`
-program in `~/.codex/config.toml`; that setting has not been tried on these
-machines). The command:
+turns it back on. Claude Code can send one when it finishes and when it
+needs an answer, through two hooks in `~/.claude/settings.json` (merged
+into what is there; `/hooks` in Claude Code shows them):
 
-```sh
-grep -qsx On /sys/class/drm/card*-*/dpms || notify-send 'Agent' 'Done, waiting for you'
+```json
+"hooks": {
+  "Stop": [{"hooks": [{"type": "command", "command": "grep -qsx On /sys/class/drm/card*-*/dpms || notify-send -a 'Claude Code' 'Claude Code' 'Done, waiting for you' 2>/dev/null || true"}]}],
+  "Notification": [{"hooks": [{"type": "command", "command": "grep -qsx On /sys/class/drm/card*-*/dpms || notify-send -a 'Claude Code' 'Claude Code' 'Needs your input' 2>/dev/null || true"}]}]
+}
 ```
 
-It sends a notification only while every screen is off (no connector's
+Each sends a notification only while every screen is off (no connector's
 `dpms` reads `On`), so a reply watched as it comes needs none.
 
 ## 3. Sleep
@@ -558,6 +560,11 @@ too:
 ```sh
 sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
 ```
+
+The Claude Code hooks that held a sleep inhibitor while it worked
+(`UserPromptSubmit`, `Stop` and `SessionEnd` in `~/.claude/settings.json`,
+each with `claude-awake` in its command) have nothing left to hold off and
+can go.
 
 ## 4. After a system update, and when something is wrong
 

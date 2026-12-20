@@ -2,7 +2,7 @@
 
 For whoever changes tw. What each part does, and the reasons that are not
 obvious from its code. The code's own comments have the detail; the rules a
-change has to keep are in [AGENTS.md](../AGENTS.md).
+change has to keep are in [CLAUDE.md](../CLAUDE.md).
 
 - [The strip](#the-strip): workspaces, columns, outputs, scrolling, focus
 - [Screen off and lock](#screen-off-and-lock)
@@ -710,7 +710,7 @@ inhibitor letting go restart the clock the same way (`idle_clock_restart()`).
 (`data/tw-logind.conf`) has the lid, the suspend and hibernate keys and
 being idle do nothing. Sleep did not come back dependably on either of the
 owner's laptops ([g533zw.md](g533zw.md#sleep), [g615lm.md](g615lm.md#sleep)),
-and work left running (a build, a coding agent) has to go on with nobody at the
+and work left running (a build, Claude Code) has to go on with nobody at the
 keys. The lock and the screen going off are what idleness does. tw-control
 has no Suspend either. `systemctl suspend` typed by hand still suspends;
 nothing in tw notices the wake-up, and the next input turns the screen on.
@@ -789,7 +789,7 @@ seen.
 
 What a lock guarantees (no bindings but VT switching, input only to lock
 surfaces, locked until a new client unlocks) is a rule in
-[AGENTS.md](../AGENTS.md#rules).
+[CLAUDE.md](../CLAUDE.md#rules).
 
 ## X11 programs
 
@@ -1003,7 +1003,7 @@ on mains too.
 
 **Fewer frames.** A screen's self-refresh (PSR) starts only once the
 picture has stood still for about 100 ms (six frames at 60 Hz). A program
-that changes it a few times a second, such as a coding agent's status line,
+that changes it a few times a second, such as Claude Code's status line,
 keeps the display engine and its link awake throughout: on the G533ZW, ten
 updates a second cost 1.7 W and two cost 0.2 W
 ([g533zw.md](g533zw.md#the-screen-and-what-a-frame-costs)). So on battery,
