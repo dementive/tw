@@ -27,7 +27,7 @@ export XDG_SESSION_TYPE=wayland
 # default to X11 to use Wayland instead.
 export ELECTRON_OZONE_PLATFORM_HINT=auto
 export MOZ_ENABLE_WAYLAND=1
-# Chromium and Electron programs (the Claude app, VS Code) pick their keyring
+# Chromium and Electron programs (VS Code, for one) pick their keyring
 # by desktop name alone. For one they do not know they use none, and then
 # cannot keep a login. This variable is the old way of saying "use the
 # desktop's keyring service", and is the only hint they take from the

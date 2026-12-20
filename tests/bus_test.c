@@ -53,7 +53,7 @@ static size_t notify_write(uint8_t *data, size_t capacity) {
 	size_t hints = bus_write_array_begin(&writer, 8);
 	/* A string, with an odd length to put what follows off its alignment. */
 	variant(&writer, "desktop-entry", "s");
-	bus_write_string(&writer, "claude");
+	bus_write_string(&writer, "editor");
 	/* The tag of a level, which replaces the last one with that tag. */
 	variant(&writer, "x-canonical-private-synchronous", "s");
 	bus_write_string(&writer, "volume");

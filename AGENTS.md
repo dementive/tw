@@ -147,7 +147,7 @@ tw never locks by itself unless the locker is installed
 **Nothing sends a machine to sleep.** tw never suspends, and its logind
 drop-in (`data/tw-logind.conf`) has the lid and the sleep keys do nothing.
 The owner took sleep away on every machine: it never woke dependably, and
-the machine has to stay on while Claude Code works unattended. Do not add
+the machine has to stay on while a coding agent works unattended. Do not add
 it back unasked.
 
 **Stay out of the pixel business.** tw draws nothing around windows: no
@@ -212,7 +212,7 @@ machines. What they have decided, so that it is not put to them again:
   clipboard helper; no
   autostart of the session from the shell (they type `tw-session`).
 - The screen goes off after 5 minutes without input and locks nothing; a
-  notification turns it back on (Claude Code sends one when it is done);
+  notification turns it back on (a coding agent can send one when it is done);
   the session locks after 15 minutes. On battery, frames are capped at 2 a
   second after 5 s without input, and never for videos, games or anything
   fullscreen.
