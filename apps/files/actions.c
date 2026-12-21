@@ -724,12 +724,13 @@ static void remove_selected(bool for_good) {
 	}
 	if (for_good || view->folder.trash) {
 		char *text = NULL;
-		if (count == 1) {
+		int made = count == 1 ?
 			asprintf(&text, "Are you sure that you want to permanently delete \"%s\"?\nIf you delete an "
-				"item, it will be permanently lost.", view->folder.entries[indexes[0]].name);
-		} else {
+				"item, it will be permanently lost.", view->folder.entries[indexes[0]].name) :
 			asprintf(&text, "Are you sure that you want to permanently delete the %zu selected "
 				"items?\nIf you delete them, they will be permanently lost.", count);
+		if (made < 0) {
+			text = NULL; /* left undefined by a failed asprintf() */
 		}
 		confirm("Delete Permanently", text != NULL ? text : "", "Delete", steps, count);
 		free(text);
@@ -994,8 +995,10 @@ static void properties(void) {
 		}
 		char size[32];
 		size_format(size, sizeof(size), total);
-		asprintf(&text, "%ld items selected\nTotal size of the files: %s\nLocation: %s", selected_count, size,
-			view->folder.trash ? "Trash" : view->folder.path);
+		if (asprintf(&text, "%ld items selected\nTotal size of the files: %s\nLocation: %s", selected_count,
+				size, view->folder.trash ? "Trash" : view->folder.path) < 0) {
+			text = NULL;
+		}
 		title = strdup("Properties");
 	} else {
 		/* One entry, or the folder shown. */
@@ -1033,11 +1036,13 @@ static void properties(void) {
 			size_format(amount, sizeof(amount), (off_t)((unsigned long long)fs.f_bavail * fs.f_frsize));
 			snprintf(free_text, sizeof(free_text), "\nFree space: %s", amount);
 		}
-		asprintf(&text, "Kind: %s%s%s\nLocation: %s\nSize: %s\nModified: %s\nAccessed: %s\nPermissions: %s (%04o)\n"
-			"Owner: %s    Group: %s%s", kind, link[0] != '\0' ? "\nLink target: " : "", link, folder, size, modified,
-			accessed, permissions_text(info.st_mode, mode), (unsigned)(info.st_mode & 07777),
-			user != NULL ? user->pw_name : "?", group != NULL ? group->gr_name : "?", free_text);
-		asprintf(&title, "%s", name);
+		if (asprintf(&text, "Kind: %s%s%s\nLocation: %s\nSize: %s\nModified: %s\nAccessed: %s\nPermissions: %s (%04o)\n"
+				"Owner: %s    Group: %s%s", kind, link[0] != '\0' ? "\nLink target: " : "", link, folder, size,
+				modified, accessed, permissions_text(info.st_mode, mode), (unsigned)(info.st_mode & 07777),
+				user != NULL ? user->pw_name : "?", group != NULL ? group->gr_name : "?", free_text) < 0) {
+			text = NULL;
+		}
+		title = strdup(name);
 		free(folder);
 		free(path);
 	}

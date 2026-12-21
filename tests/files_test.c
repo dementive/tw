@@ -147,9 +147,9 @@ static void folders(void) {
 	snprintf(path, sizeof(path), "%s/b.txt", root);
 	char link[512];
 	snprintf(link, sizeof(link), "%s/link", root);
-	symlink(path, link);
+	CHECK(symlink(path, link) == 0);
 	snprintf(link, sizeof(link), "%s/broken", root);
-	symlink("/nowhere/at/all", link);
+	CHECK(symlink("/nowhere/at/all", link) == 0);
 
 	struct folder folder;
 	CHECK(folder_read(&folder, root, false));
@@ -304,12 +304,12 @@ static void trash(void) {
 	mkdir(path, 0755);
 	touch(dir, "folder/inside", "x");
 	snprintf(other, sizeof(other), "%s/folder/loop", dir);
-	symlink(dir, other);
+	CHECK(symlink(dir, other) == 0);
 	CHECK(trash_put(path, &stored, NULL, 1700000002));
 	CHECK(!exists(path));
 	free(stored);
 	snprintf(other, sizeof(other), "%s/link", dir);
-	symlink("/nowhere/at/all", other);
+	CHECK(symlink("/nowhere/at/all", other) == 0);
 	CHECK(trash_put(other, &stored, NULL, 1700000003));
 	free(stored);
 	CHECK(!trash_put(other, &stored, NULL, 1700000004) && stored == NULL); /* gone */
@@ -634,7 +634,7 @@ static void jobs(void) {
 	mkdir(c, 0700);
 	touch(tree, "sub/deep", "deep");
 	snprintf(c, sizeof(c), "%s/link", tree);
-	symlink("f1", c);
+	CHECK(symlink("f1", c) == 0);
 	snprintf(tree_copy, sizeof(tree_copy), "%s/tree", b);
 	run(one(STEP_COPY, tree, tree_copy), 1);
 	snprintf(c, sizeof(c), "%s/sub/deep", tree_copy);
@@ -805,7 +805,7 @@ static void jobs(void) {
 	/* Into itself by another name, through a link: refused too. */
 	char alias[1100];
 	snprintf(alias, sizeof(alias), "%s/alias", a);
-	symlink("x", alias);
+	CHECK(symlink("x", alias) == 0);
 	snprintf(c, sizeof(c), "%s/alias/deeper", a);
 	run(one(STEP_COPY, nest, c), 1);
 	CHECK(errors == 1 && !exists(c));
