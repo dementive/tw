@@ -152,7 +152,9 @@ it back unasked.
 
 **Stay out of the pixel business.** tw draws nothing around windows: no
 borders, blur, shadows, rounded corners or text. They need custom shaders
-or a font stack, and they defeat direct scanout.
+or a font stack, and they defeat direct scanout. The one exception, which
+the owner asked for, is in the overview, where no window is scanned out: flat
+rectangles that frame the selected window and shade the others.
 
 **Keep everything else out of process.** X11 apps go through
 xwayland-satellite, bars and launchers are layer-shell clients,
@@ -205,8 +207,9 @@ one of the owner's laptops goes in that laptop's file, `docs/g533zw.md` or
 They are the only user, on CachyOS, and move tw between their own
 machines. What they have decided, so that it is not put to them again:
 
-- No bar, no window borders or other focus markers, no night light, no
-  tray, no floating-window controls. Configuration stays compile-time.
+- No bar, no window borders or other focus markers (but for the overview's
+  frame and shade), no night light, no tray, no floating-window controls.
+  Configuration stays compile-time.
 - No notification daemon but `tw-notify`, no launcher but `tw-launch`
   (they want tw's own small programs in `apps/` over outside ones); no
   clipboard helper; no

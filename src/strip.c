@@ -779,6 +779,94 @@ static void overview_backdrop(struct tw_output *output, const struct wlr_box *fu
 	overview_fade_apply(output);
 }
 
+static void overview_outline_destroy(struct tw_server *server) {
+	if (server->overview_outline == NULL) {
+		return;
+	}
+	wlr_scene_node_destroy(&server->overview_outline->node);
+	server->overview_outline = NULL;
+	memset(server->overview_edges, 0, sizeof(server->overview_edges));
+}
+
+/* Frames `box`, on the outside, `width` wide; nothing if `box` is NULL. */
+static void overview_outline(struct tw_server *server, const struct wlr_box *box,
+		int width) {
+	if (box == NULL || width <= 0 || overview_outline_color[3] <= 0) {
+		if (server->overview_outline != NULL) {
+			wlr_scene_node_set_enabled(&server->overview_outline->node, false);
+		}
+		return;
+	}
+	if (server->overview_outline == NULL) {
+		/* Among the dialogs: above every card, under the bars. */
+		server->overview_outline = wlr_scene_tree_create(server->float_tree);
+		if (server->overview_outline == NULL) {
+			return;
+		}
+		for (size_t i = 0; i < LENGTH(server->overview_edges); i++) {
+			server->overview_edges[i] = wlr_scene_rect_create(
+				server->overview_outline, 0, 0, overview_outline_color);
+			if (server->overview_edges[i] == NULL) {
+				overview_outline_destroy(server);
+				return;
+			}
+		}
+	}
+	const struct wlr_box edges[] = {
+		{box->x - width, box->y - width, box->width + 2 * width, width},
+		{box->x - width, box->y + box->height, box->width + 2 * width, width},
+		{box->x - width, box->y, width, box->height},
+		{box->x + box->width, box->y, width, box->height},
+	};
+	for (size_t i = 0; i < LENGTH(edges); i++) {
+		struct wlr_scene_rect *rect = server->overview_edges[i];
+		wlr_scene_rect_set_size(rect, edges[i].width, edges[i].height);
+		wlr_scene_node_set_position(&rect->node, edges[i].x, edges[i].y);
+	}
+	wlr_scene_node_set_enabled(&server->overview_outline->node, true);
+	wlr_scene_node_raise_to_top(&server->overview_outline->node);
+}
+
+/*
+ * Shows which window is selected in the overview: the focused one of the
+ * active workspace, where Return goes, or the one being carried. It is framed
+ * and every other window is shaded. A selected workspace with no windows has
+ * its row framed instead.
+ */
+static void overview_mark(struct tw_server *server) {
+	if (!server->overview_open) {
+		return;
+	}
+	struct tw_workspace *active = server->active;
+	struct tw_window *selected = server->overview_dragging ?
+		server->overview_drag : active->focused;
+	struct tw_window *window;
+	wl_list_for_each(window, &server->overviewed, overview_link) {
+		window_overview_dim(window,
+			window != selected && !overview_drags(server, window));
+	}
+
+	struct overview_layout layout;
+	struct wlr_box area, full, cell;
+	const struct wlr_box *box = NULL;
+	int width = 0;
+	if (overview_layout_make(active->desk->output, &area, &full, &layout)) {
+		/* Never over a neighbour: the gap shrinks with the zoom. */
+		int room = (int)(layout.space * layout.zoom);
+		room = room > 1 ? room : 1;
+		width = overview_outline_width < room ? overview_outline_width : room;
+		size_t index = workspace_index(active);
+		if (selected != NULL) {
+			box = selected->overviewed ? &selected->overview_box : NULL;
+		} else if (index < TW_WORKSPACES && index == active->desk->shown) {
+			cell = (struct wlr_box){layout.cells[index].x, layout.cells[index].y,
+				layout.cells[index].width, layout.cells[index].height};
+			box = &cell;
+		}
+	}
+	overview_outline(server, box, width);
+}
+
 /* Scrolls a workspace's view just far enough to show the focused column
  * completely. A column that a rule asked to have centred (`centre`) is
  * centred instead, once, as Mod+C would: the first arrange that has an output
@@ -905,6 +993,7 @@ void strip_arrange(struct tw_server *server) {
 			}
 		}
 	}
+	overview_mark(server);
 	windows_moved(server);
 }
 
@@ -1106,10 +1195,10 @@ void strip_swipe_end(struct tw_server *server, bool cancelled, uint32_t time_mse
 /* --- Focus ------------------------------------------------------------------ */
 
 void focus_update(struct tw_server *server) {
-	/* The active window is the focused one of the active workspace. tw
-	 * draws nothing to mark it: its client is told, and shows it in its own
-	 * way (a text cursor, a brighter title). It stays the active window
-	 * while a layer surface borrows the keyboard. */
+	/* The active window is the focused one of the active workspace. Outside
+	 * the overview tw draws nothing to mark it: its client is told, and
+	 * shows it in its own way (a text cursor, a brighter title). It stays
+	 * the active window while a layer surface borrows the keyboard. */
 	struct tw_window *window = active_workspace(server)->focused;
 	if (server->focused != window) {
 		if (server->focused != NULL) {
@@ -1124,6 +1213,10 @@ void focus_update(struct tw_server *server) {
 			wlr_xdg_toplevel_set_activated(window->xdg_toplevel, true);
 		}
 	}
+
+	/* The overview's mark follows, also where nothing is arranged: the
+	 * pointer moved to another monitor. */
+	overview_mark(server);
 
 	/* Keyboard: the lock screen if locked, else a layer surface that asked
 	 * for it (a launcher), else nothing while the overview is open (it owns
@@ -2017,6 +2110,7 @@ void overview_drag_update(struct tw_server *server) {
 			overview_drag_shift(member, dx, dy);
 		}
 	}
+	overview_mark(server);
 }
 
 void overview_drag_end(struct tw_server *server, double lx, double ly) {
@@ -2131,6 +2225,7 @@ static void overview_close(struct tw_server *server, bool back) {
 	wl_list_for_each_safe(window, tmp, &server->overviewed, overview_link) {
 		window_unscale(window);
 	}
+	overview_outline_destroy(server);
 	if (back) {
 		overview_go_back(server);
 	}

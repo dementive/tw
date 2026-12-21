@@ -392,10 +392,33 @@ void window_unscale(struct tw_window *window) {
 		wl_list_remove(&entry->link);
 		free(entry);
 	}
+	window_overview_dim(window, false);
 	wl_list_remove(&window->overview_link);
 	window->overviewed = false;
 	window->overview_raised = false;
 	window_restack(window);
+}
+
+void window_overview_dim(struct tw_window *window, bool dimmed) {
+	if (!dimmed || overview_dim_color[3] <= 0) {
+		if (window->overview_dim != NULL) {
+			wlr_scene_node_destroy(&window->overview_dim->node);
+			window->overview_dim = NULL;
+		}
+		return;
+	}
+	/* In the window's own tree, above its surfaces, so that it goes where
+	 * the window goes; the walk that scales them does not reach it. */
+	if (window->overview_dim == NULL) {
+		window->overview_dim = wlr_scene_rect_create(window->scene_tree,
+			window->overview_box.width, window->overview_box.height,
+			overview_dim_color);
+		if (window->overview_dim == NULL) {
+			return;
+		}
+	}
+	wlr_scene_rect_set_size(window->overview_dim, window->overview_box.width,
+		window->overview_box.height);
 }
 
 void window_overview_raise(struct tw_window *window, bool raised) {

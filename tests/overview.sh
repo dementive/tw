@@ -399,9 +399,11 @@ stop_tw
 
 # --- What is drawn ------------------------------------------------------------
 # The tests above find cards where tw says they are. These look at the screen:
-# a fullscreen window covers its own card and nothing else.
+# a fullscreen window covers its own card and nothing else, and the selected
+# window is framed while the others are shaded.
 # pixel <x> <y> <rrggbb> <what>: what the screen shows there, looked at again
-# until it does: a picture may be of the frame before.
+# until it does: a picture may be of the frame before. A blended colour may be
+# rounded either way.
 grab() { # <x> <y>: sets got
 	XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 "$capture_bin" screen HEADLESS-1 \
 		"$1" "$2" >"$run_dir/pixel.log" 2>&1 &
@@ -411,10 +413,16 @@ grab() { # <x> <y>: sets got
 	kill "$pixel_pid" 2>/dev/null || true
 	wait "$pixel_pid" 2>/dev/null || true
 }
+near() { # <rrggbb> <rrggbb>
+	for bits in 16 8 0; do
+		off=$(((0x$1 >> bits & 255) - (0x$2 >> bits & 255)))
+		[ "${off#-}" -le 2 ] || return 1
+	done
+}
 pixel() {
 	looks=0
 	grab "$1" "$2"
-	while [ "$got" != "$3" ]; do
+	while ! near "$got" "$3"; do
 		looks=$((looks + 1))
 		[ "$looks" -le 200 ] || fail "$4: $got at $1,$2, not $3"
 		sleep 0.05
@@ -439,12 +447,18 @@ expect_state red "$on" "back on workspace 1"
 press super+o
 expect_keyboard red leave "Mod+O to look at the cards"
 # red 214 to 777 and green 784 to 1066, 30 to 347 down; blue 214 to 496, 373
-# to 690 down.
+# to 690 down. The first is selected: framed, 4 pixels wide, and the others
+# shaded.
+frame=80bfff
 pixel 400 200 ff0000 "the fullscreen window"
-pixel 900 200 00ff00 "the column beside it"
-pixel 780 200 000000 "the gap between them"
+pixel 900 200 008c00 "the column beside it, shaded"
+pixel 212 200 $frame "the frame left of the selected window"
+pixel 779 200 $frame "the frame right of it"
+pixel 400 28 $frame "the frame above it"
+pixel 400 349 $frame "the frame below it"
+pixel 782 200 000000 "the gap between them"
 pixel 400 360 000000 "the gap between the rows"
-pixel 400 500 0000ff "the other workspace's row"
+pixel 400 500 00008c "the other workspace's row, shaded"
 pixel 600 500 000000 "beside the other workspace's row"
 pixel 100 200 000000 "beside the fullscreen window"
 
@@ -453,8 +467,37 @@ press super+o
 expect_keyboard red enter "Mod+O to close it"
 press super+o
 expect_keyboard red leave "Mod+O to open it again"
-pixel 780 200 000000 "the gap between them, the second time"
+pixel 782 200 000000 "the gap between them, the second time"
 pixel 600 500 000000 "beside the other workspace's row, the second time"
+
+# The frame and the shade follow the selection, along a row and down to the next.
+press Right
+pixel 900 200 00ff00 "the column Right selected"
+pixel 400 200 8c0000 "the window it left, shaded"
+pixel 1068 200 $frame "the frame right of the second column"
+pixel 212 200 000000 "no frame left of the first"
+press Down
+pixel 400 500 0000ff "the window Down selected"
+pixel 900 200 008c00 "the column it left, shaded"
+pixel 212 500 $frame "the frame left of it"
+# An empty workspace has no window to mark: its row is framed. There are three
+# rows now, so all are smaller; the blank one is 360 to 545, 482 to 690.
+press super+Page_Down
+pixel 358 580 $frame "the frame left of the empty row"
+pixel 450 580 000000 "the empty row"
+press super+Page_Up super+Page_Up
+pixel 900 200 00ff00 "back where Right left workspace 1"
+
+# Closed, nothing stays shaded: the fullscreen window was, with the column
+# beside it selected.
+pixel 400 200 8c0000 "the first window, shaded"
+press Return
+press super+j
+expect_state red "$on" "the fullscreen window focused again"
+pixel 400 200 ff0000 "no shade after closing"
+press super+o
+expect_keyboard red leave "Mod+O to open it for the drag"
+pixel 400 200 ff0000 "the fullscreen window selected"
 
 # A window carried as others open is drawn at the new zoom, not left at the
 # size it was picked up at.

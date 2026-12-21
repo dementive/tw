@@ -399,9 +399,8 @@ window at the size it really has (`workspace_explode()`). So a fullscreen
 window is drawn as big as its output beside the other columns, not over them,
 and columns that are scrolled out of view are there. A workspace with no
 windows is not shown unless it is the one the monitor shows, which then has
-a blank row the size of a window, and the scratchpad never is. Nothing is
-drawn around the windows: they sit on the dimmed background, and the
-workspaces are one row each, workspace order from the top, with
+a blank row the size of a window, and the scratchpad never is. The windows
+sit on the dimmed background, and the workspaces are one row each, workspace order from the top, with
 `overview_card_spacing` times `overview_gap` between rows. They are laid out
 by `tw_overview_pack()` (pure, unit tested): all at one zoom, the largest up
 to `overview_zoom` (0.5) at which every row fits the monitor, the rows
@@ -414,14 +413,27 @@ they keep the size they have in the workspace. `window_scale()` moves each
 window's scene tree into its place and scales every node and buffer under it,
 and `window_unscale()` puts them back.
 
+The selected window, the focused one of the active workspace (where Return
+goes), is the one thing marked. A client's own sign that it is activated
+cannot be seen at this size, so tw draws one here, the only place it draws
+anything on or around a window: a frame in the gap around the selected one
+and a shade over every other, on all monitors (`overview_mark()`). The frame
+alone was not enough between dark windows, and the shade alone hardly shows
+on them. A selected workspace with no windows has its blank row framed, and
+while a window is carried it is the one framed, its column left unshaded. The
+frame is four flat rectangles in one tree above the cards, the shade one
+rectangle in each window's own tree (`window_overview_dim()`), so it goes
+where the window goes. Both exist only while the overview is open, and appear
+at once, as the cards do.
+
 wlroots' scene has no per-node scale, but a buffer can be drawn at another
 destination size, so that is what a card is: for every buffer in a window's
 surface tree, `dest_size = size * zoom`, and for every node its position
 scaled. wlroots resets a surface buffer's destination on each client commit
 and moves subsurface nodes back, so the unscaled values are kept in
 `window->overview_nodes` and re-applied before every frame
-(`window_scale_apply()`). No texture is made. tw draws one dim rectangle per
-output (`overview_backdrop_color`) in its own scene layer under all windows,
+(`window_scale_apply()`). No texture is made. Behind the cards is one dim
+rectangle per output (`overview_backdrop_color`) in its own scene layer under all windows,
 so the wallpaper and bottom layers dim while top and overlay layers stay
 above. It is made when the overview opens and destroyed when it closes.
 
@@ -481,7 +493,8 @@ differ only while a dialog is focused. Focus has two parts, both derived by
 `focus_update()`:
 
 - the active window: the focused window of the active workspace. Its client
-  is told it is activated, and tw draws nothing to mark it;
+  is told it is activated, and outside the overview tw draws nothing to mark
+  it;
 - the keyboard, which goes to the lock screen if locked, else to a layer
   surface that asked for exclusive focus (a launcher), else nowhere while
   the overview is open, else to the active window.

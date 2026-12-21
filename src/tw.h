@@ -239,6 +239,8 @@ struct tw_window {
 	double overview_zoom;
 	struct wl_list overview_nodes; /* tw_overview_node.link */
 	struct wl_list overview_link;  /* tw_server.overviewed */
+	/* The shade over it while another window is selected; NULL if not. */
+	struct wlr_scene_rect *overview_dim;
 
 	/* Its entry in the list of windows other programs see, which a screen
 	 * recorder offers to choose from (ext-foreign-toplevel-list); NULL
@@ -403,6 +405,11 @@ struct tw_server {
 	int overview_scroll_sum[2];
 	/* Every window whose buffers are scaled for the overview (window.c). */
 	struct wl_list overviewed; /* tw_window.overview_link */
+	/* The frame around the selected window, or around the empty row that is
+	 * selected: top, bottom, left, right. NULL while the overview is closed
+	 * (strip.c, overview_mark()). */
+	struct wlr_scene_tree *overview_outline;
+	struct wlr_scene_rect *overview_edges[4];
 	/* A key an overview toggle was pressed with: its repeats are swallowed
 	 * until it comes up, so holding O does not toggle and holding Return
 	 * does not type into the window that gets the keyboard back. */
@@ -799,11 +806,14 @@ void windows_capture_stop(struct tw_server *server);
  * buffer's destination size. window_unscale() puts the nodes and buffers back.
  * window_show_overview() draws a window in the overview but leaves its menus
  * out, and keeps a frozen (suspended) workspace's last frame on screen.
+ * window_overview_dim() shades a window over its box, or takes the shade away;
+ * window_unscale() does that too.
  */
 void window_scale(struct tw_window *window, const struct wlr_box *box, double zoom);
 void window_scale_apply(struct tw_window *window);
 void window_unscale(struct tw_window *window);
 void window_show_overview(struct tw_window *window, bool on_screen, bool wanted);
+void window_overview_dim(struct tw_window *window, bool dimmed);
 /* Draws the window above the other overview cards while it is carried. */
 void window_overview_raise(struct tw_window *window, bool raised);
 

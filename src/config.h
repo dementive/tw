@@ -115,24 +115,31 @@ static const int monitor_wait_seconds = 5;
  * is exploded: every monitor shows the workspaces of its own desk that have
  * windows, each one's windows side by side, a column after another with a gap
  * between them, a fullscreen window at its own size and not over the rest.
- * Nothing is drawn around them: the windows sit on the dimmed background,
- * and the workspaces are told apart by the space between them, which is
- * overview_card_spacing times the space between windows. That space,
- * overview_gap, is a fraction of the monitor's height before the zoom. The
- * workspaces are one row each, from the top, all at one zoom, the largest up
+ * The windows sit on the dimmed background, and the workspaces are told apart
+ * by the space between them, which is overview_card_spacing times the space
+ * between windows. That space, overview_gap, is a fraction of the monitor's
+ * height before the zoom. The workspaces are one row each, from the top, all
+ * at one zoom, the largest up
  * to overview_zoom at which they all fit. It is a view: clients keep their
  * sizes and are not configured. The shown workspace of each monitor keeps
  * drawing; the others stay suspended and show their last frame.
  * overview_backdrop_color is drawn
  * behind the windows (premultiplied, as wlroots takes it; alpha 0 draws
- * nothing). The hot corner does not open it while a fullscreen window is
- * showing on any monitor; Mod+O still works there.
+ * nothing). The selected window, the one Return goes to, is framed in
+ * overview_outline_color, overview_outline_width pixels wide (less if the gap
+ * between windows is narrower), and every other window is covered with
+ * overview_dim_color; alpha 0 draws no frame, or no dim. The hot corner does
+ * not open it while a fullscreen window is showing on any monitor; Mod+O
+ * still works there.
  */
 static const bool overview_hot_corner = true;
 static const struct tw_fraction overview_zoom = {1, 2};
 static const struct tw_fraction overview_gap = {1, 48};
 static const int overview_card_spacing = 4;
 static const float overview_backdrop_color[4] = {0.0f, 0.0f, 0.0f, 0.55f};
+static const float overview_outline_color[4] = {0.5f, 0.75f, 1.0f, 1.0f};
+static const int overview_outline_width = 4;
+static const float overview_dim_color[4] = {0.0f, 0.0f, 0.0f, 0.45f};
 /* How far a press must move to carry a window instead of clicking it. */
 static const int overview_drag_threshold = 8;
 
