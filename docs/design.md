@@ -1745,8 +1745,10 @@ overwrites). Leaving with changes asks (S saves, D throws them away, Esc goes
 on). While there are changes the title has a bullet, tw-files does not close
 the viewer when a click lands elsewhere, closing the window asks the same
 question (over Quick Look too: the viewer asks, and tw-files stays), and **if
-the viewer ends all the same (tw or tw-files gone) the text is written to
-`$XDG_STATE_HOME/tw-view/recovered/<name>.<time>`**, so nothing typed is lost.
+the viewer ends all the same (tw or tw-files gone, or it is told to with TERM,
+HUP or INT, as at poweroff or when its terminal is closed) the text is written
+to `$XDG_STATE_HOME/tw-view/recovered/<name>.<time>`**, so nothing typed is
+lost. A second such signal kills a viewer that is stuck.
 Not done: a second caret, a split, line wrap while editing a very long line
 (a line over 64 KB is refused), tab stops of other widths, spelling, anything
 that needs to know the language beyond its colours: the buffer is shared
@@ -1756,7 +1758,9 @@ code, and a `tw-edit` for those would be a front end on it.
 small, knows CommonMark with tables, task lists, strikethrough and
 autolinks, and is built into the viewer from a pinned source,
 `subprojects/md4c.wrap`). A `.md` file up to `md_max` (2 MB) opens
-as a page, not as source: `s` goes between them, `e` edits the source (the page
+as a page, not as source (but not one of more than half a million blocks,
+which md4c makes of a small crafted table, giving every row every column; one
+being edited on its page that outgrows that goes to the source): `s` goes between them, `e` edits the source (the page
 comes back, at the line the caret was on, when the editing ends). `markdown.c`
 turns the text into blocks and runs of styled text (no Wayland: `tests/view_test.c`
 runs it with a font of one width) and sets them out for a column of the width
@@ -1887,7 +1891,8 @@ a core in the viewer's thread, the decoders' threads on top.
 **3D meshes** (`model.c`, `mesh.c`, `raster.c`). STL (binary and text), OBJ
 (quads and polygons as fans, negative indices, normals, `mtllib` colours,
 vertex colours), PLY (text and binary of both byte orders, vertex colours,
-and a cloud of points when there are no faces) and glTF and GLB (an own JSON
+and a cloud of points when there are no faces; one that is cut off shows what
+is there and says so) and glTF and GLB (an own JSON
 reader, accessors with strides, normalised and integer types, buffers in the
 file, in a data URI or beside it, the node hierarchy's matrices or
 translation, rotation and scale, base colours; no textures, animation or

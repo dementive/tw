@@ -228,11 +228,16 @@ static void model_draw(void *state, int width, int height) {
 	size_t total = m->mesh.triangles > 0 ? m->mesh.triangles : m->mesh.points;
 	size_t step = careful ? 1 : MAX(1, total / model_moving_triangles);
 	uint32_t *pixels = canvas->pixels;
-	if (canvas->width == ui_width_px() && area_h <= canvas->height) {
+	/* (A window lower than the status line has no room for the model.) */
+	if (canvas->width == ui_width_px() && area_h > 0 && area_h <= canvas->height) {
 		if (careful && total <= model_smooth_triangles) {
 			mesh_render_smooth(&m->mesh, &m->camera, &m->options, pixels, canvas->width, area_h);
 		} else {
 			mesh_render(&m->mesh, &m->camera, &m->options, pixels, canvas->width, area_h, step);
+		}
+		if (careful) {
+			/* A still model is not drawn again: the buffers, many times the picture's size, go. */
+			mesh_render_release();
 		}
 	}
 	char status[300], size[3][24];

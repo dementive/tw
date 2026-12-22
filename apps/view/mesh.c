@@ -577,7 +577,7 @@ static bool ply_load(const char *path, struct soup *soup, struct meshdata *mesh,
 				fail(error, error_length, "Out of memory");
 				goto out;
 			}
-			vertex_count = element->count;
+			vertex_count = 0; /* as many as are read */
 		}
 		for (size_t i = 0; i < element->count && !reader.failed; i++) {
 			float xyz[3] = {0, 0, 0}, rgb[3] = {-1, -1, -1};
@@ -614,9 +614,10 @@ static bool ply_load(const char *path, struct soup *soup, struct meshdata *mesh,
 					}
 				}
 			}
-			if (is_vertex && vertices != NULL) {
+			if (is_vertex && vertices != NULL && !reader.failed) {
 				memcpy(vertices + i * 3, xyz, sizeof(xyz));
 				vertex_colours[i] = rgb[0] >= 0 ? pack(rgb[0], rgb[1], rgb[2]) : 0;
+				vertex_count = i + 1;
 			} else if (is_face && vertices != NULL) {
 				for (int k = 1; k + 1 < face_corners; k++) {
 					int ids[3] = {0, k, k + 1};
@@ -639,6 +640,7 @@ static bool ply_load(const char *path, struct soup *soup, struct meshdata *mesh,
 			}
 		}
 	}
+	soup->truncated = soup->truncated || reader.failed; /* the file ends before what it says it holds */
 	if (soup->count == 0 && vertex_count > 0 && vertices != NULL) {
 		/* No faces: a cloud of points. */
 		mesh->points = vertex_count;

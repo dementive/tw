@@ -166,12 +166,14 @@ bool exif_parse_block(const unsigned char *block, size_t size, struct exif *out)
 void exif_describe(const struct exif *exif, char *out, size_t length) {
 	size_t used = 0;
 	out[0] = '\0';
-#define ADD(...) \
+/* Appends while there is room: a crafted file's numbers can be any length. */
+#define APPEND(to, size, at, ...) \
 	do { \
-		if (used < length) { \
-			used += (size_t)snprintf(out + used, length - used, __VA_ARGS__); \
+		if (at < size) { \
+			at += (size_t)snprintf(to + at, size - at, __VA_ARGS__); \
 		} \
 	} while (0)
+#define ADD(...) APPEND(out, length, used, __VA_ARGS__)
 	if (exif->make[0] != '\0' || exif->model[0] != '\0') {
 		/* The model often begins with the make. */
 		bool repeats = exif->make[0] != '\0' && strncmp(exif->model, exif->make, strlen(exif->make)) == 0;
@@ -186,23 +188,24 @@ void exif_describe(const struct exif *exif, char *out, size_t length) {
 	char shot[128] = "";
 	size_t n = 0;
 	if (exif->focal > 0) {
-		n += (size_t)snprintf(shot + n, sizeof(shot) - n, "%.0f mm  ", exif->focal);
+		APPEND(shot, sizeof(shot), n, "%.0f mm  ", exif->focal);
 	}
 	if (exif->aperture > 0) {
-		n += (size_t)snprintf(shot + n, sizeof(shot) - n, "f/%.1f  ", exif->aperture);
+		APPEND(shot, sizeof(shot), n, "f/%.1f  ", exif->aperture);
 	}
 	if (exif->exposure > 0) {
 		if (exif->exposure < 1) {
-			n += (size_t)snprintf(shot + n, sizeof(shot) - n, "1/%.0f s  ", 1 / exif->exposure);
+			APPEND(shot, sizeof(shot), n, "1/%.0f s  ", 1 / exif->exposure);
 		} else {
-			n += (size_t)snprintf(shot + n, sizeof(shot) - n, "%.1f s  ", exif->exposure);
+			APPEND(shot, sizeof(shot), n, "%.1f s  ", exif->exposure);
 		}
 	}
 	if (exif->iso > 0) {
-		n += (size_t)snprintf(shot + n, sizeof(shot) - n, "ISO %d", exif->iso);
+		APPEND(shot, sizeof(shot), n, "ISO %d", exif->iso);
 	}
 	if (n > 0) {
 		ADD("Exposure\t%s\n", shot);
 	}
 #undef ADD
+#undef APPEND
 }

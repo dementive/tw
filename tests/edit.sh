@@ -252,6 +252,7 @@ press Escape
 long=$dir/$(printf '%0251d' 0).txt
 printf 'long\n' >"$long"
 kill "$v_pid"
+wait "$v_pid" || fail "tw-view ended with status $? when told to" # (it writes to v.log until then)
 view v "$long"
 v_pid=$view_pid
 inode=$(stat -c %i "$long")
@@ -381,6 +382,18 @@ press Escape
 press q
 wait "$view_pid" 2>/dev/null || true
 
+# A page that the text has outgrown is not left as it was, saying nothing of what is typed: the source is shown.
+printf 'small\n' >"$m"
+view_md grown
+clip_beside bulk copy 'text/plain;charset=utf-8=@5000000'
+bulk_pid=$beside_pid
+expect_said bulk ready "another program to copy more than a page takes"
+at=$(mark grown)
+press ctrl+v
+expect_after grown "$at" "edit source" "the source to be shown when there can be no page"
+kill "$bulk_pid" "$view_pid" 2>/dev/null || true
+wait "$view_pid" 2>/dev/null || true
+
 # Markdown is edited on its page: every block as the page but the one the caret is in, which is its text. Up and
 # Down go by rows of the page, into the next block; a click puts the caret where it was clicked; Ctrl+P goes to the
 # source and back.
@@ -438,6 +451,23 @@ holds "$m" 'one\nx\n\ny\ntwo\n'
 press Escape
 press q
 wait "$view_pid" 2>/dev/null || true
+
+# Told to end (the machine powers off, its terminal is closed) with changes not saved, the viewer keeps them.
+for signal in TERM HUP; do
+	printf 'text\n' >"$dir/$signal.txt"
+	view "$signal" "$dir/$signal.txt"
+	at=$(mark "$signal")
+	press e
+	expect_after "$signal" "$at" "edit on" "e to edit before SIG$signal"
+	at=$(mark "$signal")
+	press x y z
+	expect_after "$signal" "$at" "draw 640x720" "the typing before SIG$signal to be shown"
+	sleep 0.3
+	kill -"$signal" "$view_pid"
+	wait "$view_pid" || fail "tw-view ended with status $? on SIG$signal"
+	grep -q xyz "$home/state/tw-view/recovered/$signal".txt.* || fail "what was typed is not kept on SIG$signal"
+	holds "$dir/$signal.txt" 'text\n'
+done
 
 # Should tw itself go with changes not saved, they are kept.
 printf 'text\n' >"$f"

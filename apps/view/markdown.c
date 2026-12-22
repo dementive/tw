@@ -33,6 +33,9 @@ struct reader {
 
 /* How deep quotes and lists may nest: md4c has no limit, and the layout recurses once per level. */
 enum { container_depth_max = 100 };
+/* How many blocks a page may have. md4c makes every cell of every row of a table, however short the row
+ * is in the file, so a small file can ask for any number of them. */
+enum { nodes_max = 1 << 19 };
 
 #define NO_SOURCE ((size_t)-1)
 
@@ -52,7 +55,8 @@ static bool grow(void **array, size_t *room, size_t count, size_t size) {
 
 static int node_new(struct reader *r, enum md_kind kind) {
 	struct md_doc *doc = r->doc;
-	if (!grow((void **)&doc->nodes, &doc->node_room, doc->node_count, sizeof(*doc->nodes))) {
+	if (doc->node_count >= nodes_max ||
+			!grow((void **)&doc->nodes, &doc->node_room, doc->node_count, sizeof(*doc->nodes))) {
 		r->failed = true;
 		return -1;
 	}
@@ -525,7 +529,8 @@ bool md_doc_read(struct md_doc *doc, const char *text, size_t length) {
 	}
 	/* The runs' texts now that the memory they are in has stopped moving. */
 	for (size_t i = 0; i < doc->run_count; i++) {
-		doc->runs[i].text = doc->arena + (size_t)(uintptr_t)doc->runs[i].text;
+		/* With no text in the document (an image with no description) there is no memory either. */
+		doc->runs[i].text = doc->arena != NULL ? doc->arena + (size_t)(uintptr_t)doc->runs[i].text : "";
 	}
 	sources_fill(doc);
 	return true;

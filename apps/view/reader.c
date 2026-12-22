@@ -29,6 +29,10 @@ bool reader_start(const char *path, void (*work)(const char *path, int socket), 
 	}
 	if (child == 0) {
 		prctl(PR_SET_PDEATHSIG, SIGKILL);
+		/* Not the viewer's handlers, which write to a pipe of the viewer's. */
+		signal(SIGTERM, SIG_DFL);
+		signal(SIGHUP, SIG_DFL);
+		signal(SIGINT, SIG_DFL);
 		/* It reads what anyone sends the viewer: no core file of it, and
 		 * nothing it starts (ffmpeg) gains privileges. */
 		prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);

@@ -483,6 +483,42 @@ void core_selected(size_t index) {
 	}
 }
 
+/* --- Told to end --------------------------------------------------------------------------------------------- */
+
+/* TERM, HUP and INT (the machine powers off, the terminal is closed) end the viewer the way closing it
+ * does, so that what was typed and not saved is kept (textedit.c). The handler writes to a pipe that
+ * the loop watches; a second signal of the same kind kills a viewer that is stuck. */
+static int signal_pipe[2];
+
+static void signalled(int number) {
+	(void)number;
+	int saved = errno;
+	if (write(signal_pipe[1], "", 1) != 1) {
+		/* full of the same news */
+	}
+	errno = saved;
+}
+
+/* Only the loop is left: core_quit() would have the file manager close Quick Look. */
+static void signal_arrived(void) {
+	if (embedded) {
+		running = false;
+	} else {
+		win_quit();
+	}
+}
+
+static void signals_watch(void) {
+	if (pipe2(signal_pipe, O_CLOEXEC | O_NONBLOCK) != 0) {
+		return;
+	}
+	const struct sigaction action = {.sa_handler = signalled, .sa_flags = SA_RESTART | SA_RESETHAND};
+	sigaction(SIGTERM, &action, NULL);
+	sigaction(SIGHUP, &action, NULL);
+	sigaction(SIGINT, &action, NULL);
+	core_watch(signal_pipe[0], signal_arrived);
+}
+
 /* --- Starting ------------------------------------------------------------------------------------------------ */
 
 /* `--thumbnail -s SIZE file out.png`, as a .thumbnailer runs it. */
@@ -540,6 +576,7 @@ int main(int argc, char **argv) {
 	}
 	signal(SIGPIPE, SIG_IGN);
 	core_init(embedded);
+	signals_watch();
 	font_open(font);
 	if (embedded) {
 		embedded_run();
@@ -567,8 +604,8 @@ int main(int argc, char **argv) {
 		if (!win_connect(&window_app)) {
 			return 1;
 		}
+		win_open(); /* before the file is opened, which titles the window */
 		core_files(paths, count, index);
-		win_open();
 		win_run();
 		core_exit(); /* the renderer may still have something of the window's to let go of */
 		win_disconnect();

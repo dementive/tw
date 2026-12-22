@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "say.h"
 #include "text_parts.h"
 
 /* --- Markdown: the page beside the text, and help with the writing --- */
@@ -125,11 +126,16 @@ void textmd_live_sync(struct text *t) {
 	if (t->preview_rev != buffer_revision(t->buf)) {
 		size_t length = buffer_length(t->buf);
 		char *text = length <= (size_t)md_max * 2 ? buffer_text(t->buf, 0, length) : NULL;
-		if (text != NULL) {
-			mdview_live_set(t->md, text, length, t->caret, t->anchor);
-			free(text);
-		}
+		bool made = text != NULL && mdview_live_set(t->md, text, length, t->caret, t->anchor);
+		free(text);
 		t->preview_rev = buffer_revision(t->buf);
+		if (!made) {
+			/* The source instead: a page left as it was would not show what is typed. */
+			t->source_mode = true;
+			mdview_live_off(t->md);
+			edit_notice(t, "Too much for a page: showing the source");
+			say("edit source");
+		}
 	} else {
 		mdview_live_set(t->md, NULL, 0, t->caret, t->anchor);
 	}

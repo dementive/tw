@@ -806,9 +806,11 @@ static void text_paint(void *state, int width, int height) {
 	int status_width = width;
 	t->last_width = width;
 	t->last_height = height;
+	if (text_live(t)) {
+		textmd_live_sync(t); /* which turns to the source if there can be no page */
+	}
 	bool split = text_preview_split(t);
 	if (text_live(t)) {
-		textmd_live_sync(t);
 		mdview_paint(t->md, 0, 0, width, height - status_height, text_font() * 100 / code_size);
 		if (t->reveal_pending) {
 			t->reveal_pending = false;

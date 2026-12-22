@@ -53,8 +53,9 @@ void mdview_reveal_source(struct mdview *view, size_t offset);
  * out, draws it with the caret and the selection, and answers where things are on it.
  */
 /* Gives the text (NULL if it is the same as the last time, `length` too), the caret and the other end of the
- * selection. Cheap when nothing but the caret inside its block moved. */
-void mdview_live_set(struct mdview *view, const char *text, size_t length, size_t caret, size_t anchor);
+ * selection. Cheap when nothing but the caret inside its block moved. False if no page can be made of the
+ * text (more blocks than a page may have, no memory): the one before stays. */
+bool mdview_live_set(struct mdview *view, const char *text, size_t length, size_t caret, size_t anchor);
 void mdview_live_off(struct mdview *view);
 /* The place in the text that a point in the window (logical pixels) is at. */
 size_t mdview_live_offset_at(struct mdview *view, int x, int y);

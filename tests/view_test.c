@@ -7,11 +7,13 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <math.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <stdbool.h>
 #include <unistd.h>
 
@@ -461,6 +463,11 @@ static void exif_tests(void) {
 		CHECK(exif_parse_block(heif, size + 4, &exif) && exif.orientation == 6);
 	}
 	struct exif exif;
+	/* Numbers as long as a crafted raw file can make them: cut, not written past (the sanitizer sees it). */
+	struct exif huge = {.focal = 1e38, .aperture = 1e38, .exposure = 1e-38, .iso = 100};
+	char cut_off[512];
+	exif_describe(&huge, cut_off, sizeof(cut_off));
+	CHECK(strncmp(cut_off, "Exposure\t", 9) == 0 && strlen(cut_off) < 150);
 	CHECK(!exif_parse((const unsigned char *)"not exif at all", 15, &exif));
 	CHECK(!exif_parse((const unsigned char *)"II", 2, &exif));
 	/* An orientation out of range is not one. */
@@ -540,6 +547,18 @@ static void pictures(void) {
 	CHECK(brightness(d.pixels[1 * 16 + 2]) > 190 && brightness(d.pixels[128 + 1 * 16 + 2]) < 60);
 	CHECK(d.delays_ms[0] == 100 && d.delays_ms[1] == 100);
 	decoded_free(&d);
+
+	/* An interlaced one, eight rows from black to white: each where it belongs. */
+	write_file(root, "lace.gif", fixture_interlaced_gif, sizeof(fixture_interlaced_gif));
+	snprintf(path, sizeof(path), "%s/lace.gif", root);
+	bool laced = decode_file(path, &d, error, sizeof(error));
+	CHECK(laced && d.width == 2 && d.height == 8);
+	for (int y = 1; laced && y < 8; y++) {
+		CHECK(brightness(d.pixels[y * 2]) > brightness(d.pixels[(y - 1) * 2]));
+	}
+	if (laced) {
+		decoded_free(&d);
+	}
 #endif
 
 #ifdef HAVE_JPEG
@@ -741,6 +760,18 @@ static void mesh_files(void) {
 	write_file(root, "c.ply", cloud, strlen(cloud));
 	snprintf(path, sizeof(path), "%s/c.ply", root);
 	CHECK(mesh_load(path, &mesh, error, sizeof(error)) && mesh.triangles == 0 && mesh.points == 3 && mesh.upper[2] == 3 && mesh.lower[1] == -2);
+	CHECK(!mesh.truncated);
+	mesh_free(&mesh);
+
+	/* Cut off, as half a download is: the points that are there, and no more, and it is said. */
+	static const char short_text[] = "ply\nformat ascii 1.0\nelement vertex 1000\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n1 2 3\n4 5";
+	write_file(root, "short.ply", short_text, strlen(short_text));
+	snprintf(path, sizeof(path), "%s/short.ply", root);
+	CHECK(mesh_load(path, &mesh, error, sizeof(error)) && mesh.points == 2 && mesh.truncated && mesh.upper[2] == 3 && mesh.lower[0] == 0);
+	mesh_free(&mesh);
+	static const char short_binary[] = "ply\nformat binary_little_endian 1.0\nelement vertex 1000\nproperty uchar x\nproperty uchar y\nproperty uchar z\nend_header\n\1\2\3\4\5\6\7";
+	write_file(root, "short.ply", short_binary, sizeof(short_binary) - 1);
+	CHECK(mesh_load(path, &mesh, error, sizeof(error)) && mesh.points == 2 && mesh.truncated && mesh.upper[2] == 6 && mesh.lower[0] == 1);
 	mesh_free(&mesh);
 
 	/* A header that says vertices twice (the sanitizer sees what is dropped),
@@ -1439,6 +1470,44 @@ static uint16_t style_at(const char *text, size_t at) {
 	return styles[at];
 }
 
+/* What a small file must not be able to do. */
+static void markdown_limits(void) {
+	struct md_doc doc;
+	/* An image with no description, and no other text in the document. */
+	CHECK(md_doc_read(&doc, "![](n)\n", 7));
+	CHECK(doc.run_count == 1 && doc.runs[0].text != NULL && doc.runs[0].length == 0);
+	struct md_metrics metrics = {.width64 = fake_width, .ascent = fake_ascent, .line_height = fake_height,
+		.text_size = 14, .code_size = 13, .width = 200};
+	struct md_page page;
+	CHECK(md_layout(&doc, &metrics, NULL, &page));
+	md_page_free(&page);
+	md_doc_free(&doc);
+
+	/* A table makes every cell of every row, however short the row is: more than a page may have is refused. */
+	enum { columns = 30, rows = 20000 };
+	char *table = malloc((size_t)columns * 8 + (size_t)rows * 3 + 16);
+	if (table == NULL) {
+		failures++;
+		return;
+	}
+	char *at = table;
+	for (int line = 0; line < 2; line++) {
+		*at++ = '|';
+		for (int i = 0; i < columns; i++) {
+			at = stpcpy(at, line == 0 ? "h|" : "-|");
+		}
+		*at++ = '\n';
+	}
+	char *head_end = at;
+	for (int i = 0; i < rows; i++) {
+		at = stpcpy(at, "a|\n");
+	}
+	CHECK(!md_doc_read(&doc, table, (size_t)(at - table)));
+	CHECK(md_doc_read(&doc, table, (size_t)(head_end - table) + 300));
+	md_doc_free(&doc);
+	free(table);
+}
+
 static void live_blocks(void) {
 	/* Which lines: a paragraph (lines joined), a heading alone, a blank line alone, a fence whole, a quote, a table. */
 	const char *doc = "para one\nstill one\n\n# Head\ntext after\n\n- a\n- b\n  more b\n- c\n\n> q1\n> q2\n\n```c\nint x;\n\nint y;\n```\n\n| h | i |\n| - | - |\n| 1 | 2 |\n\nend";
@@ -1460,6 +1529,17 @@ static void live_blocks(void) {
 	CHECK(region_is("a\n", 2, "", ML_PROSE));                                              /* the empty line after a final break */
 	CHECK(region_is("```\nopen", 6, "```\nopen", ML_MONO));                                /* a fence never closed */
 	CHECK(region_is("text\n- item\nmore text\n", 1, "text", ML_PROSE));                    /* a list ends a paragraph */
+	/* A fence indented, as in a list, is closed by one indented like it. */
+	const char *indented = "- item\n\n  ```\n  code\n  ```\n\nText\n";
+	CHECK(region_is(indented, strstr(indented, "code") - indented, "  ```\n  code\n  ```", ML_MONO));
+	CHECK(region_is(indented, strstr(indented, "Text") - indented, "Text", ML_PROSE));
+	/* So is one opened on the item's own line, however deep the item. */
+	const char *marked = "- ```\n  code\n  ```\n\nText\n";
+	CHECK(region_is(marked, strstr(marked, "code") - marked, "- ```\n  code\n  ```", ML_MONO));
+	CHECK(region_is(marked, strstr(marked, "Text") - marked, "Text", ML_PROSE));
+	const char *nested = "- a\n    1. ~~~\n       code\n       ~~~\n\nText\n";
+	CHECK(region_is(nested, strstr(nested, "code") - nested, "    1. ~~~\n       code\n       ~~~", ML_MONO));
+	CHECK(region_is(nested, strstr(nested, "Text") - nested, "Text", ML_PROSE));
 
 	/* Marks and words. */
 	const char *line = "## Head **bold** *it* `co*de*` [l](u) ~~s~~ \\* x";
@@ -1633,7 +1713,103 @@ static void reader_maps(void) {
 	close(pipes[1]);
 }
 
-int main(void) {
+/* --- The viewer as the file manager runs it ------------------------------------------------- */
+
+/* The next message from the viewer, its pictures handed straight back; 0 if it ended or said nothing for long. */
+static uint32_t viewer_hears(int socket) {
+	struct vp_msg message;
+	int fds[vp_fds_max], count;
+	struct pollfd wait = {socket, POLLIN, 0};
+	if (poll(&wait, 1, 20000) <= 0 || vp_recv(socket, &message, fds, &count) != 1) {
+		return 0;
+	}
+	for (int i = 0; i < count; i++) {
+		close(fds[i]);
+	}
+	if (message.type == VP_FRAME) {
+		struct vp_msg back = vp_make(VP_RELEASE, message.a, 0, 0, 0, 0);
+		vp_send(socket, &back, NULL, 0);
+	}
+	return message.type;
+}
+
+/* A view lower than the status line at its bottom has no room for a model, which is not drawn past its end. */
+static void low_view(const char *viewer) {
+	char root[] = "/tmp/tw-view-low.XXXXXX";
+	if (mkdtemp(root) == NULL) {
+		failures++;
+		return;
+	}
+	static const char triangle[] = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+	write_file(root, "t.obj", triangle, strlen(triangle));
+	char path[600];
+	snprintf(path, sizeof(path), "%s/t.obj", root);
+	int pair[2], log[2];
+	if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair) != 0 || pipe(log) != 0) {
+		failures++;
+		return;
+	}
+	pid_t pid = fork();
+	if (pid == 0) {
+		setenv("HOME", root, 1);
+		close(pair[0]); /* first: 3 may be one of these */
+		close(log[0]);
+		dup2(log[1], 2);
+		dup2(pair[1], 3);
+		execl(viewer, "tw-view", "-d", "--embed=3", (char *)NULL);
+		_exit(127);
+	}
+	close(pair[1]);
+	close(log[1]);
+	struct vp_msg size = vp_make(VP_SIZE, 800, 10, 120, 0, 0), files = vp_make(VP_FILES, 1, 0, 0, 0, 0);
+	int list = memfd_create("files", MFD_CLOEXEC);
+	CHECK(list >= 0 && write(list, path, strlen(path) + 1) == (ssize_t)strlen(path) + 1);
+	CHECK(vp_send(pair[0], &size, NULL, 0) && vp_send(pair[0], &files, &list, 1));
+	close(list);
+	/* Until the model has been read. */
+	char said[4096] = "";
+	size_t used = 0;
+	bool read_it = false;
+	while (!read_it) {
+		struct pollfd fds[2] = {{log[0], POLLIN, 0}, {pair[0], POLLIN, 0}};
+		if (poll(fds, 2, 20000) <= 0) {
+			break;
+		}
+		if (fds[0].revents != 0) {
+			ssize_t got = read(log[0], said + used, sizeof(said) - 1 - used);
+			if (got <= 0) {
+				break;
+			}
+			used += (size_t)got;
+			said[used] = '\0';
+			read_it = strstr(said, "model t.obj 1 ") != NULL;
+		} else if (viewer_hears(pair[0]) == 0) {
+			break;
+		}
+	}
+	CHECK(read_it);
+	/* New pictures: the frame after them is of the model. */
+	CHECK(vp_send(pair[0], &size, NULL, 0));
+	uint32_t heard;
+	while ((heard = viewer_hears(pair[0])) != 0 && heard != VP_BUFFERS) {
+	}
+	while (heard != 0 && (heard = viewer_hears(pair[0])) != 0 && heard != VP_FRAME) {
+	}
+	CHECK(heard == VP_FRAME);
+	if (heard != VP_FRAME) {
+		kill(pid, SIGKILL);
+	}
+	struct vp_msg end = vp_make(VP_CLOSE, 0, 0, 0, 0, 0);
+	vp_send(pair[0], &end, NULL, 0);
+	int status = 0;
+	CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+	close(pair[0]);
+	close(log[0]);
+	unlink(path);
+	rmdir(root);
+}
+
+int main(int argc, char **argv) {
 	reader_maps();
 	finding();
 	code();
@@ -1646,7 +1822,11 @@ int main(void) {
 	smoothing();
 	rasterizing();
 	drawings();
+	if (argc > 1) {
+		low_view(argv[1]);
+	}
 	markdown();
+	markdown_limits();
 	live_blocks();
 	if (failures == 0) {
 		puts("ok");

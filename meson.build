@@ -784,7 +784,7 @@ test('view-parts', executable(
 	c_args: view_args_modules,
 	dependencies: [libpng, libm, libdl, md4c] + view_codecs,
 	export_dynamic: true,
-), depends: view_modules)
+), args: tw_view.found() ? [tw_view] : [], depends: view_modules)
 
 # The text buffer of the viewer's editor: edits, undo, lines, line endings.
 test('buffer', executable(

@@ -8,23 +8,6 @@
 
 #include "decode_parts.h"
 
-/* The row of the picture that row `n` of an interlaced one is. */
-static int gif_row(int n, int height) {
-	int rows1 = (height + 7) / 8, rows2 = (height + 3) / 8, rows3 = (height + 1) / 4;
-	if (n < rows1) {
-		return n * 8;
-	}
-	n -= rows1;
-	if (n < rows2) {
-		return 4 + n * 8;
-	}
-	n -= rows2;
-	if (n < rows3) {
-		return 2 + n * 4;
-	}
-	return 1 + (n - rows3) * 2;
-}
-
 static bool decode_gif(const char *path, struct decoded *d, char *error, size_t error_length) {
 	int code = 0;
 	GifFileType *gif = DGifOpenFileName(path, &code);
@@ -68,9 +51,9 @@ static bool decode_gif(const char *path, struct decoded *d, char *error, size_t 
 		if (control.DisposalMode == DISPOSE_PREVIOUS) {
 			memcpy(saved, canvas, area * 4);
 		}
+		/* (DGifSlurp has put the rows of an interlaced picture in order.) */
 		for (int y = 0; y < ih && image->RasterBits != NULL && colours != NULL; y++) {
-			int row = image->ImageDesc.Interlace ? gif_row(y, ih) : y;
-			if (top + row < 0 || top + row >= h) {
+			if (top + y < 0 || top + y >= h) {
 				continue;
 			}
 			for (int x = 0; x < iw; x++) {
@@ -79,7 +62,7 @@ static bool decode_gif(const char *path, struct decoded *d, char *error, size_t 
 					continue;
 				}
 				GifColorType c = colours->Colors[index];
-				canvas[(size_t)(top + row) * (size_t)w + (size_t)(left + x)] = 0xffu << 24 | (uint32_t)c.Red << 16 | (uint32_t)c.Green << 8 | c.Blue;
+				canvas[(size_t)(top + y) * (size_t)w + (size_t)(left + x)] = 0xffu << 24 | (uint32_t)c.Red << 16 | (uint32_t)c.Green << 8 | c.Blue;
 			}
 		}
 		memcpy(d->pixels + (size_t)i * area, canvas, area * 4);

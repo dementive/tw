@@ -81,21 +81,30 @@ static bool is_quote(const char *text, struct line line) {
 	return at < line.end && text[at] == '>';
 }
 
-/* A list item's first line: its mark, a space (or the end of the line) after it. */
-static bool is_marker(const char *text, struct line line) {
+/* A list item's first line: its mark, a space (or the end of the line) after it. Where the mark ends, or 0. */
+static size_t is_marker(const char *text, struct line line) {
 	size_t at = line.start;
 	while (at < line.end && (text[at] == ' ' || text[at] == '\t')) {
 		at++;
 	}
 	if (at < line.end && (text[at] == '-' || text[at] == '*' || text[at] == '+')) {
-		return at + 1 == line.end || text[at + 1] == ' ';
+		return at + 1 == line.end || text[at + 1] == ' ' ? at + 1 : 0;
 	}
 	size_t digits = at;
 	while (digits < line.end && isdigit((unsigned char)text[digits]) && digits - at < 9) {
 		digits++;
 	}
 	return digits > at && digits < line.end && (text[digits] == '.' || text[digits] == ')') &&
-		(digits + 1 == line.end || text[digits + 1] == ' ');
+		(digits + 1 == line.end || text[digits + 1] == ' ') ? digits + 1 : 0;
+}
+
+/* Whether a line closes a fence of `length` of `mark` that was opened `column` into a list item (0 for
+ * one on its own line). */
+static bool closes_fence(const char *text, struct line line, size_t column, char mark, int length) {
+	line.start = skip_blanks(text, line, column);
+	char found;
+	int n = fence_of(text, line, &found);
+	return n >= length && found == mark && blank(text, (struct line){skip_blanks(text, line, 3) + (size_t)n, line.end});
 }
 
 static bool has_bar(const char *text, struct line line) {
@@ -143,18 +152,26 @@ bool md_region(const char *text, size_t length, size_t caret, size_t *start, siz
 	bool in_fence = false, was_close = false;
 	char fence_mark = 0;
 	int fence_length = 0;
-	size_t fence_start = 0;
+	size_t fence_start = 0, fence_column = 0;
 	for (size_t at = 0;;) {
 		struct line line = line_at(text, length, at);
 		char mark;
 		int n = fence_of(text, line, &mark);
 		was_close = false;
+		size_t column = 0, item = !in_fence && n == 0 ? is_marker(text, line) : 0;
+		if (item > 0) {
+			/* "- ```": the fence opens on the item's own line. */
+			struct line rest = {item, line.end};
+			n = fence_of(text, rest, &mark);
+			column = skip_blanks(text, rest, 3) - line.start;
+		}
 		if (!in_fence && n > 0) {
 			in_fence = true;
 			fence_mark = mark;
 			fence_length = n;
 			fence_start = line.start;
-		} else if (in_fence && n >= fence_length && mark == fence_mark && blank(text, (struct line){line.start + (size_t)n, line.end}) &&
+			fence_column = column;
+		} else if (in_fence && closes_fence(text, line, fence_column, fence_mark, fence_length) &&
 				line.start > fence_start) {
 			in_fence = false;
 			was_close = true;
@@ -171,10 +188,8 @@ bool md_region(const char *text, size_t length, size_t caret, size_t *start, siz
 			size_t pos = here.end;
 			while (pos < length) {
 				struct line line = line_at(text, length, pos + 1);
-				char mark;
-				int n = fence_of(text, line, &mark);
 				close = line.end;
-				if (n >= fence_length && mark == fence_mark && blank(text, (struct line){line.start + (size_t)n, line.end})) {
+				if (closes_fence(text, line, fence_column, fence_mark, fence_length)) {
 					break;
 				}
 				pos = line.end;

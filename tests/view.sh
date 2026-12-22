@@ -578,6 +578,16 @@ if "$view_bin" --thumbnail -s 64 "$models/bad.stl" "$run_dir/thumb-bad.png" 2>/d
 	fail "a thumbnail was made of a damaged model"
 fi
 
+# The window is titled with the file it was opened on, from the start.
+view titled "$dir/a.txt"
+export TW_TEST_WINDOWS=list
+start_client list
+unset TW_TEST_WINDOWS
+expect_line list "windows done" "the list of windows"
+grep -q '^windows window .* tw-view | a.txt ' "$run_dir/list.log" ||
+	fail "the window is not titled with its file: $(grep '^windows window' "$run_dir/list.log")"
+kill "$last_client_pid" "$view_pid"
+
 # A file that is not there says so, and a folder is not shown as text.
 view missing "$dir/nowhere.txt"
 expect_said missing "show $dir/nowhere.txt error" "an error page for a file that is not there"

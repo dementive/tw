@@ -943,9 +943,9 @@ void mdview_motion(struct mdview *view, int x, int y) {
 
 /* --- The page as the place to write ------------------------------------------------------------------- */
 
-void mdview_live_set(struct mdview *view, const char *text, size_t length, size_t caret, size_t anchor) {
+bool mdview_live_set(struct mdview *view, const char *text, size_t length, size_t caret, size_t anchor) {
 	if (text == NULL && view->live_text == NULL) {
-		return; /* nothing to go on from */
+		return true; /* nothing to go on from */
 	}
 	bool text_changed = text != NULL;
 	if (text == NULL) {
@@ -958,7 +958,7 @@ void mdview_live_set(struct mdview *view, const char *text, size_t length, size_
 	if (text_changed) {
 		copy = malloc(length + 1);
 		if (copy == NULL) {
-			return;
+			return false;
 		}
 		memcpy(copy, text, length);
 		copy[length] = '\0';
@@ -968,7 +968,7 @@ void mdview_live_set(struct mdview *view, const char *text, size_t length, size_
 	}
 	if (!md_region(use, length, caret, &start, &end, &kind)) {
 		free(copy);
-		return;
+		return true;
 	}
 	bool region_changed = text_changed || start != view->live_start || end != view->live_end || kind != view->live_kind;
 	if (region_changed) {
@@ -976,7 +976,7 @@ void mdview_live_set(struct mdview *view, const char *text, size_t length, size_
 			struct md_doc doc;
 			if (!md_doc_read(&doc, use, length)) {
 				free(copy);
-				return;
+				return false;
 			}
 			if (view->laid_out && !view->keep) {
 				view->keep_source = md_page_source_at(&view->page, view->scroll);
@@ -1003,6 +1003,7 @@ void mdview_live_set(struct mdview *view, const char *text, size_t length, size_
 		view->live_caret = caret;
 	}
 	view->live_anchor = anchor;
+	return true;
 }
 
 void mdview_live_off(struct mdview *view) {
