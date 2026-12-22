@@ -1917,7 +1917,9 @@ viewer, so they are only ever pixels and numbers. The child has no core file
 and cannot gain privileges (`PR_SET_NO_NEW_PRIVS`); no seccomp filter, since
 it starts `ffmpeg` and `rsvg-convert`, and loads format modules. `ffmpeg` is
 told to read files only (`-protocol_whitelist file`), so a playlist cannot send
-it to the network, and dies with the child. tw-files treats the viewer's
+it to the network, and dies with the child. The video player (libmpv) is
+set to follow no references (`access-references`), for the same reason: a file
+named `.mp4` that holds a playlist is refused. tw-files treats the viewer's
 pictures in Quick Look alike (`handed_over()` in `quick.c`: sealed, as big as
 claimed, a side no more than 16384).
 

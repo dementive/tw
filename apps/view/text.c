@@ -427,8 +427,11 @@ void text_remap(struct text *t) {
 	}
 	t->wrap = wrap;
 	t->numbers = numbers;
-	text_need_line(t, top);
-	t->top = MIN(top, t->line_count > 0 ? t->line_count - 1 : 0);
+	if (!t->hex) {
+		text_need_line(t, top);
+	}
+	size_t rows = text_total_rows(t);
+	t->top = MIN(top, rows > 0 ? rows - 1 : 0);
 	t->sub = 0;
 }
 

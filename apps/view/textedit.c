@@ -677,6 +677,7 @@ static void edit_finish(struct text *t, bool quit) {
 	buffer_free(t->buf);
 	t->buf = NULL;
 	t->confirm = CONFIRM_NONE;
+	t->leave_pending = false;
 	t->selecting = false;
 	core_modified(false);
 	if (quit) {
@@ -739,8 +740,9 @@ bool edit_confirm_key(struct text *t, xkb_keysym_t sym) {
 	} else if (t->confirm == CONFIRM_OVERWRITE) {
 		if (sym == XKB_KEY_y || sym == XKB_KEY_Y) {
 			t->confirm = CONFIRM_NONE;
-			if (edit_save(t, true) && t->leave_pending) {
-				t->leave_pending = false;
+			bool leaving = t->leave_pending;
+			t->leave_pending = false;
+			if (edit_save(t, true) && leaving) {
 				edit_finish(t, t->leave_quits);
 			}
 		} else if (sym == XKB_KEY_n || sym == XKB_KEY_N || sym == XKB_KEY_Escape) {
@@ -1178,6 +1180,11 @@ bool edit_key(struct text *t, xkb_keysym_t sym, const char *text, unsigned mods)
 		break;
 	}
 	case XKB_KEY_F3:
+		if (!t->matched) {
+			size_t from, to;
+			edit_selection(t, &from, &to);
+			t->search_origin = shift ? from : to;
+		}
 		edit_search(t, shift);
 		break;
 	default:

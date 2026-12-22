@@ -346,10 +346,35 @@ static void large(void) {
 	buffer_free(buffer);
 }
 
+/* A new edit after an undo throws away what could be redone, and the bytes
+ * it held stop counting against the history limit: the steps before it stay. */
+static void history_bytes_after_undo(void) {
+	struct buffer *buffer = buffer_new();
+	size_t big = 10 * 1024 * 1024, caret;
+	char *chunk = malloc(big);
+	memset(chunk, 'y', big);
+	for (int i = 0; i < 5; i++) {
+		buffer_break(buffer);
+		CHECK(buffer_replace(buffer, (size_t)i, 0, chunk, big, &caret));
+		CHECK(buffer_undo(buffer, &caret));
+		buffer_break(buffer);
+		CHECK(buffer_replace(buffer, (size_t)i, 0, "x", 1, &caret));
+	}
+	CHECK(is(buffer, "xxxxx"));
+	int steps = 0;
+	while (buffer_undo(buffer, &caret)) {
+		steps++;
+	}
+	CHECK(steps == 5 && is(buffer, ""));
+	free(chunk);
+	buffer_free(buffer);
+}
+
 int main(void) {
 	lines_and_text();
 	line_endings();
 	history();
+	history_bytes_after_undo();
 	moving();
 	finding();
 	random_edits();

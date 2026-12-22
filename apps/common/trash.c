@@ -165,8 +165,8 @@ static char *trash_for(const char *path, char **topdir) {
 	struct stat file;
 	bool on_home = parent != NULL && stat(parent, &file) == 0 && device_near(home, &home_device) &&
 		file.st_dev == home_device;
-	free(parent);
 	if (on_home) {
+		free(parent);
 		if (trash_prepare(home)) {
 			return home;
 		}
@@ -174,7 +174,9 @@ static char *trash_for(const char *path, char **topdir) {
 		return NULL;
 	}
 	free(home);
-	char *top = top_directory(path);
+	/* From the folder it is in: the entry itself may be a link to anywhere. */
+	char *top = parent != NULL ? top_directory(parent) : NULL;
+	free(parent);
 	if (top == NULL) {
 		errno = ENOENT;
 		return NULL;

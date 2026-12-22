@@ -319,13 +319,12 @@ static void image_start(struct mdview *view, struct mdimage *image) {
 		return;
 	}
 	struct stat info;
-	if (stat(image->path, &info) != 0 || !S_ISREG(info.st_mode) || !decode_supported(image->path)) {
+	if (stat(image->path, &info) != 0 || !S_ISREG(info.st_mode) || !decode_supported(image->path) ||
+			!reader_start(image->path, image_child, &image->pid, &image->socket)) {
+		/* Nothing else will draw again: the page is set out once more, with the description in the picture's place. */
 		image->state = IMG_FAILED;
 		image_owner->laid_out = false;
-		return;
-	}
-	if (!reader_start(image->path, image_child, &image->pid, &image->socket)) {
-		image->state = IMG_FAILED;
+		core_redraw();
 		return;
 	}
 	image->state = IMG_LOADING;
@@ -545,7 +544,7 @@ void mdview_paint(struct mdview *view, int x, int y, int width, int height, int 
 				ui_fill_px(ix, iy, item->width, item->height, item->colour);
 			}
 		} else if (item->kind == MI_IMAGE) {
-			char *path = view->doc.links != NULL && item->link >= 0 ? image_path(view, view->doc.links[item->link]) : NULL;
+			char *path = view->doc.links != NULL && item->picture >= 0 ? image_path(view, view->doc.links[item->picture]) : NULL;
 			struct mdimage *image = path != NULL ? image_find(path, false) : NULL;
 			free(path);
 			if (image != NULL && image->state == IMG_READY) {

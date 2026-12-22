@@ -470,7 +470,11 @@ void field_draw(struct field *field, int x, int y, int width, int height,
 	size_t to = field->cursor < field->selected ? field->selected : field->cursor;
 	if (from != to) {
 		int a = ui_text_width(field->text, from), b = ui_text_width(field->text, to);
-		ui_fill(text_x + a, top, b - a, line, selection);
+		/* Kept inside the field: scrolled text starts left of it. */
+		int left = text_x + a < x ? x : text_x + a, right = text_x + b > x + width ? x + width : text_x + b;
+		if (right > left) {
+			ui_fill(left, top, right - left, line, selection);
+		}
 	}
 	/* Characters scrolled out to the left are left out, not clipped. */
 	const char *at = field->text;

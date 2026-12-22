@@ -53,6 +53,7 @@ struct md_run {
 	size_t length;
 	unsigned flags;
 	int link;           /* an index into md_doc.links, or -1 */
+	int href;           /* of a picture: the link it is in, or -1 */
 	size_t source;      /* where the text is in the source, if it is there as it is (exact), else where it comes from */
 	bool exact;         /* the bytes of `text` are the bytes of the source from `source` on */
 };
@@ -146,7 +147,8 @@ struct md_item {
 	int size;
 	uint32_t colour;           /* of a text, or the fill of a rectangle */
 	unsigned flags;
-	int link;                  /* the address a text goes to, or -1 */
+	int link;                  /* the address a text or a picture goes to, or -1: of a picture in a link, the link's */
+	int picture;               /* of a picture: where it is (an index into md_doc.links) */
 	size_t plain;              /* where its text is in md_page.plain, for finding */
 	size_t source;             /* where it comes from in the source */
 };

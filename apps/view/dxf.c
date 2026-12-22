@@ -17,7 +17,7 @@
 
 enum {
 	file_max = 1 << 30,
-	pairs_max = 256,          /* the group codes of one entity that are kept */
+	pairs_max = 3 * 4096 + 64, /* the group codes of one entity that are kept: a polyline's vertices have up to three */
 	block_depth_max = 8,
 	arc_steps_full = 96,
 };
@@ -59,6 +59,9 @@ static uint32_t hsv(float hue, float saturation, float value) {
 
 uint32_t dxf_colour(int index) {
 	static const uint32_t basic[10] = {0xe6e6e6, 0xff3b3b, 0xffe83b, 0x3bff5a, 0x3bf0ff, 0x4a6cff, 0xff3bf0, 0xe6e6e6, 0x808080, 0xc0c0c0};
+	if (index < -255 || index > 255) {
+		index = 7;
+	}
 	if (index < 0) {
 		index = -index;
 	}
@@ -156,6 +159,7 @@ struct parser {
 	struct { char name[64]; int colour; } *layers;
 	size_t layer_count, layer_room;
 	size_t polyline_room;
+	size_t total;                     /* segments in all the blocks and the drawing: a block may insert blocks */
 };
 
 static bool add_segment(struct parser *p, struct segment s) {
@@ -165,7 +169,7 @@ static bool add_segment(struct parser *p, struct segment s) {
 	size_t *count = p->current != NULL ? &p->current->count : &p->out->count;
 	size_t *room = p->current != NULL ? &p->current->room : &p->polyline_room;
 	struct segment **list = p->current != NULL ? &p->current->segments : &p->out->segments;
-	if (*count >= dxf_segments_max) {
+	if (p->total >= dxf_segments_max) {
 		p->out->truncated = true;
 		return false;
 	}
@@ -179,6 +183,7 @@ static bool add_segment(struct parser *p, struct segment s) {
 		*room = more;
 	}
 	(*list)[(*count)++] = s;
+	p->total++;
 	return true;
 }
 
@@ -204,10 +209,21 @@ static uint32_t colour_of(const struct parser *p, const struct entity *e) {
 /* An arc about (cx, cy) from angle a0 to a1 (radians, counter-clockwise), as segments. */
 static void arc_segments(struct parser *p, double cx, double cy, double rx, double ry, double rotation, double a0, double a1,
 		uint32_t colour) {
-	while (a1 < a0) {
-		a1 += 2 * M_PI;
+	/* The sweep, counter-clockwise: at most a full turn, however far the angles are from zero. */
+	double sweep = a1 - a0;
+	if (!isfinite(a0) || !isfinite(sweep)) {
+		return;
 	}
-	int steps = MAX(4, (int)ceil((a1 - a0) / (2 * M_PI) * arc_steps_full));
+	if (sweep >= 2 * M_PI) {
+		sweep = 2 * M_PI;
+	} else {
+		sweep = fmod(sweep, 2 * M_PI);
+		if (sweep < 0) {
+			sweep += 2 * M_PI;
+		}
+	}
+	a1 = a0 + sweep;
+	int steps = MAX(4, (int)ceil(sweep / (2 * M_PI) * arc_steps_full));
 	double cr = cos(rotation), sr = sin(rotation);
 	double px = 0, py = 0;
 	for (int i = 0; i <= steps; i++) {
@@ -298,7 +314,7 @@ static void flush_polyline(struct parser *p, struct polyline *line) {
 	for (int i = 0; i + 1 < line->count; i++) {
 		bulge_segments(p, line->x[i], line->y[i], line->x[i + 1], line->y[i + 1], line->bulge[i], line->colour);
 	}
-	if (line->closed && line->count > 2) {
+	if (line->closed && line->count > 1) {
 		bulge_segments(p, line->x[line->count - 1], line->y[line->count - 1], line->x[0], line->y[0], line->bulge[line->count - 1], line->colour);
 	}
 	line->count = 0;
@@ -313,6 +329,8 @@ static void entity_handle(struct parser *p, const struct entity *e, struct polyl
 			line->y[line->count] = number(e, 20, 0);
 			line->bulge[line->count] = number(e, 42, 0);
 			line->count++;
+		} else {
+			p->out->truncated = true;
 		}
 		return;
 	}
@@ -348,6 +366,8 @@ static void entity_handle(struct parser *p, const struct entity *e, struct polyl
 					}
 				}
 				lw->count++;
+			} else if (e->pairs[i].code == 10) {
+				p->out->truncated = true;
 			}
 		}
 		flush_polyline(p, lw);
@@ -506,6 +526,8 @@ bool dxf_load(const char *path, struct drawing *out, char *error, size_t error_l
 		while (have_group && code != 0) {
 			if (e->count < pairs_max) {
 				e->pairs[e->count++] = (struct pair){code, value};
+			} else {
+				out->truncated = true;
 			}
 			have_group = next_group(&r, &code, &value);
 		}
@@ -524,7 +546,8 @@ bool dxf_load(const char *path, struct drawing *out, char *error, size_t error_l
 					p.layers = grown;
 				}
 				snprintf(p.layers[p.layer_count].name, sizeof(p.layers[0].name), "%.63s", first(e, 2));
-				p.layers[p.layer_count].colour = (int)number(e, 62, 7);
+				double colour = number(e, 62, 7);
+				p.layers[p.layer_count].colour = fabs(colour) < 256 ? (int)colour : 7;
 				p.layer_count++;
 			}
 			continue;

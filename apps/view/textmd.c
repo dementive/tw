@@ -377,7 +377,7 @@ bool textmd_indent_list_line(struct text *t, bool back) {
 		if (take == 0 || !buffer_replace(t->buf, start, take, "", 0, &caret)) {
 			return true;
 		}
-		t->caret = t->anchor = from - take;
+		t->caret = t->anchor = from >= start + take ? from - take : start;
 	}
 	buffer_break(t->buf);
 	edit_changed(t, start);

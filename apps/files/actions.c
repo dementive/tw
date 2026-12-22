@@ -899,9 +899,7 @@ static void custom_run(size_t index, bool folder_shown) {
 	if (first == NULL && view->folder.path != NULL) {
 		first = strdup(view->folder.path);
 		name = strdup(path_base(view->folder.path));
-		free(all);
-		all = NULL;
-		quote_append(&all, view->folder.path);
+		quote_append(&all, view->folder.path); /* all is "" here */
 	}
 	for (const char *at = action->command; *at != '\0' && command != NULL; at++) {
 		char *joined = NULL;

@@ -389,6 +389,10 @@ fi
 if XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY="$wayland_display" "$client_bin" --place 0 -2000000000; then
 	fail "screens were put two billion pixels up"
 fi
+# abs() of the smallest int is itself, which is no bigger than any bound.
+if XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY="$wayland_display" "$client_bin" --place -2147483648 0; then
+	fail "screens were put as far left as a number goes"
+fi
 start_client after
 expect_state after "$on" "a window to open on a screen that was not moved"
 

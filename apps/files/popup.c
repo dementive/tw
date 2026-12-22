@@ -539,8 +539,8 @@ bool dialog_key(xkb_keysym_t sym, const char *text, unsigned mods) {
 		}
 	} else if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) {
 		dialog_finish(current.focus);
-	} else if (sym == XKB_KEY_Tab || (!current.field && (sym == XKB_KEY_Right || sym == XKB_KEY_Left))) {
-		bool back = (mods & WIN_SHIFT) != 0 || sym == XKB_KEY_Left;
+	} else if (sym == XKB_KEY_Tab || sym == XKB_KEY_ISO_Left_Tab || (!current.field && (sym == XKB_KEY_Right || sym == XKB_KEY_Left))) {
+		bool back = (mods & WIN_SHIFT) != 0 || sym == XKB_KEY_ISO_Left_Tab || sym == XKB_KEY_Left;
 		current.focus = (current.focus + (back ? count - 1 : 1)) % count;
 	} else if (current.field) {
 		if (!field_edit_key(&current.edit, sym, mods) && text[0] != '\0' && (mods & (WIN_CTRL | WIN_ALT)) == 0) {

@@ -367,6 +367,9 @@ static bool file_read(const char *path, char *out, size_t size) {
 	}
 	bool got = fgets(out, (int)size, stream) != NULL;
 	fclose(stream);
+	if (!got) {
+		out[0] = '\0';
+	}
 	out[strcspn(out, "\n")] = '\0';
 	return got;
 }
@@ -1717,7 +1720,7 @@ static void item_change(enum item item, int by) {
 		profile_change(by);
 		break;
 	case ITEM_SESSION:
-		session = (enum session)(((int)session + (int)LENGTH(session_names) + by) %
+		session = (enum session)(((int)session + (int)LENGTH(session_names) + (by > 0 ? 1 : -1)) %
 			(int)LENGTH(session_names));
 		break;
 	default:

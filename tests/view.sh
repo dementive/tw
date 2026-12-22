@@ -267,6 +267,13 @@ if command -v ffmpeg >/dev/null 2>&1 && case " $TW_VIEW_FORMATS " in *" -DHAVE_M
 	press Escape
 	wait "$view_pid" || fail "tw-view did not end on Escape after a stream"
 	rm "$vids/stream.ts"
+	# A playlist in a file named like a video is not followed, here to a real clip.
+	printf '#EXTM3U\n%s\n' "$vids/clip.mp4" >"$vids/list.mp4"
+	view list "$vids/list.mp4"
+	expect_said list "video failed unrecognized file format" "a playlist named as a video to be refused, not followed"
+	press Escape
+	wait "$view_pid" || fail "tw-view did not end on Escape after a playlist"
+	rm "$vids/list.mp4"
 	view video "$vids/clip.mp4"
 	expect_said video "show $vids/clip.mp4 video" "the clip to be shown by the video renderer"
 	expect_said video "video loaded clip.mp4" "the clip to load"

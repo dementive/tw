@@ -1117,23 +1117,31 @@ static void overview_axis(struct tw_server *server,
 	/* Shift turns the wheel into a column step, as in niri. */
 	bool column = horizontal || (mods & WLR_MODIFIER_SHIFT) != 0;
 
+	/* Wheel parts and touchpad pixels are summed per axis, a notch being
+	 * WLR_POINTER_AXIS_DISCRETE_STEP, so a high-resolution wheel that
+	 * reports a notch in pieces steps once. The sum starts again when the
+	 * kind of input changes or the direction turns. */
+	bool wheel = event->delta_discrete != 0;
+	double delta = wheel ? event->delta_discrete : event->delta;
+	double step = wheel ? WLR_POINTER_AXIS_DISCRETE_STEP : 60;
+	double *sum = &server->overview_scroll_sum[horizontal ? 1 : 0];
+	if (wheel != server->overview_scroll_wheel) {
+		server->overview_scroll_sum[0] = server->overview_scroll_sum[1] = 0;
+		server->overview_scroll_wheel = wheel;
+	}
+	if (*sum * delta < 0) {
+		*sum = 0;
+	}
+	*sum += delta;
 	int steps = 0;
-	if (event->delta_discrete != 0) {
-		if (server->overview_scroll_ms != 0 &&
-				(uint32_t)(event->time_msec - server->overview_scroll_ms) < 50) {
-			return;
-		}
-		steps = event->delta_discrete > 0 ? 1 : -1;
-		server->overview_scroll_ms = event->time_msec;
-	} else {
-		int axis = horizontal ? 1 : 0;
-		server->overview_scroll_sum[axis] += (int)event->delta;
-		if (server->overview_scroll_sum[axis] >= 60 ||
-				server->overview_scroll_sum[axis] <= -60) {
-			steps = server->overview_scroll_sum[axis] > 0 ? 1 : -1;
-			server->overview_scroll_sum[axis] = 0;
-		} else {
-			return;
+	if (*sum >= step || *sum <= -step) {
+		/* A step less than 50 ms after the last is dropped, not kept. */
+		bool back = *sum < 0;
+		*sum = wheel ? fmod(*sum, step) : 0;
+		if (!wheel || server->overview_scroll_ms == 0 ||
+				(uint32_t)(event->time_msec - server->overview_scroll_ms) >= 50) {
+			steps = back ? -1 : 1;
+			server->overview_scroll_ms = event->time_msec;
 		}
 	}
 	if (steps == 0) {

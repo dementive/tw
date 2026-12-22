@@ -859,9 +859,10 @@ static bool outputs_configure(struct tw_server *server,
 		 * of wlroots, overflows on. */
 		if ((head->state.mode == NULL && !wl_list_empty(&wlr_output->modes)) ||
 				!(head->state.scale > 0 && head->state.scale <= output_scale_max) ||
-				abs(head->state.x) > output_place_max || abs(head->state.y) > output_place_max ||
-				head->state.custom_mode.width > output_size_max ||
-				head->state.custom_mode.height > output_size_max) {
+				head->state.x < -output_place_max || head->state.x > output_place_max ||
+				head->state.y < -output_place_max || head->state.y > output_place_max ||
+				head->state.custom_mode.width < 0 || head->state.custom_mode.width > output_size_max ||
+				head->state.custom_mode.height < 0 || head->state.custom_mode.height > output_size_max) {
 			return false;
 		}
 		struct wlr_output_state state;

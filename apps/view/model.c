@@ -54,7 +54,7 @@ struct model {
 	size_t map_size;
 	struct camera camera;
 	struct view_options options;
-	bool smooth;               /* the picture on screen was drawn the slow way */
+	bool moving;               /* the person changed it a moment ago: drawn quickly until the timer says they have stopped */
 	bool dragging, panning;
 	int drag_x, drag_y;
 };
@@ -164,7 +164,6 @@ static void ready(void) {
 	if (m->state == MODEL_FAILED) {
 		say("model %s failed", path_base(m->path));
 	}
-	m->smooth = false;
 	core_redraw();
 }
 
@@ -225,7 +224,7 @@ static void model_draw(void *state, int width, int height) {
 		return;
 	}
 	/* The first picture, and each one after the person has stopped, is the careful one. */
-	bool careful = !m->dragging;
+	bool careful = !m->dragging && !m->moving;
 	size_t total = m->mesh.triangles > 0 ? m->mesh.triangles : m->mesh.points;
 	size_t step = careful ? 1 : MAX(1, total / model_moving_triangles);
 	uint32_t *pixels = canvas->pixels;
@@ -236,7 +235,6 @@ static void model_draw(void *state, int width, int height) {
 			mesh_render(&m->mesh, &m->camera, &m->options, pixels, canvas->width, area_h, step);
 		}
 	}
-	m->smooth = careful;
 	char status[300], size[3][24];
 	for (int k = 0; k < 3; k++) {
 		snprintf(size[k], sizeof(size[k]), "%g", (double)(m->mesh.upper[k] - m->mesh.lower[k]));
@@ -251,7 +249,7 @@ static void model_draw(void *state, int width, int height) {
 
 /* A change the person made: drawn quickly now, carefully a moment after they stop. */
 static void changed(struct model *m) {
-	m->smooth = false;
+	m->moving = true;
 	core_timer(model_settle_ms);
 	core_redraw();
 }
@@ -259,6 +257,7 @@ static void changed(struct model *m) {
 static void model_timer(void *state) {
 	struct model *m = state;
 	m->dragging = false;
+	m->moving = false;
 	core_redraw();
 }
 
@@ -334,9 +333,10 @@ static bool model_button(void *state, int x, int y, unsigned button, bool presse
 	}
 	if (!pressed) {
 		if (m->dragging) {
+			/* What is on screen is the quick picture; the timer draws the careful one. */
 			m->dragging = false;
+			m->moving = true;
 			core_timer(model_settle_ms);
-			core_redraw();
 		}
 		return true;
 	}

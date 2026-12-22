@@ -55,8 +55,12 @@ static bool decode_webp(const unsigned char *data, size_t size, struct decoded *
 		previous = timestamp;
 		count++;
 	}
-	d->frames = count > 0 ? count : 1;
 	WebPAnimDecoderDelete(decoder);
+	if (count == 0) {
+		decode_fail(error, error_length, "The animated WebP is damaged");
+		return false;
+	}
+	d->frames = count;
 	return true;
 }
 

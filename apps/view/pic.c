@@ -623,8 +623,9 @@ static void render(struct pic *p, int area_w, int area_h) {
 				x0 = MAX(x0, 0);
 				y0 = MAX(y0, 0);
 				const uint32_t *row0 = source + (size_t)y0 * (size_t)level->width, *row1 = source + (size_t)y1 * (size_t)level->width;
-				pixel = mix4(row0[x0], row0[x1], row1[x0], row1[x1], (256 - wx) * (256 - wy) >> 8, wx * (256 - wy) >> 8,
-					(256 - wx) * wy >> 8, wx * wy >> 8);
+				/* The last weight is what is left, so the four add up to 256 and opaque stays opaque. */
+				uint32_t wa = (256 - wx) * (256 - wy) >> 8, wb = wx * (256 - wy) >> 8, wc = (256 - wx) * wy >> 8;
+				pixel = mix4(row0[x0], row0[x1], row1[x0], row1[x1], wa, wb, wc, 256 - wa - wb - wc);
 			}
 			uint32_t alpha = pixel >> 24;
 			if (alpha == 255) {

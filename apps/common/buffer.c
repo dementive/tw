@@ -456,6 +456,7 @@ bool buffer_replace(struct buffer *buffer, size_t position, size_t remove, const
 	if (!merged) {
 		/* A change after an undo is a new line of history: what could be redone is gone. */
 		for (size_t i = 0; i < buffer->redo_count; i++) {
+			buffer->history_bytes -= buffer->redo[i].removed_length + buffer->redo[i].inserted_length;
 			edit_free(&buffer->redo[i]);
 		}
 		if (buffer->redo_count > 0 && buffer->saved > (long)buffer->undo_count) {
@@ -544,6 +545,7 @@ static bool step(struct buffer *buffer, bool undo, size_t *caret) {
 		if (to != NULL) {
 			*to = edit;
 		} else {
+			buffer->history_bytes -= edit.removed_length + edit.inserted_length;
 			edit_free(&edit);
 		}
 	} while (group != 0 && *from_count > 0 && (*from)[*from_count - 1].group == group);

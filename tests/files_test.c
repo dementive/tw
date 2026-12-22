@@ -408,6 +408,21 @@ static void trash(void) {
 			CHECK(strstr(slurp(path), "Path=tw-files-trash.") != NULL);
 			snprintf(path, sizeof(path), "%s/Trash/files/far", data);
 			CHECK(!exists(path));
+			/* A link is trashed from where it is, whatever it points at. */
+			snprintf(path, sizeof(path), "%s/dangling", shm);
+			CHECK(symlink("/nonexistent/target", path) == 0);
+			CHECK(trash_put(path, &stored, NULL, 1700000006));
+			CHECK(stored != NULL && strcmp(stored, "dangling") == 0);
+			free(stored);
+			snprintf(path, sizeof(path), "%s/info/dangling.trashinfo", trash_dir);
+			CHECK(strstr(slurp(path), "Path=tw-files-trash.") != NULL);
+			snprintf(path, sizeof(path), "%s/aside", shm);
+			CHECK(symlink(root, path) == 0); /* to a folder on the other device */
+			CHECK(trash_put(path, &stored, NULL, 1700000007));
+			CHECK(stored != NULL && strcmp(stored, "aside") == 0);
+			free(stored);
+			snprintf(path, sizeof(path), "%s/info/aside.trashinfo", trash_dir);
+			CHECK(strstr(slurp(path), "Path=tw-files-trash.") != NULL);
 			snprintf(path, sizeof(path), "rm -rf '%s' '%s'", shm, trash_dir);
 			if (system(path) != 0) {
 				failures++;
@@ -1269,7 +1284,8 @@ static void thumbnails_and_icons(void) {
 	}
 	struct image *icon_image = solid(8, 8, 0xff0000ff);
 	const char *files_to_make[] = {"mine/places/16/folder.png", "mine/places/32/folder.png",
-		"mine/scalable/places/folder.svg", "parent/apps/48/tool.png", "hicolor/apps/48/last.png"};
+		"mine/scalable/places/folder.svg", "parent/apps/48/tool.png", "hicolor/apps/48/last.png",
+		"mine/scalable/places/application-vnd.openxmlformats-officedocument.presentationml.presentation.svg"};
 	for (size_t i = 0; i < sizeof(files_to_make) / sizeof(files_to_make[0]); i++) {
 		snprintf(path, sizeof(path), "%s/%s", icons, files_to_make[i]);
 		if (strstr(files_to_make[i], ".svg") != NULL) {
@@ -1328,6 +1344,16 @@ static void thumbnails_and_icons(void) {
 	icons_init("mine", "hicolor", on_change);
 	picture = icon_get(svg, 1, 96);
 	CHECK(picture != NULL && line_count(command) == 1);
+	/* A long file name still tells the sizes apart, and each is drawn once, however many wait. */
+	const char *long_name[] = {"application-vnd.openxmlformats-officedocument.presentationml.presentation"};
+	before = changes;
+	CHECK(icon_get(long_name, 1, 60) == NULL && icon_get(long_name, 1, 100) == NULL);
+	for (int i = 0; i < 20 && icons_busy(); i++) {
+		wait_for_change(before);
+		before = changes;
+	}
+	CHECK(!icons_busy() && icon_get(long_name, 1, 60) != NULL && icon_get(long_name, 1, 100) != NULL);
+	CHECK(line_count(command) == 3);
 	icons_close();
 	test_watch(proc_fd(), NULL);
 	proc_close();

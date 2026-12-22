@@ -143,10 +143,18 @@ static int at_least_zero(int value) {
  * outside its box, or outside its output. The clip is in surface
  * coordinates, hence the geometry offset. A dialog is not clipped: it has no
  * neighbours, its size is its own, and the shadow it draws outside its
- * geometry is meant to be seen. window->clip is then the zero box, which is
- * also what an unmapped window starts from with no clip set. */
+ * geometry is meant to be seen. window->clip is then NO_CLIP, which is also
+ * what a window starts from, mapped or not, with no clip set. It has a width
+ * no clip can have: any two empty boxes are equal to wlr_box_equal(), and an
+ * empty clip is a window switched off. */
+#define NO_CLIP ((struct wlr_box){0, 0, -1, -1})
+
+static bool clip_equal(const struct wlr_box *a, const struct wlr_box *b) {
+	return a->x == b->x && a->y == b->y && a->width == b->width && a->height == b->height;
+}
+
 static void window_update_clip(struct tw_window *window) {
-	struct wlr_box clip = {0};
+	struct wlr_box clip = NO_CLIP;
 	if (!window->floating) {
 		struct wlr_box geometry = window_geometry(window);
 		int left = window->cut_left, right = window->cut_right;
@@ -157,7 +165,7 @@ static void window_update_clip(struct tw_window *window) {
 			.height = at_least_zero(window->height - window->cut_bottom),
 		};
 	}
-	if (wlr_box_equal(&clip, &window->clip)) {
+	if (clip_equal(&clip, &window->clip)) {
 		return;
 	}
 	window->clip = clip;
@@ -258,7 +266,9 @@ static struct tw_overview_node *overview_node_find(struct tw_window *window,
 		struct wlr_scene_node *node) {
 	struct tw_overview_node *entry;
 	wl_list_for_each(entry, &window->overview_nodes, link) {
-		if (entry->node == node) {
+		/* An address can be reused by a node of another type before the
+		 * next walk drops the entry for the node that had it. */
+		if (entry->node == node && entry->buffer == (node->type == WLR_SCENE_NODE_BUFFER)) {
 			return entry;
 		}
 	}
@@ -650,7 +660,7 @@ static void window_unmap(struct tw_window *window) {
 	/* Nothing may be sent to the client until it commits again, and
 	 * initial_commit() then tells it its whole state afresh. What the scene
 	 * shows of it goes back to how a new window starts. */
-	window->clip = (struct wlr_box){0};
+	window->clip = NO_CLIP;
 	wlr_scene_node_set_enabled(&window->surface_tree->node, true);
 	wlr_scene_subsurface_tree_set_clip(&window->surface_tree->node, NULL);
 	window->cut_left = window->cut_right = window->cut_bottom = 0;
@@ -823,6 +833,7 @@ static void handle_new_toplevel(struct wl_listener *listener, void *data) {
 	}
 	window->server = server;
 	window->id = ++server->window_ids;
+	window->clip = NO_CLIP;
 	window->xdg_toplevel = toplevel;
 	wl_list_init(&window->overview_nodes);
 	wl_list_init(&window->overview_link);

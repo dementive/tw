@@ -27,8 +27,12 @@ struct reader {
 	char *alt;
 	size_t alt_length, alt_room;
 	bool in_head;
+	int containers;              /* quotes, lists and items open now */
 	bool failed;
 };
+
+/* How deep quotes and lists may nest: md4c has no limit, and the layout recurses once per level. */
+enum { container_depth_max = 100 };
 
 #define NO_SOURCE ((size_t)-1)
 
@@ -133,6 +137,7 @@ static void run_add(struct reader *r, int node_index, const char *text, size_t l
 	struct md_doc *doc = r->doc;
 	struct md_node *node = &doc->nodes[node_index];
 	size_t where = at != NULL && at >= r->source && at < r->source + r->length ? (size_t)(at - r->source) : NO_SOURCE;
+	int href = (flags & MR_IMAGE) != 0 ? r->link : -1;
 	if (where != NO_SOURCE && node->source == NO_SOURCE) {
 		node->source = where;
 	}
@@ -150,7 +155,7 @@ static void run_add(struct reader *r, int node_index, const char *text, size_t l
 		bool newline_piece = verbatim_block && where == NO_SOURCE && length == 1 && text[0] == '\n' && last->exact &&
 			last->source + last->length < r->length && r->source[last->source + last->length] == '\n';
 		bool contiguous = (exact && last->exact && last->source + last->length == where) || newline_piece;
-		if (flags == last->flags && last->link == link && (size_t)(uintptr_t)last->text + last->length == offset &&
+		if (flags == last->flags && last->link == link && last->href == href && (size_t)(uintptr_t)last->text + last->length == offset &&
 				node->run_first + node->run_count == doc->run_count &&
 				(verbatim_block || (exact == last->exact && (!exact || contiguous)))) {
 			/* Code is one run, exact as long as every piece followed the one before in the source. */
@@ -170,7 +175,7 @@ static void run_add(struct reader *r, int node_index, const char *text, size_t l
 		r->failed = true;
 		return;
 	}
-	doc->runs[doc->run_count++] = (struct md_run){(const char *)(uintptr_t)offset, length, flags, link, where, exact};
+	doc->runs[doc->run_count++] = (struct md_run){(const char *)(uintptr_t)offset, length, flags, link, href, where, exact};
 	node->run_count++;
 }
 
@@ -289,6 +294,10 @@ static int on_enter_block(MD_BLOCKTYPE type, void *detail, void *user) {
 	default:
 		return 0;
 	}
+	if ((kind == MK_QUOTE || kind == MK_UL || kind == MK_OL || kind == MK_ITEM) && ++r->containers > container_depth_max) {
+		r->failed = true;
+		return 1;
+	}
 	int node = node_new(r, kind);
 	if (node < 0) {
 		return 1;
@@ -340,6 +349,9 @@ static int on_leave_block(MD_BLOCKTYPE type, void *detail, void *user) {
 	r->implicit = -1;
 	if (type == MD_BLOCK_THEAD || type == MD_BLOCK_TBODY || type == MD_BLOCK_DOC) {
 		return 0;
+	}
+	if (type == MD_BLOCK_QUOTE || type == MD_BLOCK_UL || type == MD_BLOCK_OL || type == MD_BLOCK_LI) {
+		r->containers--;
 	}
 	if (r->current >= 0) {
 		r->current = r->doc->nodes[r->current].parent;
@@ -725,7 +737,7 @@ static void atoms_build(struct lay *l, const struct md_node *node, struct style 
 			length = strlen(text);
 			style.face = MF_ITALIC;
 			style.colour = md_colour_dim;
-			style.link = run->link;
+			style.link = run->href >= 0 ? run->href : run->link;
 			style.flags |= MI_UNDERLINE;
 		}
 		for (size_t at = 0; at < length;) {
@@ -1075,7 +1087,8 @@ static void images_block(struct lay *l, const struct md_node *node, int x0, int 
 			h = l->em * 6;
 		}
 		item_push(l, &(struct md_item){.kind = MI_IMAGE, .x = x0, .y = l->y, .width = w, .height = h, .text = run->text,
-			.length = run->length, .link = run->link, .source = node->source});
+			.length = run->length, .link = run->href >= 0 ? run->href : run->link, .picture = run->link,
+			.source = node->source});
 		plain_word(l, run->text, run->length, false);
 		l->y += h + percent(l->em, 30);
 	}
@@ -1138,11 +1151,10 @@ static void code_block(struct lay *l, const struct md_node *node, int x0, int x1
 				line_length = used;
 			}
 		}
-		uint8_t *classes = line_length > 0 ? malloc(line_length) : NULL;
+		/* Zeroed: C_NORMAL is 0, and past line_max nothing is coloured. */
+		uint8_t *classes = line_length > 0 ? calloc(line_length, 1) : NULL;
 		if (lang != NULL && classes != NULL) {
 			state = lang_line(lang, state, line, MIN(line_length, (size_t)line_max), classes);
-		} else if (classes != NULL) {
-			memset(classes, C_NORMAL, line_length);
 		}
 		/* The line in rows as wide as the box, cut at a character, in runs of one colour. */
 		size_t done = 0;

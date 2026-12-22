@@ -713,8 +713,9 @@ static void row_change(int by) {
 		if (count == 0) {
 			return;
 		}
+		/* One side a step, however far the finger flicked. */
 		long next = place < 0 ? (by > 0 ? 0 : (long)count - 1) :
-			(place + (long)count + by) % (long)count;
+			(place + (long)count + (by > 0 ? 1 : -1)) % (long)count;
 		place_at((size_t)next, &wanted->x, &wanted->y);
 		return;
 	}

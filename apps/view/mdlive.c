@@ -819,11 +819,10 @@ static bool mono_box(const struct md_live *live, const struct md_metrics *m, int
 		struct line line = line_at(text, n, at);
 		size_t line_length = line.end - line.start;
 		bool is_fence_line = fenced && (line_number == 0 || (line.end >= n && fence_of(text, line, &mark) > 0));
-		uint8_t *classes = line_length > 0 ? malloc(line_length) : NULL;
+		/* Zeroed: C_NORMAL is 0, and past line_max nothing is coloured. */
+		uint8_t *classes = line_length > 0 ? calloc(line_length, 1) : NULL;
 		if (lang != NULL && !is_fence_line && classes != NULL) {
 			state = lang_line(lang, state, text + line.start, MIN(line_length, (size_t)line_max), classes);
-		} else if (classes != NULL) {
-			memset(classes, C_NORMAL, line_length);
 		}
 		size_t done = 0;
 		do {

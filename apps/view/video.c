@@ -35,6 +35,7 @@ struct video {
 	bool loaded, ended;
 	bool paused, muted;
 	double position, duration, volume, speed;
+	double target; /* where the last seek was asked to go; mpv reports where it landed */
 	bool looping;
 	bool scrubbing;
 	char error[200];
@@ -169,6 +170,7 @@ static void *video_open(const char *path, char *error, size_t error_length) {
 		{"osd-level", "0"}, {"input-default-bindings", "no"}, {"input-vo-keyboard", "no"},
 		{"input-cursor", "no"}, {"cursor-autohide", "no"}, {"keep-open", "yes"}, {"vo", "libmpv"},
 		{"audio-display", "embedded-first"}, {"idle", "yes"}, {"msg-level", "all=no"},
+		{"access-references", "no"}, /* a playlist in a file named .mp4 must not lead out of it */
 	};
 	for (size_t i = 0; i < sizeof(options) / sizeof(options[0]); i++) {
 		mpv_set_option_string(v->mpv, options[i][0], options[i][1]);
@@ -271,7 +273,7 @@ static void video_draw(void *state, int width, int height) {
 		ui_font(font_size + 2);
 		ui_text(padding * 2, padding * 2, path_base(v->path), width - 4 * padding, colour_text);
 		ui_font(font_size);
-		ui_text(padding * 2, padding * 2 + ui_line_height() * 2, v->error[0] != '\0' ? v->error : "Opening\xe2\x80\xa6",
+		ui_text(padding * 2, padding * 2 + ui_line_height() * 2, v->error[0] != '\0' ? v->error : v->loaded ? "" : "Opening\xe2\x80\xa6",
 			width - 4 * padding, colour_dim);
 	}
 	/* The controls, in the strip at the bottom. */
@@ -309,6 +311,7 @@ static void seek_to(struct video *v, double seconds, bool exact) {
 	command(v, "seek", text, exact ? "absolute" : "absolute+keyframes", NULL);
 	say("video seek %s%s", text, exact ? " exactly" : "");
 	v->position = seconds; /* shown at once, not when mpv says */
+	v->target = seconds;
 	core_redraw();
 }
 
@@ -404,7 +407,7 @@ static bool video_button(void *state, int x, int y, unsigned button, bool presse
 	/* A drag along the bar is over wherever the button is let go. */
 	if (!pressed && v->scrubbing) {
 		v->scrubbing = false;
-		seek_to(v, v->position, true); /* where it was let go, exactly */
+		seek_to(v, v->target, true); /* where it was let go, exactly */
 		return true;
 	}
 	int left, right;

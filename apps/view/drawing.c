@@ -197,6 +197,9 @@ static void blend(struct picture *canvas, int x, int y, uint32_t colour, float c
 
 /* Wu's line: each pixel along it takes the share of the line that is on it. */
 static void line_aa(struct picture *canvas, float x0, float y0, float x1, float y1, uint32_t colour) {
+	if (!isfinite(x0) || !isfinite(y0) || !isfinite(x1) || !isfinite(y1)) {
+		return;
+	}
 	float dx = x1 - x0, dy = y1 - y0;
 	if (fabsf(dx) < 0.5f && fabsf(dy) < 0.5f) {
 		blend(canvas, (int)x0, (int)y0, colour, MAX(fabsf(dx), fabsf(dy)) + 0.35f);
@@ -212,16 +215,18 @@ static void line_aa(struct picture *canvas, float x0, float y0, float x1, float 
 		float t = x0; x0 = x1; x1 = t;
 		t = y0; y0 = y1; y1 = t;
 	}
-	float gradient = (x1 - x0) == 0 ? 1 : (y1 - y0) / (x1 - x0);
-	float y = y0 + gradient * (floorf(x0) + 0.5f - x0);
-	int xs = (int)floorf(x0), xe = (int)floorf(x1);
-	int limit = (steep ? canvas->height : canvas->width) + 2;
-	for (int x = xs; x <= xe; x++, y += gradient) {
-		if (x < -1 || x > limit || xe - xs > 40000) {
+	/* Only the part of the line over the canvas is walked, however long it is. */
+	double gradient = (x1 - x0) == 0 ? 1 : ((double)y1 - y0) / ((double)x1 - x0);
+	double first = floor((double)x0);
+	double from = MAX(first, -1.0), to = MIN(floor((double)x1), (double)(steep ? canvas->height : canvas->width) + 2);
+	double cross = (double)(steep ? canvas->width : canvas->height) + 2;
+	double y = (double)y0 + gradient * (first + 0.5 - (double)x0) + gradient * (from - first);
+	for (double xd = from; xd <= to; xd++, y += gradient) {
+		if (!(y > -2 && y < cross)) {
 			continue;
 		}
-		int yi = (int)floorf(y);
-		float frac = y - (float)yi;
+		int x = (int)xd, yi = (int)floor(y);
+		float frac = (float)(y - yi);
 		if (steep) {
 			blend(canvas, yi, x, colour, 1 - frac);
 			blend(canvas, yi + 1, x, colour, frac);

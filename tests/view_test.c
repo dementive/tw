@@ -5,6 +5,7 @@
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1046,6 +1047,70 @@ static void drawings(void) {
 			dxf_free(&d);
 		}
 	}
+
+	/* An angle far from zero, or not a number, is not a loop of a hundred quintillion turns. */
+	static const char far[] = "0\nSECTION\n2\nENTITIES\n0\nARC\n40\n1\n50\n1e20\n0\nARC\n40\n1\n50\ninf\n0\nARC\n40\n1\n50\n0\n51\nnan\n"
+		"0\nARC\n40\n1\n50\n-1e300\n51\n1e300\n0\nLINE\n11\n1\n21\n1\n0\nENDSEC\n0\nEOF\n";
+	write_file(root, "far.dxf", far, strlen(far));
+	snprintf(path, sizeof(path), "%s/far.dxf", root);
+	CHECK(dxf_load(path, &d, error, sizeof(error)) && d.count >= 1);
+	dxf_free(&d);
+	/* A colour that is not one, from the file or from a layer, is the default's. */
+	CHECK(dxf_colour(INT_MIN) == dxf_colour(7) && dxf_colour(INT_MAX) == dxf_colour(7) && dxf_colour(-1) == dxf_colour(1));
+	static const char layered[] = "0\nSECTION\n2\nTABLES\n0\nLAYER\n2\nL\n62\n-2147483648\n0\nLAYER\n2\nM\n62\n1e10\n0\nENDSEC\n"
+		"0\nSECTION\n2\nENTITIES\n0\nLINE\n8\nL\n11\n1\n21\n1\n0\nLINE\n8\nM\n11\n1\n21\n1\n0\nENDSEC\n0\nEOF\n";
+	write_file(root, "layered.dxf", layered, strlen(layered));
+	snprintf(path, sizeof(path), "%s/layered.dxf", root);
+	CHECK(dxf_load(path, &d, error, sizeof(error)) && d.count == 2 && d.segments[0].colour == dxf_colour(7) &&
+		d.segments[1].colour == dxf_colour(7));
+	dxf_free(&d);
+	/* A closed polyline of two vertices with bulges of one is a circle: both halves. */
+	static const char slot[] = "0\nSECTION\n2\nENTITIES\n0\nLWPOLYLINE\n90\n2\n70\n1\n10\n-1\n20\n0\n42\n1\n10\n1\n20\n0\n42\n1\n"
+		"0\nENDSEC\n0\nEOF\n";
+	write_file(root, "slot.dxf", slot, strlen(slot));
+	snprintf(path, sizeof(path), "%s/slot.dxf", root);
+	CHECK(dxf_load(path, &d, error, sizeof(error)) && d.lower[1] < -0.95f && d.upper[1] > 0.95f);
+	dxf_free(&d);
+	/* A contour of 500 vertices is all there, not its first hundred. */
+	{
+		size_t room = 500 * 40 + 200, used = 0;
+		char *big = malloc(room);
+		CHECK(big != NULL);
+		if (big != NULL) {
+			used += (size_t)snprintf(big, room, "0\nSECTION\n2\nENTITIES\n0\nLWPOLYLINE\n90\n500\n70\n0\n");
+			for (int v = 0; v < 500; v++) {
+				used += (size_t)snprintf(big + used, room - used, "10\n%d\n20\n%d\n", v, v % 7);
+			}
+			used += (size_t)snprintf(big + used, room - used, "0\nENDSEC\n0\nEOF\n");
+			write_file(root, "long.dxf", big, used);
+			snprintf(path, sizeof(path), "%s/long.dxf", root);
+			CHECK(dxf_load(path, &d, error, sizeof(error)) && d.count == 499 && !d.truncated);
+			dxf_free(&d);
+		}
+		free(big);
+	}
+	/* Blocks that insert the one before them twice: the whole is held to the limit, not each block. */
+	{
+		size_t room = 64 * 1024, used = 0;
+		char *chain = malloc(room);
+		CHECK(chain != NULL);
+		if (chain != NULL) {
+			used += (size_t)snprintf(chain, room, "0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n2\nB0\n0\nLINE\n11\n1\n21\n1\n0\nENDBLK\n");
+			for (int b = 1; b < 40; b++) {
+				used += (size_t)snprintf(chain + used, room - used, "0\nBLOCK\n2\nB%d\n0\nINSERT\n2\nB%d\n0\nINSERT\n2\nB%d\n0\nENDBLK\n", b, b - 1, b - 1);
+			}
+			used += (size_t)snprintf(chain + used, room - used, "0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nINSERT\n2\nB39\n0\nENDSEC\n0\nEOF\n");
+			write_file(root, "chain.dxf", chain, used);
+			snprintf(path, sizeof(path), "%s/chain.dxf", root);
+			/* The blocks use the whole limit, so there may be nothing left for the drawing: then it is refused. */
+			bool loaded = dxf_load(path, &d, error, sizeof(error));
+			CHECK(loaded ? d.truncated && d.count <= dxf_segments_max : error[0] != '\0');
+			if (loaded) {
+				dxf_free(&d);
+			}
+		}
+		free(chain);
+	}
 	snprintf(path, sizeof(path), "rm -rf '%s'", root);
 	if (system(path) != 0) {
 		failures++;
@@ -1252,6 +1317,84 @@ static void markdown(void) {
 		boxes += page.items[i].kind == MI_IMAGE;
 	}
 	CHECK(boxes == 0 && strstr(page.plain, "[alt text]") != NULL);
+	md_page_free(&page);
+	md_doc_free(&doc);
+	fake_image_state = MD_IMAGE_READY;
+
+	/* Quotes and lists nested thousands deep are refused or laid out, not a stack overflow. */
+	for (int kind = 0; kind < 2; kind++) {
+		size_t depth = 20000, per = kind == 0 ? 1 : 2;
+		char *deep = malloc(depth * per + 8);
+		CHECK(deep != NULL);
+		if (deep == NULL) {
+			continue;
+		}
+		for (size_t i = 0; i < depth; i++) {
+			memcpy(deep + i * per, kind == 0 ? ">" : "- ", per);
+		}
+		strcpy(deep + depth * per, "x\n");
+		if (page_of(deep, 300, &doc, &page)) {
+			md_page_free(&page);
+		}
+		md_doc_free(&doc);
+		free(deep);
+	}
+	CHECK(page_of("> a\n> > b\n> > > - c\n", 300, &doc, &page));
+	md_page_free(&page);
+	md_doc_free(&doc);
+
+	/* A line of code longer than the colouring reaches, in a language that is coloured. */
+	{
+		size_t n = 70000;
+		char *fence = malloc(n + 32);
+		CHECK(fence != NULL);
+		if (fence != NULL) {
+			size_t used = (size_t)sprintf(fence, "```json\n");
+			memset(fence + used, 'a', n);
+			strcpy(fence + used + n, "\n```\n");
+			CHECK(page_of(fence, 300, &doc, &page) && page.item_count > 0);
+			md_page_free(&page);
+			md_doc_free(&doc);
+			struct md_metrics metrics = {.width64 = fake_width, .ascent = fake_ascent, .line_height = fake_height,
+				.text_size = 14, .code_size = 13, .width = 300};
+			struct md_live live = {.source = fence, .length = strlen(fence)};
+			CHECK(md_region(fence, live.length, 10, &live.start, &live.end, &live.kind) && live.kind == ML_MONO);
+			struct md_box box;
+			CHECK(md_live_box(&live, &metrics, 300, 0xffffff, &box) && box.item_count > 0);
+			md_box_free(&box);
+			free(fence);
+		}
+	}
+
+	/* A picture in a link goes where the link goes; its own address is where the picture is. */
+	text = "[![badge](p.png)](page.md)\n\n![bare](q.png)\n";
+	CHECK(page_of(text, 300, &doc, &page));
+	int pictures = 0;
+	for (size_t i = 0; i < page.item_count; i++) {
+		if (page.items[i].kind != MI_IMAGE) {
+			continue;
+		}
+		pictures++;
+		const char *goes = doc.links[page.items[i].link], *at = doc.links[page.items[i].picture];
+		if (pictures == 1) {
+			CHECK(strcmp(goes, "page.md") == 0 && strcmp(at, "p.png") == 0);
+		} else {
+			CHECK(strcmp(goes, "q.png") == 0 && strcmp(at, "q.png") == 0);
+		}
+	}
+	CHECK(pictures == 2);
+	md_page_free(&page);
+	md_doc_free(&doc);
+	fake_image_state = MD_IMAGE_FAILED;
+	CHECK(page_of(text, 300, &doc, &page));
+	bool badge = false;
+	for (size_t i = 0; i < page.item_count; i++) {
+		if (page.items[i].kind == MI_TEXT && page.items[i].link >= 0 && page.items[i].length == 7 &&
+				memcmp(page.items[i].text, "[badge]", 7) == 0) {
+			badge = strcmp(doc.links[page.items[i].link], "page.md") == 0;
+		}
+	}
+	CHECK(badge);
 	md_page_free(&page);
 	md_doc_free(&doc);
 	fake_image_state = MD_IMAGE_READY;

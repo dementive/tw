@@ -402,7 +402,8 @@ struct tw_server {
 	/* The last plain-wheel step, and the accumulated touchpad movement, so
 	 * one gesture is one workspace step. */
 	uint32_t overview_scroll_ms;
-	int overview_scroll_sum[2];
+	double overview_scroll_sum[2];
+	bool overview_scroll_wheel; /* which of the two the sum is of */
 	/* Every window whose buffers are scaled for the overview (window.c). */
 	struct wl_list overviewed; /* tw_window.overview_link */
 	/* The frame around the selected window, or around the empty row that is

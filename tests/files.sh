@@ -1130,8 +1130,9 @@ press ctrl+v ctrl+shift+n
 : >"$gate"
 expect_said j3 "conflict a.txt" "the job to ask about the name taken"
 at=$(mark j3)
-press Return
-expect_after j3 "$at" "conflict answered 0" "Return to skip it"
+# Shift+Tab is ISO_Left_Tab: back to the last button, and Tab on to the first.
+press shift+Tab Tab Return
+expect_after j3 "$at" "conflict answered 0" "Shift+Tab to go back and Tab forward again, Return to skip it"
 press ctrl+a m m m Return
 expect_after j3 "$at" "mkdir mmm" "the New Folder question to be there still"
 wait_until "the folder" exists "$jobs/into/mmm"

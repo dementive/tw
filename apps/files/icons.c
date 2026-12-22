@@ -408,6 +408,7 @@ static char *cache_dir(void) {
 enum { drawing_limit_ms = 30000 }; /* rsvg-convert, drawing one icon */
 
 struct drawing {
+	char *key;       /* of the slot it draws for */
 	char *temporary;
 	char *final;
 };
@@ -425,12 +426,17 @@ static void drawn(enum proc_end end, const char *output, void *data) {
 			image_free(none);
 		}
 	}
+	/* Only the slot this drew is done; the slot may be gone by now. */
+	for (size_t i = 0; i < slot_count; i++) {
+		if (strcmp(slots[i].key, drawing->key) == 0) {
+			slots[i].pending = false;
+			break;
+		}
+	}
+	free(drawing->key);
 	free(drawing->temporary);
 	free(drawing->final);
 	free(drawing);
-	for (size_t i = 0; i < slot_count; i++) {
-		slots[i].pending = false;
-	}
 	if (changed_callback != NULL) {
 		changed_callback();
 	}
@@ -456,9 +462,8 @@ static const struct image *picture(const char *file, int px) {
 	}
 	/* An SVG: drawn once into the cache, by name of file and size. */
 	char *dir = cache_dir();
-	char key[96], hex[33];
-	snprintf(key, sizeof(key), "%s@%d", file, px);
-	thumb_md5(key, hex);
+	char hex[33];
+	thumb_md5(slot->key, hex);
 	char *cached = NULL;
 	if (dir == NULL || asprintf(&cached, "%s/%s.png", dir, hex) < 0) {
 		free(dir);
@@ -484,15 +489,17 @@ static const struct image *picture(const char *file, int px) {
 		char size[16];
 		snprintf(size, sizeof(size), "%d", px);
 		if (drawing != NULL && asprintf(&drawing->temporary, "%s/.%s.tmp", dir, hex) >= 0) {
+			drawing->key = strdup(slot->key);
 			drawing->final = strdup(cached);
 			const char *argv[] = {"rsvg-convert", "-w", size, "-h", size, "-a", "-o", drawing->temporary,
 				file, NULL};
-			if (drawing->final != NULL && proc_run(argv, drawing_limit_ms, 0, drawn, drawing)) {
+			if (drawing->key != NULL && drawing->final != NULL && proc_run(argv, drawing_limit_ms, 0, drawn, drawing)) {
 				slot->pending = true;
 				drawing = NULL;
 			}
 		}
 		if (drawing != NULL) {
+			free(drawing->key);
 			free(drawing->temporary);
 			free(drawing->final);
 			free(drawing);
