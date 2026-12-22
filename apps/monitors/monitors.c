@@ -968,18 +968,6 @@ static void tick(void) {
 	box_redraw();
 }
 
-static bool any_on(void) {
-	for (size_t i = 0; i < screen_count; i++) {
-		if (screens[i].now.on) {
-			return true;
-		}
-	}
-	return false;
-}
-
-/* The box's screen went and no other is on to open it on. */
-static bool lost;
-
 /* What the box shows follows the screens: a setting the user has not changed
  * is as the screen now is. A screen plugged in or out drops what was being
  * changed too, but not a change waiting to be kept: unanswered, that still
@@ -1001,10 +989,6 @@ static void screens_changed(void) {
 		screen->seen = true;
 	}
 	picked = picked < screen_count ? picked : 0;
-	if (lost && any_on()) {
-		lost = false;
-		box_open();
-	}
 	box_redraw();
 }
 
@@ -1087,13 +1071,10 @@ static void scroll(int x, int y, int steps) {
 	}
 }
 
-/* The screen the box was on went (it was turned off): it opens on another,
- * once there is one. With none, tw would close each box as it is opened. */
+/* The screen the box was on went (it was turned off): it opens on another.
+ * With none, box.c waits for one. */
 static void closed(void) {
-	lost = !any_on();
-	if (!lost) {
-		box_open();
-	}
+	box_open();
 }
 
 static void global(struct wl_registry *registry, uint32_t name, const char *interface,
