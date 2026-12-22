@@ -1,6 +1,7 @@
 #include <linux/input-event-codes.h>
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 #include <wlr/backend.h>
 #include <wlr/backend/session.h>
 #include <wlr/config.h>
@@ -106,6 +107,9 @@ static void handle_cursor_surface_destroy(struct wl_listener *listener, void *da
 }
 
 void cursor_set_name(struct tw_server *server, const char *name) {
+	if (server->cursor_name == NULL || strcmp(server->cursor_name, name) != 0) {
+		wlr_log(WLR_DEBUG, "cursor %s", name);
+	}
 	cursor_surface_forget(server);
 	server->cursor_name = name;
 	cursor_apply(server);
@@ -1667,7 +1671,8 @@ static void handle_pointer_focus_change(struct wl_listener *listener, void *data
 	struct tw_server *server = wl_container_of(listener, server, pointer_focus_change);
 	struct wlr_seat_pointer_focus_change_event *event = data;
 	if (event->new_surface == NULL) {
-		cursor_set_name(server, "default");
+		/* Also as a card is carried off a layer surface. */
+		cursor_set_name(server, server->overview_dragging ? "grabbing" : "default");
 	}
 	pointer_constraint_update(server);
 }

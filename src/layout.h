@@ -205,6 +205,7 @@ bool tw_output_named(const char *rule, const char *connector,
 struct tw_lid {
 	bool closed;
 	int others; /* outputs other than the laptop's own screens, at the last look */
+	bool owed;  /* a lock held back while the screens were off */
 };
 
 #define TW_LID_PANEL 1 /* the laptop's own screen is in use */
@@ -223,9 +224,10 @@ struct tw_lid {
  * while it is closed: nobody is at the machine. With another output the
  * user works on there. But while the screens are off (`dark`) an output
  * going away says nothing of who is there, as a monitor may disconnect by
- * itself in standby: the idle lock is left to do it. Before any output has
- * appeared nothing is due: tw is starting, and which outputs are about to
- * come is not known yet.
+ * itself in standby: the lock is then owed, and due once the lid opens with
+ * still no other output, as on a laptop unplugged and carried off; an output
+ * that comes back cancels it. Before any output has appeared nothing is due:
+ * tw is starting, and which outputs are about to come is not known yet.
  */
 int tw_lid_look(struct tw_lid *lid, bool closed, int panels, int others, bool dark);
 

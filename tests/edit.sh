@@ -300,6 +300,13 @@ printf 'one\r\ntwo\r\nthree\n' >"$f"
 edit
 press End shift+x Down End shift+y ctrl+s
 holds "$f" 'oneX\r\ntwoY\r\nthree\n'
+# Tab and Shift+Tab over several lines leave each line its own break.
+press ctrl+a Tab ctrl+s
+holds "$f" '    oneX\r\n    twoY\r\n    three\n'
+press ctrl+a shift+Tab ctrl+s
+holds "$f" 'oneX\r\ntwoY\r\nthree\n'
+press ctrl+a shift+Tab ctrl+s
+holds "$f" 'oneX\r\ntwoY\r\nthree\n'
 press Escape
 
 # A file whose name is as long as a name may be is saved the same way: written

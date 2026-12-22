@@ -345,7 +345,7 @@ if command -v ffmpeg >/dev/null 2>&1 && case " $TW_VIEW_FORMATS " in *" -DHAVE_M
 	sleep 2
 	wait_until "the time to move on" sh -c "[ \"\$(grep -c '^draw ' '$run_dir/music.log')\" -gt $before ]"
 	draws=$(($(grep -c '^draw ' "$run_dir/music.log") - before))
-	[ "$draws" -le 15 ] || fail "tw-view drew $draws times in two seconds of music"
+	[ "$draws" -le 8 ] || fail "tw-view drew $draws times in two seconds of music"
 	press Escape
 	wait "$view_pid" || fail "tw-view did not end on Escape after music"
 	rm "$vids/long.flac"
@@ -388,6 +388,7 @@ if command -v ffmpeg >/dev/null 2>&1 && case " $TW_VIEW_FORMATS " in *" -DHAVE_M
 	at=$(mark video)
 	press super+2
 	expect_after video "$at" "suspended on" "the viewer to hear that it cannot be seen"
+	expect_after video "$at" "video frame skipped" "the frames nobody can see to be taken undrawn"
 	wait_until "the clip to play on while unseen" \
 		sh -c "[ \"\$(grep -cx 'video ended' '$run_dir/video.log')\" -ge 2 ]"
 	! since video "$at" | sed -n '/^suspended on$/,$p' | grep -q '^draw ' ||
@@ -419,7 +420,9 @@ if command -v ffmpeg >/dev/null 2>&1 && case " $TW_VIEW_FORMATS " in *" -DHAVE_G
 	at=$(mark anim)
 	press super+2
 	expect_after anim "$at" "suspended on" "the viewer of an animation to hear that it cannot be seen"
-	sleep 0.3 # for its timer to come, and not be set again
+	expect_after anim "$at" "animation held" "its timer to come, and not be set again"
+	sleep 0.3 # (frames of 100 ms: a timer set again would say so again)
+	[ "$(since anim "$at" | grep -cx 'animation held')" = 1 ] || fail "the animation's timer went on unseen"
 	at=$(mark anim)
 	press super+1
 	expect_after anim "$at" "suspended off" "the viewer of an animation to be seen again"

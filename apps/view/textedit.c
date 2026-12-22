@@ -362,10 +362,9 @@ static void tab_key(struct text *t, bool back) {
 				}
 			}
 		}
-		used += buffer_copy(t->buf, start, end - start, changed + used);
-		if (line < last) {
-			changed[used++] = '\n';
-		}
+		/* With the line's own break: LF, or CR LF in a file whose breaks are mixed. */
+		size_t stop = line < last ? buffer_line_start(t->buf, line + 1) : end;
+		used += buffer_copy(t->buf, start, stop - start, changed + used);
 	}
 	/* (The same length is the same text: there was nothing to add or take.) */
 	if (used != length) {

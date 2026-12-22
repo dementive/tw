@@ -447,9 +447,20 @@ int main(void) {
 	/* A monitor plugged in behind the closed lid takes over from the screen. */
 	CHECK(tw_lid_look(&lid, true, 1, 1, false) == 0);
 	/* One that goes while the screens are off, as in standby, does not
-	 * lock; the lid closing on no other screen does, dark or not. */
+	 * lock then, but the lock is owed: the lid opening with it still gone,
+	 * as on a laptop carried off, locks, once. */
 	CHECK(tw_lid_look(&lid, true, 1, 0, true) == TW_LID_PANEL);
-	CHECK(tw_lid_look(&lid, false, 1, 0, true) == TW_LID_PANEL);
+	CHECK(tw_lid_look(&lid, true, 1, 0, false) == TW_LID_PANEL);
+	CHECK(tw_lid_look(&lid, false, 1, 0, true) == (TW_LID_PANEL | TW_LID_LOCK));
+	CHECK(tw_lid_look(&lid, false, 1, 0, false) == TW_LID_PANEL);
+	/* One that comes back cancels it. */
+	CHECK(tw_lid_look(&lid, false, 1, 1, false) == TW_LID_PANEL);
+	CHECK(tw_lid_look(&lid, true, 1, 1, false) == 0);
+	CHECK(tw_lid_look(&lid, true, 1, 0, true) == TW_LID_PANEL);
+	CHECK(tw_lid_look(&lid, true, 1, 1, false) == 0);
+	CHECK(tw_lid_look(&lid, false, 1, 1, false) == TW_LID_PANEL);
+	CHECK(tw_lid_look(&lid, false, 1, 0, false) == TW_LID_PANEL);
+	/* The lid closing on no other screen locks, dark or not. */
 	CHECK(tw_lid_look(&lid, true, 1, 0, true) == (TW_LID_PANEL | TW_LID_LOCK));
 	/* Started with the lid closed: the lid is known before any output, and
 	 * nothing locks while the outputs appear, the laptop's own first. */

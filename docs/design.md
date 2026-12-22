@@ -786,8 +786,11 @@ for the lock through ext-session-lock, or tw takes it by itself with
 `lock_now()`: on Mod+Alt+L, after `lock_after_seconds` without input, and
 when the laptop's own screen is left the only one behind a closed lid: the
 lid closes with no monitor plugged in, or the last monitor is unplugged
-while it is closed and the screens are on (a monitor may disconnect by
-itself in standby once tw has turned it off; the idle lock still comes).
+while it is closed and the screens are on. A monitor may disconnect by
+itself in standby once tw has turned it off, so one that goes then locks
+nothing yet: the lock is owed, and taken if the lid is opened while the
+monitor is still gone, as on a laptop unplugged and carried off; the
+monitor coming back cancels it, and the idle lock comes as ever.
 Nobody is at the machine then, which stays awake. A
 docked laptop whose lid closes does not lock: the user works on at the
 monitor, and its own screen goes out of use instead (**The lid** under
@@ -2059,7 +2062,8 @@ mode, scale and place. A place is a side (right, left, below, above) of
 another screen that is on; a new mode or scale keeps the screen on the same
 side. Return sends the whole configuration; the screens then go back as
 they were unless Return keeps it within `keep_seconds` (10), since a mode a
-screen cannot show leaves nothing to read on it. A change taken only in part
+screen cannot show leaves nothing to read on it. Return held down is one
+Return, so the one that applies does not go on to keep. A change taken only in part
 goes back too, and so does one still unanswered when a screen is plugged in
 or unplugged, for the screens that remain. A screen that was off as the box
 opened has said no scale or mode, and is turned on at scale 1 in the mode it

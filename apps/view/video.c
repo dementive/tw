@@ -67,6 +67,7 @@ static void frame_skip(struct video *v) {
 	};
 	mpv_render_context_render(v->render, params);
 	mpv_render_context_report_swap(v->render);
+	say("video frame skipped"); /* for the tests */
 }
 
 /* --- Where the position shows -------------------------------------------------------------------------- */

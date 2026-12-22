@@ -94,10 +94,20 @@ press Right Return Escape
 wait_until "Escape to go back" said one back
 wait_until "the screen back at 1.25" listed "HEADLESS-1 HEADLESS-1 on 1280x720@0 1.25 1280,0"
 grep -q '1\.50' "$kept" && fail "a change undone was kept"
+# A Return held down applies and does not go on to keep: its repeats answer nothing.
+applies=$(grep -cx applied "$run_dir/one.log")
+press Right long:Return:1500
+wait_until "the held Return to apply" sh -c "[ \$(grep -cx applied '$run_dir/one.log') -gt $applies ]"
+[ "$(grep -cx kept "$run_dir/one.log")" = 1 ] || fail "a held Return kept the change it applied"
+grep -q '1\.50' "$kept" && fail "a held Return wrote the change down"
+press Escape
+twice_back() { [ "$(grep -c '^back$' "$run_dir/one.log")" = 2 ]; }
+wait_until "Escape to go back once more" twice_back
+wait_until "the screen back at 1.25 again" listed "HEADLESS-1 HEADLESS-1 on 1280x720@0 1.25 1280,0"
 press Right Return
 sleep 10
-twice_back() { [ "$(grep -c '^back$' "$run_dir/one.log")" = 2 ]; }
-wait_until "an unanswered change to go back by itself" twice_back
+thrice_back() { [ "$(grep -c '^back$' "$run_dir/one.log")" = 3 ]; }
+wait_until "an unanswered change to go back by itself" thrice_back
 wait_until "the screen back at 1.25" listed "HEADLESS-1 HEADLESS-1 on 1280x720@0 1.25 1280,0"
 
 # With the other screen off, the one left cannot be turned off.

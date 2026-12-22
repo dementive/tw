@@ -993,6 +993,11 @@ static void screens_changed(void) {
 }
 
 static void key(xkb_keysym_t sym, const char *text, bool ctrl, bool alt) {
+	/* Return held down is one Return: it must not keep the change it applied,
+	 * which may be one that left nothing to be seen. */
+	if (box_repeated() && (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter)) {
+		return;
+	}
 	status[0] = '\0';
 	box_redraw();
 	if (confirming) {

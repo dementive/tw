@@ -273,6 +273,17 @@ int tw_lid_look(struct tw_lid *lid, bool closed, int panels, int others, bool da
 	bool left_dark = dark && lid->closed;
 	lid->closed = closed;
 	lid->others = others;
-	return (!closed || others == 0 ? TW_LID_PANEL : 0) |
-		(alone && !was_alone && !left_dark ? TW_LID_LOCK : 0);
+	bool lock = alone && !was_alone;
+	/* Owed, not dropped: the laptop may have been carried off meanwhile. */
+	if (lock && left_dark) {
+		lid->owed = true;
+		lock = false;
+	}
+	if (others > 0) {
+		lid->owed = false; /* the monitor is back */
+	} else if (!closed && lid->owed) {
+		lid->owed = false;
+		lock = true;
+	}
+	return (!closed || others == 0 ? TW_LID_PANEL : 0) | (lock ? TW_LID_LOCK : 0);
 }

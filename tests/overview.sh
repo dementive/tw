@@ -567,6 +567,30 @@ pixel 722 360 000000 "beside its card"
 pixel 640 417 000000 "below its card"
 stop_tw
 
+# A card carried across a layer surface and back is in a grabbing hand all the
+# way, not the arrow that comes with leaving a surface.
+start_tw -d
+start_client a
+start_client note --notification
+expect_line note "layer configure 300x80" "the notification to be shown"
+press super+o
+expect_keyboard a leave "Mod+O for a drag over a notification"
+point=$(lines tw)
+# Looked at with the button still held: the drop gives the arrow back.
+XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 "$keys_bin" \
+	"move:480,360:$screen_size" down "move:1130,40:$screen_size" "move:600,500:$screen_size" \
+	until:"$run_dir/looked" up &
+drag_pid=$!
+client_pids="$client_pids $drag_pid"
+shapes() { since tw "$point" | sed -n 's/.*\] cursor //p' | tr '\n' ' '; }
+wait_until "the pointer to have crossed the notification" \
+	sh -c "grep -q '^pointer leave' '$run_dir/note.log'"
+[ "$(shapes)" = "grabbing " ] || fail "the cursor of a carried card was: $(shapes)"
+touch "$run_dir/looked"
+wait "$drag_pid" || fail "the drag failed"
+[ "$(shapes)" = "grabbing default " ] || fail "the cursor after the drop was: $(shapes)"
+stop_tw
+
 # --- The hot corner and a confined pointer ------------------------------------
 # A pointer a program keeps in its window (a game scrolling its map at the
 # edge) reaches the corner of the screen there without opening anything.

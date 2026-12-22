@@ -808,7 +808,9 @@ static void pic_timer(void *state) {
 		core_redraw();
 		/* Nobody can see it: no more timers until it is drawn again. */
 		p->held = core_suspended();
-		if (!p->held) {
+		if (p->held) {
+			say("animation held"); /* for the tests */
+		} else {
 			p->frame = (p->frame + 1) % p->slot->frames;
 			animate(p);
 		}

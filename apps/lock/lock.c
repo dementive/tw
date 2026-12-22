@@ -812,15 +812,20 @@ static void screens_sweep(void) {
 	}
 }
 
+/* A screen that has come since the last time gets its lock surface, after those
+ * of the screens that went have been destroyed: one that went and came back is
+ * one output to the compositor, which takes a second surface for it as an
+ * error. */
+static void screens_follow(void) {
+	screens_sweep();
+	for (struct screen *screen = screens; screen != NULL; screen = screen->next) {
+		screen_open(screen);
+	}
+}
+
 static int run(void) {
 	while (running) {
-		/* A screen that has come since gets its lock surface here, after
-		 * those of the screens that went have been destroyed: one that went
-		 * and came back is one output to the compositor, which takes a second
-		 * surface for it as an error. */
-		for (struct screen *screen = screens; screen != NULL; screen = screen->next) {
-			screen_open(screen);
-		}
+		screens_follow();
 		if (wl_display_flush(display) < 0 && errno != EAGAIN) {
 			return 1;
 		}
@@ -917,9 +922,7 @@ int main(int argc, char *argv[]) {
 
 	session_lock = ext_session_lock_manager_v1_lock(lock_manager);
 	ext_session_lock_v1_add_listener(session_lock, &session_lock_listener, NULL);
-	for (struct screen *screen = screens; screen != NULL; screen = screen->next) {
-		screen_open(screen);
-	}
+	screens_follow();
 	running = true;
 	/* The protocol has every lock surface created at once; tw confirms the
 	 * lock once its curtain is on every screen, not before. */

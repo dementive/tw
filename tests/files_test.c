@@ -2145,6 +2145,8 @@ static void programs(void) {
 }
 
 int main(void) {
+	/* As the app has it: a job ended just as it started reads no answer. */
+	signal(SIGPIPE, SIG_IGN);
 	programs();
 	names();
 	texts();
