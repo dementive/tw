@@ -244,4 +244,31 @@ expect_line unplugged unlocked "the password to unlock with one screen"
 wait_until "tw-lock to go" locker_gone "$locker_pid"
 wait "$locker_pid" || fail "tw-lock did not exit cleanly after a screen went: $(cat "$run_dir/unplugged.log")"
 
+# --- A screen that goes and is back before tw-lock has looked --------------------
+# Held up while both happen (drawing a large picture, say), it hears of them
+# together. The surface for the screen that came is asked for after the one of
+# the screen that went is destroyed: to tw both are one output, and a second
+# surface for it is an error that would end the locker.
+screens 60000
+start_locker returned
+wait_until "tw-lock to lock" grep -qx locked "$run_dir/returned.log"
+expect_line returned keyboard "tw-lock to have the keyboard"
+surfaces() { [ "$(grep -c '^surface ' "$run_dir/returned.log")" -ge "$1" ]; }
+wait_until "both screens to have a lock surface" surfaces 2
+# Nothing that can fail the test while it is stopped: a stopped process would
+# outlast the cleanup.
+kill -STOP "$locker_pid"
+done_both=1
+for how in "--screen-off 1" "--refresh 60000"; do
+	XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 "$client_bin" $how || done_both=
+done
+kill -CONT "$locker_pid"
+[ -n "$done_both" ] || fail "tw refused turning a screen off and on while locked"
+wait_until "the screen that came back to have a lock surface" surfaces 3
+press ctrl+u s e c r e t Return
+expect_line returned unlocked "the password to unlock after a screen went and came back"
+wait_until "tw-lock to go" locker_gone "$locker_pid"
+wait "$locker_pid" || fail "tw-lock did not exit cleanly: $(cat "$run_dir/returned.log")"
+! grep -q 'went away without unlocking' "$run_dir/tw.log" || fail "a lock client was lost"
+
 stop_tw

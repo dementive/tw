@@ -1143,7 +1143,10 @@ Nothing runs between keystrokes: no timer (the one that limits a check is
 armed only during it), no repaint, no process but the locker. A key redraws each screen with a fresh picture. That picture is the
 cost while locked: one buffer per screen as large as the screen at its
 scale, and nothing else. A screen that appears while locked gets its lock
-surface when the compositor announces it.
+surface once the events that announced it are all handled, after the surfaces
+of the screens that went are destroyed: a screen off and on again is the same
+output to the compositor, which ends a locker that asks it for a second
+surface.
 
 What only a hand check can reach with the real PAM stack and real screens
 is in [testing.md](testing.md#what-no-test-reaches).
@@ -2062,8 +2065,12 @@ or unplugged, for the screens that remain. A screen that was off as the box
 opened has said no scale or mode, and is turned on at scale 1 in the mode it
 asks for. A key that comes before
 tw has answered waits for the answer: a configuration sent before it would
-carry an old serial and be cancelled. If tw closes the box (its screen was
-turned off), it opens again on another, and with none left it waits for one.
+carry an old serial and be cancelled. A setting that has not been changed in
+the box follows the screen when something else sets it (tw's own `--apply`,
+just after a monitor is plugged in), so that Return sends only what was
+chosen. If tw closes the box (its screen was turned off or unplugged), it
+opens again on another, or, with none on, once one is: tw closes at once a
+box for which it has no screen.
 
 **What is kept** is `$XDG_CONFIG_HOME/tw-monitors`, written by the program,
 not read by tw: a block per set of screens plugged in together, a line per
@@ -2076,7 +2083,7 @@ same (a model that gives no serial) each has its connector added
 exactly those plugged in and sends it if the screens differ from it; a mode
 the screen no longer offers keeps the one it has. Keeping a change writes
 that block anew and leaves the others; the file is replaced whole
-(`file.c`). A screen that is off and was not turned off by the
+(`file.c`); if it cannot be written, the box says so. A screen that is off and was not turned off by the
 change being kept keeps the line it had (`-`, nothing said of it, if it had
 none): a laptop's own is off behind its lid without anyone having chosen so. A desktop entry, `Monitors`, lets the launcher
 start the box.
@@ -2097,7 +2104,8 @@ behind it: no battery, one sound output. It has no keyboard light: see
 monitor's workspaces that have a window on them or that it shows, with the
 windows under each (the program's short name, the title, and a note for the
 focused window, a dialog or the workspace shown); the cursor starts on the
-focused window. Return on a window goes there, on a workspace shows it, and
+focused window, and is put there again when the list asked for as the page
+opened arrives, unless a key has been pressed by then. Return on a window goes there, on a workspace shows it, and
 the box closes. What `ext-foreign-toplevel-list` has for a window is its name
 and nothing of where it is, and `wlr-foreign-toplevel-management` has no
 workspaces either, so tw has a protocol of its own for this
@@ -2152,7 +2160,10 @@ one more if more changed meanwhile, so a burst of signals while BlueZ looks
 for devices costs one answer at a time. Opening the Wi-Fi list asks iwd to
 scan and registers an agent, which is how iwd asks for a network's
 password: the password is typed on the box's last line, shown as dots, and
-handed back in answer; it is cleared once answered. Opening the Bluetooth
+handed back in answer; it is cleared once answered. A Return still held from
+picking the network does not answer it. Each connection and pairing under way
+keeps the name, and for Bluetooth the device, it was asked for with: another
+may be picked before it is answered. Opening the Bluetooth
 list registers an agent for pairing without a PIN (`NoInputNoOutput`) and
 looks for devices until the list is closed; a device found is paired,
 trusted and connected by one Return. Both agents and the looking go with

@@ -16,9 +16,9 @@
  * It prints "ready" once the name is its own, and "call <member> <path>" for
  * every call. Connecting to a psk network that is not known asks the caller's
  * agent for the password ("secret <typed>"), and is answered only when the
- * test says so. The test speaks to it with busctl, as test.Radios on "/":
- * Changed (the file has changed: signal it), Finish (answer the Connect that
- * waits).
+ * test says so, as is pairing a device. The test speaks to it with busctl, as test.Radios on "/":
+ * Changed (the file has changed: signal it), Finish (answer the Connect or
+ * Pair that waits).
  */
 #include <poll.h>
 #include <stdint.h>
@@ -67,12 +67,18 @@ static void light_asked(const struct bus_message *call) {
 	dbus_send(NULL, NULL);
 }
 
-/* The Connect that waits for its answer. */
+/* The Connect or Pair that waits for its answer. */
 static struct {
 	uint32_t serial;
 	char sender[64];
 	int waiting;
 } connecting;
+
+static void hold(const struct bus_message *call) {
+	connecting.waiting = 1;
+	connecting.serial = call->serial;
+	snprintf(connecting.sender, sizeof(connecting.sender), "%s", call->sender);
+}
 
 struct thing {
 	char id[32], name[32], type[8];
@@ -224,9 +230,7 @@ static void connect_asked(const struct bus_message *call) {
 	for (size_t i = 0; id != NULL && i < thing_count; i++) {
 		if (wifi && strcmp(things[i].id, id + 1) == 0 && strcmp(things[i].type, "psk") == 0 &&
 				!things[i].known) {
-			connecting.waiting = 1;
-			connecting.serial = call->serial;
-			snprintf(connecting.sender, sizeof(connecting.sender), "%s", call->sender);
+			hold(call);
 			struct bus_writer *writer = dbus_call(connecting.sender, "/tw/control",
 				IWD ".Agent", "RequestPassphrase", "o");
 			bus_write_string(writer, call->path);
@@ -265,6 +269,8 @@ static void incoming(const struct bus_message *message) {
 		ordered(message);
 	} else if (strcmp(message->member, "Connect") == 0) {
 		connect_asked(message);
+	} else if (strcmp(message->member, "Pair") == 0) {
+		hold(message);
 	} else {
 		dbus_answer(message, NULL);
 		dbus_send(NULL, NULL);

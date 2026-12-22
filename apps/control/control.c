@@ -818,21 +818,22 @@ static void wifi_agent(void) {
 	dbus_send(NULL, NULL);
 }
 
-/* The answer to Network.Connect: done, or why not. */
+/* The answer to Network.Connect: done, or why not. The data is the network's
+ * name, this call's own: another may have been picked since. */
 static void wifi_connected_reply(const struct bus_message *reply, void *data) {
-	if (reply == NULL) {
-		return;
+	char *name = data;
+	if (reply != NULL) {
+		if (reply->type == BUS_ERROR) {
+			/* Its text says why, if it has one. */
+			struct bus_reader body = reply->body;
+			say("connect failed: %s", reply->signature[0] == 's' ? bus_read_string(&body) : "");
+			tell("Could not connect to %s.", name);
+		} else {
+			tell("Connected to %s.", name);
+		}
+		iwd_refresh();
 	}
-	if (reply->type == BUS_ERROR) {
-		/* Its text says why, if it has one. */
-		struct bus_reader body = reply->body;
-		say("connect failed: %s", reply->signature[0] == 's' ? bus_read_string(&body) : "");
-		tell("Could not connect to %s.", wifi.connecting);
-	} else {
-		tell("Connected to %s.", wifi.connecting);
-	}
-	wifi.connecting[0] = '\0';
-	iwd_refresh();
+	free(name);
 }
 
 static void wifi_pick(const struct network *network) {
@@ -845,7 +846,8 @@ static void wifi_pick(const struct network *network) {
 	wifi_agent();
 	copy(wifi.connecting, sizeof(wifi.connecting), network->name);
 	dbus_call(IWD, network->path, IWD ".Network", "Connect", NULL);
-	dbus_send(wifi_connected_reply, NULL);
+	char *name = strdup(network->name);
+	dbus_send(name != NULL ? wifi_connected_reply : NULL, name);
 	tell("Connecting to %s…", network->name);
 }
 
@@ -1079,48 +1081,58 @@ static void bluetooth_switch(bool on) {
 	}
 }
 
-/* Connecting, pairing first if it is new; the device's path is the data. */
-static char bt_target[160], bt_target_name[64];
-
+/* Connecting, pairing first if it is new. The data of those calls is a copy of
+ * the device as it was picked, theirs to free: another may be picked while
+ * one is under way. */
 static void bluetooth_connected(const struct bus_message *reply, void *data) {
+	struct device *device = data;
 	if (reply != NULL) {
 		if (reply->type == BUS_ERROR) {
-			tell("Could not connect to %s.", bt_target_name);
+			tell("Could not connect to %s.", device->name);
 		} else {
-			tell("Connected to %s.", bt_target_name);
+			tell("Connected to %s.", device->name);
 		}
 	}
+	free(device);
 	bluez_refresh();
 }
 
 static void bluetooth_paired(const struct bus_message *reply, void *data) {
-	if (reply == NULL) {
-		return;
-	}
-	if (reply->type == BUS_ERROR) {
-		tell("Could not pair with %s.", bt_target_name);
+	struct device *device = data;
+	if (reply == NULL || reply->type == BUS_ERROR) {
+		if (reply != NULL) {
+			tell("Could not pair with %s.", device->name);
+		}
+		free(device);
 		return;
 	}
 	/* Trusted, so that it may connect again by itself. */
-	property_set(BLUEZ, bt_target, BLUEZ ".Device1", "Trusted", true, NULL);
-	dbus_call(BLUEZ, bt_target, BLUEZ ".Device1", "Connect", NULL);
-	dbus_send(bluetooth_connected, NULL);
+	property_set(BLUEZ, device->path, BLUEZ ".Device1", "Trusted", true, NULL);
+	dbus_call(BLUEZ, device->path, BLUEZ ".Device1", "Connect", NULL);
+	dbus_send(bluetooth_connected, device);
+}
+
+/* Sends the call just made about `device`, for `reply` to hear the answer. */
+static void bluetooth_send(dbus_reply reply, const struct device *device) {
+	struct device *picked = malloc(sizeof(*picked));
+	if (picked != NULL) {
+		*picked = *device;
+	}
+	dbus_send(picked != NULL ? reply : NULL, picked);
 }
 
 static void bluetooth_pick(const struct device *device) {
-	copy(bt_target, sizeof(bt_target), device->path);
-	copy(bt_target_name, sizeof(bt_target_name), device->name);
 	if (device->connected) {
 		dbus_call(BLUEZ, device->path, BLUEZ ".Device1", "Disconnect", NULL);
 		dbus_send(NULL, NULL);
 		tell("Disconnected from %s.", device->name);
 	} else if (device->paired) {
 		dbus_call(BLUEZ, device->path, BLUEZ ".Device1", "Connect", NULL);
-		dbus_send(bluetooth_connected, NULL);
+		bluetooth_send(bluetooth_connected, device);
 		tell("Connecting to %s…", device->name);
 	} else {
 		dbus_call(BLUEZ, device->path, BLUEZ ".Device1", "Pair", NULL);
-		dbus_send(bluetooth_paired, NULL);
+		bluetooth_send(bluetooth_paired, device);
 		tell("Pairing with %s…", device->name);
 	}
 }
@@ -1244,6 +1256,20 @@ static void windows_rows(void) {
 	}
 }
 
+/* The cursor of the windows' page is put where the focus is until it has been
+ * moved, or a key or click has acted on it. */
+static bool placing;
+
+static void windows_cursor(void) {
+	cursor = 0;
+	for (size_t row = 0; row < window_row_count; row++) {
+		const struct window_row *entry = &window_rows[row];
+		if (!entry->workspace && (windows[entry->window].flags & TW_WINDOWS_V1_FLAGS_FOCUSED)) {
+			cursor = row;
+		}
+	}
+}
+
 static void windows_begin(void) {
 	if (!windows_filling) {
 		windows_filling = true;
@@ -1280,6 +1306,11 @@ static void windows_done(void *data, struct tw_windows_v1 *proxy) {
 	windows_filling = false;
 	windows_rows();
 	say("windows: %zu on %zu monitors", window_count, monitor_count);
+	/* The list asked for as the page was opened. */
+	if (placing && page == PAGE_WINDOWS) {
+		windows_cursor();
+	}
+	placing = false;
 	box_redraw();
 }
 
@@ -1744,13 +1775,9 @@ static void page_open(enum page to) {
 		bluetooth_look(true);
 	} else if (to == PAGE_WINDOWS) {
 		windows_ask();
-		/* On the workspace shown, or the window that has the focus. */
-		for (size_t row = 0; row < window_row_count; row++) {
-			const struct window_row *entry = &window_rows[row];
-			if (!entry->workspace && (windows[entry->window].flags & TW_WINDOWS_V1_FLAGS_FOCUSED)) {
-				cursor = row;
-			}
-		}
+		/* Placed by the list at hand, and again by the one asked for. */
+		windows_cursor();
+		placing = true;
 	}
 }
 
@@ -1861,16 +1888,19 @@ static void secret_key(xkb_keysym_t sym, const char *text) {
 }
 
 static void key(xkb_keysym_t sym, const char *text, bool ctrl, bool alt) {
+	/* Return held down is one Return: it must not answer its own question, nor
+	 * iwd's for a password, into which a space held is still typed. */
+	if (box_repeated() && (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter ||
+			(sym == XKB_KEY_space && !secret.asked))) {
+		return;
+	}
 	if (secret.asked) {
 		secret_key(sym, text);
 		return;
 	}
-	/* Return held down is one Return: it must not answer its own question. */
-	if (box_repeated() && (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter || sym == XKB_KEY_space)) {
-		return;
-	}
 	bool was_confirming = confirming;
 	confirming = false;
+	placing = false;
 	status[0] = '\0';
 	box_redraw();
 	switch (sym) {
@@ -1914,6 +1944,7 @@ static void click(int x, int y) {
 	if (row < page_length()) {
 		confirming = confirming && row == cursor; /* a second click on it answers */
 		cursor = row;
+		placing = false;
 		status[0] = '\0';
 		row_open();
 		box_redraw();
@@ -1935,6 +1966,7 @@ static void scroll(int x, int y, int steps) {
 	if (page != PAGE_MAIN) {
 		long to = (long)cursor + steps, last = (long)page_length() - 1;
 		cursor = to < 0 || last < 0 ? 0 : (size_t)(to > last ? last : to);
+		placing = false;
 		status[0] = '\0';
 		box_redraw();
 		return;

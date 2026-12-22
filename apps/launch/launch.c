@@ -220,8 +220,9 @@ static void entries_read_dir(const char *dir, const char *prefix) {
 			continue;
 		}
 		char path[4096], id[1024];
+		/* The ID leaves room for the dash a folder's name is given. */
 		if (snprintf(path, sizeof(path), "%s/%s", dir, found->d_name) >= (int)sizeof(path) ||
-				snprintf(id, sizeof(id), "%s%s", prefix, found->d_name) >= (int)sizeof(id)) {
+				snprintf(id, sizeof(id), "%s%s", prefix, found->d_name) >= (int)sizeof(id) - 1) {
 			continue;
 		}
 		struct stat st;

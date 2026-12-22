@@ -42,6 +42,10 @@ printf '[Desktop Entry]\nType=Link\nName=Website\nURL=https://example.org\n' \
 	>"$data/link.desktop"
 entry "$data/foot.desktop" 'Name=Foot' 'Exec=foot'
 entry "$own/foot.desktop" 'Name=Foot' 'Exec=foot' 'Hidden=true'
+# Folders nested until an entry's ID is as long as tw-launch holds, with no
+# room for the dash that the folder inside would add.
+name=$(printf 'a%.0s' $(seq 255))
+mkdir -p "$data/$name/$name/$name/$name"
 
 # Stand-ins that write down their arguments, one in brackets each.
 for program in firefox tool footclient tw-gpu; do

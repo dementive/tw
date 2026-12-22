@@ -779,9 +779,6 @@ static void registry_global(void *data, struct wl_registry *from, uint32_t name,
 		wl_output_add_listener(screen->output, &output_listener, screen);
 		screen->next = screens;
 		screens = screen;
-		/* Before the lock, this does nothing: main() gives every screen its
-		 * surface once the lock exists. One that comes later gets it now. */
-		screen_open(screen);
 	}
 }
 
@@ -817,6 +814,13 @@ static void screens_sweep(void) {
 
 static int run(void) {
 	while (running) {
+		/* A screen that has come since gets its lock surface here, after
+		 * those of the screens that went have been destroyed: one that went
+		 * and came back is one output to the compositor, which takes a second
+		 * surface for it as an error. */
+		for (struct screen *screen = screens; screen != NULL; screen = screen->next) {
+			screen_open(screen);
+		}
 		if (wl_display_flush(display) < 0 && errno != EAGAIN) {
 			return 1;
 		}

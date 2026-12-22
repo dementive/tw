@@ -134,7 +134,11 @@ void dbus_send(dbus_reply reply, void *data) {
 	if (unwanted) {
 		return;
 	}
-	if (reply != NULL && fd >= 0) {
+	if (reply != NULL) {
+		if (fd < 0) {
+			reply(NULL, data); /* there is no connection to wait on */
+			return;
+		}
 		if (pending_count == pending_room) {
 			size_t room = pending_room > 0 ? pending_room * 2 : 8;
 			struct pending *grown = realloc(pending, room * sizeof(*grown));

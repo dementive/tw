@@ -68,6 +68,7 @@ struct screen {
 	struct mode *modes[64];
 	size_t mode_count;
 	struct setting now, wanted, before;
+	struct setting last; /* now, as the compositor said it the time before */
 	bool seen; /* the box has it already */
 	bool gone;
 };
@@ -503,11 +504,12 @@ static const char *kept_line(const char *block, const char *end, const char *id,
  * written anew, the others are left as they were. A screen that is off and was
  * not turned off by the change being kept may be off for a reason of the
  * moment (a laptop's own behind its closed lid), so what was kept for it
- * stays; with nothing kept, "-" says nothing of it. */
-static void kept_write(void) {
+ * stays; with nothing kept, "-" says nothing of it. False if it could not be
+ * written. */
+static bool kept_write(void) {
 	char path[4096];
 	if (!kept_path(path, sizeof(path))) {
-		return;
+		return false;
 	}
 	char *old = kept_read();
 	const char *block_end = NULL;
@@ -516,7 +518,7 @@ static void kept_write(void) {
 	if (!file_write_open(&file, path, 0666)) {
 		fprintf(stderr, "tw-monitors: could not write %s: %s\n", path, strerror(errno));
 		free(old);
-		return;
+		return false;
 	}
 	FILE *stream = file.stream;
 	if (old == NULL) {
@@ -563,9 +565,10 @@ static void kept_write(void) {
 	free(old);
 	if (!file_write_close(&file)) {
 		fprintf(stderr, "tw-monitors: could not write %s: %s\n", path, strerror(errno));
-		return;
+		return false;
 	}
 	say("kept");
+	return true;
 }
 
 /* --- The box ----------------------------------------------------------------- */
@@ -948,8 +951,7 @@ static void keep(void) {
 	}
 	confirming = false;
 	box_timer(0);
-	kept_write();
-	say_status("Kept.");
+	say_status(kept_write() ? "Kept." : "Could not be kept.");
 }
 
 static void tick(void) {
@@ -964,22 +966,42 @@ static void tick(void) {
 	box_redraw();
 }
 
-/* What the box shows follows the screens. One plugged in or out drops what was
- * being changed, but not a change waiting to be kept: unanswered, that still
+static bool any_on(void) {
+	for (size_t i = 0; i < screen_count; i++) {
+		if (screens[i].now.on) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* The box's screen went and no other is on to open it on. */
+static bool lost;
+
+/* What the box shows follows the screens: a setting the user has not changed
+ * is as the screen now is. A screen plugged in or out drops what was being
+ * changed too, but not a change waiting to be kept: unanswered, that still
  * goes back, for the screens that are still there. */
 static void screens_changed(void) {
 	if (!running) {
 		return;
 	}
-	if (screen_count != shown_count) {
-		shown_count = screen_count;
-		for (size_t i = 0; i < screen_count; i++) {
-			if (!confirming || !screens[i].seen) {
-				screens[i].wanted = screens[i].before = screens[i].now;
-			}
-			screens[i].seen = true;
+	bool counted = screen_count != shown_count;
+	shown_count = screen_count;
+	for (size_t i = 0; i < screen_count; i++) {
+		struct screen *screen = &screens[i];
+		/* One not seen yet may have taken the place of one that went. */
+		if (!screen->seen ||
+				(!confirming && (counted || setting_equal(&screen->wanted, &screen->last)))) {
+			screen->wanted = screen->before = screen->now;
 		}
-		picked = picked < screen_count ? picked : 0;
+		screen->last = screen->now;
+		screen->seen = true;
+	}
+	picked = picked < screen_count ? picked : 0;
+	if (lost && any_on()) {
+		lost = false;
+		box_open();
 	}
 	box_redraw();
 }
@@ -1063,9 +1085,13 @@ static void scroll(int x, int y, int steps) {
 	}
 }
 
-/* The screen the box was on went (it was turned off): it opens on another. */
+/* The screen the box was on went (it was turned off): it opens on another,
+ * once there is one. With none, tw would close each box as it is opened. */
 static void closed(void) {
-	box_open();
+	lost = !any_on();
+	if (!lost) {
+		box_open();
+	}
 }
 
 static void global(struct wl_registry *registry, uint32_t name, const char *interface,
@@ -1165,7 +1191,7 @@ int main(int argc, char *argv[]) {
 		while (!heard && box_roundtrip()) {
 		}
 		for (size_t i = 0; i < screen_count; i++) {
-			screens[i].wanted = screens[i].now;
+			screens[i].wanted = screens[i].last = screens[i].now;
 			screens[i].seen = true;
 		}
 		if (do_apply) {

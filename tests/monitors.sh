@@ -53,8 +53,9 @@ rm "$kept"
 
 # The box: Down to Scale, Right to the next scale, Return applies, Return
 # keeps. Then a change undone with Escape, and one undone by itself.
-box() { # <name>: the box, saying what it does in $run_dir/<name>.log
-	monitors -d 2>"$run_dir/$1.log" &
+box() { # <name> [settings folder]: the box, saying what it does in $run_dir/<name>.log
+	env XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 XDG_CONFIG_HOME="${2:-$config}" \
+		"$monitors_bin" -d 2>"$run_dir/$1.log" &
 	box_pid=$!
 	client_pids="$client_pids $box_pid"
 	wait_until "the box to have the keyboard" grep -qx keyboard "$run_dir/$1.log"
@@ -123,6 +124,37 @@ wait_until "it to be kept" said three kept
 grep -q "$(printf '^HEADLESS-2\ton\t.*\t1\\.25\t')" "$kept" || fail "the change was not kept: $(cat "$kept")"
 grep -qx "$(printf 'HEADLESS-1\ton\t1280x720@0\t1.00\t1280,0')" "$kept" ||
 	fail "a screen turned off by something else was kept as off: $(cat "$kept")"
+press Escape
+wait_until "the box to leave" sh -c "! kill -0 $box_pid 2>/dev/null"
+
+# --- Set by something else while the box is up -----------------------------------
+# As tw's own --apply does for a monitor just plugged in. The box follows what
+# it has not changed itself: Return then sends nothing, and a step is from what
+# the screen is now.
+keep "HEADLESS-1 on 1280x720@0 1.00 1280,0" "HEADLESS-2 on 1280x720@0 1.00 0,0"
+monitors --apply || fail "tw refused both screens at scale 1"
+box four
+printf 'HEADLESS-1\ton\t1280x720@0\t2.00\t1280,0\nHEADLESS-2\ton\t1280x720@0\t1.00\t0,0\n' \
+	>"$other/tw-monitors"
+env XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 XDG_CONFIG_HOME="$other" "$monitors_bin" --apply ||
+	fail "tw refused scale 2"
+wait_until "the box to hear of it" grep -q '^screen HEADLESS-1 .* scale 2\.00 ' "$run_dir/four.log"
+press Return Down Down Down Right Return
+wait_until "a change to be applied" said four applied
+wait_until "a step from the scale the screen has" \
+	listed "HEADLESS-1 HEADLESS-1 on 1280x720@0 2.50 1280,0"
+press Escape
+wait_until "Escape to go back" said four back
+press Escape
+wait_until "the box to leave" sh -c "! kill -0 $box_pid 2>/dev/null"
+
+# A change that cannot be written down is not said to be kept.
+mkdir -p "$run_dir/unwritable/tw-monitors"
+box five "$run_dir/unwritable"
+press Down Down Down Right Return
+wait_until "a change to be applied" said five applied
+press Return
+wait_until "to be told it was not kept" said five "status: Could not be kept."
 press Escape
 wait_until "the box to leave" sh -c "! kill -0 $box_pid 2>/dev/null"
 

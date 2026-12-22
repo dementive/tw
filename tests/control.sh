@@ -360,6 +360,30 @@ press super+2
 press super+q
 expect_line two closed "Mod+Q to close the other"
 press super+1
+# The cursor starts on the focused window of the list tw gives as the page is
+# opened, not of the one it gave as the box was: a window before it closes in
+# between.
+alpha left org.example.left Left
+left=$last_client_pid
+alpha middle org.example.middle Middle
+alpha right org.example.right Right
+press super+j
+expect_state middle "$on" "the middle window to have the focus"
+control k
+expect_row k "Windows: 3 open"
+kill "$left"
+wait_until "the window on the left to go" gone "$left"
+press Return
+wait_until "the list without it" grep -q '^windows: 2 on' "$run_dir/k.log"
+point=$(lines middle)
+press Return
+wait_until "the box to go" gone "$box"
+back_to_middle() { since middle "$point" | grep -q '^keyboard enter'; }
+wait_until "Return to go to the window that had the focus" back_to_middle
+press super+q
+expect_line middle closed "Mod+Q to close the middle window"
+press super+q
+expect_line right closed "Mod+Q to close the right window"
 
 # --- Programs that say what it cannot read ---------------------------------------
 # A release of wpctl that prints something else, and a backlight that says
@@ -514,12 +538,18 @@ network beta Beta psk -50 0 0
 EOF
 	radio net.connman.iwd Changed
 	wait_until "the new network" grep -q '^row .*: Gamma secured$' "$run_dir/radio.log"
-	press Return
+	# Held down, Return asks and no more: it does not answer the password
+	# question that follows with nothing typed.
+	press long:Return:1500
 	wait_until "Beta, still under the cursor, to be asked for" asked iwd 'Connect /net/connman/iwd/0/3/beta'
 	wait_until "its password to be asked for" grep -qx "password asked" "$run_dir/radio.log"
 	press p w Return
 	wait_until "the password to be given" grep -qx "secret pw" "$run_dir/radios-iwd.log"
 	wait_until "the box to go on saying it is connecting" hint radio "Connecting to Beta…"
+	# Another network picked while that one is under way: what is said of each
+	# names it.
+	press Up Return
+	wait_until "to hear that the other connected" hint radio "Connected to Alpha."
 	radio net.connman.iwd Finish
 	wait_until "to hear that it connected" hint radio "Connected to Beta."
 	press Escape
@@ -546,6 +576,19 @@ EOF
 	radio org.bluez Changed
 	looked_twice() { [ "$(grep -c '^call StartDiscovery ' "$run_dir/radios-bluez.log")" -ge 2 ]; }
 	wait_until "looking for devices again once Bluetooth is back" looked_twice
+	# A new device is paired, and another picked while that takes its time:
+	# what follows the pairing is still for the first.
+	echo "device new Ball -10 0 0" >>"$run_dir/bluez"
+	radio org.bluez Changed
+	wait_until "the unpaired device" grep -qx 'row : Ball' "$run_dir/radio.log"
+	press Up Up Up Up Up Down Down Down Down Return
+	wait_until "it to be paired" asked bluez 'Pair /org/bluez/hci0/new'
+	press Up Up Up Return
+	wait_until "to hear that the other connected" hint radio "Connected to Mouse."
+	radio org.bluez Finish
+	wait_until "the new device to be connected" hint radio "Connected to Ball."
+	asked bluez 'Set /org/bluez/hci0/new' || fail "the device paired was not trusted"
+	asked bluez 'Connect /org/bluez/hci0/new' || fail "the device paired was not connected"
 	press Escape Escape
 	wait_until "the box to go" gone "$box"
 fi

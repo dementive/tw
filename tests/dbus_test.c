@@ -180,6 +180,11 @@ int main(void) {
 	CHECK(lost_fd == -2);
 	bus_gone();
 
+	/* With no connection, a call hears at once that no answer will come. */
+	unanswered = 0;
+	call();
+	CHECK(unanswered == 1);
+
 	unlink(path);
 	rmdir(folder);
 	if (failures == 0) {

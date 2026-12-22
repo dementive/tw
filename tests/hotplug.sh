@@ -88,7 +88,7 @@ stop_inner none
 # last screen goes with the box on it.
 start_inner
 XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY="$wayland_display" XDG_CONFIG_HOME="$run_dir/config" \
-	"$monitors_bin" -d >"$run_dir/box.log" 2>&1 &
+	WAYLAND_DEBUG=1 "$monitors_bin" -d >"$run_dir/box.log" 2>&1 &
 box_pid=$!
 client_pids="$client_pids $box_pid"
 box_said() { grep -qx "$1" "$run_dir/box.log"; }
@@ -103,7 +103,7 @@ screen_gone() { [ "$(grep -c '^screen WL-' "$run_dir/box.log")" -ge 5 ]; }
 wait_until "the box to hear of it" screen_gone
 press Escape
 wait_until "Escape to take the change back" box_said back
-at_one() { tail -n 3 "$run_dir/box.log" | grep -q '^screen WL-1 .* scale 1\.00 '; }
+at_one() { grep '^screen WL-1 ' "$run_dir/box.log" | tail -n 1 | grep -q ' scale 1\.00 '; }
 wait_until "the screen at its old scale" at_one
 unplug
 wait_until "the last screen to go" inner_said "output WL-1: desk WL-1 out of sight"
@@ -113,6 +113,10 @@ wait_until "the box to wait for a screen" box_said "waiting for a screen"
 sleep 0.5
 [ "$(grep -cx 'waiting for a screen' "$run_dir/box.log")" = 1 ] || fail "the box went on asking for a screen"
 kill -0 "$inner_pid" || fail "tw went with the last screen under the box"
+# With no screen tw closes a box as soon as it is opened: the program waits for
+# one instead of opening box after box.
+opened=$(grep -c 'get_layer_surface(' "$run_dir/box.log")
+[ "$opened" -le 8 ] || fail "tw-monitors opened its box $opened times as the screens went"
 stop_inner monitors
 wait "$box_pid" || true
 
