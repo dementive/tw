@@ -475,14 +475,13 @@ wait "$view_pid" 2>/dev/null || true
 # source and back.
 printf 'one\n\ntwo\n' >"$m"
 view_md live1
-press Down x
+press Down x ctrl+s
+holds "$m" 'one\n\nxtwo\n' # the keys have reached tw-view
 # Nothing is drawn again while nothing happens, the page being edited included.
 sleep 0.3
 drawn=$(lines live1)
 sleep 1
 [ "$(lines live1)" -eq "$drawn" ] || fail "tw-view drew again with nothing to do while editing a page"
-press ctrl+s
-holds "$m" 'one\n\nxtwo\n'
 press Escape
 press q
 wait "$view_pid" 2>/dev/null || true

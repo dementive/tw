@@ -35,6 +35,9 @@ view=$4
 prefix=$5
 shift 5
 tests=$*
+# A shell that is PID 1 hears no signal it has not trapped, and would go on to
+# the next step after a ^C that ended the one it was waiting for.
+trap 'exit 130' INT TERM
 result=$dir/result
 : >"$result"
 note() { echo "$*" >>"$result"; }
@@ -77,6 +80,11 @@ if [ "$view" != - ]; then
 			give_up "no overlay on /$part"
 	done
 	while IFS= read -r file; do
+		# What a new package brings stays: the file has moved there from
+		# another, or is a directory now.
+		if [ -e "$dir/up$file" ] || [ -L "$dir/up$file" ]; then
+			continue
+		fi
 		case $file in
 		/usr/* | /etc/*) rm -f "$file" || give_up "$file could not be taken away" ;;
 		esac

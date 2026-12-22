@@ -92,6 +92,41 @@ pacman_does -S libxkbcommon
 tried_and_installed "going back"
 needs libxkbcommon.so.0 || fail "the installed tw was not built against the old name again"
 
+# headers <name> [<conflicts with>]: the headers of libxkbcommon as a package of
+# their own, <name>-1-1-any.
+headers() {
+	rm -rf h
+	mkdir h
+	bsdtar -xpf "$package" -C h usr/include/xkbcommon
+	printf 'pkgname = %s\npkgver = 1-1\narch = any\n' "$1" >h/.PKGINFO
+	[ -z "${2:-}" ] || echo "conflict = $2" >>h/.PKGINFO
+	(cd h && bsdtar --zstd -cf "../$1-1-1-any.pkg.tar.zst" .PKGINFO usr)
+}
+
+echo "--- files that move to another package"
+repackage 97-1
+rm -r p/usr/include/xkbcommon
+pack 97-1
+headers tw-test-headers
+pacman_does -U libxkbcommon-97-1-x86_64.pkg.tar.zst tw-test-headers-1-1-any.pkg.tar.zst
+tried_and_installed "files moved to another package"
+
+echo "--- and that package replaced by one that conflicts with it"
+# Only the hook for removals can say that it goes: it is in no repository.
+repackage 97-2
+rm -r p/usr/include/xkbcommon
+pack 97-2
+headers tw-test-headers-new tw-test-headers
+status=0
+yes | pacman -U libxkbcommon-97-2-x86_64.pkg.tar.zst tw-test-headers-new-1-1-any.pkg.tar.zst >out 2>&1 ||
+	status=$?
+sed 's/^/    /' out
+tried_and_installed "a package replaced"
+! pacman -Q tw-test-headers >/dev/null 2>&1 || fail "the package in conflict is still there"
+pacman_does -Rdd tw-test-headers-new
+pacman_does -S libxkbcommon
+tried_and_installed "the files back where they were"
+
 echo "--- an upgrade tw cannot be built against"
 repackage 99-1
 rm -r p/usr/include/xkbcommon

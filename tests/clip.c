@@ -149,9 +149,10 @@ static void source_send(void *data, struct zwlr_data_control_source_v1 *source,
 		_exit(0);
 	}
 	free(bytes);
-	close(fd);
+	/* Said before the pipe ends: whoever reads to its end may look for the line. */
 	snprintf(line, sizeof(line), "%s %s", written == size ? "sent" : "refused", mime);
 	say(line);
+	close(fd);
 }
 
 static void source_cancelled(void *data, struct zwlr_data_control_source_v1 *source) {

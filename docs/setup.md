@@ -579,6 +579,7 @@ always, and takes a few minutes at most (about a minute and a half on the G615LM
 | --- | --- |
 | "tw stands up to it" | pacman goes on, and the tw built against the new packages is installed after them. Log out and in when it suits you |
 | "so pacman is stopped here" | the new packages would break tw, or leave its lock screen unable to check your password. Nothing on the system has changed; what failed is in `/var/log/tw-gate.log` |
+| "could not install", after the packages are in | a file of the new tw could not be written (a full disk). The old one is in its place; once mended, `sudo /usr/local/libexec/tw-gate post` |
 | "these tests failed once and then passed", "fail on the system as it is too" | the upgrade went ahead; a test of tw's wants mending |
 
 When pacman is stopped, the whole upgrade waits until tw is mended. To go

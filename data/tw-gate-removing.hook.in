@@ -1,0 +1,15 @@
+# pacman: before a transaction that removes packages, tells tw-gate which. A
+# hook is given only the targets its operations match, so this one's are those
+# on their way out, the replaced and conflicting among them; the next one
+# (tw-gate.hook) gets them all together.
+[Trigger]
+Operation = Remove
+Type = Package
+Target = *
+
+[Action]
+Description = Noting what goes, for tw...
+When = PreTransaction
+Exec = @libexecdir@/tw-gate removing
+NeedsTargets
+AbortOnFail

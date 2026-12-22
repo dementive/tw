@@ -4,6 +4,7 @@
 # system, and has pacman stop if that breaks it. What passes is installed
 # once the packages are in. Run by pacman (tw-gate.hook, as root):
 #
+#   tw-gate removing            before one, the names of those it removes, on stdin
 #   tw-gate pre                 before a transaction, its packages' names on stdin
 #   tw-gate post                after it: installs the tw that was tried
 #
@@ -180,7 +181,7 @@ changed_by_hand() {
 
 # Works out the new package files ($work/view/packages), what goes away
 # ($work/view/gone) and what stays as it is ($work/view/keep) from the targets
-# in $work/targets.
+# in $work/targets, those in $work/removing being removed.
 read_transaction() {
 	mkdir -p "$work/view"
 	: >"$work/view/packages"
@@ -207,26 +208,22 @@ read_transaction() {
 			changed_by_hand "$name" >>"$work/view/keep"
 		done <"$work/args"
 	fi
-	sed 's|.*/||' "$work/args" >"$work/asked"
 	while IFS= read -r target; do
 		grep -qxF -- "$target" "$work/named" && continue # a file given to -U
-		# The line that is this package's: asked for a name that is gone,
-		# pacman may answer with another that provides it.
-		line=$(pacman -Sddp --print-format '%n|%v|%f' "$target" 2>/dev/null |
-			awk -F '|' -v name="$target" '$1 == name { print; exit }')
-		installed=$(pacman -Q "$target" 2>/dev/null | sed 's/^[^ ]* //')
-		version=${line#*|}
-		version=${version%%|*}
-		# Not in any repository, or there as it is installed and not asked
-		# for by name: it is on its way out.
-		if [ -z "$line" ] || { [ "$version" = "$installed" ] && ! grep -qxF -- "$target" "$work/asked"; }; then
+		if grep -qxF -- "$target" "$work/removing"; then
 			gone_with "$target" >>"$work/view/gone"
 			continue
 		fi
+		# Asked for as repository/name, it is that repository's.
+		spec=$(awk -F / -v name="$target" 'NF == 2 && $2 == name { print; exit }' "$work/args")
+		# The line that is this package's: asked for a name that is gone,
+		# pacman may answer with another that provides it.
+		line=$(pacman -Sddp --print-format '%n|%v|%f' "${spec:-$target}" 2>/dev/null |
+			awk -F '|' -v name="$target" '$1 == name { print; exit }')
 		file=$(cached "${line##*|}")
 		[ -n "$file" ] || refuse "the new package of $target is not in pacman's cache,"
 		printf '%s\n' "$file" >>"$work/view/packages"
-		if [ -n "$installed" ]; then
+		if pacman -Q "$target" >/dev/null 2>&1; then
 			gone_with "$target" "$file" >>"$work/view/gone"
 			changed_by_hand "$target" >>"$work/view/keep"
 		fi
@@ -241,7 +238,9 @@ try() {
 	shift 2
 	mkdir -p "$work/$name"
 	echo "=== tried $name: $view $*" >>"$log"
-	timeout --kill-after=30 900 "$runner" "$work/$name" "$state/source" "$state/options" "$view" "$prefix" "$@" >>"$log" 2>&1
+	# In the foreground, so that Ctrl-C reaches what is being tried; at the
+	# time limit, the KILL takes unshare, and with it the namespace and all in it.
+	timeout --foreground --kill-after=30 900 "$runner" "$work/$name" "$state/source" "$state/options" "$view" "$prefix" "$@" >>"$log" 2>&1
 	[ -f "$work/$name/result" ] || : >"$work/$name/result"
 }
 result_has() { grep -qx "$2" "$work/$1/result"; }
@@ -266,6 +265,9 @@ pre() {
 	work=$(mktemp -d "$scratch/tw-gate.XXXXXX") || exit 1
 	chmod 755 "$work"
 	cat >"$work/targets" || exit 1
+	# Taken whatever comes of this, so that no later transaction reads it.
+	: >"$work/removing"
+	[ ! -f "$state/removing" ] || mv "$state/removing" "$work/removing" || exit 1
 	if [ -e "$state/allow" ]; then
 		rm -f "$state/allow"
 		say "letting this one through untried, as asked."
@@ -341,12 +343,23 @@ pre() {
 
 post() {
 	[ -d "$state/staged" ] || return 0
-	(cd "$state/staged" && find . ! -type d) | while IFS= read -r file; do
-		file=${file#./}
-		mkdir -p "$root/$(dirname "$file")" &&
-			cp -P --remove-destination --preserve=mode "$state/staged/$file" "$root/$file" ||
-			say "could not install /$file" >&2
-	done
+	# Each file is written beside the old one and renamed over it: a disk that
+	# fills up, or the power going, leaves the old one whole.
+	if ! (cd "$state/staged" && find . ! -type d) | (
+		status=0
+		while IFS= read -r file; do
+			file=${file#./}
+			new=$root/$file.tw-new
+			mkdir -p "$root/$(dirname "$file")" &&
+				cp -P --remove-destination --preserve=mode "$state/staged/$file" "$new" &&
+				mv -fT "$new" "$root/$file" ||
+				{ rm -f "$new"; say "could not install /$file" >&2; status=1; }
+		done
+		exit "$status"
+	); then
+		say "what could not be written is as it was. Once that is mended:    sudo $self post"
+		return 1
+	fi
 	rm -rf "$state/staged"
 	say "installed the tw that was built against the new packages. Log in again to use it."
 }
@@ -354,6 +367,7 @@ post() {
 case ${1:-} in
 pre) pre ;;
 post) post ;;
+removing) mkdir -p "$state" && cat >"$state/removing" ;;
 allow)
 	mkdir -p "$state" && : >"$state/allow" || exit 1
 	say "the next transaction goes through untried."
@@ -364,7 +378,7 @@ source)
 	say "kept a copy of tw's source to try upgrades with."
 	;;
 *)
-	echo "usage: tw-gate pre|post|allow|source <directory> [<build directory>]" >&2
+	echo "usage: tw-gate removing|pre|post|allow|source <directory> [<build directory>]" >&2
 	exit 2
 	;;
 esac

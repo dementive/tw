@@ -2464,6 +2464,13 @@ pacman's own hooks: one before it (`data/tw-gate.hook.in`, `AbortOnFail`),
 which tries it on tw and can stop it, and one after it, which installs what
 was tried. By then pacman has downloaded the packages and nothing is changed.
 
+A hook is told the names of the packages a transaction touches, not what
+becomes of each. So one more runs first, for removals alone
+(`data/tw-gate-removing.hook.in`): pacman hands it only the packages on their
+way out, those replaced or in conflict among them, and every other name is a
+new package that has to be in the cache. A name asked for as
+`repository/name` is looked up in that repository.
+
 **What is tried** (`data/tw-gate`). A transaction that touches a package
 owning something tw's programs or modules load (asked of `ldd` each time, not
 listed by hand), one they read or load as they run (Mesa, the keyboard
@@ -2475,7 +2482,8 @@ what is removed.
 
 **The copy of the system** (`data/tw-gate-run`). In a mount namespace of its
 own, overlays on `/usr` and `/etc`: the new packages are unpacked into the
-upper directories, the files that go are removed, and `ldconfig` is run.
+upper directories, the files that go are removed (but for those another new
+package brings, as when a package is split), and `ldconfig` is run.
 Configuration comes from the packages as pacman will put it there: a file
 changed by hand (asked of `pacman -Qii`) is kept, since the new one only
 lands beside it. No package scripts run. Nothing outside sees any of it, and the namespaces take
@@ -2493,7 +2501,12 @@ too does not, as long as the installed tw still loads in the copy
 password (`tw-check pam` in the copy, where it passes on the system) stop
 pacman whatever the tests say. A new library name is not a failure at all: tw is built against
 it and installed afterwards. Anything that keeps the trial from coming to an
-end stops pacman, with how to go past it (`tw-gate allow`).
+end stops pacman, with how to go past it (`tw-gate allow`), and so does
+Ctrl-C.
+
+The tried tw is installed file by file, each written beside the old one and
+renamed over it, so a full disk leaves the old file whole; what was built is
+then kept, for `tw-gate post` to be run again.
 
 **What root installs** is built from `/var/lib/tw/source`, copied there by
 `meson install` and writable by root only, with that build's options. A

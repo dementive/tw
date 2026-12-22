@@ -467,11 +467,18 @@ press Down Down Down Right
 wait_until "the change to be asked for" was_run "wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+"
 press Escape
 wait_until "the box to go with a change hanging" gone "$box"
-# Switching Bluetooth on takes a moment, and goes on after the box has gone.
+# Switching Bluetooth on takes a moment, and goes on after the box has gone:
+# the stand-in ends only once told to. It gives up by itself in time, so as
+# not to be left running by a test that failed before telling it.
 rm -f "$sys/class/bluetooth/hci0"
 cp "$bin_dir/tw-bluetooth" "$run_dir/tw-bluetooth.real"
 stand_in tw-bluetooth <<'EOF'
-/bin/sleep 1
+n=0
+until [ -e "$state/go" ]; do
+	n=$((n + 1))
+	[ "$n" -le 400 ] || exit 1
+	/bin/sleep 0.05
+done
 : >"$state/switched"
 EOF
 control switching
@@ -480,6 +487,7 @@ wait_until "tw-bluetooth to be run" grep -q '^run tw-bluetooth on' "$run_dir/swi
 press Escape
 wait_until "the box to go" gone "$box"
 [ ! -e "$state/switched" ] || fail "the switch was over before the box had gone"
+: >"$state/go"
 wait_until "Bluetooth to be switched after the box has gone" test -e "$state/switched"
 mv "$run_dir/tw-bluetooth.real" "$bin_dir/tw-bluetooth"
 mv "$run_dir/wpctl.real" "$bin_dir/wpctl"

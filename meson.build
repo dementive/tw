@@ -246,7 +246,11 @@ configure_file(
 foreach name : ['tw-gate', 'tw-gate-run']
 	install_data('data' / name, install_dir: libexecdir, install_mode: 'rwxr-xr-x')
 endforeach
-foreach name : [['tw-gate.hook.in', '20-tw-gate.hook'], ['tw-gate-install.hook.in', '85-tw-gate-install.hook']]
+foreach name : [
+	['tw-gate-removing.hook.in', '19-tw-gate-removing.hook'],
+	['tw-gate.hook.in', '20-tw-gate.hook'],
+	['tw-gate-install.hook.in', '85-tw-gate-install.hook'],
+]
 	configure_file(
 		input: 'data' / name[0],
 		output: name[1],

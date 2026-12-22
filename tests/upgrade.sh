@@ -38,7 +38,8 @@ echo "	libold.so.1 => $tmp/lib/libold.so.1 (0x0)"
 END
 
 # The package database: db/local/<name> the version installed, db/files/<name>
-# its files, db/sync/<name> "version|file" in a repository.
+# its files, db/sync/<name> "version|file" in a repository, and db/sync/<repo>/<name>
+# the same in one that does not come first.
 db=$tmp/db
 mkdir -p "$db/local" "$db/files" "$db/sync" "$db/backup"
 cat >"$tmp/tools/pacman" <<END
@@ -58,11 +59,13 @@ case \$1 in
 	echo "Extended Data   : pkgtype=pkg" ;;
 -Sddp)
 	[ -f "\$db/sync/\$4" ] || { echo "error: target not found: \$4" >&2; exit 1; }
-	echo "\$4|\$(cat "\$db/sync/\$4")" ;;
-*) # a transaction: the hook runs, with its targets, and pacman stands in
-	# "/" meanwhile, the directory it was started in held open
+	echo "\${4##*/}|\$(cat "\$db/sync/\$4")" ;;
+*) # a transaction: the hooks run, the one for removals first and only when
+	# there are any, with their targets; pacman stands in "/" meanwhile, the
+	# directory it was started in held open
 	exec 7<.
 	cd /
+	[ ! -s '$tmp/removing' ] || '$gate' removing <'$tmp/removing'
 	'$gate' pre <'$tmp/targets' ;;
 esac
 END
@@ -140,13 +143,19 @@ gate_run() {
 		TW_GATE_ROOT="$tmp/root" TW_GATE_RUN="$tmp/tools/runner" \
 		TW_GATE_TMP="$tmp/scratch" "$@" >"$tmp/out" 2>&1 || status=$?
 }
-# transaction <how pacman was run> <target...>
+# transaction <how pacman was run> <target...>: those in $removes are removed
+# by it.
+removes=
 transaction() {
 	how=$1
 	shift
 	printf '%s\n' "$@" >"$tmp/targets"
+	: >"$tmp/removing"
+	# shellcheck disable=SC2086 # names, a line each
+	[ -z "$removes" ] || printf '%s\n' $removes >"$tmp/removing"
 	# shellcheck disable=SC2086 # pacman's arguments
 	gate_run "$tmp/tools/pacman" $how
+	removes=
 }
 said() { grep -q "$1" "$tmp/out"; }
 ran() { grep -qx "$1" "$tmp/runs"; }
@@ -230,6 +239,19 @@ gate_run "$gate" post
 passed "after a transaction that was not tried"
 [ ! -s "$tmp/out" ] || fail "it had something to say with nothing to do"
 
+# A file that cannot be written whole (a full disk; here a limit on the size of
+# a file) leaves the old one as it was, and what was tried is kept.
+mkdir -p "$state/staged/usr/local/bin"
+head -c 100000 /dev/zero >"$state/staged/usr/local/bin/tw"
+gate_run sh -c 'trap "" XFSZ; ulimit -f 16; exec "$0" post' "$gate"
+stopped "a tw that could not be written"
+[ "$(cat "$tmp/root/usr/local/bin/tw")" = rebuilt ] || fail "the old tw did not survive a failed install"
+[ ! -e "$tmp/root/usr/local/bin/tw.tw-new" ] || fail "part of the new tw was left behind"
+! said 'installed the tw' || fail "it said the new tw was installed"
+gate_run "$gate" post
+passed "installing once there is room"
+[ "$(wc -c <"$tmp/root/usr/local/bin/tw")" -eq 100000 ] || fail "what had been kept was not installed"
+
 # Configuration changed by hand is not replaced in the view.
 printf 'Backup Files    : /etc/foo.conf [modified]\n                  /etc/foo.d/new [unmodified]\n                  /etc/foo.d/mine [modified]\n' >"$db/backup/foo"
 good
@@ -256,19 +278,48 @@ rm "$tmp/pam-broken-already" "$prefix/bin/tw-check"
 # --- Packages that go ------------------------------------------------------------
 # One replaced: in the transaction, in no repository.
 good
+removes=old
 transaction -Syu foo old
 passed "a replaced package"
 grep -qx /usr/lib/libold.so.1 "$tmp/seen/gone" || fail "the files of a package on its way out stay in the view"
 ! grep -qx /usr/lib/ "$tmp/seen/gone" || fail "a directory was to be removed"
-# One in a conflict: still in a repository, as installed, and not asked for.
+[ ! -e "$state/removing" ] || fail "the names of the removed were left for the next transaction"
+# One in a conflict, still in a repository: as installed, or newer there and
+# so not downloaded.
+for version in 3-1 4-1; do
+	offered old "$version" /usr/lib/libold.so.1
+	[ "$version" = 3-1 ] || mv "$tmp/cache/old-$version-x86_64.pkg.tar.zst" "$tmp/away"
+	removes=old
+	transaction '-S foo' foo old
+	passed "a package removed for a conflict, $version in the repository"
+	grep -qx /usr/lib/libold.so.1 "$tmp/seen/gone" && ! grep -q old- "$tmp/seen/packages" ||
+		fail "a package removed for a conflict stays in the view"
+done
+rm "$tmp/away"
+# The same version, not asked for by name and not removed: installed again, as
+# every member of a group is.
 offered old 3-1 /usr/lib/libold.so.1
-transaction '-S foo' foo old
-grep -qx /usr/lib/libold.so.1 "$tmp/seen/gone" || fail "a package removed for a conflict stays in the view"
-# The same asked for by name is installed again.
-transaction '-S old' old
+transaction '-S group' old
 ! grep -qx /usr/lib/libold.so.1 "$tmp/seen/gone" && grep -q old-3-1 "$tmp/seen/packages" ||
 	fail "a package installed again was taken for one removed"
+# What a transaction with nothing to try it with removes is forgotten.
+mv "$state/source" "$tmp/kept-source"
+removes=old
+transaction -Syu foo old
+passed "a removal with no source kept"
+[ ! -e "$state/removing" ] || fail "the removal was remembered"
+mv "$tmp/kept-source" "$state/source"
 rm "$db/sync/old"
+
+# One asked for from a repository that does not come first is that one.
+mkdir -p "$db/sync/extra"
+offered foo 2-9 /usr/lib/libfoo.so.2
+mv "$db/sync/foo" "$db/sync/extra/foo"
+offered foo 2-1 /usr/lib/libfoo.so.2 /usr/include/foo.h /usr/lib/libfoo.so
+transaction '-S extra/foo' foo
+passed "a package asked for from another repository"
+[ "$(cat "$tmp/seen/packages")" = "$tmp/cache/foo-2-9-x86_64.pkg.tar.zst" ] ||
+	fail "the other repository's package is not what was tried: $(cat "$tmp/seen/packages")"
 
 # Removing by hand: no build, a plain answer.
 transaction -Rns old
@@ -361,6 +412,45 @@ mv "$tmp/cache/foo-2-1-x86_64.pkg.tar.zst" "$tmp/away"
 transaction -Syu foo
 stopped "a new package that is not in the cache"
 mv "$tmp/away" "$tmp/cache/foo-2-1-x86_64.pkg.tar.zst"
+
+# --- Ctrl-C while tw is being tried ----------------------------------------------
+# The terminal sends it to pacman's whole process group, the gate and all it
+# runs: none may have left that group, or the gate waits for it to end.
+cat >"$tmp/tools/slow-runner" <<END
+#!/bin/sh
+: >'$tmp/trying'
+exec sleep 60
+END
+chmod +x "$tmp/tools/slow-runner"
+good
+echo foo >"$tmp/targets"
+status=0
+env -i PATH="$tmp/tools:$PATH" TW_GATE_STATE="$state" TW_GATE_LOG="$tmp/log" \
+	TW_GATE_RUN="$tmp/tools/slow-runner" TW_GATE_TMP="$tmp/scratch" \
+	python3 -I -c '
+import os, signal, subprocess, sys, time
+# A group of its own, and SIGINT as a terminal program has it.
+gate = subprocess.Popen(["sh", sys.argv[1], "-Syu"], start_new_session=True,
+    preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+try:
+    for _ in range(400):
+        if os.path.exists(sys.argv[2]):
+            break
+        time.sleep(0.05)
+    else:
+        sys.exit("the runner was not started")
+    time.sleep(0.2)
+    os.killpg(gate.pid, signal.SIGINT)
+    code = gate.wait(30)
+    sys.exit(0 if code == 130 else "the gate ended with %d" % code)
+finally:
+    try:
+        os.killpg(gate.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+' "$tmp/tools/pacman" "$tmp/trying" <"$tmp/targets" >"$tmp/out" 2>&1 || status=$?
+[ "$status" -eq 0 ] || fail "Ctrl-C did not end the trial"
+nothing_left "an interrupted trial"
 
 # --- Letting one through ----------------------------------------------------------
 says new 'build failed'

@@ -166,6 +166,9 @@ Name=0 Stub
 Exec=$bin_dir/openwith-stub %f
 MimeType=text/plain;
 DESKTOP
+# The user's list is read before the machine's, which may name another program.
+# (No ';' at its end, so that the one tw writes below is told from it.)
+printf '[Default Applications]\ntext/plain=stub.desktop\n' >"$home/.config/mimeapps.list"
 press i n n
 at=$(mark fm)
 press F10 Down Down Return Down Return
