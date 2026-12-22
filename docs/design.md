@@ -1518,7 +1518,9 @@ moves, so two programs trashing a "notes" at once cannot both have it
 the home trash and from the topdir in the others, and `DeletionDate=` is
 local time. Restoring makes the folders above the place again and never
 replaces. `directorysizes` is not kept (it is a cache other programs
-rebuild) and is removed when the trash is emptied. The Trash place in the
+rebuild) and is removed when the trash is emptied. Emptying removes an info
+file only once its file is gone: what could not be removed stays listed. The
+Trash place in the
 side pane is a view of every trash there is (`TRASH_PATH`, `trash://`): the
 home one and, from `/proc/self/mountinfo`, those of the mounted
 filesystems, each thing named as it was and dated as it was trashed; Restore,

@@ -647,11 +647,30 @@ bool trash_delete(const struct trashed *entry) {
 	return ok;
 }
 
-static size_t empty_directory(const char *directory) {
+/* Whether the file an info file is about is still there, as far as can be
+ * told. */
+static bool still_there(const char *files, const char *info_name) {
+	size_t length = strlen(info_name);
+	if (length <= 10 || strcmp(info_name + length - 10, ".trashinfo") != 0) {
+		return false;
+	}
+	char *name = strndup(info_name, length - 10);
+	char *file = name != NULL ? path_join(files, name) : NULL;
+	struct stat there;
+	bool is = file == NULL || lstat(file, &there) == 0 || errno != ENOENT;
+	free(file);
+	free(name);
+	return is;
+}
+
+/* Removes what is in `directory`. In a trash's info/, `files` is its files/:
+ * the info of what could not be removed stays, so that it is still listed. */
+static size_t empty_directory(const char *directory, const char *files) {
 	DIR *dir = opendir(directory);
 	size_t gone = 0;
 	for (struct dirent *item; dir != NULL && (item = readdir(dir)) != NULL;) {
-		if (strcmp(item->d_name, ".") == 0 || strcmp(item->d_name, "..") == 0) {
+		if (strcmp(item->d_name, ".") == 0 || strcmp(item->d_name, "..") == 0 ||
+				(files != NULL && still_there(files, item->d_name))) {
 			continue;
 		}
 		char *path = path_join(directory, item->d_name);
@@ -670,10 +689,10 @@ static void empty_trash(const char *trash, size_t *gone) {
 	char *files = path_join(trash, "files"), *infos = path_join(trash, "info");
 	char *sizes = path_join(trash, "directorysizes");
 	if (files != NULL) {
-		*gone += empty_directory(files);
+		*gone += empty_directory(files, NULL);
 	}
-	if (infos != NULL) {
-		empty_directory(infos);
+	if (files != NULL && infos != NULL) {
+		empty_directory(infos, files);
 	}
 	if (sizes != NULL) {
 		unlink(sizes); /* a cache of what is no longer there */

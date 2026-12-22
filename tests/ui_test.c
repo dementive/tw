@@ -1,0 +1,60 @@
+/*
+ * apps/common/ui.c's text field, as it is drawn: what tw-files renames and
+ * finds with, and the viewer's find line.
+ */
+#include <stdio.h>
+#include <string.h>
+
+#include "ui.h"
+
+static int failures;
+
+#define CHECK(condition) \
+	do { \
+		if (!(condition)) { \
+			fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #condition); \
+			failures++; \
+		} \
+	} while (0)
+
+/* A text longer than the field is scrolled to its end, and the end is there:
+ * left of the caret is the last letter typed, a tall one, with ink above the
+ * middle of the line, where the "…" of a cut text has none. At every scale,
+ * whatever the letters scrolled out came to. */
+static void long_text(void) {
+	static uint32_t pixels[600 * 60];
+	struct field field;
+	char text[512] = "";
+	for (int i = 0; i < 12; i++) {
+		strcat(text, "/illicit-files");
+	}
+	strcat(text, "HHHH");
+	for (int scale = 120; scale <= 240; scale += 15) {
+		struct picture picture = {.pixels = pixels, .width = 600, .height = 60, .fd = -1};
+		memset(pixels, 0, sizeof(pixels));
+		ui_begin(&picture, scale);
+		ui_font(14);
+		field_set(&field, text);
+		field_draw(&field, 0, 0, 260, 30, 0x000000, 0xffffff, 0x000000);
+		CHECK(field.drawn.shift > 0);
+		int caret = ui_px(6 - field.drawn.shift + ui_text_width(field.text, field.length));
+		int top = ui_px((30 - ui_line_height()) / 2), middle = top + ui_px(ui_line_height()) / 2;
+		int ink = 0;
+		for (int y = top; y < middle; y++) {
+			for (int x = caret - ui_px(8); x < caret; x++) {
+				ink += (pixels[y * 600 + x] & 0xff) > 0x80;
+			}
+		}
+		if (ink == 0) {
+			fprintf(stderr, "at scale %d the end of the text is not drawn\n", scale);
+		}
+		CHECK(ink > 0);
+	}
+}
+
+int main(void) {
+	font_open("sans-serif");
+	long_text();
+	font_close();
+	return failures != 0;
+}

@@ -788,6 +788,19 @@ test('view-parts', executable(
 	export_dynamic: true,
 ), args: tw_view.found() ? [tw_view] : [], depends: view_modules)
 
+# The text field of tw-files and the viewer, as it is drawn.
+if apps_draw
+	test('ui-field', executable(
+		'ui-test',
+		'tests/ui_test.c',
+		'apps/common/ui.c',
+		'apps/common/draw.c',
+		'apps/common/say.c',
+		include_directories: 'apps/common',
+		dependencies: [wayland_client, xkbcommon, fontconfig, freetype],
+	))
+endif
+
 # The text buffer of the viewer's editor: edits, undo, lines, line endings.
 test('buffer', executable(
 	'buffer-test',

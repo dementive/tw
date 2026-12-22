@@ -476,14 +476,15 @@ void field_draw(struct field *field, int x, int y, int width, int height,
 			ui_fill(left, top, right - left, line, selection);
 		}
 	}
-	/* Characters scrolled out to the left are left out, not clipped. */
+	/* Characters scrolled out to the left are left out, not clipped. Their
+	 * widths are added up before rounding, as the cursor's place is: rounding
+	 * each would move the rest along, further with every one. */
 	const char *at = field->text;
-	int pen = text_x;
-	while (*at != '\0' && pen < x) {
-		const char *start = at;
-		text_character(&at);
-		pen += ui_text_width(start, (size_t)(at - start));
+	int skipped = 0;
+	while (*at != '\0' && text_x + logical(skipped) < x) {
+		skipped += text_advance(text_character(&at));
 	}
+	int pen = text_x + logical(skipped);
 	if (pen < x + width) {
 		ui_text(pen, top, at, x + width - pen - 4, colour);
 	}

@@ -391,6 +391,27 @@ static void trash(void) {
 	CHECK(!trash_has_entries());
 	snprintf(path, sizeof(path), "%s/Trash/files/link", data);
 	CHECK(!exists(path));
+	/* What cannot be removed keeps its info file, to be listed by; an info
+	 * file with nothing to go with it goes. (Root removes anything: nothing to
+	 * try then.) */
+	if (getuid() != 0) {
+		touch(root, "stuck", "x");
+		snprintf(path, sizeof(path), "%s/stuck", root);
+		CHECK(trash_put(path, &stored, NULL, 1700000005));
+		free(stored);
+		touch(data, "Trash/info/orphan.trashinfo", "[Trash Info]\nPath=orphan\n");
+		snprintf(path, sizeof(path), "%s/Trash/files", data);
+		CHECK(chmod(path, 0500) == 0);
+		CHECK(trash_empty() == 0);
+		CHECK(trash_has_entries());
+		snprintf(other, sizeof(other), "%s/Trash/info/stuck.trashinfo", data);
+		CHECK(exists(other));
+		snprintf(other, sizeof(other), "%s/Trash/info/orphan.trashinfo", data);
+		CHECK(!exists(other));
+		CHECK(chmod(path, 0700) == 0);
+		CHECK(trash_empty() == 1);
+		CHECK(!trash_has_entries());
+	}
 
 	/* Another filesystem has a trash of its own, at its top. */
 	struct stat here, there;
