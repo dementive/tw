@@ -24,10 +24,14 @@ void quick_ask_close(void);
 void quick_close(void);
 /* Tells the viewer the room it has, if that changed. Call after a layout. */
 void quick_layout(void);
+/* Whether that picture hides all of the view area, so that nothing under it
+ * need be drawn. */
+bool quick_covers(void);
 /* Paints the viewer's latest picture over the view area. */
 void quick_draw(struct picture *picture);
 void quick_key(xkb_keysym_t sym, const char *text, unsigned mods);
-/* Each takes a position in the window; those outside the view area are not sent. */
+/* Each takes a position in the window; those outside the view area are not sent,
+ * but for a button's release. */
 void quick_button(int x, int y, unsigned button, bool pressed, unsigned mods);
 void quick_motion(int x, int y, unsigned mods);
 void quick_scroll(int x, int y, int delta, bool wheel, unsigned mods);

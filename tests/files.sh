@@ -578,6 +578,11 @@ press space
 expect_after ops "$at" "quick frame" "Space to open Quick Look and draw a frame"
 wait_until "the viewer to show the file" grep -q "^show $work/zz-first.txt text" "$run_dir/ops.log"
 [ -n "$(viewers)" ] || fail "no tw-view is running for Quick Look"
+# A drag in the viewer that is let go outside it, on the side pane: it hears of that.
+at=$(mark ops)
+press "move:400,300:$screen_size" down "move:60,300:$screen_size" up
+wait_until "the viewer to hear of a release made outside it" \
+	sh -c "tail -n +$((at + 1)) '$run_dir/ops.log' | grep -q '^release -'"
 at=$(mark ops)
 press Right
 wait_until "the next file to be shown" grep -q "^show $work/zz-second.sh text" "$run_dir/ops.log"
@@ -1157,7 +1162,125 @@ expect_after j3 "$at" "conflict a.txt" "the job to ask over Quick Look"
 press Return
 expect_after j3 "$at" "conflict answered 0" "Return to answer it"
 press Escape
+kill "$files_pid" 2>/dev/null || true
+wait "$files_pid" 2>/dev/null || true
+
+# --- What a menu was opened on ---------------------------------------------------
+# A menu acts on what was selected when it opened, or not at all, whatever happens
+# under it.
+menus=$home/menus
+mkdir -p "$menus/victim" "$menus/zother"
+printf 'f\n' >"$menus/f.txt"
+printf 'keep\n' >"$menus/keep.txt"
+: >"$gate"
+files menu "$menus"
+# pick <typed...>: selects what is typed, with nothing selected before.
+pick() {
+	press Escape Escape
+	at=$(mark menu)
+	press "$@"
+}
+# Open, the first entry, enters the folder.
+pick v i
+expect_after menu "$at" "select victim" "victim to be selected"
+at=$(mark menu)
+press F10 Down Return
+expect_after menu "$at" "go $menus/victim" "Open in the menu to enter the folder"
+at=$(mark menu)
+press alt+Left
+expect_after menu "$at" "go $menus" "back from it"
+
+# A job that ends under a menu leaves the selection, which is what the menu is about.
+pick f period
+expect_after menu "$at" "select f.txt" "f.txt to be selected"
+press ctrl+c
+rm "$gate"
+at=$(mark menu)
+press ctrl+v
+expect_after menu "$at" "paste 1" "a paste held back"
+pick k e
+expect_after menu "$at" "select keep.txt" "keep.txt to be selected"
+at=$(mark menu)
+press F10
+: >"$gate"
+expect_after menu "$at" "job done" "the paste to end under the menu"
+press Down Down Down Down Down Down Down Down Return
+expect_after menu "$at" "trash 1" "Move to Trash in the menu"
+wait_until "the file the menu was opened on to be trashed" absent "$menus/keep.txt"
+exists "$menus/f (copy 1).txt" || fail "the menu trashed what had just been pasted"
+finished menu "$at"
+
+# Escape is for the location bar or the name being typed, while one is there, and not
+# for the job on the card.
+rm "$gate"
+press Escape Escape
+at=$(mark menu)
+press ctrl+v
+expect_after menu "$at" "card Copying" "the card of a paste held back"
+press ctrl+l Escape
+press z o
+expect_after menu "$at" "select zother" "a name to be typed"
+press Escape
+: >"$gate"
+expect_after menu "$at" "job done" "the paste to end"
+wait_until "the copy, which neither Escape stopped" exists "$menus/f (copy 2).txt"
+
+# "Paste Into Folder" for a folder that goes while the menu is open pastes nothing:
+# not into the one that took its place.
+pick f period
+expect_after menu "$at" "select f.txt" "f.txt to be selected again"
+press ctrl+x
+pick v i
+expect_after menu "$at" "select victim" "victim to be selected again"
+at=$(mark menu)
+press F10
+rmdir "$menus/victim"
+expect_after menu "$at" "reload cursor zother" "the folder to be gone under the menu"
+press Down Down Down Down Down Down Down Down Return
+at=$(mark menu)
+press ctrl+a
+expect_after menu "$at" "selected 4" "the menu to be closed"
+! since menu 0 | grep -qx "move 1" || fail "what was cut was pasted into another folder"
+exists "$menus/f.txt" || fail "what was cut is gone"
+press Escape
+
+# A release that a menu would take still ends the rubber band it began.
+pointer_on menu 400 600
+at=$(mark menu)
+press "move:300,600:$screen_size" down "move:350,620:$screen_size" F10 up
+expect_after menu "$at" "band 0" "the band to end under a menu"
+press Escape
+
+# A new tab while a band is held: it has not been laid out, and the band is not its.
+# The window is stopped so that the tab and the pointer's next move reach it at once.
+press "move:300,600:$screen_size" down "move:350,620:$screen_size" pause:800 ctrl+t "move:360,630:$screen_size" pause:1500 up &
+drag=$!
+sleep 0.4
+kill -STOP "$files_pid"
+sleep 1
+kill -CONT "$files_pid"
+wait "$drag"
+at=$(mark menu)
+press ctrl+a
+expect_after menu "$at" "selected 4" "tw-files to live through a new tab under a band"
+kill "$files_pid" 2>/dev/null || true
+wait "$files_pid" 2>/dev/null || true
 unset job_gate
+
+# A folder that is removed and made again while it is shown goes on being watched.
+# (One rename over it, so that it is never seen missing.)
+watched=$home/watched
+mkdir -p "$watched/d" "$watched/new"
+files watch "$watched/d"
+at=$(mark watch)
+mv -T "$watched/new" "$watched/d"
+expect_after watch "$at" "reload" "the folder to be read again"
+sleep 0.5
+at=$(mark watch)
+: >"$watched/d/later"
+expect_after watch "$at" "reload" "a file made in the new folder to be noticed"
+kill "$files_pid" 2>/dev/null || true
+wait "$files_pid" 2>/dev/null || true
 
 # A folder named with bytes that are not UTF-8 is a window titled with them:
 # sent as they are, the compositor ends the connection and the window is gone.
@@ -1183,7 +1306,8 @@ wait "$utf8_pid" 2>/dev/null || true
 
 kill "$files_pid" 2>/dev/null || true
 wait "$files_pid" 2>/dev/null || true
-if grep -q 'Sanitizer\|runtime error' "$run_dir/fm.log" "$run_dir/ops.log" "$run_dir/thumbs.log" "$run_dir"/j[0-9].log "$run_dir/nav.log" "$run_dir/odd.log" "$run_dir/wheel.log" "$run_dir/list.log" "$run_dir/leave.log" "$run_dir/field.log" "$run_dir/band.log" "$run_dir/stuck.log" "$run_dir/crowd.log" "$run_dir/utf8.log"; then
+if grep -q 'Sanitizer\|runtime error' "$run_dir/fm.log" "$run_dir/ops.log" "$run_dir/thumbs.log" "$run_dir"/j[0-9].log "$run_dir/nav.log" "$run_dir/odd.log" "$run_dir/wheel.log" "$run_dir/list.log" "$run_dir/leave.log" "$run_dir/field.log" "$run_dir/band.log" "$run_dir/stuck.log" "$run_dir/crowd.log" "$run_dir/utf8.log" \
+		"$run_dir/menu.log" "$run_dir/watch.log"; then
 	fail "sanitizer report in tw-files"
 fi
 stop_tw

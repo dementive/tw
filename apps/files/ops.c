@@ -318,10 +318,26 @@ static int resolve(const char *source, char **target, bool folder, bool *replaci
 	return 0;
 }
 
+/* rename(), taking over a name that is there only if it is to be replaced: one
+ * that appeared since it was asked about is not. */
+static int rename_to(const char *from, const char *to, bool replacing) {
+	int renamed = renameat2(AT_FDCWD, from, AT_FDCWD, to, replacing ? 0 : RENAME_NOREPLACE);
+	if (renamed != 0 && !replacing && (errno == EINVAL || errno == ENOSYS)) {
+		/* A filesystem that has no such flag: looked at first. */
+		struct stat info;
+		if (lstat(to, &info) == 0) {
+			errno = EEXIST;
+			return -1;
+		}
+		renamed = rename(from, to);
+	}
+	return renamed;
+}
+
 /* Copies the bytes of one file, through a temporary name beside it that is
  * renamed over the target at the end, so that a copy that stops half way
  * leaves nothing and a replaced file is replaced only by a whole one. */
-static bool copy_file(const char *source, const char *target, const struct stat *info) {
+static bool copy_file(const char *source, const char *target, const struct stat *info, bool replacing) {
 	/* Not blocking: what was a file when it was looked at may be a pipe by
 	 * now, and opening that would wait for ever. */
 	int in = open(source, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
@@ -405,7 +421,7 @@ static bool copy_file(const char *source, const char *target, const struct stat 
 		ok = false;
 	}
 	if (ok && !stopped) {
-		if (rename(temporary, target) != 0) {
+		if (rename_to(temporary, target, replacing) != 0) {
 			failed(target, errno);
 			ok = false;
 		}
@@ -446,7 +462,7 @@ static bool replace_prepare(const char *source, const struct stat *src, const ch
 	return true;
 }
 
-static bool copy_tree(const char *source, const char *target, bool merging);
+static bool copy_tree(const char *source, const char *target, bool merging, bool replacing);
 
 /* Copies into a name that may be taken: asks, as for any other. */
 static bool copy_into(const char *source, const char *target) {
@@ -465,7 +481,7 @@ static bool copy_into(const char *source, const char *target) {
 	if (what > 0) {
 		spare(source);
 	} else if (what == 0) {
-		ok = (!replacing || replace_prepare(source, &info, to, &merge)) && copy_tree(source, to, merge);
+		ok = (!replacing || replace_prepare(source, &info, to, &merge)) && copy_tree(source, to, merge, replacing);
 	} else if (what < 0) {
 		stopped = 1;
 	}
@@ -473,7 +489,7 @@ static bool copy_into(const char *source, const char *target) {
 	return ok;
 }
 
-static bool copy_tree(const char *source, const char *target, bool merging) {
+static bool copy_tree(const char *source, const char *target, bool merging, bool replacing) {
 	struct stat info;
 	if (lstat(source, &info) != 0) {
 		failed(source, errno);
@@ -487,7 +503,6 @@ static bool copy_tree(const char *source, const char *target, bool merging) {
 			return false;
 		}
 		link[length] = '\0';
-		unlink(target);
 		if (symlink(link, target) != 0) {
 			failed(target, errno);
 			return false;
@@ -530,7 +545,7 @@ static bool copy_tree(const char *source, const char *target, bool merging) {
 		return ok;
 	}
 	if (S_ISREG(info.st_mode)) {
-		return copy_file(source, target, &info);
+		return copy_file(source, target, &info, replacing);
 	}
 	failed(source, ENOTSUP); /* a device or a socket is not copied */
 	return false;
@@ -551,7 +566,7 @@ static void step_copy(const struct step *step) {
 	if (what == 0) {
 		report(path_base(step->a), true);
 		if ((!replacing || replace_prepare(step->a, &info, target, &merge)) &&
-				copy_tree(step->a, target, merge) && !stopped && !replacing) {
+				copy_tree(step->a, target, merge, replacing) && !stopped && !replacing) {
 			did(STEP_COPY, step->a, target, NULL);
 		}
 	} else if (what < 0) {
@@ -597,12 +612,7 @@ static void step_move(const struct step *step) {
 		report(path_base(step->a), true);
 		bool moved = false;
 		if (!merge) {
-			/* A name that appeared since it was asked about is not taken over. */
-			int renamed = renameat2(AT_FDCWD, step->a, AT_FDCWD, target, replacing ? 0 : RENAME_NOREPLACE);
-			if (renamed != 0 && !replacing && (errno == EINVAL || errno == ENOSYS)) {
-				renamed = rename(step->a, target); /* a filesystem that has no such flag */
-			}
-			if (renamed == 0) {
+			if (rename_to(step->a, target, replacing) == 0) {
 				moved = true;
 				if (!replacing) {
 					did(STEP_MOVE, step->a, target, NULL);
@@ -613,7 +623,7 @@ static void step_move(const struct step *step) {
 			}
 		}
 		spared_clear();
-		if (!moved && copy_tree(step->a, target, merge) && !stopped) {
+		if (!moved && copy_tree(step->a, target, merge, replacing) && !stopped) {
 			/* Across filesystems, or into a folder that is there: what was
 			 * copied is deleted, and what was skipped stays. */
 			if (spared_count > 0) {

@@ -256,8 +256,9 @@ static void on_finished(void *owner, bool cancelled, struct step *done, size_t d
 	}
 	job_errors = 0;
 	reload();
-	/* The new things are selected, and the first shown. */
-	if (select_after_count > 0) {
+	/* The new things are selected, and the first shown: not under a menu or a question,
+	 * which is about what was selected when it opened. */
+	if (select_after_count > 0 && !actions_modal()) {
 		view_select_none(view);
 		for (size_t i = 0; i < select_after_count; i++) {
 			long found = folder_find(&view->folder, select_after[i]);
@@ -1364,7 +1365,10 @@ static void sort_by(enum sort_column column, bool descending) {
 static void menu_picked(int id) {
 	switch (id) {
 	case MENU_OPEN:
-		actions_run(ACTION_OPEN);
+		/* Not the cursor's entry if what was selected has gone meanwhile. */
+		if (view_selected_count(view) > 0) {
+			act(ACTION_OPEN);
+		}
 		break;
 	case MENU_CUT:
 		clipboard_put(true);
@@ -1378,8 +1382,11 @@ static void menu_picked(int id) {
 		}
 		break;
 	case MENU_PASTE_INTO: {
-		long entry = view_selected_first(view);
-		char *path = entry >= 0 ? entry_path(&view->folder, &view->folder.entries[entry]) : NULL;
+		/* The folder the menu was for, or nothing: with it gone the cursor is on
+		 * its neighbour, which was not asked for. */
+		long entry = view_selected_count(view) == 1 ? view_selected_first(view) : -1;
+		char *path = entry >= 0 && entry_is_dir(&view->folder.entries[entry]) ?
+			entry_path(&view->folder, &view->folder.entries[entry]) : NULL;
 		if (path != NULL) {
 			paste_into(path);
 		}
@@ -1607,14 +1614,11 @@ bool actions_key(xkb_keysym_t sym, const char *text, unsigned mods) {
 	return false;
 }
 
-bool actions_button(int x, int y, unsigned button, bool pressed, unsigned mods) {
-	if (pressed && button == BTN_LEFT && renaming && !dialog_is_open() && !menu_is_open() &&
+bool actions_button(int x, int y, unsigned button, unsigned mods) {
+	if (button == BTN_LEFT && renaming && !dialog_is_open() && !menu_is_open() &&
 			!picker_is_open() && field_click(&rename_field, x, y, (mods & WIN_SHIFT) != 0)) {
 		win_redraw();
 		return true;
-	}
-	if (!pressed) {
-		return dialog_is_open() || menu_is_open() || picker_is_open();
 	}
 	if (picker_is_open()) {
 		picker_click(x, y);

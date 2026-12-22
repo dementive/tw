@@ -124,10 +124,6 @@ static void watch_folder(void) {
 	if (watch_fd < 0) {
 		return;
 	}
-	if (watch_id >= 0) {
-		inotify_rm_watch(watch_fd, watch_id);
-	}
-	watch_id = -1;
 	char *where = NULL;
 	if (view->folder.trash) {
 		/* The home trash's info folder: it changes with every thing trashed. */
@@ -137,11 +133,18 @@ static void watch_folder(void) {
 	} else if (view->folder.path != NULL) {
 		where = strdup(view->folder.path);
 	}
+	int id = -1;
 	if (where != NULL) {
-		watch_id = inotify_add_watch(watch_fd, where, IN_CREATE | IN_DELETE | IN_MOVED_FROM |
+		id = inotify_add_watch(watch_fd, where, IN_CREATE | IN_DELETE | IN_MOVED_FROM |
 			IN_MOVED_TO | IN_CLOSE_WRITE | IN_ATTRIB | IN_DELETE_SELF | IN_MOVE_SELF | IN_ONLYDIR);
 	}
 	free(where);
+	/* Added again, the same folder keeps its watch: taken away first, the end of
+	 * the old one would wake the window each time it is read. */
+	if (watch_id >= 0 && watch_id != id) {
+		inotify_rm_watch(watch_fd, watch_id);
+	}
+	watch_id = id;
 }
 
 static void watch_ready(void) {
@@ -272,9 +275,15 @@ static void trash_ask(void) {
 }
 
 static void location_close(void);
+static void band_end(void);
 
 /* After a folder was shown. */
 static void shown(void) {
+	/* A band is over the entries of what was shown before, and the new view has
+	 * not been laid out yet. */
+	if (dragging == DRAG_BAND) {
+		band_end();
+	}
 	trash_ask();
 	space_ask();
 	typing = false;
@@ -318,6 +327,9 @@ void reload(void) {
 	timer_set(TIMER_RELOAD, 0);
 	trash_ask();
 	space_ask();
+	/* Before it is read: what is there by that name now may be another folder,
+	 * made after the watched one was removed. */
+	watch_folder();
 	if (!view_reload(view) && view->folder.path != NULL && !view->folder.trash) {
 		/* The folder is gone: the nearest one above where it was is shown. */
 		char *up = strdup(view->folder.path);
@@ -940,7 +952,9 @@ static void draw(struct picture *picture, int new_width, int new_height) {
 	picture_fill(picture, 0, 0, picture->width, picture->height, colour_background);
 	relayout();
 	/* The view first, and the rest over what it spills past its edges. */
-	view_draw(view, view_area.x, view_area.y);
+	if (!quick_covers()) {
+		view_draw(view, view_area.x, view_area.y);
+	}
 	quick_layout();
 	quick_draw(picture);
 	band_draw();
@@ -1459,6 +1473,15 @@ static void key(xkb_keysym_t sym, const char *text, unsigned mods) {
 		quick_key(sym, text, mods);
 		return;
 	}
+	/* Escape ends what is being typed before it ends a job. */
+	if (sym == XKB_KEY_Escape && mods == 0 && !actions_modal() && (editing || typing)) {
+		if (editing) {
+			location_key(sym, text, mods);
+		} else {
+			typeahead_end();
+		}
+		return;
+	}
 	if (actions_key(sym, text, mods)) {
 		return;
 	}
@@ -1697,30 +1720,32 @@ static void click_side(int y) {
 }
 
 static void button(int x, int y, uint32_t which, bool pressed, unsigned mods) {
-	if (quick_is_open() && !actions_modal()) {
-		if (x >= view_area.x && y >= view_area.y && y < view_area.y + view_area.height) {
-			quick_button(x, y, which, pressed, mods);
-			return;
-		}
-		if (pressed && quick_modified()) {
-			message_set("The viewer has changes that are not saved");
-			return;
-		}
-		if (pressed) {
-			quick_close(); /* a click anywhere else is what it would have been */
-		}
-	}
-	if (actions_button(x, y, which, pressed, mods)) {
-		return;
-	}
 	if (!pressed) {
-		if (which == BTN_LEFT && dragging != DRAG_NONE) {
+		/* A release ends what its press began, wherever it is made: a drag in the
+		 * window, also with a dialog or menu come up meanwhile, or the viewer's. */
+		if (dragging == DRAG_NONE) {
+			quick_button(x, y, which, false, mods);
+		} else if (which == BTN_LEFT) {
 			if (dragging == DRAG_BAND) {
 				say("band %ld", view_selected_count(view));
 			}
 			band_end();
 			win_redraw();
 		}
+		return;
+	}
+	if (quick_is_open() && !actions_modal()) {
+		if (x >= view_area.x && y >= view_area.y && y < view_area.y + view_area.height) {
+			quick_button(x, y, which, true, mods);
+			return;
+		}
+		if (quick_modified()) {
+			message_set("The viewer has changes that are not saved");
+			return;
+		}
+		quick_close(); /* a click anywhere else is what it would have been */
+	}
+	if (actions_button(x, y, which, mods)) {
 		return;
 	}
 	if (which == BTN_SIDE || which == BTN_BACK) {

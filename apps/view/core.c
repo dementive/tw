@@ -346,6 +346,9 @@ void core_button(int x, int y, unsigned button, bool pressed, unsigned mods) {
 		core_redraw();
 		return;
 	}
+	if (!pressed) {
+		say("release %d %d", x, y); /* for the tests */
+	}
 	if (renderer != NULL && state != NULL && renderer->button != NULL) {
 		renderer->button(state, x, y, button, pressed, mods);
 	}

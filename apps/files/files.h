@@ -72,7 +72,7 @@ void actions_reloaded(void);
 bool actions_modal(void);
 /* Each says whether it took the event. */
 bool actions_key(xkb_keysym_t sym, const char *text, unsigned mods);
-bool actions_button(int x, int y, unsigned button, bool pressed, unsigned mods);
+bool actions_button(int x, int y, unsigned button, unsigned mods);
 /* The wheel or a finger, for what is over the window; false if nothing is. */
 bool actions_scroll(int delta, bool wheel);
 bool actions_motion(int x, int y);

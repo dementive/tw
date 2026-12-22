@@ -352,6 +352,11 @@ void quick_layout(void) {
 	vp_send(socket_fd, &message, NULL, 0);
 }
 
+bool quick_covers(void) {
+	return child != 0 && shown >= 0 && buffers[shown].pixels != NULL &&
+		buffer_width >= ui_px(view_area.width) && buffer_height >= ui_px(view_area.height);
+}
+
 void quick_draw(struct picture *picture) {
 	if (child == 0 || shown < 0 || buffers[shown].pixels == NULL) {
 		return;
@@ -384,7 +389,8 @@ void quick_key(xkb_keysym_t sym, const char *text, unsigned mods) {
 }
 
 void quick_button(int x, int y, unsigned button, bool pressed, unsigned mods) {
-	if (socket_fd >= 0 && inside(x, y)) {
+	/* A release goes to the viewer from anywhere: what it was dragging is let go. */
+	if (socket_fd >= 0 && (!pressed || inside(x, y))) {
 		struct vp_msg message = vp_make(VP_BUTTON, x - view_area.x, y - view_area.y, (int)button, pressed, (int)mods);
 		vp_send(socket_fd, &message, NULL, 0);
 	}

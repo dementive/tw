@@ -1311,7 +1311,9 @@ there, and Back and Forward pass over folders that cannot be shown any more.
 
 **Idle.** Nothing is polled. A folder is watched with one inotify descriptor
 on the folder shown; a burst of changes is one reload 150 ms after the first
-(`reload_ms`). A reload is a merge (`folder_merge()`): an entry that was there
+(`reload_ms`). Each reload puts the watch on whatever has the folder's name
+now, so one removed and made again goes on being watched. A reload is a merge
+(`folder_merge()`): an entry that was there
 before, by its name, or in the trash by what it is stored as, keeps its id,
 whether it is selected and, if its file is as it was, its thumbnail and type;
 whatever points at an entry (the cursor, a name being edited, the last click,
@@ -1527,7 +1529,8 @@ Both, Replace, Replace All, Cancel) and waits for the answer; SIGTERM
 cancels. One job runs at a time, the others wait their turn (eight at most),
 each started with an owner of its own that comes back with it: what the card
 calls it, and whether it was an action, an Undo or a Redo. The card says how
-many wait; its Cancel and Escape end the one running and the next goes on.
+many wait; its Cancel and Escape end the one running and the next goes on
+(while the location bar or a name being typed is there, Escape ends that).
 Closing the window while any is left asks first (Keep Open, Stop and Close),
 and the window closes by itself if the work ends while it asks. A question
 that comes while another is on the screen goes over it, and the other is
@@ -1538,11 +1541,13 @@ failed write and a half-copied file is still taken away. With
 the tests hold jobs with it.
 A file is copied to a temporary name beside the target and renamed over it,
 so a copy cut short leaves nothing and a replaced file is replaced only by a
-whole one; where the filesystem can share the blocks (`FICLONE`) no bytes
-move, else `copy_file_range`. A name too long to add to gives way, in the
-temporary name, a "(copy 1)" and the trash. Mode and times come across; a
-folder merged into another asks about each name in it unless Replace All was
-chosen. A folder is never copied into itself, nor replaced by something
+whole one. Where nothing was there to ask about, a name that another program
+has taken meanwhile is not taken over (`RENAME_NOREPLACE`, and a look first
+on a filesystem without it): the job says so and the source stays. Where the
+filesystem can share the blocks (`FICLONE`) no bytes move, else
+`copy_file_range`. A name too long to add to gives way, in the temporary
+name, a "(copy 1)" and the trash. Mode and times come across; a folder merged
+into another asks about each name in it unless Replace All was chosen. A folder is never copied into itself, nor replaced by something
 inside it, which would go with it; both are told by device and inode, so a
 link on the way changes nothing. A move is a `rename`; across filesystems,
 and onto a folder that is there, it is a copy and then a delete of what was
@@ -1562,7 +1567,10 @@ steps for redoing, the other way round.
 **Menus and dialogs** (`popup.c`) are drawn into the window's own picture, as
 overlays that take the keys and the mouse, and not as xdg popups or separate
 windows: one surface and nothing else to size, place or free, and a menu is
-kept inside the window. A menu has at most two levels (Arrange Items opens
+kept inside the window. A menu acts on what was selected when it opened: a
+job that ends under it, or under a dialog or a name being edited, does not
+select what it made, and an entry that has gone takes nothing in its place.
+A menu has at most two levels (Arrange Items opens
 one) and keys: arrows, Return, Escape. A dialog has a title, wrapped text,
 an optional field and up to six buttons, with Escape and Return picking one.
 Rename is in the view, over the name, with the part before the extension
@@ -1609,7 +1617,9 @@ memory) never joins tw-files, and it is gone when Quick Look is.
 **Frames.** The viewer draws only when something changed (a key, the mouse, a
 timer) and only into a picture the file manager is not showing: the one on
 show is the viewer's again when the next arrives, so there are two, no frame
-is torn and none is copied twice. With nothing to do both processes are in
+is torn and none is copied twice. tw-files does not draw the view that the
+picture covers, and a button's release goes to the viewer wherever it is
+made, so that a drag in it ends. With nothing to do both processes are in
 `poll` with no timeout.
 
 **Text** (`text.c`, `textfind.c`: search and the work on a large file;

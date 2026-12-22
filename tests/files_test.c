@@ -16,6 +16,7 @@
 #include <string.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 #include "fs.h"
@@ -447,6 +448,31 @@ static int jobs_over;
 static struct step *job_done, *job_undo;
 static size_t job_done_count, job_undo_count;
 
+/* Another program making a name while a job is half way to it. These stand in
+ * for calls a copy makes on the way, a file's after its bytes and a link's
+ * before it is made, and the job's child, which is this program, makes the file
+ * `appears` names there. */
+static const char *appears;
+
+static void appear(void) {
+	FILE *file = appears != NULL ? fopen(appears, "w") : NULL;
+	if (file != NULL) {
+		fputs("theirs", file);
+		fclose(file);
+	}
+	appears = NULL;
+}
+
+int futimens(int fd, const struct timespec times[2]) {
+	appear();
+	return (int)syscall(SYS_utimensat, fd, NULL, times, 0);
+}
+
+ssize_t readlink(const char *path, char *buffer, size_t size) {
+	appear();
+	return syscall(SYS_readlinkat, AT_FDCWD, path, buffer, size);
+}
+
 static void on_progress(long long done, long long all, const char *what) {
 	(void)done;
 	(void)all;
@@ -824,6 +850,23 @@ static void jobs(void) {
 	snprintf(c, sizeof(c), "%s/alias/deeper", a);
 	run(one(STEP_COPY, nest, c), 1);
 	CHECK(errors == 1 && !exists(c));
+
+	/* A name that is taken while a file or a link is being copied to it was not
+	 * asked about: what is there stays. */
+	touch(a, "late", "mine");
+	snprintf(c, sizeof(c), "%s/late", a);
+	snprintf(target, sizeof(target), "%s/late", b);
+	appears = target;
+	run(one(STEP_COPY, c, target), 1);
+	appears = NULL;
+	CHECK(errors == 1 && job_done_count == 0 && strcmp(slurp(target), "theirs") == 0);
+	snprintf(c, sizeof(c), "%s/late-link", a);
+	CHECK(symlink("late", c) == 0);
+	snprintf(target, sizeof(target), "%s/late-link", b);
+	appears = target;
+	run(one(STEP_COPY, c, target), 1);
+	appears = NULL;
+	CHECK(errors == 1 && job_done_count == 0 && strcmp(slurp(target), "theirs") == 0);
 
 	/* A job started while one runs waits its turn, and both are told. */
 	char q1[1100], q2[1100];
