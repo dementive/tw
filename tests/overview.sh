@@ -114,6 +114,17 @@ click
 sleep 0.2
 no_keyboard_since c "$point" || fail "a backdrop click closed the overview"
 expect_state c "$on" "the backdrop click to leave the window active"
+
+# A press on a notification keeps its release when the pointer has left it by
+# then, and only then does the pointer leave.
+start_client note --notification
+note_pid=$last_client_pid
+press "move:1100,40:$screen_size" down "move:600,360:$screen_size" up
+expect_line note "button 272 released" "a notification to hear the release made beside it"
+wait_until "the pointer to leave the notification after the release" \
+	last_line_matches note pointer '^pointer leave'
+kill "$note_pid"
+wait "$note_pid" 2>/dev/null || true
 press super+o
 expect_keyboard c enter "Mod+O to close it"
 
@@ -231,7 +242,9 @@ sleep 0.1
 press wheel:-1
 expect_state c "$on" "the wheel up to show workspace 1 again"
 point=$(lines c)
-press "move:784,190:$screen_size" down "move:700,300:$screen_size" "move:420,530:$screen_size" up
+# The way there goes over the hot corner, which does nothing to a card held.
+press "move:784,190:$screen_size" down "move:700,300:$screen_size" "move:0,0:$screen_size" \
+	"move:420,530:$screen_size" up
 expect_state c "$on" "the window dropped on the other card to be there"
 expect_state a "suspended=1" "the workspace it left to freeze"
 no_keyboard_since c "$point" || fail "a drop closed the overview"
@@ -318,6 +331,27 @@ press super+o
 expect_keyboard bigger leave "Mod+O to open the overview with huge dialogs"
 press Escape
 expect_keyboard bigger enter "Escape to close it again"
+stop_tw
+
+# --- A dialog carried and put back ---------------------------------------------
+# It goes back under the focused dialog: left drawn over it, the pointer moved
+# to their middle would hand it the focus. The unfocused one is the card on
+# the right.
+start_tw
+start_client under --fixed
+start_client over --fixed
+press super+o
+expect_keyboard over leave "Mod+O with two dialogs"
+press "move:720,360:$screen_size" down "move:300,200:$screen_size" "move:100,100:$screen_size" up
+press Return
+expect_keyboard over enter "Return to close after a dialog was put back"
+point=$(lines under)
+over_point=$(lines over)
+pointer_to 640 360
+wait_until "the pointer to reach a dialog" \
+	eval "since over $over_point | grep -q '^pointer enter' || since under $point | grep -q '^pointer enter'"
+since under "$point" | grep -q '^keyboard enter' &&
+	fail "a dialog put back stayed over the focused one"
 stop_tw
 
 # --- Up, Down and Escape ------------------------------------------------------
@@ -414,6 +448,8 @@ grab() { # <x> <y>: sets got
 	wait "$pixel_pid" 2>/dev/null || true
 }
 near() { # <rrggbb> <rrggbb>
+	# A frame that failed says no colour, which would count as black.
+	[ -n "$1" ] || return 1
 	for bits in 16 8 0; do
 		off=$(((0x$1 >> bits & 255) - (0x$2 >> bits & 255)))
 		[ "${off#-}" -le 2 ] || return 1
@@ -429,10 +465,12 @@ pixel() {
 		grab "$1" "$2"
 	done
 }
-coloured() { # <name> <rrggbb>
+coloured() { # <name> <rrggbb> [client mode]
 	TW_TEST_COLOR=$2
 	export TW_TEST_COLOR
-	start_client "$1"
+	name=$1
+	shift 2
+	start_client "$name" "$@"
 	unset TW_TEST_COLOR
 }
 start_tw
@@ -515,6 +553,21 @@ done
 # by 225 about the pointer (818 to 1018), where it was 282 by 317 (784 to 1066).
 pixel 900 600 00ff00 "the carried window still at the pointer"
 pixel 1040 600 000000 "the carried window to have shrunk with the rest"
+stop_tw
+
+# A dialog that draws a see-through shadow and says the window inside it is
+# opaque, as a GTK one does. Its card is 150x100 at 565,310; around it, where
+# the dialog was at full size, the backdrop is drawn again.
+start_tw
+# Animating, so that every buffer of the screen has had it, and so that each
+# commit, which puts the region back, is followed by the card scaling it anew.
+coloured gtk ff0000 --shadow-clear 300x200 --animate
+pixel 722 360 ff0000 "the dialog"
+press super+o
+expect_keyboard gtk leave "Mod+O over the dialog"
+pixel 640 360 ff0000 "its card"
+pixel 722 360 000000 "beside its card"
+pixel 640 417 000000 "below its card"
 stop_tw
 
 # --- The hot corner and a confined pointer ------------------------------------

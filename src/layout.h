@@ -221,10 +221,12 @@ struct tw_lid {
  * Locking is due when that screen becomes the only one behind a closed lid:
  * the lid closes with no other output, or the last other output goes away
  * while it is closed: nobody is at the machine. With another output the
- * user works on there. Before any output has
+ * user works on there. But while the screens are off (`dark`) an output
+ * going away says nothing of who is there, as a monitor may disconnect by
+ * itself in standby: the idle lock is left to do it. Before any output has
  * appeared nothing is due: tw is starting, and which outputs are about to
  * come is not known yet.
  */
-int tw_lid_look(struct tw_lid *lid, bool closed, int panels, int others);
+int tw_lid_look(struct tw_lid *lid, bool closed, int panels, int others, bool dark);
 
 #endif

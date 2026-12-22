@@ -241,6 +241,49 @@ monitors --apply
 wait_until "the windows to go to the new screen" entered_since v2 "$point" HEADLESS-1
 expect_state v2 "$on" "workspace 2 to come into view there, its window focused"
 
+# Turned off with the overview open over it, Escape goes back to what the
+# screen left was showing, and the keys go there.
+stop_tw
+rm -f "$kept"
+start_tw -m 30
+start_client e1
+press super+2
+start_client e2
+press super+1 super+shift+l
+start_client e3
+expect_line e3 "output enter HEADLESS-1" "a window on the right screen"
+press super+o
+expect_keyboard e3 leave "Mod+O to open the overview on the right screen"
+right_off
+press super+2
+expect_state e2 "$on" "Mod+2 to show workspace 2 of the screen left"
+press Escape
+expect_state e1 "$on" "Escape to show and focus workspace 1 again"
+expect_keyboard e1 enter "the shown window to get the keyboard"
+expect_state e2 "$hidden" "the window left on workspace 2 to be out of sight"
+
+# Dialogs that come over from a screen that stays away go under the focused
+# dialog: the pointer moved to their middle leaves the focus where it was.
+stop_tw
+rm -f "$kept"
+start_tw -d -m 1
+start_client f1 --fixed
+press super+shift+l
+start_client f2 --fixed
+expect_line f2 "output enter HEADLESS-1" "a dialog on the right screen"
+press super+shift+j
+expect_state f1 "$on" "the focus back on the left screen's dialog"
+right_off
+wait_until "the dialog of the screen that stayed away to come over" \
+	grep -q 'its monitor is still gone' "$run_dir/tw.log"
+f1_point=$(lines f1)
+point=$(lines f2)
+press "move:10,10:1280,720" "move:640,360:1280,720"
+wait_until "the pointer to reach a dialog" \
+	eval "since f1 $f1_point | grep -q '^pointer enter' || since f2 $point | grep -q '^pointer enter'"
+since f2 "$point" | grep -q '^keyboard enter' &&
+	fail "a dialog that came over lay over the focused one"
+
 # A screen turned off in the overview takes its dim with it: left behind, it
 # would lie over the screen that moves into its place, dimming that one twice.
 stop_tw

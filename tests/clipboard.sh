@@ -297,4 +297,31 @@ wait_until "tw to be waiting for a format" said p 'asked x-test/hang'
 stop_tw
 quit "$copier"
 
+# --- What a large copy took is given back -------------------------------------
+# Every time: glibc takes a second large block from its heap, where freeing
+# it gives nothing back by itself. The sanitizers keep what is freed.
+start_tw -d
+anon() { sed -n 's/^RssAnon:[^0-9]*\([0-9]*\) kB$/\1/p' "/proc/$tw_pid/status"; }
+if ! grep -q libasan "/proc/$tw_pid/maps"; then
+	copiers=
+	before=
+	for round in 1 2; do
+		copy large 'text/plain=@20000000'
+		copiers="$copiers $copier"
+		wait_until "tw to have read a large copy" \
+			tw_said_times 'clipboard: kept 1 formats in 20000000 bytes' "$round"
+		copy small 'text/plain=hi'
+		copiers="$copiers $copier"
+		wait_until "tw to have read a small copy" \
+			tw_said_times 'clipboard: kept 1 formats in 2 bytes' "$round"
+		[ -n "$before" ] || before=$(anon)
+	done
+	[ "$(anon)" -le $((before + 4096)) ] ||
+		fail "tw holds $(($(anon) - before)) kB more after a second large copy"
+	for pid in $copiers; do
+		quit "$pid"
+	done
+fi
+stop_tw
+
 echo "ok: copies outlive their programs, cleared ones do not, long, oversized and broken copies"

@@ -248,6 +248,39 @@ press super+7
 expect_line asker2 activate "the window to ask for the focus with it"
 sleep 0.3
 last_line_matches asker2 configure "$off_screen" || fail "a token naming no surface stole the focus"
+
+# A token outlives the surface it names: the program that made it has closed
+# that window by the time the other asks, as a launcher does, and a
+# notification that was clicked.
+press super+8
+start_client gone --token "$run_dir/token3"
+expect_line gone token "a focused window to be given an activation token"
+kill "$last_client_pid"
+wait "$last_client_pid" 2>/dev/null || true
+start_client asker3 --activate "$run_dir/token3"
+expect_state asker3 "$on" "the window with a gone window's token to start focused"
+press super+9
+expect_line asker3 activate "the window to ask for the focus with it"
+expect_state asker3 "$on" "a token whose window has gone to bring the asker back"
+
+# A window whose xdg-shell is older than the suspended state is told nothing
+# when it is hidden and shown again.
+press super+8
+export TW_TEST_WM_VERSION=5
+start_client old
+unset TW_TEST_WM_VERSION
+expect_state old "$on" "the older window to be focused"
+press super+j
+expect_state asker3 "$on" "the focus to move off the older window"
+expect_state old "activated=0" "the older window to lose the focus"
+told=$(grep -c '^configure' "$run_dir/old.log")
+press super+9
+expect_state asker3 "suspended=1" "that workspace to be hidden"
+press super+8
+expect_state asker3 "$on" "that workspace to be shown again"
+sleep 0.3
+[ "$(grep -c '^configure' "$run_dir/old.log")" = "$told" ] ||
+	fail "a window without the suspended state was configured as it was hidden and shown"
 press super+2
 expect_state d "$on" "Mod+2 to return to workspace 2"
 

@@ -562,10 +562,17 @@ static void overview_drag_reset(struct tw_server *server) {
 	if (!server->overview_dragging) {
 		return;
 	}
+	/* A dialog was raised over the others to be carried: back among them,
+	 * in the order of their list. */
+	struct tw_window *drag = server->overview_drag, *window;
+	if (drag->floating) {
+		wl_list_for_each_reverse(window, &drag->workspace->floating, link) {
+			wlr_scene_node_raise_to_top(&window->scene_tree->node);
+		}
+	}
 	server->overview_dragging = false;
 	server->overview_drag = NULL;
 	server->overview_press_window = NULL;
-	struct tw_window *window;
 	wl_list_for_each(window, &server->overviewed, overview_link) {
 		if (window->overview_raised) {
 			window_overview_raise(window, false);
@@ -2200,9 +2207,10 @@ static void overview_go_back(struct tw_server *server) {
 		workspace->view_velocity = 0;
 	}
 	struct tw_desk *to = server->overview_return_desk;
-	if (to->output != NULL) {
-		server->active = &to->workspaces[to->shown];
-	}
+	/* With its monitor gone, the one the focus fell to, at what that shows
+	 * again now. */
+	struct tw_desk *at = to->output != NULL ? to : server->active->desk;
+	server->active = &at->workspaces[at->shown];
 	/* The window itself, wherever it has been moved to; one put away in the
 	 * scratchpad meanwhile stays there. */
 	struct tw_window *window = server->overview_return_window;
@@ -2539,6 +2547,7 @@ static void workspace_merge(struct tw_workspace *from, struct tw_workspace *to) 
 	struct tw_window *window;
 	wl_list_for_each(column, &from->columns, link) {
 		column->workspace = to;
+		column->placed = false; /* opens there */
 		wl_list_for_each(window, &column->windows, link) {
 			window->workspace = to;
 			window->home = window->home != NULL ? window->home : home;
@@ -2559,6 +2568,12 @@ static void workspace_merge(struct tw_workspace *from, struct tw_workspace *to) 
 		to->focused = from->focused;
 	}
 	from->tiled = from->focused = NULL;
+	/* The dialogs that came are listed first: the focused one stays first,
+	 * and on top of them. */
+	if (to->focused != NULL && to->focused->floating) {
+		wl_list_remove(&to->focused->link);
+		floating_push(to, to->focused);
+	}
 	from->view_x = 0;
 	from->view_pos = from->view_velocity = 0;
 	from->swiping = false;

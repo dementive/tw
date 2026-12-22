@@ -32,6 +32,9 @@
  *                      keyboard enter, to go to each window and to workspace
  *                      2 of the first monitor, and says "windows asked".
  *
+ * TW_TEST_WM_VERSION caps the xdg_wm_base version bound, 6 unless set, as an
+ * older toolkit would.
+ *
  * Modes:
  *   (none)        one ordinary window
  *   --fullscreen  a window that asks to start fullscreen
@@ -43,6 +46,8 @@
  *   --shadow      the 300x200 dialog of --fixed drawing a 20-pixel shadow
  *                 around its window geometry while it is not told it is
  *                 tiled, as GTK does
+ *   --shadow-clear  the same, the shadow see-through and the window inside
+ *                 it said to be opaque
  *   --game        a 300x200 window that cannot be resized, like a game, and
  *                 that asks for fullscreen or to leave it when F is pressed
  *   --fickle      the same game asking to start fullscreen, and changing its
@@ -232,6 +237,7 @@ static size_t output_count;
 static int32_t pending_width, pending_height;
 static bool pending_activated, pending_suspended, pending_fullscreen, pending_tiled;
 static bool fixed_size, game, fickle, remap, remap_on_leave, game_late, shadow, huge;
+static bool shadow_clear;
 static bool fullscreen_hidden;
 static int32_t fixed_width = 300, fixed_height = 200;
 static struct xdg_toplevel *window_toplevel;
@@ -279,16 +285,28 @@ static void draw_on(struct wl_surface *target, struct wl_buffer **current,
 	const char *color = getenv("TW_TEST_COLOR");
 	uint32_t pixel = 0xff000000u |
 		(color != NULL ? (uint32_t)strtoul(color, NULL, 16) : 0x336699u);
+	bool clear = shadow_clear && target == surface;
+	int32_t margin = clear && !pending_tiled ? 20 : 0;
 	for (size_t i = 0; i < size / 4; i++) {
-		pixels[i] = pixel;
+		int32_t x = (int32_t)(i % (size_t)width), y = (int32_t)(i / (size_t)width);
+		bool inside = x >= margin && x < width - margin &&
+			y >= margin && y < height - margin;
+		pixels[i] = inside ? pixel : 0;
 	}
 	munmap(pixels, size);
 
 	struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, (int32_t)size);
 	struct wl_buffer *old = *current;
-	*current = wl_shm_pool_create_buffer(pool, 0, width, height, stride, WL_SHM_FORMAT_XRGB8888);
+	*current = wl_shm_pool_create_buffer(pool, 0, width, height, stride,
+		clear ? WL_SHM_FORMAT_ARGB8888 : WL_SHM_FORMAT_XRGB8888);
 	wl_shm_pool_destroy(pool);
 	close(fd);
+	if (clear) {
+		struct wl_region *region = wl_compositor_create_region(compositor);
+		wl_region_add(region, margin, margin, width - 2 * margin, height - 2 * margin);
+		wl_surface_set_opaque_region(target, region);
+		wl_region_destroy(region);
+	}
 
 	wl_surface_attach(target, *current, 0, 0);
 	wl_surface_damage_buffer(target, 0, 0, width, height);
@@ -1229,7 +1247,9 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t n
 		}
 	} else if (strcmp(interface, xdg_wm_base_interface.name) == 0) {
 		/* Version 6 is the first with the `suspended` state. */
-		wm_base = wl_registry_bind(registry, name, &xdg_wm_base_interface, at_most(version, 6));
+		const char *cap = getenv("TW_TEST_WM_VERSION");
+		wm_base = wl_registry_bind(registry, name, &xdg_wm_base_interface,
+			at_most(version, cap != NULL ? (uint32_t)atoi(cap) : 6));
 		xdg_wm_base_add_listener(wm_base, &wm_base_listener, NULL);
 	} else if (strcmp(interface, zwlr_layer_shell_v1_interface.name) == 0) {
 		/* Version 4 is the first with named keyboard interactivity modes. */
@@ -1664,7 +1684,8 @@ int main(int argc, char *argv[]) {
 		game = strcmp(mode, "--game") == 0 || fickle || game_late;
 		remap = strcmp(mode, "--remap") == 0;
 		remap_on_leave = strcmp(mode, "--remap-on-leave") == 0;
-		shadow = strcmp(mode, "--shadow") == 0;
+		shadow_clear = strcmp(mode, "--shadow-clear") == 0;
+		shadow = strcmp(mode, "--shadow") == 0 || shadow_clear;
 		huge = strcmp(mode, "--huge") == 0;
 		fullscreen_hidden = strcmp(mode, "--fullscreen-hidden") == 0;
 		if (fickle) {

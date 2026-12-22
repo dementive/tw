@@ -231,14 +231,25 @@ void window_centre(struct tw_window *window, const struct wlr_box *area) {
 	window_place(window, &box, false, 0, 0);
 }
 
-void window_show(struct tw_window *window, bool on_screen, bool wanted) {
-	window_draw(window, on_screen);
+/* Tells the window whether it is `wanted` awake or may stop drawing. */
+static void window_suspend(struct tw_window *window, bool wanted) {
 	/* Being recorded, it is seen even off screen. */
 	wanted = wanted || window->captures > 0;
-	if (window->suspended == wanted) {
-		window->suspended = !wanted;
+	if (window->suspended != wanted) {
+		return;
+	}
+	window->suspended = !wanted;
+	/* An older client has no such state: wlroots leaves it out, but sends
+	 * a configure all the same, waking a hidden program for nothing. */
+	if (wl_resource_get_version(window->xdg_toplevel->resource) >=
+			XDG_TOPLEVEL_STATE_SUSPENDED_SINCE_VERSION) {
 		wlr_xdg_toplevel_set_suspended(window->xdg_toplevel, !wanted);
 	}
+}
+
+void window_show(struct tw_window *window, bool on_screen, bool wanted) {
+	window_draw(window, on_screen);
+	window_suspend(window, wanted);
 }
 
 /*
@@ -303,6 +314,15 @@ static void overview_node_apply(struct tw_overview_node *entry, double zoom) {
 	wlr_scene_buffer_set_dest_size(buffer, width, height);
 	entry->applied_w = width;
 	entry->applied_h = height;
+	/* The opaque region is not scaled with it: it would reach past what is
+	 * drawn, and what is behind would be left out there. None at all is
+	 * right until the next commit, which puts the client's back. */
+	if (zoom != 1.0) {
+		pixman_region32_t none;
+		pixman_region32_init(&none);
+		wlr_scene_buffer_set_opaque_region(buffer, &none);
+		pixman_region32_fini(&none);
+	}
 }
 
 static void overview_walk(struct tw_window *window, struct wlr_scene_node *node,
@@ -446,12 +466,7 @@ void window_show_overview(struct tw_window *window, bool on_screen, bool wanted)
 	window_draw(window, on_screen);
 	/* A card shows the window, never its menus. */
 	wlr_scene_node_set_enabled(&window->popup_tree->node, false);
-	/* Being recorded, it is seen even off screen. */
-	wanted = wanted || window->captures > 0;
-	if (window->suspended == wanted) {
-		window->suspended = !wanted;
-		wlr_xdg_toplevel_set_suspended(window->xdg_toplevel, !wanted);
-	}
+	window_suspend(window, wanted);
 }
 
 void window_set_floating(struct tw_window *window, bool floating) {
@@ -876,6 +891,16 @@ static void handle_new_toplevel(struct wl_listener *listener, void *data) {
 }
 
 /*
+ * A token for the focus was made. wlroots has just checked its input event
+ * against the surface it names: noted now, since that surface may be gone by
+ * the time the token is used (a launcher's box, the last notification).
+ */
+static void handle_new_token(struct wl_listener *listener, void *data) {
+	struct wlr_xdg_activation_token_v1 *token = data;
+	token->data = token->seat != NULL && token->surface != NULL ? token : NULL;
+}
+
+/*
  * A window asks for the focus (xdg-activation): a link was clicked and the
  * browser wants to come forward, or a notification was.
  */
@@ -886,11 +911,12 @@ static void handle_request_activate(struct wl_listener *listener, void *data) {
 	/* It gets the focus only with a token made from an input event in a
 	 * surface that had the keyboard or the pointer: proof that the user did
 	 * something in the program that issued it. wlroots has checked both,
-	 * but the surface only if the token names one. Without a surface, any
-	 * serial the client was ever sent would do, the pointer merely passing
-	 * over a window in the background; without an event, any client could
-	 * make one at any time. Either would let a window steal the focus. */
-	if (event->token->seat == NULL || event->token->surface == NULL || server->locked) {
+	 * but the surface only if the token names one (handle_new_token()).
+	 * Without a surface, any serial the client was ever sent would do, the
+	 * pointer merely passing over a window in the background; without an
+	 * event, any client could make one at any time. Either would let a
+	 * window steal the focus. */
+	if (event->token->data == NULL || server->locked) {
 		return;
 	}
 	struct wlr_xdg_toplevel *toplevel = wlr_xdg_toplevel_try_from_wlr_surface(event->surface);
@@ -1208,6 +1234,8 @@ void window_init(struct tw_server *server) {
 	server->activation = wlr_xdg_activation_v1_create(server->display);
 	server->request_activate.notify = handle_request_activate;
 	wl_signal_add(&server->activation->events.request_activate, &server->request_activate);
+	server->new_token.notify = handle_new_token;
+	wl_signal_add(&server->activation->events.new_token, &server->new_token);
 
 	wl_list_init(&server->window_listers);
 	server->windows = wl_global_create(server->display, &tw_windows_v1_interface, 2, server,
@@ -1230,6 +1258,7 @@ void window_finish(struct tw_server *server) {
 	wl_list_remove(&server->new_popup.link);
 	wl_list_remove(&server->new_decoration.link);
 	wl_list_remove(&server->request_activate.link);
+	wl_list_remove(&server->new_token.link);
 	wl_list_remove(&server->new_capture_request.link);
 	wl_list_remove(&server->new_capture_session.link);
 }

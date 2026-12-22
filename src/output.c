@@ -314,6 +314,10 @@ static int handle_frame_timer(void *data) {
  * vsync off does): its frame is shown at once rather than at the next
  * refresh. The display may refuse it for a frame (a moving pointer, a
  * screen it cannot flip early), so each frame is tested first.
+ *
+ * A second GPU's screen passes every test (wlroots' DRM backend), and only
+ * the commit says what it takes: one refused goes again without the
+ * tearing, then without the change of refresh rate, so no frame is lost.
  */
 static void output_draw(struct tw_output *output, struct wlr_scene_output *scene_output) {
 	struct wlr_output *wlr_output = output->wlr_output;
@@ -345,7 +349,21 @@ static void output_draw(struct tw_output *output, struct wlr_scene_output *scene
 		state.tearing_page_flip = true;
 		state.tearing_page_flip = wlr_output_test_state(wlr_output, &state);
 	}
-	wlr_output_commit_state(wlr_output, &state);
+	if (!wlr_output_commit_state(wlr_output, &state)) {
+		bool done = false;
+		if (state.tearing_page_flip) {
+			state.tearing_page_flip = false;
+			done = wlr_output_commit_state(wlr_output, &state);
+		}
+		if (!done && (state.committed & WLR_OUTPUT_STATE_ADAPTIVE_SYNC_ENABLED)) {
+			state.committed &= ~WLR_OUTPUT_STATE_ADAPTIVE_SYNC_ENABLED;
+			output->vrr_refused = wlr_output_commit_state(wlr_output, &state);
+			if (output->vrr_refused) {
+				wlr_log(WLR_INFO, "output %s: the variable refresh rate could not be turned %s",
+					wlr_output->name, vrr ? "on" : "off");
+			}
+		}
+	}
 	wlr_output_state_finish(&state);
 }
 
@@ -425,6 +443,8 @@ static void handle_request_state(struct wl_listener *listener, void *data) {
 	wlr_output_commit_state(output->wlr_output, event->state);
 }
 
+static void outputs_publish(struct tw_server *server);
+
 /* Detaches an output from its wlr_output and frees it. */
 static void output_free(struct tw_output *output) {
 	if (output->overview_backdrop != NULL) {
@@ -446,6 +466,8 @@ static void output_free(struct tw_output *output) {
 static void handle_destroy(struct wl_listener *listener, void *data) {
 	struct tw_output *output = wl_container_of(listener, output, destroy);
 	struct tw_server *server = output->server;
+	/* One that is off is not in the layout, whose change would tell. */
+	bool was_off = !output_in_use(output);
 	layers_output_destroyed(server, output->wlr_output);
 	/* The output layout raises its change event next, which arranges. */
 	strip_output_leave(output);
@@ -456,6 +478,9 @@ static void handle_destroy(struct wl_listener *listener, void *data) {
 	/* The lock may have been waiting for this one. */
 	lock_confirm(server);
 	outputs_restore(server);
+	if (was_off) {
+		outputs_publish(server);
+	}
 }
 
 /* Turns an output on (unless the screens are off) and puts it in the layout,
@@ -561,7 +586,7 @@ void outputs_lid(struct tw_server *server, bool closed) {
 			others++;
 		}
 	}
-	int due = tw_lid_look(&server->lid, closed, panels, others);
+	int due = tw_lid_look(&server->lid, closed, panels, others, server->blanked);
 	bool in_use = due & TW_LID_PANEL;
 	wl_list_for_each(output, &server->outputs, link) {
 		if (!output->builtin || output->chosen.off || output->lid_off != in_use) {
@@ -632,6 +657,8 @@ static void handle_new_output(struct wl_listener *listener, void *data) {
 	}
 	outputs_lid(server, server->lid.closed);
 	outputs_restore(server);
+	/* One kept out of the layout changes nothing there to tell of it. */
+	outputs_publish(server);
 }
 
 /*
@@ -937,7 +964,8 @@ static bool outputs_configure(struct tw_server *server,
 		}
 		/* A screen that is off for idleness takes its mode when it comes on.
 		 * On battery the mode asked for may have its stand-in. */
-		done = done && (server->blanked || ((head->state.mode == NULL ||
+		done = done && (server->blanked || (wlr_output->enabled &&
+			(head->state.mode == NULL ||
 			wlr_output->current_mode == output_mode(output)) &&
 			wlr_output->scale == head->state.scale));
 	}

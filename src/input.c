@@ -740,7 +740,7 @@ static void pointer_enter(struct tw_server *server, uint32_t time_msec,
 	bool held = seat->drag == NULL && grab != seat->pointer_state.default_grab &&
 		seat->pointer_state.button_count > 0;
 	if (surface == NULL) {
-		cursor_set_name(server, "default");
+		cursor_set_name(server, server->overview_dragging ? "grabbing" : "default");
 		/* Through the grab, like the enter below: a drag over nothing
 		 * must leave the window it was over, or it would drop there. */
 		if (held) {
@@ -778,6 +778,32 @@ static void surface_origin_find(struct wlr_scene_buffer *buffer, int lx, int ly,
 		origin->found = true;
 		origin->x = lx - buffer->node.x;
 		origin->y = ly - buffer->node.y;
+	}
+}
+
+/*
+ * A held button keeps the pointer on the surface the press went to, wherever
+ * the pointer goes, as long as that surface is drawn: wlroots forgets the
+ * buttons of a surface the pointer leaves, so the release would reach nobody,
+ * and a selection or a scrollbar dragged past the window's edge would stay
+ * stuck to the pointer. A grab has its own rules (a drag, or an open menu,
+ * which a press-drag-release must reach), and a lock takes the pointer away.
+ */
+static void pointer_hold(struct tw_server *server, struct wlr_surface **surface,
+		double *sx, double *sy) {
+	struct wlr_seat *seat = server->seat;
+	struct wlr_surface *held = seat->pointer_state.focused_surface;
+	if (held == NULL || *surface == held || seat->pointer_state.button_count == 0 ||
+			seat->pointer_state.grab != seat->pointer_state.default_grab ||
+			server->locked) {
+		return;
+	}
+	struct surface_origin origin = {.surface = held};
+	wlr_scene_node_for_each_buffer(&server->scene->tree.node, surface_origin_find, &origin);
+	if (origin.found) {
+		*surface = held;
+		*sx = server->cursor->x - origin.x;
+		*sy = server->cursor->y - origin.y;
 	}
 }
 
@@ -822,13 +848,8 @@ static void focus_follow(struct tw_server *server, struct tw_window *under,
 
 /*
  * The pointer moved: it goes to whatever is under it now, and a strip held
- * with the mouse (move_begin()) follows it. But a held button
- * keeps it on the surface the press went to, wherever the pointer goes, as
- * long as that surface is drawn: wlroots forgets the buttons of a surface the
- * pointer leaves, so the release would reach nobody, and a selection or a
- * scrollbar dragged past the window's edge would stay stuck to the pointer.
- * A grab has its own rules (a drag, or an open menu, which a press-drag-
- * release must reach), and a lock takes the pointer away.
+ * with the mouse (move_begin()) follows it. But a held button keeps it where
+ * the press went (pointer_hold()).
  */
 static void pointer_update(struct tw_server *server, uint32_t time_msec,
 		double from_x, double from_y) {
@@ -846,9 +867,15 @@ static void pointer_update(struct tw_server *server, uint32_t time_msec,
 		struct wlr_surface *surface = NULL;
 		window_at(server, server->cursor->x, server->cursor->y, &surface, &sx, &sy);
 		struct wlr_surface *focus = overview_layer_focus(surface);
+		/* Only what keeps its clicks here keeps a held button: a card's
+		 * surface is scaled, and has no place to be told. */
+		if (overview_layer_focus(server->seat->pointer_state.focused_surface) != NULL) {
+			pointer_hold(server, &focus, &sx, &sy);
+		}
 		pointer_enter(server, time_msec, focus, sx, sy);
-		if (server->overview_dragging) {
-			/* The cards are the overview's, and the hand carries one. */
+		if (server->overview_dragging && focus != NULL) {
+			/* Over a layer surface, which may set a cursor of its own on
+			 * entering: the hand still carries a card. */
 			cursor_set_name(server, "grabbing");
 		}
 		/* Cards do not take the focus, but moving onto another monitor
@@ -863,23 +890,11 @@ static void pointer_update(struct tw_server *server, uint32_t time_msec,
 	if (server->moving_strip && !server->locked) {
 		strip_swipe_update(server, server->cursor->x - from_x, time_msec);
 	}
-	struct wlr_seat *seat = server->seat;
 	double sx, sy;
 	struct wlr_surface *surface = NULL;
 	struct tw_window *under =
 		window_at(server, server->cursor->x, server->cursor->y, &surface, &sx, &sy);
-	struct wlr_surface *held = seat->pointer_state.focused_surface;
-	if (held != NULL && surface != held && seat->pointer_state.button_count > 0 &&
-			seat->pointer_state.grab == seat->pointer_state.default_grab &&
-			!server->locked) {
-		struct surface_origin origin = {.surface = held};
-		wlr_scene_node_for_each_buffer(&server->scene->tree.node, surface_origin_find, &origin);
-		if (origin.found) {
-			surface = held;
-			sx = server->cursor->x - origin.x;
-			sy = server->cursor->y - origin.y;
-		}
-	}
+	pointer_hold(server, &surface, &sx, &sy);
 	pointer_enter(server, time_msec, surface, sx, sy);
 	focus_follow(server, under, from_x, from_y);
 }
@@ -1044,9 +1059,9 @@ static void handle_new_constraint(struct wl_listener *listener, void *data) {
 /*
  * The hot corner: the top-left pixel of a monitor, on entering it only (a
  * pointer that sits there does nothing more), toggling the overview. Not
- * while a button or a move holds the pointer, and, unlike niri, it does not
- * open while a fullscreen window is showing on any monitor: the user asked
- * for that.
+ * while a button, a move or a card held in the overview holds the pointer,
+ * and, unlike niri, it does not open while a fullscreen window is showing on
+ * any monitor: the user asked for that.
  */
 static bool overview_hot_corner_check(struct tw_server *server) {
 	bool was = server->pointer_in_hot_corner;
@@ -1073,7 +1088,9 @@ static bool overview_hot_corner_check(struct tw_server *server) {
 	struct wlr_seat *seat = server->seat;
 	/* Nor under a pointer a program keeps in its window: a game that scrolls
 	 * its map at the edge of the screen goes to that corner. */
-	if (server->moving || seat->pointer_state.button_count > 0 ||
+	/* A press on a card is tw's own and counts for no seat button. */
+	if (server->moving || server->overview_pressed || server->overview_dragging ||
+			seat->pointer_state.button_count > 0 ||
 			seat->drag != NULL || server->active_constraint != NULL ||
 			seat->pointer_state.grab != seat->pointer_state.default_grab) {
 		return false;
@@ -1408,6 +1425,10 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
 			 * pointer is by then. */
 			wlr_seat_pointer_notify_button(seat, event->time_msec,
 				event->button, event->state);
+			if (event->state == WL_POINTER_BUTTON_STATE_RELEASED &&
+					seat->pointer_state.button_count == 0) {
+				pointer_refocus(server);
+			}
 			return;
 		}
 		if (event->button == BTN_LEFT &&

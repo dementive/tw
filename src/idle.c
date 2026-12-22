@@ -197,7 +197,8 @@ void idle_unlocked(struct tw_server *server) {
 }
 
 void idle_wake(struct tw_server *server) {
-	if (away(server)) {
+	/* Behind a closed lid with no monitor there is nothing to be seen. */
+	if (away(server) || (server->lid.closed && server->lid.others == 0)) {
 		return;
 	}
 	server->woken_ms = now_ms();

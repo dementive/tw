@@ -265,12 +265,14 @@ bool tw_output_named(const char *rule, const char *connector,
 	return *rest == '\0' || (serial != NULL && strcmp(rest, serial) == 0);
 }
 
-int tw_lid_look(struct tw_lid *lid, bool closed, int panels, int others) {
+int tw_lid_look(struct tw_lid *lid, bool closed, int panels, int others, bool dark) {
 	/* The laptop's own screen is the only one, behind a closed lid. */
 	bool alone = closed && others == 0 && panels > 0;
 	bool was_alone = lid->closed && lid->others == 0;
+	/* Not the lid closing: an output went while nothing was to be seen. */
+	bool left_dark = dark && lid->closed;
 	lid->closed = closed;
 	lid->others = others;
 	return (!closed || others == 0 ? TW_LID_PANEL : 0) |
-		(alone && !was_alone ? TW_LID_LOCK : 0);
+		(alone && !was_alone && !left_dark ? TW_LID_LOCK : 0);
 }

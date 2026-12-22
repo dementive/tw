@@ -210,7 +210,9 @@ commit of each frame, from the window on screen that is fullscreen
   a game with vsync off sends): its frame is shown at once, not at the next
   refresh. The display may refuse an early flip for one frame and not the
   next (a pointer moving over the game), so every frame that asks is tested
-  and falls back to an ordinary one.
+  and falls back to an ordinary one. A second GPU's screen (the NVIDIA
+  ports) passes every test, so a commit it refuses goes again as an ordinary
+  one, and after that without the change of refresh rate.
 
 **Explicit sync** (linux-drm-syncobj-v1, in `main.c`): a client hands over,
 with each buffer, the point on a timeline at which its GPU will have
@@ -386,7 +388,9 @@ made): the columns after it close the gap.
 **What is on screen.** A window is on screen only if its column is in view,
 an output shows its workspace, the outputs are on (`!server->blanked`) and
 the session is unlocked. In every other case `strip_arrange()` disables its
-scene node (no frame callbacks) and sends it the xdg `suspended` state.
+scene node (no frame callbacks) and sends it the xdg `suspended` state, if
+its xdg-shell is version 6 or later: an older client has no such state, and
+would only be woken by a configure that says nothing new.
 That is the battery win of a scrolling layout: most windows are not being
 drawn.
 
@@ -432,7 +436,10 @@ surface tree, `dest_size = size * zoom`, and for every node its position
 scaled. wlroots resets a surface buffer's destination on each client commit
 and moves subsurface nodes back, so the unscaled values are kept in
 `window->overview_nodes` and re-applied before every frame
-(`window_scale_apply()`). No texture is made. Behind the cards is one dim
+(`window_scale_apply()`). No texture is made. A buffer's opaque region is
+not scaled with it and would reach past what is drawn, leaving old pixels
+there, so a card's buffers are given none; the client's next commit puts its
+own back. Behind the cards is one dim
 rectangle per output (`overview_backdrop_color`) in its own scene layer under all windows,
 so the wallpaper and bottom layers dim while top and overlay layers stay
 above. It is made when the overview opens and destroyed when it closes.
@@ -476,9 +483,10 @@ focused and its workspace shown; the overview stays open. A key cancels the
 carry before its binding runs. The hot corner is the top-left pixel of a
 monitor, entering it only (sitting there does nothing more), and it toggles
 the overview. It does not open it while any monitor shows a fullscreen
-window, nor does anything under a pointer a program keeps in its window (a
-game that scrolls at the screen's edge); Mod+O still opens the overview
-there, as over any window.
+window, nor does anything while a button or a card carried in the overview
+holds the pointer (a drag passes over it), or under a pointer a program
+keeps in its window (a game that scrolls at the screen's edge); Mod+O still
+opens the overview there, as over any window.
 
 A fullscreen window may be in the overview: `Mod+O` works over it, its
 window is moved into the ordinary window layer for the duration so top and
@@ -563,7 +571,10 @@ workspace is shown, only if its token was made from an input event and
 names the surface that event went to; wlroots checks that the surface had
 the keyboard or the pointer. A token without an event can be made by any
 client at any time, and one without a surface takes any serial the client
-was ever sent, the pointer merely passing over it.
+was ever sent, the pointer merely passing over it. tw notes which tokens
+passed as they are made (`handle_new_token()`): by the time one is used its
+surface is often gone, the launcher's box or the last notification closing
+as the program is started or told.
 
 **The pointer.** A client may lock the pointer in place and read raw mouse
 movement instead (games, 3D editors, and X11 programs through Xwayland), or
@@ -695,8 +706,9 @@ the next thing is. A notification turns the screen back on for another
 or overlay layer that does not ask for the keyboard, as `tw-notify` and
 mako draw, at its first commit, and again when it asks to be taller, which
 is what another notification does to a list already up; one leaving makes it
-shorter and wakes nothing). It is not input: locking counts from the
-last input alone, so notifications never keep an empty desk
+shorter and wakes nothing). With the lid closed and no monitor there is
+nothing to see it on, so it turns nothing on. It is not input: locking
+counts from the last input alone, so notifications never keep an empty desk
 unlocked, and the screen's own clock counts from whichever came later. A
 launcher asks for the keyboard and comes from input anyway. A locker that
 is not installed takes the lock step out as tw starts: a lock that is due
@@ -774,7 +786,9 @@ for the lock through ext-session-lock, or tw takes it by itself with
 `lock_now()`: on Mod+Alt+L, after `lock_after_seconds` without input, and
 when the laptop's own screen is left the only one behind a closed lid: the
 lid closes with no monitor plugged in, or the last monitor is unplugged
-while it is closed. Nobody is at the machine then, which stays awake. A
+while it is closed and the screens are on (a monitor may disconnect by
+itself in standby once tw has turned it off; the idle lock still comes).
+Nobody is at the machine then, which stays awake. A
 docked laptop whose lid closes does not lock: the user works on at the
 monitor, and its own screen goes out of use instead (**The lid** under
 [The strip](#the-strip)). `lock_now()` sets `server->locked` at once, which
@@ -941,7 +955,9 @@ program exited first.
 
 What that comes to, measured: 28 kB for a line of text, and 20.4 MB for a
 text of 20 MB offered in five formats (`wl-clip-persist` held 98 MB for
-it), back down after the next small copy.
+it), back down after the next small copy. That takes a `malloc_trim()` as a
+large format is freed: once one large block has been freed, glibc takes the
+next from its heap, and keeps it there when it is freed.
 
 Writing to a reader that has left would kill tw, so tw ignores SIGPIPE.
 Every program tw starts gets it back through `child_reset()` (`main.c`),
@@ -966,6 +982,14 @@ ended with no bytes is never kept.
 Known, and left: the last format a program offers has none after it and is
 taken as it is, so a program that dies while writing its last format in
 more than one piece (over 4 kB) leaves that one cut short on the clipboard.
+
+Known, and left: what an X11 program copied pastes as empty once that program
+has exited, for as long as xwayland-satellite (0.8.3) keeps running: it goes
+on offering the dead program's formats as the selection, so tw sees no
+program leave. With no other X11 program that is at most `x11_idle_seconds`
+after the window closed; then tw stops the helper and offers its own copy.
+tw does not take the selection from the helper: it cannot tell that the X11
+owner is gone, and would take it from a running program too.
 
 ## On battery
 

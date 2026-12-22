@@ -429,33 +429,38 @@ int main(void) {
 	 * leaves the screen on, so that there is one; opening it does nothing
 	 * more. */
 	struct tw_lid lid = {0};
-	CHECK(tw_lid_look(&lid, false, 1, 0) == TW_LID_PANEL);
-	CHECK(tw_lid_look(&lid, true, 1, 0) == (TW_LID_PANEL | TW_LID_LOCK));
-	CHECK(tw_lid_look(&lid, true, 1, 0) == TW_LID_PANEL);
-	CHECK(tw_lid_look(&lid, false, 1, 0) == TW_LID_PANEL);
+	CHECK(tw_lid_look(&lid, false, 1, 0, false) == TW_LID_PANEL);
+	CHECK(tw_lid_look(&lid, true, 1, 0, false) == (TW_LID_PANEL | TW_LID_LOCK));
+	CHECK(tw_lid_look(&lid, true, 1, 0, false) == TW_LID_PANEL);
+	CHECK(tw_lid_look(&lid, false, 1, 0, false) == TW_LID_PANEL);
 	/* Docked: closing it takes the screen out, without locking. */
-	CHECK(tw_lid_look(&lid, false, 1, 1) == TW_LID_PANEL);
-	CHECK(tw_lid_look(&lid, true, 1, 1) == 0);
-	CHECK(tw_lid_look(&lid, true, 1, 2) == 0);
-	CHECK(tw_lid_look(&lid, true, 1, 1) == 0);
+	CHECK(tw_lid_look(&lid, false, 1, 1, false) == TW_LID_PANEL);
+	CHECK(tw_lid_look(&lid, true, 1, 1, false) == 0);
+	CHECK(tw_lid_look(&lid, true, 1, 2, false) == 0);
+	CHECK(tw_lid_look(&lid, true, 1, 1, false) == 0);
 	/* Opened again: the screen comes back. */
-	CHECK(tw_lid_look(&lid, false, 1, 1) == TW_LID_PANEL);
+	CHECK(tw_lid_look(&lid, false, 1, 1, false) == TW_LID_PANEL);
 	/* Closed, then the last monitor unplugged: the screen comes back behind
-	 * the lid, and the session locks, as logind is about to suspend. */
-	CHECK(tw_lid_look(&lid, true, 1, 1) == 0);
-	CHECK(tw_lid_look(&lid, true, 1, 0) == (TW_LID_PANEL | TW_LID_LOCK));
+	 * the lid, and the session locks: nobody is at the machine. */
+	CHECK(tw_lid_look(&lid, true, 1, 1, false) == 0);
+	CHECK(tw_lid_look(&lid, true, 1, 0, false) == (TW_LID_PANEL | TW_LID_LOCK));
 	/* A monitor plugged in behind the closed lid takes over from the screen. */
-	CHECK(tw_lid_look(&lid, true, 1, 1) == 0);
+	CHECK(tw_lid_look(&lid, true, 1, 1, false) == 0);
+	/* One that goes while the screens are off, as in standby, does not
+	 * lock; the lid closing on no other screen does, dark or not. */
+	CHECK(tw_lid_look(&lid, true, 1, 0, true) == TW_LID_PANEL);
+	CHECK(tw_lid_look(&lid, false, 1, 0, true) == TW_LID_PANEL);
+	CHECK(tw_lid_look(&lid, true, 1, 0, true) == (TW_LID_PANEL | TW_LID_LOCK));
 	/* Started with the lid closed: the lid is known before any output, and
 	 * nothing locks while the outputs appear, the laptop's own first. */
 	struct tw_lid docked = {0};
-	CHECK(tw_lid_look(&docked, true, 0, 0) == TW_LID_PANEL);
-	CHECK(tw_lid_look(&docked, true, 1, 0) == TW_LID_PANEL);
-	CHECK(tw_lid_look(&docked, true, 1, 1) == 0);
+	CHECK(tw_lid_look(&docked, true, 0, 0, false) == TW_LID_PANEL);
+	CHECK(tw_lid_look(&docked, true, 1, 0, false) == TW_LID_PANEL);
+	CHECK(tw_lid_look(&docked, true, 1, 1, false) == 0);
 	/* With no screen of its own among the outputs, nothing ever locks. */
 	struct tw_lid unknown = {0};
-	CHECK(tw_lid_look(&unknown, true, 0, 1) == 0);
-	CHECK(tw_lid_look(&unknown, true, 0, 0) == TW_LID_PANEL);
+	CHECK(tw_lid_look(&unknown, true, 0, 1, false) == 0);
+	CHECK(tw_lid_look(&unknown, true, 0, 0, false) == TW_LID_PANEL);
 
 	if (failures > 0) {
 		fprintf(stderr, "%d check(s) failed\n", failures);

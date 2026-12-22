@@ -16,6 +16,7 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <malloc.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -94,7 +95,13 @@ static void read_next(struct tw_clipboard *clip);
 
 static void blob_release(struct tw_blob *blob) {
 	if (blob != NULL && --blob->users == 0) {
+		bool large = blob->size >= 128 * 1024;
 		free(blob);
+		/* Once one large block has been freed, glibc takes the next
+		 * from its heap, and keeps it there when it is freed. */
+		if (large) {
+			malloc_trim(0);
+		}
 	}
 }
 
@@ -113,7 +120,7 @@ static void reading_stop(struct tw_clipboard *clip) {
 		close(clip->fd);
 		clip->readable = NULL;
 	}
-	free(clip->incoming);
+	blob_release(clip->incoming);
 	clip->incoming = NULL;
 	clip->capacity = 0;
 }
@@ -154,7 +161,7 @@ static void format_ended(struct tw_clipboard *clip) {
 		}
 		if (same != NULL) {
 			clip->bytes -= blob->size;
-			free(blob);
+			blob_release(blob);
 			blob = same;
 			blob->users++;
 		} else {

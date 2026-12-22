@@ -358,6 +358,7 @@ struct tw_server {
 	struct wl_listener new_popup;
 	struct wl_listener new_decoration;
 	struct wl_listener request_activate;
+	struct wl_listener new_token;
 
 	/* strip.c */
 	struct wl_list desks; /* tw_desk.link; the spare first */
@@ -1039,8 +1040,9 @@ void idle_unlocked(struct tw_server *server);
  * screen on. */
 void idle_update_inhibited(struct tw_server *server);
 /* Turns the screen on, if it is off, for another blank_after_seconds, as a
- * notification does: something wants to be seen. Not input: the lock clock
- * goes on, so notifications never keep an empty desk unlocked. */
+ * notification does: something wants to be seen. Not behind a closed lid with
+ * no monitor, where nothing would be. Not input: the lock clock goes on, so
+ * notifications never keep an empty desk unlocked. */
 void idle_wake(struct tw_server *server);
 /* Powers the outputs off until the next input. */
 void action_blank(struct tw_server *server, const union tw_arg *arg);
