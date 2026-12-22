@@ -3,7 +3,8 @@
  * an index of where each line starts, an undo history, and whether it differs
  * from what was last saved. UTF-8 throughout: positions are byte offsets and
  * the moving functions step over whole characters. A file whose lines all end
- * in CR LF is held with LF alone and written back as it was. No Wayland and no
+ * in CR LF is held with LF alone and written back as it was; in one with a mix
+ * the CRs stay, and each CR LF is one break. No Wayland and no
  * drawing: the viewer's editor is the first user, a text editor of its own
  * would be the next, and tests/buffer_test.c runs it alone.
  */
@@ -28,7 +29,7 @@ size_t buffer_length(const struct buffer *buffer);
  * break is there. */
 size_t buffer_lines(const struct buffer *buffer);
 size_t buffer_line_start(const struct buffer *buffer, size_t line);
-/* Where the line's text ends: before its break. */
+/* Where the line's text ends: before its break, LF or CR LF. */
 size_t buffer_line_end(const struct buffer *buffer, size_t line);
 /* The line an offset is in (the end of text is in the last). */
 size_t buffer_line_of(const struct buffer *buffer, size_t offset);

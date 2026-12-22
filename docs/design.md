@@ -1417,8 +1417,8 @@ browsers and other file managers read, so it holds everywhere, and the next
 Open With menu lists the program first.
 
 **Icons** (`icons.c`, `mime.c`, `look.c`). An entry's type is from
-shared-mime-info (the user's `~/.local/share/mime` and the system's, **added together**: a user's database that `update-mime-database` made empty must not hide the system's, which it once did, leaving every file `application/octet-stream` and so with no thumbnail): the name's glob patterns (the longest
-that matches, then the heavier; `*.tar.gz` before `*.gz`; one name hardcoded, `*.cppm`, a C++ module interface, as `text/x-c++src`, which no glob gives yet), and for a name no
+shared-mime-info (the user's `~/.local/share/mime` and the system's, **added together**: a user's database that `update-mime-database` made empty must not hide the system's, which it once did, leaving every file `application/octet-stream` and so with no thumbnail): the name's glob patterns (the heaviest
+that matches, then the longest; `*.tar.gz` before `*.gz`, `*.md` before the light `readme*`; one that minds case is not also taken from the line that lists it again without the flag, or `*.C` would have every `.c` file; one name hardcoded, `*.cppm`, a C++ module interface, as `text/x-c++src`, which no glob gives yet), and for a name no
 pattern knows the first 4 KiB (ELF, `#!`, the common picture formats, text).
 The icon is the first name the theme has of: a particular one for the user's
 own folders (`user-dirs.dirs`: `folder-documents`, `folder-download`), the
@@ -1506,7 +1506,10 @@ nothing else, so that what `tw-files` trashes is found by Thunar and
 `$XDG_DATA_HOME/Trash` (`files/`, `info/`); a file on another filesystem goes
 to that filesystem's own, `$topdir/.Trash/$uid` where an administrator made
 `.Trash` right (a folder, not a link, sticky) and `$topdir/.Trash-$uid`
-otherwise, found as the highest folder on the file's device. Nothing is ever
+otherwise, found as the highest folder on the file's device. Such a trash,
+which others may have made first, counts only if it and its `files/` and
+`info/` are folders of the user's own and not links: emptying through a link
+would empty what it points to. Nothing is ever
 copied between filesystems: where no trash can be made, trashing fails with
 `EXDEV` and the window says Shift+Delete deletes it for good. The name is
 taken by creating `info/<name>.trashinfo` with `O_EXCL` before anything
@@ -1685,7 +1688,8 @@ a fraction of a pixel wide), so a long comment does not drift.
 change, in the same pane as the viewing: `e` (or a double click on the text)
 reads the file again, as it is on disk now, into a **gap buffer**
 (`buffer.c`: the bytes, an index of where the lines start, undo and redo, the
-modified state, CR LF held as LF and written back as it was; no Wayland and
+modified state, CR LF held as LF and written back as it was, and in a file
+that mixes it with LF each CR LF still one break; no Wayland and
 no drawing, `tests/buffer_test.c` runs it with 4000 random edits checked
 against a string, so a text editor of its own would take it unchanged) and
 the same drawing, colours and line numbers show it, with a caret (solid: a
@@ -2048,7 +2052,7 @@ opened has said no scale or mode, and is turned on at scale 1 in the mode it
 asks for. A key that comes before
 tw has answered waits for the answer: a configuration sent before it would
 carry an old serial and be cancelled. If tw closes the box (its screen was
-turned off), it opens again on another.
+turned off), it opens again on another, and with none left it waits for one.
 
 **What is kept** is `$XDG_CONFIG_HOME/tw-monitors`, written by the program,
 not read by tw: a block per set of screens plugged in together, a line per

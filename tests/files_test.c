@@ -9,6 +9,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <signal.h>
 #include <sys/time.h>
 #include <time.h>
 #include <stdbool.h>
@@ -19,6 +20,7 @@
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "fs.h"
@@ -433,6 +435,66 @@ static void trash(void) {
 		}
 	}
 	trash_test_home(NULL);
+
+	/* A mounted filesystem's trash, where anyone who writes there can have made
+	 * one first: with files/ or info/ a link, it is not one. The mount is a folder
+	 * here, from a list of mounts of the test's own. */
+	char mount[600], mounts[600], victim[600], trash_dir[700], line[1300];
+	snprintf(mount, sizeof(mount), "%s/drive", root);
+	snprintf(victim, sizeof(victim), "%s/victim", root);
+	snprintf(mounts, sizeof(mounts), "%s/mountinfo", root);
+	snprintf(trash_dir, sizeof(trash_dir), "%s/.Trash-%u", mount, (unsigned)getuid());
+	mkdir(mount, 0755);
+	mkdir(victim, 0755);
+	mkdir(trash_dir, 0700);
+	snprintf(line, sizeof(line), "1 1 0:1 / %s rw - tmpfs tmpfs rw\n", mount);
+	touch(root, "mountinfo", line);
+	/* Both are put back after: the machine's own mounts are never read. */
+	char *old_mounts = getenv("TW_MOUNTINFO"), *old_data = getenv("XDG_DATA_HOME");
+	old_mounts = old_mounts != NULL ? strdup(old_mounts) : NULL;
+	old_data = old_data != NULL ? strdup(old_data) : NULL;
+	setenv("TW_MOUNTINFO", mounts, 1);
+	setenv("XDG_DATA_HOME", data, 1);
+	const char *linked[] = {"files", "info"};
+	for (int i = 0; i < 2; i++) {
+		touch(victim, "thesis.txt.trashinfo", "[Trash Info]\nPath=thesis\n");
+		snprintf(path, sizeof(path), "%s/%s", trash_dir, linked[i]);
+		CHECK(symlink(victim, path) == 0);
+		snprintf(other, sizeof(other), "%s/%s", trash_dir, linked[1 - i]);
+		mkdir(other, 0700);
+		struct trashed *theirs;
+		CHECK(trash_list(&theirs) == 0);
+		trash_list_free(theirs, 0);
+		CHECK(!trash_has_entries());
+		CHECK(trash_empty() == 0);
+		snprintf(other, sizeof(other), "%s/thesis.txt.trashinfo", victim);
+		CHECK(exists(other));
+		CHECK(unlink(path) == 0);
+		snprintf(other, sizeof(other), "%s/%s", trash_dir, linked[1 - i]);
+		CHECK(rmdir(other) == 0);
+	}
+	/* Made right, it is emptied. */
+	snprintf(path, sizeof(path), "%s/files", trash_dir);
+	mkdir(path, 0700);
+	snprintf(path, sizeof(path), "%s/info", trash_dir);
+	mkdir(path, 0700);
+	touch(trash_dir, "files/mine", "x");
+	touch(trash_dir, "info/mine.trashinfo", "[Trash Info]\nPath=mine\n");
+	CHECK(trash_has_entries());
+	CHECK(trash_empty() == 1);
+	CHECK(!trash_has_entries());
+	if (old_mounts != NULL) {
+		setenv("TW_MOUNTINFO", old_mounts, 1);
+	} else {
+		unsetenv("TW_MOUNTINFO");
+	}
+	if (old_data != NULL) {
+		setenv("XDG_DATA_HOME", old_data, 1);
+	} else {
+		unsetenv("XDG_DATA_HOME");
+	}
+	free(old_mounts);
+	free(old_data);
 	snprintf(path, sizeof(path), "rm -rf '%s'", root);
 	if (system(path) != 0) {
 		failures++;
@@ -1089,6 +1151,14 @@ static void images(void) {
 	snprintf(path, sizeof(path), "%s/not.png", root);
 	CHECK(image_load(path) == NULL);
 	CHECK(image_load("/nowhere/at/all.png") == NULL);
+	/* One cut short is no picture, and leaves nothing behind (the leak check's). */
+	snprintf(path, sizeof(path), "%s/cut.png", root);
+	struct image *whole = solid(512, 512, 0xff00ff00);
+	CHECK(image_save(path, whole, NULL, NULL, 0));
+	image_free(whole);
+	struct stat saved;
+	CHECK(stat(path, &saved) == 0 && truncate(path, saved.st_size / 2) == 0);
+	CHECK(image_load(path) == NULL);
 	snprintf(path, sizeof(path), "rm -rf '%s'", root);
 	if (system(path) != 0) {
 		failures++;
@@ -1131,8 +1201,11 @@ static void names_and_types(void) {
 	mkdir(dir, 0755);
 	write_text(root, "globs2",
 		"# comment\n50:image/png:*.png\n50:application/x-compressed-tar:*.tar.gz\n"
-		"50:application/gzip:*.gz\n50:text/x-makefile:Makefile\n50:text/x-csrc:*.c\n"
-		"10:text/plain:*.txt\n50:image/jpeg:*.jpg:cs\n");
+		"50:application/gzip:*.gz\n50:text/x-makefile:Makefile\n"
+		/* As the system's lists them: a glob that minds case, and again without the flag. */
+		"50:text/x-c++src:*.C:cs\n50:text/x-c++src:*.C\n50:text/x-csrc:*.c:cs\n50:text/x-csrc:*.c\n"
+		"10:text/plain:*.txt\n50:image/jpeg:*.jpg:cs\n"
+		"10:text/x-readme:readme*\n50:text/markdown:*.md\n");
 	write_text(root, "subclasses", "text/x-csrc text/plain\napplication/x-compressed-tar application/gzip\n");
 	write_text(root, "icons", "application/x-compressed-tar:package-x-generic\n");
 	write_text(root, "generic-icons", "image/png:image-x-generic\ntext/plain:text-x-generic\n");
@@ -1160,7 +1233,13 @@ static void names_and_types(void) {
 	CHECK(strcmp(mime_of_name("photo.jpg"), "image/jpeg") == 0);
 	CHECK(strcmp(mime_of_name("module.cppm"), "text/x-c++src") == 0); /* a C++ module interface: no glob yet */
 	CHECK(strcmp(mime_of_name("module.CPPM"), "text/x-c++src") == 0);
-	CHECK(strcmp(mime_of_name("README"), "application/octet-stream") == 0);
+	CHECK(strcmp(mime_of_name("x.c"), "text/x-csrc") == 0);
+	CHECK(strcmp(mime_of_name("x.C"), "text/x-c++src") == 0);
+	/* The heavier glob, however long the lighter one. */
+	CHECK(strcmp(mime_of_name("README"), "text/x-readme") == 0);
+	CHECK(strcmp(mime_of_name("README.md"), "text/markdown") == 0);
+	CHECK(strcmp(mime_of_name("readme.png"), "image/png") == 0);
+	CHECK(strcmp(mime_of_name("no-such-glob"), "application/octet-stream") == 0);
 	CHECK(strcmp(mime_comment("text/plain"), "Plain text & more") == 0);
 	CHECK(strcmp(mime_comment("image/png"), "image/png") == 0); /* unknown: the type itself */
 	CHECK(mime_is_a("text/x-csrc", "text/plain") && mime_is_a("text/x-foo", "text/plain") &&
@@ -1999,6 +2078,23 @@ static void programs(void) {
 	CHECK(setrlimit(RLIMIT_NOFILE, &files) == 0);
 	proc_wait(5000);
 	CHECK(strcmp(ran, "i") == 0 && ended == PROC_FAILED && proc_busy() == 0);
+
+	/* A fork that does not exec, as a file job is, holds what is watched too: an
+	 * ended program is still told once, and the descriptor is then quiet. */
+	memset(ran, 0, sizeof(ran));
+	run_one("j", "sleep 0.2; echo done", 5000, 8);
+	pid_t fork_pid = fork();
+	if (fork_pid == 0) {
+		sleep(20);
+		_exit(0);
+	}
+	CHECK(fork_pid > 0);
+	proc_wait(5000);
+	CHECK(strcmp(ran, "j") == 0 && ended == PROC_OK);
+	struct pollfd quiet = {proc_fd(), POLLIN, 0};
+	CHECK(poll(&quiet, 1, 100) == 0);
+	kill(fork_pid, SIGKILL);
+	waitpid(fork_pid, NULL, 0);
 
 	/* What is cancelled is not told. */
 	memset(ran, 0, sizeof(ran));

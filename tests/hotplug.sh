@@ -107,7 +107,11 @@ at_one() { tail -n 3 "$run_dir/box.log" | grep -q '^screen WL-1 .* scale 1\.00 '
 wait_until "the screen at its old scale" at_one
 unplug
 wait_until "the last screen to go" inner_said "output WL-1: desk WL-1 out of sight"
+# The box, closed with no screen to open on, waits for one: it does not ask again
+# and be closed again, without end.
+wait_until "the box to wait for a screen" box_said "waiting for a screen"
 sleep 0.5
+[ "$(grep -cx 'waiting for a screen' "$run_dir/box.log")" = 1 ] || fail "the box went on asking for a screen"
 kill -0 "$inner_pid" || fail "tw went with the last screen under the box"
 stop_inner monitors
 wait "$box_pid" || true

@@ -35,6 +35,7 @@ static struct surface box;
 static struct zwlr_layer_surface_v1 *layer_surface;
 static bool configured, dirty, running;
 static bool closed; /* the compositor closed the box; acted on after the dispatch */
+static bool lost;   /* closed before it was shown: there is no screen to open on */
 static int timer_fd = -1;
 
 int box_px(int logical) {
@@ -199,6 +200,9 @@ static void registry_global(void *data, struct wl_registry *from, uint32_t name,
 		layer_shell = wl_registry_bind(from, name, &zwlr_layer_shell_v1_interface, 1);
 	} else if (strcmp(interface, xdg_activation_v1_interface.name) == 0) {
 		activation = wl_registry_bind(from, name, &xdg_activation_v1_interface, 1);
+	} else if (lost && strcmp(interface, wl_output_interface.name) == 0) {
+		lost = false;
+		app->closed(); /* a screen again */
 	} else if (app->global != NULL) {
 		app->global(from, name, interface, version);
 	}
@@ -324,10 +328,16 @@ void box_run(void) {
 		}
 		if (closed) {
 			closed = false;
-			if (app->closed != NULL) {
+			if (app->closed == NULL) {
+				running = false;
+			} else if (configured) {
 				app->closed();
 			} else {
-				running = false;
+				/* The compositor has no screen to show it on: asking again now
+				 * would only be closed again, without end. */
+				box_close();
+				lost = true;
+				say("waiting for a screen");
 			}
 		}
 		uint64_t fired;

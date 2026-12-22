@@ -192,9 +192,16 @@ size_t buffer_line_start(const struct buffer *buffer, size_t line) {
 	return line < buffer->line_count ? buffer->lines[line] : buffer_length(buffer);
 }
 
+/* Whether a CR LF break begins here: one still in the text, in a file whose breaks
+ * are mixed. It is one break, with no place for the caret inside. */
+static bool crlf_at(const struct buffer *buffer, size_t offset) {
+	return buffer_at(buffer, offset) == '\r' && buffer_at(buffer, offset + 1) == '\n';
+}
+
 size_t buffer_line_end(const struct buffer *buffer, size_t line) {
 	if (line + 1 < buffer->line_count) {
-		return buffer->lines[line + 1] - 1;
+		size_t end = buffer->lines[line + 1] - 1;
+		return end > buffer->lines[line] && crlf_at(buffer, end - 1) ? end - 1 : end;
 	}
 	return buffer_length(buffer);
 }
@@ -677,13 +684,16 @@ size_t buffer_prev_char(const struct buffer *buffer, size_t offset) {
 	while (at > 0 && ((unsigned char)buffer_at(buffer, at) & 0xc0) == 0x80) {
 		at--;
 	}
-	return at;
+	return at > 0 && crlf_at(buffer, at - 1) ? at - 1 : at;
 }
 
 size_t buffer_next_char(const struct buffer *buffer, size_t offset) {
 	size_t total = buffer_length(buffer);
 	if (offset >= total) {
 		return total;
+	}
+	if (crlf_at(buffer, offset)) {
+		return offset + 2;
 	}
 	size_t at = offset + 1;
 	while (at < total && ((unsigned char)buffer_at(buffer, at) & 0xc0) == 0x80) {
@@ -693,9 +703,10 @@ size_t buffer_next_char(const struct buffer *buffer, size_t offset) {
 }
 
 /* 0 a space, 1 a letter, digit or part of a character beyond ASCII, 2 any other mark, 3 a break. */
-static int kind(char c) {
+static int kind(const struct buffer *buffer, size_t offset) {
+	char c = buffer_at(buffer, offset);
 	unsigned char u = (unsigned char)c;
-	if (c == '\n') {
+	if (c == '\n' || crlf_at(buffer, offset)) {
 		return 3;
 	}
 	if (c == ' ' || c == '\t' || c == '\r') {
@@ -706,14 +717,14 @@ static int kind(char c) {
 
 size_t buffer_prev_word(const struct buffer *buffer, size_t offset) {
 	size_t at = MIN(offset, buffer_length(buffer));
-	while (at > 0 && kind(buffer_at(buffer, at - 1)) == 0) {
+	while (at > 0 && kind(buffer, at - 1) == 0) {
 		at--;
 	}
-	if (at > 0 && kind(buffer_at(buffer, at - 1)) == 3) {
-		return at - 1; /* the break before: the end of the line above */
+	if (at > 0 && kind(buffer, at - 1) == 3) {
+		return buffer_prev_char(buffer, at); /* the break before: the end of the line above */
 	}
-	int run = at > 0 ? kind(buffer_at(buffer, at - 1)) : 0;
-	while (at > 0 && kind(buffer_at(buffer, at - 1)) == run) {
+	int run = at > 0 ? kind(buffer, at - 1) : 0;
+	while (at > 0 && kind(buffer, at - 1) == run) {
 		at--;
 	}
 	return at;
@@ -721,14 +732,14 @@ size_t buffer_prev_word(const struct buffer *buffer, size_t offset) {
 
 size_t buffer_next_word(const struct buffer *buffer, size_t offset) {
 	size_t total = buffer_length(buffer), at = MIN(offset, total);
-	while (at < total && kind(buffer_at(buffer, at)) == 0) {
+	while (at < total && kind(buffer, at) == 0) {
 		at++;
 	}
-	if (at < total && kind(buffer_at(buffer, at)) == 3) {
-		return at + 1;
+	if (at < total && kind(buffer, at) == 3) {
+		return buffer_next_char(buffer, at);
 	}
-	int run = at < total ? kind(buffer_at(buffer, at)) : 0;
-	while (at < total && kind(buffer_at(buffer, at)) == run) {
+	int run = at < total ? kind(buffer, at) : 0;
+	while (at < total && kind(buffer, at) == run) {
 		at++;
 	}
 	return at;
@@ -737,16 +748,16 @@ size_t buffer_next_word(const struct buffer *buffer, size_t offset) {
 void buffer_word_at(const struct buffer *buffer, size_t offset, size_t *start, size_t *end) {
 	size_t total = buffer_length(buffer), at = MIN(offset, total);
 	/* On a character of the word, else at the end of one. */
-	int run = at < total ? kind(buffer_at(buffer, at)) : 3;
-	if ((run == 0 || run == 3) && at > 0 && kind(buffer_at(buffer, at - 1)) != 3) {
-		run = kind(buffer_at(buffer, at - 1));
+	int run = at < total ? kind(buffer, at) : 3;
+	if ((run == 0 || run == 3) && at > 0 && kind(buffer, at - 1) != 3) {
+		run = kind(buffer, at - 1);
 	}
 	size_t from = at, to = at;
 	if (run != 3) {
-		while (from > 0 && kind(buffer_at(buffer, from - 1)) == run) {
+		while (from > 0 && kind(buffer, from - 1) == run) {
 			from--;
 		}
-		while (to < total && kind(buffer_at(buffer, to)) == run) {
+		while (to < total && kind(buffer, to) == run) {
 			to++;
 		}
 	}

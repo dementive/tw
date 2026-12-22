@@ -159,6 +159,14 @@ static bool watch(int fd, size_t slot, int from) {
 	return epoll_ctl(poller, EPOLL_CTL_ADD, fd, &event) == 0;
 }
 
+/* Closes a descriptor the poller watches. Taken off it by hand: closing does
+ * not while a fork that never execs, as a file job's, holds it too, and its
+ * end would then be told for ever, and of whatever job has the place next. */
+static void unwatch(int fd) {
+	epoll_ctl(poller, EPOLL_CTL_DEL, fd, NULL);
+	close(fd);
+}
+
 int proc_fd(void) {
 	if (poller < 0) {
 		poller = epoll_create1(EPOLL_CLOEXEC);
@@ -273,7 +281,7 @@ static void drain(struct job *job) {
 			continue;
 		} else {
 			if (got == 0) {
-				close(job->pipe); /* which takes it off the poller */
+				unwatch(job->pipe);
 				job->pipe = -1;
 			}
 			return;
@@ -294,9 +302,9 @@ static enum proc_end stop(struct job *job, bool overdue) {
 	while (waitpid(job->pid, &status, 0) < 0 && errno == EINTR) {
 	}
 	drain(job); /* what a program it left behind prints later is not waited for */
-	close(job->pidfd);
+	unwatch(job->pidfd);
 	if (job->pipe >= 0) {
-		close(job->pipe);
+		unwatch(job->pipe);
 	}
 	return overdue ? PROC_OVERDUE :
 		WIFEXITED(status) && WEXITSTATUS(status) == 0 ? PROC_OK : PROC_FAILED;
@@ -435,7 +443,7 @@ void proc_cancel(void) {
 			continue;
 		}
 		if (running[i].lasting && running[i].pid > 0) {
-			close(running[i].pidfd);
+			unwatch(running[i].pidfd);
 		} else {
 			stop(&running[i], true);
 		}

@@ -688,6 +688,13 @@ static bool row_add(struct piece **row, size_t *count, size_t *room, const struc
 	return true;
 }
 
+/* Whether the byte at `at` of the block is the CR of a CR LF break: it is not set
+ * out, so that there is no place for the caret between the two. */
+static bool break_cr(const struct md_live *live, size_t at) {
+	at += live->start;
+	return at + 1 < live->length && live->source[at] == '\r' && live->source[at + 1] == '\n';
+}
+
 /* The block as prose: words wrapped at spaces, every blank kept, the marks dim. */
 static bool prose_box(const struct md_live *live, const struct md_metrics *m, int width, uint32_t colour, struct md_box *box) {
 	const char *text = live->source + live->start;
@@ -704,6 +711,10 @@ static bool prose_box(const struct md_live *live, const struct md_metrics *m, in
 	for (size_t at = 0; ok;) {
 		struct piece p;
 		bool end = at >= n;
+		if (!end && break_cr(live, at)) {
+			at++;
+			continue;
+		}
 		if (!end && text[at] == '\n') {
 			p = (struct piece){.from = at, .length = 1, .newline = true};
 			at++;
@@ -711,7 +722,8 @@ static bool prose_box(const struct md_live *live, const struct md_metrics *m, in
 			/* The next piece: a run of blanks or a word, in one style. */
 			bool blank_run = text[at] == ' ' || text[at] == '\t';
 			size_t j = at + 1;
-			while (j < n && text[j] != '\n' && ((text[j] == ' ' || text[j] == '\t') == blank_run) && styles[j] == styles[at]) {
+			while (j < n && text[j] != '\n' && !break_cr(live, j) &&
+					((text[j] == ' ' || text[j] == '\t') == blank_run) && styles[j] == styles[at]) {
 				j++;
 			}
 			while (j < n && ((unsigned char)text[j] & 0xc0) == 0x80) {
@@ -728,6 +740,7 @@ static bool prose_box(const struct md_live *live, const struct md_metrics *m, in
 			if (row_count == 0) {
 				/* A row with nothing in it still has a place for the caret, as high as the text. */
 				size_t where = end ? n : at - 1;
+				where -= where > 0 && break_cr(live, where - 1);
 				struct piece empty = piece_style(m, n > 0 ? styles[MIN(where, n - 1)] : 0, colour);
 				empty.from = where;
 				ok = row_add(&row, &row_count, &row_room, &empty) && ok;
@@ -833,6 +846,7 @@ static bool mono_box(const struct md_live *live, const struct md_metrics *m, int
 	for (size_t at = 0; at <= n; line_number++) {
 		struct line line = line_at(text, n, at);
 		size_t line_length = line.end - line.start;
+		line_length -= line_length > 0 && break_cr(live, line.end - 1);
 		bool is_fence_line = fenced && (line_number == 0 || (line.end >= n && fence_of(text, line, &mark) > 0));
 		/* Zeroed: C_NORMAL is 0, and past line_max nothing is coloured. */
 		uint8_t *classes = line_length > 0 ? calloc(line_length, 1) : NULL;

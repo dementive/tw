@@ -295,6 +295,13 @@ holds "$f" 'xa\r\nb'
 [ "$(stat -c %a "$f")" = 640 ] || fail "the file's mode changed when it was saved"
 press Escape
 
+# In a file that mixes them, what is typed at the end of a CR LF line goes before the CR.
+printf 'one\r\ntwo\r\nthree\n' >"$f"
+edit
+press End shift+x Down End shift+y ctrl+s
+holds "$f" 'oneX\r\ntwoY\r\nthree\n'
+press Escape
+
 # A file whose name is as long as a name may be is saved the same way: written
 # anew and put in the old one's place, not over it, where it could be left half
 # written.
@@ -506,6 +513,15 @@ press ctrl+p
 expect_after live3 "$at" "edit page" "Ctrl+P to show the page again"
 press y ctrl+s
 holds "$m" 'xytext\n'
+press Escape
+press q
+wait "$view_pid" 2>/dev/null || true
+
+# On the page too: End in a file with a mix of line breaks is before the CR.
+printf 'one\r\ntwo\r\n\r\nthree\n' >"$m"
+view_md live5
+press End shift+x Down End shift+y ctrl+s
+holds "$m" 'oneX\r\ntwoY\r\n\r\nthree\n'
 press Escape
 press q
 wait "$view_pid" 2>/dev/null || true

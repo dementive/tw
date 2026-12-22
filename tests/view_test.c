@@ -1591,6 +1591,26 @@ static void live_blocks(void) {
 	CHECK(widest <= 200 + 16);           /* a blank at the end of a row may hang past the column by its own width */
 	md_box_free(&box);
 
+	/* The CR of a CR LF break is not set out, an empty line's caret place included. */
+	const char *breaks[] = {"one \r\ntwo\r\n", "\r\n", "```\r\ncode\r\n\r\n```\r\n"};
+	for (size_t k = 0; k < 3; k++) {
+		struct md_live l3 = {.source = breaks[k], .length = strlen(breaks[k])};
+		CHECK(md_region(breaks[k], l3.length, 0, &l3.start, &l3.end, &l3.kind));
+		struct md_box set;
+		CHECK(md_live_box(&l3, &metrics, 200, 0xffffff, &set));
+		bool begins = false;
+		for (size_t i = 0; i < set.item_count; i++) {
+			const struct md_item *item = &set.items[i];
+			if (item->kind == MI_TEXT) {
+				CHECK(memchr(item->text, '\r', item->length) == NULL);
+				CHECK(item->source + item->length == 0 || breaks[k][item->source + item->length - 1] != '\r');
+				begins = begins || item->source == 0;
+			}
+		}
+		CHECK(begins);
+		md_box_free(&set);
+	}
+
 	/* The page with the block in its place: the other blocks as the page, this one as written, once. */
 	struct md_doc doc2;
 	struct md_page page;

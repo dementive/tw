@@ -103,6 +103,17 @@ static bool own_folder(const char *path) {
 	return lstat(path, &info) == 0 && S_ISDIR(info.st_mode) && info.st_uid == getuid();
 }
 
+/* The same for a trash on a mounted filesystem and its two folders: emptying
+ * one whose files/ is a link would empty the folder it points to. */
+static bool own_trash(const char *trash) {
+	char *files = path_join(trash, "files"), *info = path_join(trash, "info");
+	bool ok = files != NULL && info != NULL && own_folder(trash) && own_folder(files) &&
+		own_folder(info);
+	free(files);
+	free(info);
+	return ok;
+}
+
 /* The highest folder above `path` on the filesystem `path` is on: where that
  * filesystem is mounted. */
 static char *top_directory(const char *path) {
@@ -190,7 +201,8 @@ static char *trash_for(const char *path, char **topdir) {
 			(shared_info.st_mode & S_ISVTX) != 0) {
 		snprintf(name, sizeof(name), "%u", (unsigned)getuid());
 		char *own = path_join(shared, name);
-		if (own != NULL && file_make_path(own, 0700) && own_folder(own) && trash_prepare(own)) {
+		if (own != NULL && file_make_path(own, 0700) && own_folder(own) && trash_prepare(own) &&
+				own_trash(own)) {
 			free(shared);
 			*topdir = top;
 			return own;
@@ -200,7 +212,8 @@ static char *trash_for(const char *path, char **topdir) {
 	free(shared);
 	snprintf(name, sizeof(name), ".Trash-%u", (unsigned)getuid());
 	char *own = path_join(top, name);
-	if (own != NULL && file_make_path(own, 0700) && own_folder(own) && trash_prepare(own)) {
+	if (own != NULL && file_make_path(own, 0700) && own_folder(own) && trash_prepare(own) &&
+			own_trash(own)) {
 		*topdir = top;
 		return own;
 	}
@@ -426,6 +439,12 @@ static void read_trash(struct trashed **list, size_t *count, size_t *room, const
 	}
 }
 
+/* Whether `mount` is `folder` or under it: /devel is not under /dev. */
+static bool under(const char *mount, const char *folder) {
+	size_t length = strlen(folder);
+	return strncmp(mount, folder, length) == 0 && (mount[length] == '/' || mount[length] == '\0');
+}
+
 /* The mount points, from /proc/self/mountinfo: the fifth field of each line,
  * with its octal escapes undone. $TW_MOUNTINFO names another file to read
  * instead, as tw's $TW_SYS names another /sys: the tests use an empty one, so
@@ -461,8 +480,8 @@ static void each_mount(void (*each)(const char *mount, void *data), void *data) 
 			}
 		}
 		mount[out] = '\0';
-		if (strncmp(mount, "/proc", 5) != 0 && strncmp(mount, "/sys", 4) != 0 &&
-				strncmp(mount, "/dev", 4) != 0 && strncmp(mount, "/run/user", 9) != 0) {
+		if (!under(mount, "/proc") && !under(mount, "/sys") && !under(mount, "/dev") &&
+				!under(mount, "/run/user")) {
 			each(mount, data);
 		}
 	}
@@ -486,14 +505,14 @@ static void mount_trashes(const char *mount, void *data) {
 	char *shared = path_join(mount, ".Trash"), *own = shared != NULL ? path_join(shared, name) : NULL;
 	struct stat info;
 	if (own != NULL && lstat(shared, &info) == 0 && S_ISDIR(info.st_mode) &&
-			(info.st_mode & S_ISVTX) != 0 && own_folder(own)) {
+			(info.st_mode & S_ISVTX) != 0 && own_trash(own)) {
 		visit->each(own, mount, visit->data);
 	}
 	free(own);
 	free(shared);
 	snprintf(name, sizeof(name), ".Trash-%u", (unsigned)getuid());
 	own = path_join(mount, name);
-	if (own != NULL && own_folder(own)) {
+	if (own != NULL && own_trash(own)) {
 		visit->each(own, mount, visit->data);
 	}
 	free(own);
@@ -671,14 +690,14 @@ static void mount_empty(const char *mount, void *data) {
 	char *shared = path_join(mount, ".Trash"), *own = shared != NULL ? path_join(shared, name) : NULL;
 	struct stat info;
 	if (own != NULL && lstat(shared, &info) == 0 && S_ISDIR(info.st_mode) &&
-			(info.st_mode & S_ISVTX) != 0 && own_folder(own)) {
+			(info.st_mode & S_ISVTX) != 0 && own_trash(own)) {
 		empty_trash(own, gone);
 	}
 	free(own);
 	free(shared);
 	snprintf(name, sizeof(name), ".Trash-%u", (unsigned)getuid());
 	own = path_join(mount, name);
-	if (own != NULL && own_folder(own)) {
+	if (own != NULL && own_trash(own)) {
 		empty_trash(own, gone);
 	}
 	free(own);

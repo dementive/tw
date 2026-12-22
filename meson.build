@@ -761,6 +761,8 @@ test('files-fs', executable(
 	'apps/common/trash.c',
 	include_directories: ['apps/files', 'apps/common'],
 	dependencies: [libpng, libdl],
+	# Optimised in every build: what setjmp() clobbers (image.c) is only lost then.
+	override_options: ['optimization=2'],
 ))
 
 # tw-view: highlighting, and the messages between it and tw-files.

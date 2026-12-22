@@ -80,8 +80,10 @@ static struct image *load_from(FILE *file) {
 	if (!png_open_file(file, &png, &info)) {
 		return NULL;
 	}
-	struct image *image = NULL;
-	unsigned char *row = NULL;
+	/* volatile: assigned after setjmp() and freed after longjmp() back to it,
+	 * where the value of any other is not defined. */
+	struct image *volatile image = NULL;
+	unsigned char *volatile row = NULL;
 	if (setjmp(png_jmpbuf(png)) != 0) {
 		free(row);
 		image_free(image);
@@ -115,35 +117,35 @@ static struct image *load_from(FILE *file) {
 	png_set_add_alpha(png, 0xff, PNG_FILLER_AFTER);
 	int passes = png_set_interlace_handling(png);
 	png_read_update_info(png, info);
-	image = image_new((int)width, (int)height);
-	row = malloc((size_t)width * 4);
-	if (image == NULL || row == NULL) {
+	struct image *out_image = image = image_new((int)width, (int)height);
+	unsigned char *line = row = malloc((size_t)width * 4);
+	if (out_image == NULL || line == NULL) {
 		png_error(png, "memory");
 	}
 	/* An interlaced picture is read in passes over the whole of it. */
 	for (int pass = 0; pass < passes; pass++) {
 		for (png_uint_32 y = 0; y < height; y++) {
-			uint32_t *out = &image->pixels[y * width];
+			uint32_t *out = &out_image->pixels[y * width];
 			if (pass > 0) {
 				for (png_uint_32 x = 0; x < width; x++) {
 					uint32_t p = out[x];
-					row[x * 4] = (unsigned char)(p >> 16);
-					row[x * 4 + 1] = (unsigned char)(p >> 8);
-					row[x * 4 + 2] = (unsigned char)p;
-					row[x * 4 + 3] = (unsigned char)(p >> 24);
+					line[x * 4] = (unsigned char)(p >> 16);
+					line[x * 4 + 1] = (unsigned char)(p >> 8);
+					line[x * 4 + 2] = (unsigned char)p;
+					line[x * 4 + 3] = (unsigned char)(p >> 24);
 				}
 			}
-			png_read_row(png, row, NULL);
+			png_read_row(png, line, NULL);
 			for (png_uint_32 x = 0; x < width; x++) {
-				out[x] = (uint32_t)row[x * 4 + 3] << 24 | (uint32_t)row[x * 4] << 16 |
-					(uint32_t)row[x * 4 + 1] << 8 | row[x * 4 + 2];
+				out[x] = (uint32_t)line[x * 4 + 3] << 24 | (uint32_t)line[x * 4] << 16 |
+					(uint32_t)line[x * 4 + 1] << 8 | line[x * 4 + 2];
 			}
 		}
 	}
-	free(row);
+	free(line);
 	png_destroy_read_struct(&png, &info, NULL);
 	fclose(file);
-	return image;
+	return out_image;
 }
 
 struct image *image_load(const char *path) {

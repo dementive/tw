@@ -90,6 +90,19 @@ static void line_endings(void) {
 	close(fd);
 	/* A mix is kept as it is, the CRs being text. */
 	CHECK(buffer_load(buffer, "a\r\nb\nc", 6) && !buffer_crlf(buffer) && buffer_length(buffer) == 6);
+	/* Each CR LF in it is one break still: no place between the two. */
+	CHECK(buffer_load(buffer, "one\r\ntwo\r\nthree\n", 16) && !buffer_crlf(buffer));
+	CHECK(buffer_line_end(buffer, 0) == 3 && buffer_line_end(buffer, 1) == 8 && buffer_line_end(buffer, 2) == 15);
+	CHECK(buffer_next_char(buffer, 3) == 5 && buffer_prev_char(buffer, 5) == 3);
+	CHECK(buffer_next_word(buffer, 3) == 5 && buffer_prev_word(buffer, 5) == 3 && buffer_prev_word(buffer, 3) == 0);
+	size_t from, to;
+	buffer_word_at(buffer, 3, &from, &to); /* a double click past the end of the line */
+	CHECK(from == 0 && to == 3);
+	CHECK(buffer_load(buffer, "a \r\nb\n\r", 7));
+	buffer_word_at(buffer, 2, &from, &to);
+	CHECK(from == 1 && to == 2);
+	/* A CR that ends the text breaks nothing: it is the last line's own. */
+	CHECK(buffer_line_end(buffer, 2) == 7);
 	CHECK(buffer_load(buffer, "plain\n", 6) && !buffer_crlf(buffer));
 	buffer_free(buffer);
 }
@@ -225,13 +238,13 @@ static void random_edits(void) {
 	buffer_load(buffer, "", 0);
 	unsigned seed = 12345;
 	srand(seed);
-	const char *pieces[] = {"a", "bc", "\n", "xyz\n", " ", "é", "", "line one\nline two\n"};
+	const char *pieces[] = {"a", "bc", "\n", "xyz\n", " ", "é", "", "line one\nline two\n", "\r\n", "\r"};
 	for (int round = 0; round < 4000; round++) {
 		size_t length = strlen(model);
 		int op = rand() % 10;
 		size_t caret;
 		if (op < 6 || length == 0) {
-			const char *text = pieces[rand() % 8];
+			const char *text = pieces[rand() % 10];
 			size_t position = length == 0 ? 0 : (size_t)rand() % (length + 1);
 			while (position < length && ((unsigned char)model[position] & 0xc0) == 0x80) {
 				position++;
@@ -290,15 +303,16 @@ static void random_edits(void) {
 		size_t start = 0, index = 0;
 		for (size_t i = 0; i <= strlen(model); i++) {
 			if (model[i] == '\n' || model[i] == '\0') {
-				if (buffer_line_start(buffer, index) != start || buffer_line_end(buffer, index) != i) {
-					CHECK(buffer_line_start(buffer, index) == start && buffer_line_end(buffer, index) == i);
+				size_t end = i > start && model[i] == '\n' && model[i - 1] == '\r' ? i - 1 : i;
+				if (buffer_line_start(buffer, index) != start || buffer_line_end(buffer, index) != end) {
+					CHECK(buffer_line_start(buffer, index) == start && buffer_line_end(buffer, index) == end);
 					round = 4000;
 					break;
 				}
 				size_t got;
 				const char *text = buffer_line(buffer, index, &got);
-				if (got != i - start || memcmp(text, model + start, got) != 0) {
-					CHECK(got == i - start);
+				if (got != end - start || memcmp(text, model + start, got) != 0) {
+					CHECK(got == end - start);
 					round = 4000;
 					break;
 				}

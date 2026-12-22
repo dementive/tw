@@ -217,6 +217,14 @@ static void globs_load(void) {
 			globs = grown;
 			room = more;
 		}
+		/* A glob that minds case is listed again without the flag, for readers
+		 * that know none: taken too, *.C would match every .c file. */
+		struct glob *before = glob_count > 0 ? &globs[glob_count - 1] : NULL;
+		if (flags == NULL && before != NULL && before->case_sensitive &&
+				before->type == intern(type, (size_t)(pattern - 1 - type)) &&
+				strcmp(before->pattern, pattern) == 0) {
+			continue;
+		}
 		bool wild = strpbrk(pattern, "*?[") != NULL;
 		bool suffix = pattern[0] == '*' && strpbrk(pattern + 1, "*?[") == NULL;
 		globs[glob_count] = (struct glob){
@@ -258,8 +266,9 @@ const char *mime_of_name(const char *name) {
 	const struct glob *best = NULL;
 	for (size_t i = 0; i < glob_count; i++) {
 		const struct glob *glob = &globs[i];
-		if (best != NULL && (glob->length < best->length ||
-				(glob->length == best->length && glob->weight <= best->weight))) {
+		/* The heavier glob, and of two as heavy the longer. */
+		if (best != NULL && (glob->weight < best->weight ||
+				(glob->weight == best->weight && glob->length <= best->length))) {
 			continue;
 		}
 		if (glob_matches(glob, name, length)) {
