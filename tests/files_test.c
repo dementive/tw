@@ -413,43 +413,61 @@ static void trash(void) {
 		CHECK(!trash_has_entries());
 	}
 
-	/* Another filesystem has a trash of its own, at its top. */
+	/* Another filesystem has a trash of its own, at its top. The one on
+	 * /dev/shm is the user's own there: only what is made here is removed. */
 	struct stat here, there;
 	if (stat(root, &here) == 0 && stat("/dev/shm", &there) == 0 && here.st_dev != there.st_dev &&
 			access("/dev/shm", W_OK) == 0) {
 		char shm[] = "/dev/shm/tw-files-trash.XXXXXX";
 		if (mkdtemp(shm) != NULL) {
-			char name[64], trash_dir[256];
-			touch(shm, "far", "far");
-			snprintf(path, sizeof(path), "%s/far", shm);
+			char name[64], trash_dir[256], far[32], dangling[32], aside[32];
+			/* Names nothing else in that trash has. */
+			snprintf(far, sizeof(far), "far-%ld", (long)getpid());
+			snprintf(dangling, sizeof(dangling), "dangling-%ld", (long)getpid());
+			snprintf(aside, sizeof(aside), "aside-%ld", (long)getpid());
+			touch(shm, far, "far");
+			snprintf(path, sizeof(path), "%s/%s", shm, far);
 			CHECK(trash_put(path, &stored, NULL, 1700000005));
-			CHECK(stored != NULL && strcmp(stored, "far") == 0);
+			CHECK(stored != NULL && strcmp(stored, far) == 0);
 			free(stored);
 			snprintf(name, sizeof(name), ".Trash-%u", (unsigned)getuid());
 			snprintf(trash_dir, sizeof(trash_dir), "/dev/shm/%s", name);
-			snprintf(path, sizeof(path), "%s/files/far", trash_dir);
+			snprintf(path, sizeof(path), "%s/files/%s", trash_dir, far);
 			CHECK(exists(path));
-			snprintf(path, sizeof(path), "%s/info/far.trashinfo", trash_dir);
+			snprintf(path, sizeof(path), "%s/info/%s.trashinfo", trash_dir, far);
 			/* Its path is from the top of that filesystem, not absolute. */
 			CHECK(strstr(slurp(path), "Path=tw-files-trash.") != NULL);
-			snprintf(path, sizeof(path), "%s/Trash/files/far", data);
+			snprintf(path, sizeof(path), "%s/Trash/files/%s", data, far);
 			CHECK(!exists(path));
 			/* A link is trashed from where it is, whatever it points at. */
-			snprintf(path, sizeof(path), "%s/dangling", shm);
+			snprintf(path, sizeof(path), "%s/%s", shm, dangling);
 			CHECK(symlink("/nonexistent/target", path) == 0);
 			CHECK(trash_put(path, &stored, NULL, 1700000006));
-			CHECK(stored != NULL && strcmp(stored, "dangling") == 0);
+			CHECK(stored != NULL && strcmp(stored, dangling) == 0);
 			free(stored);
-			snprintf(path, sizeof(path), "%s/info/dangling.trashinfo", trash_dir);
+			snprintf(path, sizeof(path), "%s/info/%s.trashinfo", trash_dir, dangling);
 			CHECK(strstr(slurp(path), "Path=tw-files-trash.") != NULL);
-			snprintf(path, sizeof(path), "%s/aside", shm);
+			snprintf(path, sizeof(path), "%s/%s", shm, aside);
 			CHECK(symlink(root, path) == 0); /* to a folder on the other device */
 			CHECK(trash_put(path, &stored, NULL, 1700000007));
-			CHECK(stored != NULL && strcmp(stored, "aside") == 0);
+			CHECK(stored != NULL && strcmp(stored, aside) == 0);
 			free(stored);
-			snprintf(path, sizeof(path), "%s/info/aside.trashinfo", trash_dir);
+			snprintf(path, sizeof(path), "%s/info/%s.trashinfo", trash_dir, aside);
 			CHECK(strstr(slurp(path), "Path=tw-files-trash.") != NULL);
-			snprintf(path, sizeof(path), "rm -rf '%s' '%s'", shm, trash_dir);
+			const char *made[] = {far, dangling, aside};
+			for (size_t i = 0; i < sizeof(made) / sizeof(made[0]); i++) {
+				snprintf(path, sizeof(path), "%s/files/%s", trash_dir, made[i]);
+				unlink(path);
+				snprintf(path, sizeof(path), "%s/info/%s.trashinfo", trash_dir, made[i]);
+				unlink(path);
+			}
+			/* These go only if nothing else is in them. */
+			const char *folders[] = {"/files", "/info", ""};
+			for (size_t i = 0; i < sizeof(folders) / sizeof(folders[0]); i++) {
+				snprintf(path, sizeof(path), "%s%s", trash_dir, folders[i]);
+				rmdir(path);
+			}
+			snprintf(path, sizeof(path), "rm -rf '%s'", shm);
 			if (system(path) != 0) {
 				failures++;
 			}
