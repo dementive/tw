@@ -48,6 +48,7 @@ static void classes_of(const struct lang *lang, uint8_t state, const char *line,
 static void finding(void) {
 	CHECK(strcmp(lang_name(lang_find("/a/b/main.c", "", 0)), "C") == 0);
 	CHECK(strcmp(lang_name(lang_find("x.H", "", 0)), "C") == 0); /* case does not matter */
+	CHECK(strcmp(lang_name(lang_find("module.cppm", "", 0)), "C++") == 0); /* a C++ module interface */
 	CHECK(strcmp(lang_name(lang_find("Makefile", "", 0)), "Makefile") == 0);
 	CHECK(strcmp(lang_name(lang_find("meson.build", "", 0)), "Meson") == 0);
 	CHECK(strcmp(lang_name(lang_find("player.gd", "", 0)), "GDScript") == 0);

@@ -266,7 +266,15 @@ const char *mime_of_name(const char *name) {
 			best = glob;
 		}
 	}
-	return best != NULL ? best->type : "application/octet-stream";
+	if (best != NULL) {
+		return best->type;
+	}
+	/* shared-mime-info has no *.cppm (a C++ module interface) yet. */
+	if (length >= 5 && strcasecmp(name + length - 5, ".cppm") == 0) {
+		const char *type = intern("text/x-c++src", strlen("text/x-c++src"));
+		return type != NULL ? type : "text/x-c++src";
+	}
+	return "application/octet-stream";
 }
 
 /* --- By content ----------------------------------------------------------------------- */

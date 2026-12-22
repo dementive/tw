@@ -987,6 +987,8 @@ static void names_and_types(void) {
 	CHECK(strcmp(mime_of_name("makefile"), "text/x-makefile") == 0);
 	CHECK(strcmp(mime_of_name("photo.JPG"), "application/octet-stream") == 0); /* case sensitive */
 	CHECK(strcmp(mime_of_name("photo.jpg"), "image/jpeg") == 0);
+	CHECK(strcmp(mime_of_name("module.cppm"), "text/x-c++src") == 0); /* a C++ module interface: no glob yet */
+	CHECK(strcmp(mime_of_name("module.CPPM"), "text/x-c++src") == 0);
 	CHECK(strcmp(mime_of_name("README"), "application/octet-stream") == 0);
 	CHECK(strcmp(mime_comment("text/plain"), "Plain text & more") == 0);
 	CHECK(strcmp(mime_comment("image/png"), "image/png") == 0); /* unknown: the type itself */

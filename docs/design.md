@@ -1392,7 +1392,7 @@ Open With menu lists the program first.
 
 **Icons** (`icons.c`, `mime.c`, `look.c`). An entry's type is from
 shared-mime-info (the user's `~/.local/share/mime` and the system's, **added together**: a user's database that `update-mime-database` made empty must not hide the system's, which it once did, leaving every file `application/octet-stream` and so with no thumbnail): the name's glob patterns (the longest
-that matches, then the heavier; `*.tar.gz` before `*.gz`), and for a name no
+that matches, then the heavier; `*.tar.gz` before `*.gz`; one name hardcoded, `*.cppm`, a C++ module interface, as `text/x-c++src`, which no glob gives yet), and for a name no
 pattern knows the first 4 KiB (ELF, `#!`, the common picture formats, text).
 The icon is the first name the theme has of: a particular one for the user's
 own folders (`user-dirs.dirs`: `folder-documents`, `folder-download`), the

@@ -58,11 +58,11 @@ static const struct lang langs[] = {
 			"intptr_t uintptr_t int8_t int16_t int32_t int64_t uint8_t uint16_t uint32_t uint64_t "
 			"off_t FILE va_list",
 		.constants = "NULL EOF"},
-	{.name = "C++", .files = "cc cpp cxx hpp hh hxx ino cu", .kind = K_CODE, .line_comment = "//",
+	{.name = "C++", .files = "cc cpp cxx cppm hpp hh hxx ino cu", .kind = K_CODE, .line_comment = "//",
 		.block_open = "/*", .block_close = "*/", .quotes = "\"'", .preproc = '#', .caps_const = true,
 		.keywords = "alignas alignof and auto break case catch class const consteval constexpr "
 			"constinit continue decltype default delete do dynamic_cast else enum explicit export "
-			"extern false final for friend goto if inline mutable namespace new noexcept not nullptr "
+			"extern false final for friend goto if import inline module mutable namespace new noexcept not nullptr "
 			"operator or override private protected public register reinterpret_cast return sizeof "
 			"static static_assert static_cast struct switch template this thread_local throw true try "
 			"typedef typeid typename union using virtual volatile while concept requires co_await "
