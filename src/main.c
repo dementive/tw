@@ -36,6 +36,9 @@
 #include <wlr/types/wlr_single_pixel_buffer_v1.h>
 #include <wlr/types/wlr_subcompositor.h>
 #include <wlr/types/wlr_viewporter.h>
+#include <wlr/types/wlr_xdg_foreign_registry.h>
+#include <wlr/types/wlr_xdg_foreign_v1.h>
+#include <wlr/types/wlr_xdg_foreign_v2.h>
 #include <wlr/types/wlr_xdg_output_v1.h>
 #include <wlr/util/log.h>
 
@@ -527,6 +530,15 @@ int main(int argc, char *argv[]) {
 	wlr_screencopy_manager_v1_create(server.display);
 	server.image_copy_capture = wlr_ext_image_copy_capture_manager_v1_create(server.display, 1);
 	wlr_ext_output_image_capture_source_manager_v1_create(server.display, 1);
+	/* A window of one program named as the parent of another program's: the
+	 * portal's file dialog says whose it is, and floats over it as that
+	 * program's own dialog would (wants_float()). Toolkits use either
+	 * version. */
+	struct wlr_xdg_foreign_registry *foreign = wlr_xdg_foreign_registry_create(server.display);
+	if (foreign != NULL) {
+		wlr_xdg_foreign_v1_create(server.display, foreign);
+		wlr_xdg_foreign_v2_create(server.display, foreign);
+	}
 	/* Clipboard tools and managers (wl-copy, cliphist). */
 	wlr_data_control_manager_v1_create(server.display);
 	wlr_ext_data_control_manager_v1_create(server.display, 1);

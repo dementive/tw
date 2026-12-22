@@ -32,6 +32,9 @@
  *                      keyboard enter, to go to each window and to workspace
  *                      2 of the first monitor, and says "windows asked".
  *
+ * TW_TEST_OWN_SIZE=<w>x<h> is the size it takes when it may pick one, 640x480
+ * unless set.
+ *
  * TW_TEST_WM_VERSION caps the xdg_wm_base version bound, 6 unless set, as an
  * older toolkit would.
  *
@@ -123,6 +126,13 @@
  *   --token-no-surface <file>  as --token, but the token does not say which
  *                      surface had the event, which must not work either
  *
+ * A dialog of another program's (xdg-foreign), as the portal's file dialog is:
+ *   --export           a window that gives itself a name for other programs:
+ *                      "exported <handle>"
+ *   --import <handle>  a window that names that one as its parent before it
+ *                      first shows itself
+ *   --import-late <handle>  the same, once it has been told its first size
+ *
  * Holding the pointer, as games and 3D editors do:
  *   --lock-pointer     a window that locks the pointer when it enters. It
  *                      then reports raw movement ("relative <dx> <dy>") and
@@ -186,6 +196,7 @@
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "wlr-output-management-unstable-v1-client-protocol.h"
 #include "xdg-activation-v1-client-protocol.h"
+#include "xdg-foreign-unstable-v2-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
 #define KEY_RETURN 28 /* evdev codes of the Return, F and G keys */
@@ -210,6 +221,12 @@ static struct wp_fractional_scale_manager_v1 *scale_manager;
 static struct wp_viewporter *viewporter;
 static struct wp_content_type_manager_v1 *content_type_manager;
 static struct wp_tearing_control_manager_v1 *tearing_manager;
+static struct zxdg_exporter_v2 *exporter;
+static struct zxdg_importer_v2 *importer;
+/* Kept for LeakSanitizer to find, as those below. */
+static struct zxdg_exported_v2 *exported;
+static struct zxdg_imported_v2 *imported;
+static const char *import_late; /* --import-late: the handle, until used */
 static struct wl_pointer *pointer;
 static struct zwp_locked_pointer_v1 *locked_pointer;
 static struct ext_session_lock_v1 *session_lock;
@@ -535,6 +552,29 @@ static void ask_for_focus(void) {
 
 /* --- Window ----------------------------------------------------------------- */
 
+static void exported_handle(void *data, struct zxdg_exported_v2 *object, const char *handle) {
+	printf("exported %s\n", handle);
+	fflush(stdout);
+}
+
+static const struct zxdg_exported_v2_listener exported_listener = {
+	.handle = exported_handle,
+};
+
+static void imported_destroyed(void *data, struct zxdg_imported_v2 *object) {
+	say("parent gone");
+}
+
+static const struct zxdg_imported_v2_listener imported_listener = {
+	.destroyed = imported_destroyed,
+};
+
+static void import_parent(const char *handle) {
+	imported = zxdg_importer_v2_import_toplevel(importer, handle);
+	zxdg_imported_v2_add_listener(imported, &imported_listener, NULL);
+	zxdg_imported_v2_set_parent_of(imported, surface);
+}
+
 static void xdg_surface_configure(void *data, struct xdg_surface *xdg_surface, uint32_t serial) {
 	xdg_surface_ack_configure(xdg_surface, serial);
 	if (fickle) {
@@ -573,9 +613,17 @@ static void xdg_surface_configure(void *data, struct xdg_surface *xdg_surface, u
 		activation_sent = true;
 		ask_for_focus();
 	}
+	if (import_late != NULL) {
+		import_parent(import_late);
+		import_late = NULL;
+	}
 	/* 0x0 means "pick your own size". */
 	int32_t own_width = fixed_size ? fixed_width : 640;
 	int32_t own_height = fixed_size ? fixed_height : 480;
+	const char *own = getenv("TW_TEST_OWN_SIZE");
+	if (own != NULL) {
+		sscanf(own, "%dx%d", &own_width, &own_height);
+	}
 	int32_t width = pending_width > 0 ? pending_width : own_width;
 	int32_t height = pending_height > 0 ? pending_height : own_height;
 	if (shadow) {
@@ -1270,6 +1318,10 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t n
 	} else if (strcmp(interface, zwp_keyboard_shortcuts_inhibit_manager_v1_interface.name) == 0) {
 		shortcuts_manager = wl_registry_bind(registry, name,
 			&zwp_keyboard_shortcuts_inhibit_manager_v1_interface, 1);
+	} else if (strcmp(interface, zxdg_exporter_v2_interface.name) == 0) {
+		exporter = wl_registry_bind(registry, name, &zxdg_exporter_v2_interface, 1);
+	} else if (strcmp(interface, zxdg_importer_v2_interface.name) == 0) {
+		importer = wl_registry_bind(registry, name, &zxdg_importer_v2_interface, 1);
 	} else if (strcmp(interface, xdg_activation_v1_interface.name) == 0) {
 		activation = wl_registry_bind(registry, name, &xdg_activation_v1_interface, 1);
 	} else if (strcmp(interface, zwp_pointer_constraints_v1_interface.name) == 0) {
@@ -1696,6 +1748,14 @@ int main(int argc, char *argv[]) {
 		fullscreen_hidden = strcmp(mode, "--fullscreen-hidden") == 0;
 		if (fickle) {
 			xdg_toplevel_set_fullscreen(toplevel, NULL);
+		}
+		if (strcmp(mode, "--export") == 0) {
+			exported = zxdg_exporter_v2_export_toplevel(exporter, surface);
+			zxdg_exported_v2_add_listener(exported, &exported_listener, NULL);
+		} else if (strcmp(mode, "--import") == 0 && argc > 2) {
+			import_parent(argv[2]);
+		} else if (strcmp(mode, "--import-late") == 0 && argc > 2) {
+			import_late = argv[2];
 		}
 		if (strcmp(mode, "--fixed") == 0 || game || remap_on_leave || shadow || huge) {
 			fixed_size = true;

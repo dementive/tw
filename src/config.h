@@ -48,7 +48,10 @@ static const struct tw_fraction resize_step = {1, 10};
  * opens centred, as Mod+C would. `unfocused`: it opens without
  * taking the focus (beside the focused column, or alone). `inhibit_idle`: the
  * screen is kept on while the window is on it, for a program that does not
- * ask (a fullscreen window already does). Only what a program has set by its
+ * ask (a fullscreen window already does). `pin`, for a floating window: it
+ * stays in that corner of its monitor whichever workspace is shown, and is
+ * hidden while a window there is fullscreen; Mod and the left button drop it
+ * in another corner. Only what a program has set by its
  * first commit counts: look at what it says with `tw -d`, which logs each
  * window's app_id as it maps.
  */
@@ -56,7 +59,8 @@ static const struct tw_rule window_rules[] = {
 	/* app_id                        title                 what */
 	{.app_id = "scratch",                                          .workspace = TW_SCRATCH + 1,
 	 .width = {2, 3}, .centered = true}, /* the scratchpad's terminal, Mod+Shift+T */
-	{.app_id = "firefox", .title = "Picture-in-Picture",  .floating = true},
+	{.app_id = "firefox", .title = "Picture-in-Picture",  .floating = true,
+	 .pin = TW_PIN_BOTTOM_RIGHT, .unfocused = true},
 	{.app_id = "org.pulseaudio.pavucontrol",              .floating = true},
 	/* Not the app_id of any program: what tests/rules.sh opens to see each
 	 * of the fields above at work. */
@@ -165,6 +169,17 @@ static const int repeat_delay = 600; /* milliseconds */
 static const bool touchpad_tap = true;
 static const bool touchpad_natural_scroll = true;
 static const bool touchpad_disable_while_typing = true;
+
+/*
+ * The mouse. Flat: the pointer goes as far as the mouse does, however fast it
+ * is moved, as games have it; false is libinput's own, where a quick movement
+ * goes further than a slow one. mouse_speed is from -1 (slow) over 0 (one
+ * pixel for each step the mouse counts, so its DPI buttons set the speed) to 1
+ * (fast). Touchpads keep libinput's. A game that locks the pointer reads the
+ * mouse itself and is not affected.
+ */
+static const bool mouse_flat = true;
+static const double mouse_speed = 0.0;
 
 /*
  * The pointer moved onto another window, or onto another monitor, gives that
@@ -366,10 +381,11 @@ static const char keyboard_light_down[] = "tw-light keyboard 1-"
  * dearer than a foot of its own and every further one cheaper. It listens
  * on a socket named after this tw's display, so a tw run nested has its
  * own. It draws each window with 4 threads rather than one per CPU (20 on
- * the G533ZW): about 1 MB less, and still quick on a 4K monitor.
+ * the G533ZW): about 1 MB less, and still quick on a 4K monitor. Its bell asks
+ * for attention, for Mod+U to go to, whatever foot.ini says.
  */
 static const char *const autostart[] = {
-	"foot --server -o main.workers=4",
+	"foot --server -o main.workers=4 -o bell.urgent=yes",
 	NULL,
 };
 
@@ -509,6 +525,9 @@ static const struct tw_binding bindings[] = {
 	{MOD,           XKB_KEY_c,          action_center_column,               {0}},
 	{MOD,           XKB_KEY_Tab,        action_focus_previous,              {0}},
 	{MOD | SHIFT,   XKB_KEY_Tab,        action_workspace_previous,          {0}},
+	/* To the window that asked for attention (a terminal's bell), wherever
+	 * it is; again, to the one that asked before it. */
+	{MOD,           XKB_KEY_u,          action_focus_urgent,                {0}},
 	/* The scratchpad, a tenth workspace of each monitor: Mod+S shows it and,
 	 * again, goes back; Mod+Shift+S puts the focused column away in it, or
 	 * brings it back out. */

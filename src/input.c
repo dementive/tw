@@ -592,7 +592,7 @@ static void handle_new_virtual_pointer(struct wl_listener *listener, void *data)
 static void new_pointer(struct tw_server *server, struct wlr_input_device *device) {
 	if (wlr_input_device_is_libinput(device)) {
 		struct libinput_device *libinput = wlr_libinput_get_device_handle(device);
-		/* Only touchpads can tap; mice keep libinput's defaults. */
+		/* Only touchpads can tap. */
 		if (libinput_device_config_tap_get_finger_count(libinput) > 0) {
 			libinput_device_config_tap_set_enabled(libinput, touchpad_tap ?
 				LIBINPUT_CONFIG_TAP_ENABLED : LIBINPUT_CONFIG_TAP_DISABLED);
@@ -605,6 +605,13 @@ static void new_pointer(struct tw_server *server, struct wlr_input_device *devic
 					touchpad_disable_while_typing ?
 					LIBINPUT_CONFIG_DWT_ENABLED : LIBINPUT_CONFIG_DWT_DISABLED);
 			}
+		} else if (libinput_device_config_accel_is_available(libinput)) {
+			if (mouse_flat && (libinput_device_config_accel_get_profiles(libinput) &
+					LIBINPUT_CONFIG_ACCEL_PROFILE_FLAT) != 0) {
+				libinput_device_config_accel_set_profile(libinput,
+					LIBINPUT_CONFIG_ACCEL_PROFILE_FLAT);
+			}
+			libinput_device_config_accel_set_speed(libinput, mouse_speed);
 		}
 	}
 	wlr_cursor_attach_input_device(server->cursor, device);

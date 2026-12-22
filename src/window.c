@@ -221,12 +221,65 @@ void window_place(struct tw_window *window, const struct wlr_box *box, bool conf
 	window_update_clip(window);
 }
 
-void window_centre(struct tw_window *window, const struct wlr_box *area) {
+/*
+ * A dialog picks its own size, and may pick one the screen has no room for:
+ * GTK's file dialog takes 1203x970 on a laptop whose screen is 864 high, with
+ * its buttons past the edge. One that can be resized is asked, once for each
+ * size, to be no larger than the room there is.
+ */
+static void window_hold(struct tw_window *window, const struct wlr_box *area,
+		const struct wlr_box *geometry) {
+	const struct wlr_xdg_toplevel_state *state = &window->xdg_toplevel->current;
+	int room_x = area->width - 2 * gap, room_y = area->height - 2 * gap;
+	int width = geometry->width, height = geometry->height;
+	if ((width <= room_x && height <= room_y) || (state->min_width > 0 &&
+			state->min_width == state->max_width && state->min_height == state->max_height)) {
+		return;
+	}
+	/* Never below what it says it needs. */
+	int least_x = state->min_width > room_x ? state->min_width : room_x;
+	int least_y = state->min_height > room_y ? state->min_height : room_y;
+	width = width < least_x ? width : least_x;
+	height = height < least_y ? height : least_y;
+	if (width <= 0 || height <= 0 ||
+			(width == geometry->width && height == geometry->height) ||
+			(width == window->held_width && height == window->held_height)) {
+		return;
+	}
+	window->held_width = width;
+	window->held_height = height;
+	wlr_xdg_toplevel_set_size(window->xdg_toplevel, width, height);
+}
+
+void window_place_floating(struct tw_window *window, const struct wlr_box *area) {
 	struct wlr_box geometry = window_geometry(window);
+	window_hold(window, area, &geometry);
 	int width = geometry.width > 0 ? geometry.width : 1;
 	int height = geometry.height > 0 ? geometry.height : 1;
+	int left = area->x + gap, right = area->x + area->width - gap - width;
+	int top = area->y + gap, bottom = area->y + area->height - gap - height;
 	int x = area->x + (area->width - width) / 2;
 	int y = area->y + (area->height - height) / 2;
+	switch (window->pin) {
+	case TW_PIN_NONE:
+		break;
+	case TW_PIN_TOP_LEFT:
+		x = left;
+		y = top;
+		break;
+	case TW_PIN_TOP_RIGHT:
+		x = right;
+		y = top;
+		break;
+	case TW_PIN_BOTTOM_LEFT:
+		x = left;
+		y = bottom;
+		break;
+	case TW_PIN_BOTTOM_RIGHT:
+		x = right;
+		y = bottom;
+		break;
+	}
 	struct wlr_box box = {x > area->x ? x : area->x, y > area->y ? y : area->y, width, height};
 	window_place(window, &box, false, 0, 0);
 }
@@ -475,12 +528,13 @@ void window_set_floating(struct tw_window *window, bool floating) {
 	/* A tiled window is told so, and draws no shadow or rounded corners
 	 * where it meets its neighbours; a dialog keeps its own. */
 	wlr_xdg_toplevel_set_tiled(window->xdg_toplevel, floating ? WLR_EDGE_NONE : ALL_EDGES);
-	/* A dialog was last told 0x0, whatever size window_centre() recorded
+	/* A dialog was last told 0x0, whatever size window_place_floating() recorded
 	 * for it since, so a window going into the strip is sent its size by
 	 * the next window_place() even if it happens to match. */
 	window->width = window->height = 0;
+	window->held_width = window->held_height = 0;
 	if (floating) {
-		/* Its size is its own from now on; window_centre() records it. */
+		/* Its size is its own from now on; window_place_floating() records it. */
 		window->cut_left = window->cut_right = window->cut_bottom = 0;
 		wlr_xdg_toplevel_set_size(window->xdg_toplevel, 0, 0);
 	}
@@ -662,6 +716,7 @@ static void decoration_detach(struct tw_window *window) {
 static void window_unmap(struct tw_window *window) {
 	struct tw_server *server = window->server;
 	window->mapped = false;
+	window->urgent = 0;
 	window_unscale(window);
 	window_draw(window, false);
 	strip_remove(window);
@@ -757,9 +812,23 @@ static void initial_commit(struct tw_window *window) {
 
 	window->width = width;
 	window->height = height;
+	window->held_width = window->held_height = 0;
 	window->suspended = false;
 	window->fullscreen_applied = fullscreen;
 	window_restack(window);
+}
+
+/*
+ * It names its parent after its first commit but before it has drawn anything,
+ * as GTK does for a parent in another program (the portal's file dialog): it is
+ * a dialog after all. Later, it stays where the user has seen it.
+ */
+static void handle_set_parent(struct wl_listener *listener, void *data) {
+	struct tw_window *window = wl_container_of(listener, window, set_parent);
+	if (window->xdg_toplevel->parent != NULL && window->xdg_toplevel->base->initialized &&
+			!window->mapped && !window->floating) {
+		window_set_floating(window, true);
+	}
 }
 
 static void handle_commit(struct wl_listener *listener, void *data) {
@@ -780,8 +849,9 @@ static void handle_commit(struct wl_listener *listener, void *data) {
 		 * to its normal position for a frame. */
 		strip_arrange(window->server);
 	} else if (workspace_boxes(window->server, window->workspace, &area, &full)) {
-		/* Its size is its own, so re-centre when it changes. */
-		window_centre(window, &area);
+		/* Its size is its own: put back in the middle, or in its corner,
+		 * when it changes. */
+		window_place_floating(window, &area);
 	}
 }
 
@@ -803,6 +873,7 @@ static void handle_destroy(struct wl_listener *listener, void *data) {
 	wl_list_remove(&window->destroy.link);
 	wl_list_remove(&window->request_maximize.link);
 	wl_list_remove(&window->request_fullscreen.link);
+	wl_list_remove(&window->set_parent.link);
 	wl_list_remove(&window->set_title.link);
 	wl_list_remove(&window->set_app_id.link);
 
@@ -884,6 +955,8 @@ static void handle_new_toplevel(struct wl_listener *listener, void *data) {
 	wl_signal_add(&toplevel->events.request_maximize, &window->request_maximize);
 	window->request_fullscreen.notify = handle_request_fullscreen;
 	wl_signal_add(&toplevel->events.request_fullscreen, &window->request_fullscreen);
+	window->set_parent.notify = handle_set_parent;
+	wl_signal_add(&toplevel->events.set_parent, &window->set_parent);
 	window->set_title.notify = handle_set_title;
 	wl_signal_add(&toplevel->events.set_title, &window->set_title);
 	window->set_app_id.notify = handle_set_app_id;
@@ -916,13 +989,22 @@ static void handle_request_activate(struct wl_listener *listener, void *data) {
 	 * pointer merely passing over a window in the background; without an
 	 * event, any client could make one at any time. Either would let a
 	 * window steal the focus. */
-	if (event->token->data == NULL || server->locked) {
-		return;
-	}
+	bool allowed = event->token->data != NULL && !server->locked;
 	struct wlr_xdg_toplevel *toplevel = wlr_xdg_toplevel_try_from_wlr_surface(event->surface);
 	struct tw_window *window = toplevel != NULL ? window_from_toplevel(toplevel) : NULL;
 	/* A window that is not mapped yet takes the focus when it maps anyway. */
 	if (window == NULL || !window->mapped) {
+		return;
+	}
+	if (!allowed) {
+		/* It wants attention all the same (a bell in a terminal): noted,
+		 * for the key that goes there. Nothing moves and nothing is drawn.
+		 * Also while locked, which is when nobody saw it. */
+		if (window != server->focused) {
+			window->urgent = ++server->urgent_count;
+			wlr_log(WLR_DEBUG, "urgent %s", toplevel->app_id != NULL ?
+				toplevel->app_id : "(no app_id)");
+		}
 		return;
 	}
 	window_focus(server, window);

@@ -150,6 +150,7 @@ protocols = {
 	'relative-pointer-unstable-v1': wl_protocol_dir / 'unstable/relative-pointer/relative-pointer-unstable-v1.xml',
 	'cursor-shape-v1': wl_protocol_dir / 'staging/cursor-shape/cursor-shape-v1.xml',
 	'tablet-v2': wl_protocol_dir / 'stable/tablet/tablet-v2.xml',
+	'xdg-foreign-unstable-v2': wl_protocol_dir / 'unstable/xdg-foreign/xdg-foreign-unstable-v2.xml',
 	'content-type-v1': wl_protocol_dir / 'staging/content-type/content-type-v1.xml',
 	'tearing-control-v1': wl_protocol_dir / 'staging/tearing-control/tearing-control-v1.xml',
 	'ext-foreign-toplevel-list-v1': wl_protocol_dir / 'staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml',
@@ -916,6 +917,8 @@ test_client = executable(
 	protocol_code['tw-windows-v1'],
 	client_header['wlr-output-management-unstable-v1'],
 	protocol_code['wlr-output-management-unstable-v1'],
+	client_header['xdg-foreign-unstable-v2'],
+	protocol_code['xdg-foreign-unstable-v2'],
 	dependencies: wayland_client,
 )
 # Lists the windows and records one, the way a screen recorder does.
@@ -976,6 +979,8 @@ headless_tests = {
 	# the mouse's bindings: the wheel, buttons, a button held as Mod, the
 	# strip held with the mouse
 	'mouse': [tw, test_client, test_keys],
+	# floating windows: another program's dialog, one too large, pinned ones
+	'dialogs': [tw, test_client, test_keys],
 	# two monitors: a workspace on each, focus and columns between them
 	'outputs': [tw, test_client, test_keys],
 	# the overview: Mod+O, its keys, cards, the hot corner, fullscreen, lock

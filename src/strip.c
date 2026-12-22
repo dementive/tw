@@ -233,12 +233,16 @@ static void window_join(struct tw_window *window, struct tw_column *column) {
 	column_insert(column, window, column->windows.prev);
 }
 
+/* The dialog in front, to pass the focus to. Not a pinned one: it is beside
+ * what the user does, and gets the focus only when they point at it. */
 static struct tw_window *first_floating(struct tw_workspace *workspace) {
-	if (wl_list_empty(&workspace->floating)) {
-		return NULL;
+	struct tw_window *window;
+	wl_list_for_each(window, &workspace->floating, link) {
+		if (window->pin == TW_PIN_NONE) {
+			return window;
+		}
 	}
-	struct tw_window *window = wl_container_of(workspace->floating.next, window, link);
-	return window;
+	return NULL;
 }
 
 /* Puts a dialog that is in no list in front of the workspace's others: first
@@ -518,10 +522,48 @@ static void workspace_place(struct tw_server *server, struct tw_workspace *works
 		x += width + gap;
 	}
 
+	const struct tw_window *covering = workspace_fullscreen(workspace);
 	wl_list_for_each(window, &workspace->floating, link) {
 		window_apply_fullscreen(window);
-		window_centre(window, area);
-		window_show(window, shown, shown);
+		window_place_floating(window, area);
+		/* A pinned one is out of the way of a fullscreen window, which goes
+		 * to the display uncomposited only with nothing over it. */
+		bool seen = shown && (window->pin == TW_PIN_NONE || covering == NULL);
+		window_show(window, seen, seen);
+	}
+}
+
+/* Moves every pinned window to the workspace its monitor shows now. Not in the
+ * overview, where each has its card on the workspace it was on. */
+static void pins_follow(struct tw_server *server) {
+	struct tw_desk *desk;
+	if (server->overview_open) {
+		return;
+	}
+	wl_list_for_each(desk, &server->desks, link) {
+		if (desk->output == NULL) {
+			continue;
+		}
+		struct tw_workspace *to = &desk->workspaces[desk->shown];
+		for (size_t i = 0; i < TW_SLOTS; i++) {
+			struct tw_workspace *from = &desk->workspaces[i];
+			struct tw_window *window, *next;
+			if (from == to) {
+				continue;
+			}
+			wl_list_for_each_safe(window, next, &from->floating, link) {
+				if (window->pin == TW_PIN_NONE) {
+					continue;
+				}
+				wl_list_remove(&window->link);
+				if (from->focused == window) {
+					from->focused = from->tiled != NULL ? from->tiled : first_floating(from);
+				}
+				/* Behind the dialogs there, and without the focus. */
+				window->workspace = to;
+				wl_list_insert(to->floating.prev, &window->link);
+			}
+		}
 	}
 }
 
@@ -942,6 +984,7 @@ void strip_arrange(struct tw_server *server) {
 	/* With the screen off or locked every window is suspended. */
 	bool shown = screen_on(server);
 	bool overview = server->overview_open && shown;
+	pins_follow(server);
 	struct tw_desk *desk;
 	wl_list_for_each(desk, &server->desks, link) {
 		struct tw_output *output = desk->output;
@@ -999,6 +1042,14 @@ void strip_arrange(struct tw_server *server) {
 				wlr_output_schedule_frame(wo->wlr_output);
 			}
 		}
+	}
+	/* A pinned window that had the focus has just gone out of the way of a
+	 * fullscreen one: the keyboard goes to what is on screen. */
+	struct tw_workspace *active = server->active;
+	if (!server->overview_open && active->focused != NULL && active->focused->floating &&
+			active->focused->pin != TW_PIN_NONE && workspace_fullscreen(active) != NULL) {
+		active->focused = active->tiled;
+		focus_update(server);
 	}
 	overview_mark(server);
 	windows_moved(server);
@@ -1217,6 +1268,7 @@ void focus_update(struct tw_server *server) {
 		}
 		server->focused = window;
 		if (window != NULL) {
+			window->urgent = 0;
 			wlr_xdg_toplevel_set_activated(window->xdg_toplevel, true);
 		}
 	}
@@ -1364,8 +1416,10 @@ bool strip_add(struct tw_window *window) {
 	 * initial commit only told the client what to expect. A client may have
 	 * changed its mind about fullscreen since. */
 	bool fullscreen = window->xdg_toplevel->requested.fullscreen;
+	window->pin = rule != NULL ? rule->pin : TW_PIN_NONE;
 	/* `unfocused` leaves the focus where it is, unless nothing has it. */
-	bool focus = rule == NULL || !rule->unfocused || workspace->focused == NULL;
+	bool focus = rule == NULL || !rule->unfocused ||
+		(workspace->focused == NULL && window->pin == TW_PIN_NONE);
 	window->fullscreen = window->float_after_fullscreen = false;
 	window->home = NULL;
 	if (window->floating) {
@@ -1505,7 +1559,8 @@ static void window_carry(struct tw_server *server, struct tw_window *window,
  * and onto that column's workspace. Anywhere else on a monitor (an empty
  * part, a dialog), it goes to the workspace that monitor shows, after the
  * column focused there; a dialog always goes that way. Dropped on itself or
- * on its own workspace's empty part, nothing moves.
+ * on its own workspace's empty part, nothing moves. A pinned window goes to the
+ * corner nearest to the pointer.
  */
 void strip_drop(struct tw_server *server, struct tw_window *window, double lx, double ly) {
 	struct tw_output *output = output_at(server, lx, ly);
@@ -1518,6 +1573,17 @@ void strip_drop(struct tw_server *server, struct tw_window *window, double lx, d
 	struct tw_window *under = window_at(server, lx, ly, &surface, &sx, &sy);
 	struct tw_column *beside = NULL;
 	bool before = false;
+	struct wlr_box area, full;
+	if (window->floating && window->pin != TW_PIN_NONE && output_boxes(output, &area, &full)) {
+		bool left = lx < area.x + area.width / 2.0;
+		window->pin = ly < area.y + area.height / 2.0 ?
+			(left ? TW_PIN_TOP_LEFT : TW_PIN_TOP_RIGHT) :
+			(left ? TW_PIN_BOTTOM_LEFT : TW_PIN_BOTTOM_RIGHT);
+		if (to == window->workspace) {
+			strip_arrange(server);
+			return;
+		}
+	}
 	if (!window->floating && under != NULL && !under->floating && under->workspace == to) {
 		if (under->column == window->column) {
 			return;
@@ -1650,7 +1716,9 @@ struct raise_scan {
 static void raise_visit(struct tw_window *window, void *data) {
 	struct raise_scan *scan = data;
 	const char *own = window->xdg_toplevel->app_id;
-	if (own != NULL && strcmp(own, scan->app_id) == 0) {
+	/* A pinned one is on every workspace: there is nothing to go to. */
+	bool pinned = window->floating && window->pin != TW_PIN_NONE;
+	if (!pinned && own != NULL && strcmp(own, scan->app_id) == 0) {
 		if (scan->first == NULL) {
 			scan->first = window;
 		}
@@ -2027,6 +2095,22 @@ void action_workspace_previous(struct tw_server *server, const union tw_arg *arg
 void action_focus_previous(struct tw_server *server, const union tw_arg *arg) {
 	struct tw_window *window = server->previous;
 	if (window != NULL && window->workspace != NULL) {
+		window_focus(server, window);
+		strip_arrange(server);
+	}
+}
+
+static void urgent_visit(struct tw_window *window, void *data) {
+	struct tw_window **latest = data;
+	if (window->urgent > (*latest != NULL ? (*latest)->urgent : 0)) {
+		*latest = window;
+	}
+}
+
+void action_focus_urgent(struct tw_server *server, const union tw_arg *arg) {
+	struct tw_window *window = NULL;
+	strip_each_window(server, urgent_visit, &window);
+	if (window != NULL) {
 		window_focus(server, window);
 		strip_arrange(server);
 	}

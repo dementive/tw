@@ -38,7 +38,7 @@ press super+7
 open pavu org.pulseaudio.pavucontrol
 expect_state pavu "$on fullscreen=0 tiled=0" "a rule's floating window to be a dialog"
 open pip firefox "Picture-in-Picture"
-expect_state pip "$on fullscreen=0 tiled=0" "a rule matching app_id and title to float"
+expect_state pip "activated=0 suspended=0 fullscreen=0 tiled=0" "a rule matching app_id and title to float, without the focus"
 open browser firefox "Some page"
 expect_state browser "$on fullscreen=0 tiled=1" "the same app_id with another title to be tiled"
 press super+1
@@ -164,17 +164,20 @@ expect_line box closed "Mod+Q to close the dialog"
 
 # --- Raise or spawn -------------------------------------------------------------
 # Mod+B: a Firefox window wherever it is, the next one when the focused window
-# is one, else Firefox is started. There are two, on workspace 7: browser in
-# the strip and the dialog pip, after it.
+# is one, else Firefox is started. There are two on workspace 7. The pinned
+# Picture-in-Picture window, which is on every workspace, is not gone to.
+press super+7
+open browser2 firefox "Another page"
+expect_state browser2 "$on" "a second page beside the first"
 fake_program firefox "echo started >>'$run_dir/firefox.log'"
-open plain2 org.example.plain
 press super+1
+open plain2 org.example.plain
 expect_state plain2 "$on" "a window on workspace 1 to be focused"
 press super+b
 expect_state browser "$on" "Mod+B to go to the Firefox window on another workspace"
 expect_state plain2 "$hidden" "workspace 1 to be left"
 press super+b
-expect_state pip "$on" "Mod+B again to go on to the next Firefox window"
+expect_state browser2 "$on" "Mod+B again to go on to the next Firefox window"
 expect_state browser "activated=0" "the first to lose the focus"
 press super+b
 expect_state browser "$on" "Mod+B to go round to the first again"
@@ -182,11 +185,11 @@ expect_state browser "$on" "Mod+B to go round to the first again"
 press super+q
 expect_line browser closed "Mod+Q to close it"
 press super+b
-expect_state pip "$on" "Mod+B to go to the one left"
+expect_state browser2 "$on" "Mod+B to go to the one left"
 press super+q
-expect_line pip closed "Mod+Q to close it"
+expect_line browser2 closed "Mod+Q to close it"
 press super+b
-wait_until "Mod+B with no Firefox window to start it" test -s "$run_dir/firefox.log"
+wait_until "Mod+B with only the pinned one to start Firefox" test -s "$run_dir/firefox.log"
 [ "$(grep -c started "$run_dir/firefox.log")" = 1 ] || fail "Firefox was started more than once"
 
 stop_tw

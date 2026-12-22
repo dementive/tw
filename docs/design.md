@@ -51,6 +51,16 @@ draws around it shows. A window of a fixed size without a parent is often a game
 a dialog, and a game goes fullscreen: it then gets a column of its own like
 any fullscreen window, and floats again when it leaves fullscreen
 (`float_after_fullscreen`). A real dialog asking for fullscreen stays put.
+The parent may be another program's window (xdg-foreign, versions 1 and 2):
+that is how the portal's file dialog names the window it was opened from,
+and wlroots makes it an ordinary parent. GTK names it only after its first
+commit, when it has been told a column's size, so a parent that arrives
+before the window has mapped makes a dialog of it (`handle_set_parent()`);
+one that arrives later changes nothing. A dialog that may be resized and
+comes out larger than the room there is is asked, once for each size it
+takes, for one that fits (`window_hold()`): GTK 3 does not know the bounds
+xdg-shell tells it, and its file dialog, as tall as it was on a larger
+screen, had its buttons below the edge.
 A window is sized at its first commit for what it asked to be, so that its
 first frame fits; as it maps, `strip_add()` settles its state again from
 what it asks for then, since a client can change its mind in between. That
@@ -79,6 +89,18 @@ from the one in view (`strip_add()` puts it in that workspace and leaves
 unless nothing has it, and `workspace->tiled` unless there is none, since the
 strip scrolls to that one and a new column opens beside it. A rule costs
 one string comparison per rule as a window first commits.
+
+**A pinned window** (a rule's `pin`, for Firefox's Picture-in-Picture) is a
+dialog in a corner instead of the middle, and on whichever workspace its
+monitor shows: `pins_follow()`, at the start of `strip_arrange()`, moves it
+to that workspace's `floating` list, so that everything else finds it where
+it is seen. Not while the overview is open, where it has its card on the
+workspace it was on. Only the pointer gives it the focus: it opens without
+it, is not what the focus passes to when a window closes (`first_floating()`)
+or what Mod+B goes to, and leaves it behind when it moves on. It is hidden
+under a fullscreen window, which would otherwise not be scanned out. Dropped
+after Mod and the mouse carried it, it goes to the corner nearest the pointer
+(`strip_drop()`).
 
 tw has no maximized or minimized state and no window menu, and tells each
 window so as it appears (`wm_capabilities`: fullscreen only). Left to
@@ -576,6 +598,15 @@ passed as they are made (`handle_new_token()`): by the time one is used its
 surface is often gone, the launcher's box or the last notification closing
 as the program is started or told.
 
+A window whose request is refused is marked (`window->urgent`, a number that
+grows, so that the last to ask is known), and Mod+U goes to it
+(`action_focus_urgent()`): the last that asked, and pressed again the one
+before. Nothing is drawn, and nobody is woken. The mark goes when the window
+gets the focus or unmaps. A request made while the session is locked is kept
+the same way. foot asks when its terminal's bell rings (`bell.urgent=yes`,
+given to it by `autostart` in `config.h`), which is how a program in a
+terminal says it is done.
+
 **The pointer.** A client may lock the pointer in place and read raw mouse
 movement instead (games, 3D editors, and X11 programs through Xwayland), or
 confine it. A constraint is in force only while its window has both the
@@ -586,6 +617,11 @@ changes, after each pointer movement and when the client sets the region
 binding releases a lock. Taking hold only inside the region is what the
 protocol asks, and wlroots cannot confine a pointer that starts outside
 it: the pointer would roam free while the client thinks it confined.
+
+**The mouse's speed** (`mouse_flat`, `mouse_speed`) is given to libinput as a
+mouse appears, for every pointer that is not a touchpad and can be set. Flat,
+the pointer moves in proportion to the hand: a mouse that sets its own DPI
+needs nothing added.
 
 **Hiding the pointer** (`input.c`, "The pointer's picture"). A key hides it
 (`hide_cursor_when_typing`), and so does `hide_cursor_after_seconds` without

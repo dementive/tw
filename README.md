@@ -58,6 +58,7 @@ keys do the same.
 | Mod+Shift+F | fullscreen |
 | Mod+O | the overview: every window of every workspace that has one, exploded and zoomed out, one row for each workspace; drag a window to another workspace |
 | Mod+Tab / Mod+Shift+Tab | back to the window / the workspace you were on before |
+| Mod+U | go to the window that wants you: the last that asked for the focus and did not get it, or whose terminal rang its bell; again, the one before |
 | Mod+S | the scratchpad, a tenth workspace of each monitor: show it, and again to go back |
 | Mod+Shift+S | put the focused column away in the scratchpad (the focus stays); in the scratchpad, bring it back out |
 | Mod+Shift+T | a terminal in the scratchpad |
@@ -89,7 +90,7 @@ are the program's, as always (back and forward in a browser).
 | Mod+Shift+Ctrl+wheel | the same, taking the focused column along |
 | Mod+wheel tilted | focus the column on the left / right, as the wheel; with Ctrl, move the column |
 | Mod+Shift+wheel tilted | as Mod+Shift+J / L: the monitor on that side, else the previous / next workspace; with Ctrl, taking the column along |
-| Mod+left-drag | pick up a window and let it go on another monitor, or beside another column |
+| Mod+left-drag | pick up a window and let it go on another monitor, or beside another column; a pinned one (Picture-in-Picture), in another corner |
 | Mod+middle-drag | hold the strip and drag it; let go, it settles on a column |
 | Mod+right click | cycle the width of the window under the pointer |
 | Mod+back / forward | focus the column on the left / right, as Mod+J / L |
@@ -102,7 +103,8 @@ are the program's, as always (back and forward in a browser).
 
 G6 and G9 need a one-time setting saved in the mouse:
 [setup.md](docs/setup.md#the-mouse-a-g502s-own-buttons). G7 and G8 still
-change the pointer speed (DPI).
+change the pointer speed (DPI). A mouse is not accelerated: the pointer
+goes as far as the hand does (`mouse_flat` and `mouse_speed` in `config.h`).
 
 ## Configuring
 
@@ -111,7 +113,7 @@ Everything is compile-time: edit, `meson compile -C build-release`, install.
 | What | Where |
 | --- | --- |
 | Keys, gaps, column widths, timeouts, the terminal and other programs | [src/config.h](src/config.h) |
-| Screens (scale, position) and whether the machine may sleep | [src/machines.h](src/machines.h), an entry per machine; tw picks the one named after the machine's board as it starts |
+| Screens (scale, position) | [src/machines.h](src/machines.h), an entry per machine; tw picks the one named after the machine's board as it starts |
 | The launcher: size, font, colours, the terminal for terminal programs | [apps/launch/config.h](apps/launch/config.h) |
 | The monitors box: size, font, colours, the scales offered, how long a change waits to be kept | [apps/monitors/config.h](apps/monitors/config.h) |
 | The control box (Mod+Escape): size, colours, the clock, the steps, the commands it runs | [apps/control/config.h](apps/control/config.h) |
@@ -119,18 +121,20 @@ Everything is compile-time: edit, `meson compile -C build-release`, install.
 | Whether Bluetooth is kept off, and the Thunderbolt rule | build options `-Dbluetooth`, `-Dthunderbolt` |
 | Programs to start with the session, without a rebuild | `~/.config/tw/autostart`, an executable script |
 
-`tw -h` lists its options: `-d` logs what it does, `-b`, `-l`, `-z` and
-`-x` override the screen-off, lock, suspend and X11 timeouts.
+`tw -h` lists its options: `-d` logs what it does, `-b`, `-l` and
+`-x` override the screen-off, lock and X11 timeouts.
 
 ## What tw does by itself
 
-- **Screen and lock.** The screen goes off after 2 minutes without input
+- **Screen and lock.** The screen goes off after 5 minutes without input
   and locks nothing; any input, or a notification, turns it back on. The
   session locks after 15 minutes without input. Closing the lid with no
   monitor plugged in locks too. A window that inhibits idling (a playing
   video) holds the screen on while it is visible.
-- **Sleep.** Off until the machine has been seen to wake from one; see
-  [setup.md](docs/setup.md#3-sleep).
+- **Sleep.** Never; see [setup.md](docs/setup.md#3-sleep).
+- **Picture-in-Picture** from Firefox opens in the bottom right corner
+  without taking the focus, and stays there on every workspace. A
+  fullscreen window hides it.
 - **On battery** every screen runs at 60 Hz and the machine is set to its
   power-saver profile; plugging in brings back the full rate and the
   balanced profile. The screen may blink once as it changes. After 5

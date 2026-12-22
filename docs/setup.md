@@ -540,6 +540,14 @@ into what is there; `/hooks` in Claude Code shows them):
 Each sends a notification only while every screen is off (no connector's
 `dpms` reads `On`), so a reply watched as it comes needs none.
 
+With the screen on, Mod+U goes to the terminal that rang its bell last,
+whichever workspace it is on. Claude Code rings none in foot until told to,
+in the same file:
+
+```json
+"preferredNotifChannel": "terminal_bell"
+```
+
 ## 3. Sleep
 
 There is none. tw never suspends the machine, not after a time without

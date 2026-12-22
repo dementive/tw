@@ -249,6 +249,18 @@ expect_line asker2 activate "the window to ask for the focus with it"
 sleep 0.3
 last_line_matches asker2 configure "$off_screen" || fail "a token naming no surface stole the focus"
 
+# But tw has noted who asked: Mod+U goes to the last that did, again to the
+# one before it, and then there is nobody left to go to.
+press super+u
+expect_state asker2 "$on" "Mod+U to go to the window that last asked for the focus"
+press super+u
+expect_state thief "$on" "Mod+U again to go to the one that asked before it"
+press super+7
+expect_state thief "$off_screen" "workspace 7 to be shown"
+press super+u super+1 super+7
+last_line_matches thief configure "$off_screen" && last_line_matches asker2 configure "$off_screen" ||
+	fail "Mod+U went to a window that had been gone to already"
+
 # A token outlives the surface it names: the program that made it has closed
 # that window by the time the other asks, as a launcher does, and a
 # notification that was clicked.

@@ -25,6 +25,16 @@
 /* In an output rule: let tw place the output, to the right of the others. */
 #define TW_AUTO INT32_MIN
 
+/* Where a pinned window is kept (tw_rule.pin): on every workspace of its
+ * monitor, in this corner. */
+enum tw_pin {
+	TW_PIN_NONE,
+	TW_PIN_TOP_LEFT,
+	TW_PIN_TOP_RIGHT,
+	TW_PIN_BOTTOM_LEFT,
+	TW_PIN_BOTTOM_RIGHT,
+};
+
 struct tw_clipboard;
 struct tw_column;
 struct tw_desk;
@@ -211,10 +221,18 @@ struct tw_window {
 	/* A window of a fixed size (a game) floats, but is in the strip while
 	 * fullscreen: it floats again when it leaves fullscreen. */
 	bool float_after_fullscreen;
+	/* Kept in a corner of whichever workspace its monitor shows, while it
+	 * floats: from its rule, and changed by dropping it in another corner. */
+	enum tw_pin pin;
+	/* It asked for the focus and did not get it: when, in the order they
+	 * asked (tw_server.urgent_count); 0 if not, or once it has the focus. */
+	uint32_t urgent;
 
 	/* The last state sent to the client or the scene, so that re-arranging
 	 * an unchanged strip sends no configure and causes no damage. */
 	int width, height;
+	/* The size a dialog larger than the screen was asked to take, once. */
+	int held_width, held_height;
 	bool suspended;
 	bool fullscreen_applied;
 	struct wlr_box clip;
@@ -261,6 +279,7 @@ struct tw_window {
 	struct wl_listener destroy;
 	struct wl_listener request_maximize;
 	struct wl_listener request_fullscreen;
+	struct wl_listener set_parent;
 	struct wl_listener set_title;
 	struct wl_listener set_app_id;
 	/* Linked only while decoration != NULL. */
@@ -352,6 +371,7 @@ struct tw_server {
 		struct wl_event_source *exit; /* NULL: the place is free */
 	} levels[4];
 	uint32_t window_ids;       /* the last window id given out */
+	uint32_t urgent_count;     /* the last tw_window.urgent given out */
 	struct wl_listener new_capture_request;
 	struct wl_listener new_capture_session;
 	struct wl_listener new_toplevel;
@@ -637,6 +657,7 @@ struct tw_rule {
 	bool centered;      /* its column opens centred, as Mod+C would */
 	bool unfocused;     /* opens without taking the focus */
 	bool inhibit_idle;  /* keeps the screen on while it is on screen */
+	enum tw_pin pin;    /* a floating one: kept in this corner of every workspace */
 };
 
 struct tw_output_rule {
@@ -771,8 +792,9 @@ void window_place(struct tw_window *window, const struct wlr_box *box, bool conf
 /* The size of window_place() and none of its cuts, leaving the window where
  * it is: for the overview, where window_scale() then takes it to its card. */
 void window_fit(struct tw_window *window, int width, int height, bool configure);
-/* Centres a dialog in `area`, at whatever size its client chose. */
-void window_centre(struct tw_window *window, const struct wlr_box *area);
+/* Puts a dialog where it goes in `area`, at whatever size its client chose:
+ * in the middle, or a pinned one in its corner. */
+void window_place_floating(struct tw_window *window, const struct wlr_box *area);
 /* The window geometry its client claims, held to a size no sum of a layout
  * can overflow on (a viewport lets a client claim 2 billion pixels). */
 struct wlr_box window_geometry(const struct tw_window *window);
@@ -952,6 +974,9 @@ void action_move_to_workspace_toward(struct tw_server *server, const union tw_ar
 /* Back to the previous workspace of this monitor, or window. */
 void action_workspace_previous(struct tw_server *server, const union tw_arg *arg);
 void action_focus_previous(struct tw_server *server, const union tw_arg *arg);
+/* To the window that last asked for the focus without getting it (a terminal's
+ * bell, a program that is done); again, to the one that asked before it. */
+void action_focus_urgent(struct tw_server *server, const union tw_arg *arg);
 /* The scratchpad: show it or leave it; put the focused column in it or take
  * it out. */
 void action_scratchpad(struct tw_server *server, const union tw_arg *arg);
