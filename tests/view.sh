@@ -93,6 +93,33 @@ if grep -q 'Sanitizer\|runtime error' "$run_dir/v.log"; then
 	fail "sanitizer report in tw-view"
 fi
 
+# Text dragged from another window passes over the viewer, which takes none:
+# the viewer lives, and the drag is neither ended nor in the way of going on.
+start_client src --drag
+src_pid=$last_client_pid
+view dragged "$dir/a.txt"
+pointer_to 300 360
+wait_until "the pointer on the window to drag from" \
+	last_line_matches src pointer "pointer (enter|motion) 300 360"
+press down pause:300 "move:900,360:$screen_size" pause:300 "move:300,360:$screen_size" pause:300 up
+expect_line src "drag cancelled" "the drag to end once let go"
+expect_said dragged "drag entered" "the drag to pass over the viewer"
+expect_said dragged "drag left" "the drag to leave the viewer"
+kill -0 "$view_pid" || fail "tw-view ended under a drag"
+# (Let go over the window it began in, the pointer is that window's again before
+# it hears that the drag came to nothing. Ended over the viewer, it would hear
+# that first, and of the pointer as it came back.)
+sed -n '/^drag started$/,/^drag cancelled$/p' "$run_dir/src.log" | grep -qx 'pointer enter 300 360' ||
+	fail "a drag passing over tw-view was ended there"
+pointer_to 900 360
+wait_until "the viewer to have the keyboard again" sh -c "[ \"\$(grep -cx keyboard '$run_dir/dragged.log')\" -ge 2 ]"
+press Escape
+wait "$view_pid" || fail "tw-view did not end cleanly after a drag passed over it"
+kill "$src_pid"
+if grep -q 'Sanitizer\|runtime error' "$run_dir/dragged.log"; then
+	fail "sanitizer report in tw-view under a drag"
+fi
+
 # Pictures: decoded in a child, drawn at a zoom, flipped through with the next
 # and the one before decoded ahead; a damaged one says so and the viewer goes on.
 pics=$run_dir/pics
@@ -356,6 +383,19 @@ if command -v ffmpeg >/dev/null 2>&1 && case " $TW_VIEW_FORMATS " in *" -DHAVE_M
 	at=$(mark video)
 	press p
 	expect_after video "$at" "video restarted" "p to play it again from the start"
+	# On another workspace nobody sees it: nothing is drawn, and it plays on to
+	# its end, to be drawn again once back.
+	at=$(mark video)
+	press super+2
+	expect_after video "$at" "suspended on" "the viewer to hear that it cannot be seen"
+	wait_until "the clip to play on while unseen" \
+		sh -c "[ \"\$(grep -cx 'video ended' '$run_dir/video.log')\" -ge 2 ]"
+	! since video "$at" | sed -n '/^suspended on$/,$p' | grep -q '^draw ' ||
+		fail "tw-view drew a video nobody could see"
+	at=$(mark video)
+	press super+1
+	wait_until "the video to be drawn again once seen" \
+		sh -c "tail -n +$((at + 1)) '$run_dir/video.log' | grep -q '^draw '"
 	press i i
 	kill -0 "$view_pid" || fail "tw-view ended on a video's keys"
 	press Escape
@@ -364,6 +404,30 @@ if command -v ffmpeg >/dev/null 2>&1 && case " $TW_VIEW_FORMATS " in *" -DHAVE_M
 	[ "$status" -eq 0 ] || fail "tw-view exited with status $status after a video"
 	if grep -q 'Sanitizer\|runtime error' "$run_dir/video.log"; then
 		fail "sanitizer report in tw-view on a video"
+	fi
+fi
+
+# An animation is left alone while nobody can see it, and goes on once somebody
+# can. Only where ffmpeg can make one.
+if command -v ffmpeg >/dev/null 2>&1 && case " $TW_VIEW_FORMATS " in *" -DHAVE_GIF "*) true ;; *) false ;; esac; then
+	mkdir -p "$run_dir/anim"
+	ffmpeg -v error -y -f lavfi -i testsrc=size=64x48:rate=10 -t 1 "$run_dir/anim/a.gif" ||
+		fail "ffmpeg could not make an animation"
+	drawn_since() { [ "$(since anim "$1" | grep -c '^draw ')" -ge 3 ]; }
+	view anim "$run_dir/anim/a.gif"
+	wait_until "the animation to move" drawn_since 0
+	at=$(mark anim)
+	press super+2
+	expect_after anim "$at" "suspended on" "the viewer of an animation to hear that it cannot be seen"
+	sleep 0.3 # for its timer to come, and not be set again
+	at=$(mark anim)
+	press super+1
+	expect_after anim "$at" "suspended off" "the viewer of an animation to be seen again"
+	wait_until "the animation to go on once seen" drawn_since "$at"
+	press Escape
+	wait "$view_pid" || fail "tw-view did not end cleanly after an animation"
+	if grep -q 'Sanitizer\|runtime error' "$run_dir/anim.log"; then
+		fail "sanitizer report in tw-view on an animation"
 	fi
 fi
 

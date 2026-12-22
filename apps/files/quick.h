@@ -21,6 +21,8 @@ bool quick_is_open(void);
 bool quick_modified(void);
 /* The window is being closed over such changes: the viewer asks about them. */
 void quick_ask_close(void);
+/* Nobody can see the window (`on`), or somebody can again. */
+void quick_suspended(bool on);
 void quick_close(void);
 /* Tells the viewer the room it has, if that changed. Call after a layout. */
 void quick_layout(void);

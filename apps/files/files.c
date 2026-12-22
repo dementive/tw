@@ -1995,6 +1995,7 @@ static const struct win_app app = {
 	.sideways = sideways,
 	.timer = timer,
 	.closed = actions_close,
+	.suspended = quick_suspended,
 };
 
 int main(int argc, char **argv) {

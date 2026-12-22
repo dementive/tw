@@ -113,6 +113,8 @@ int core_width(void);
 int core_height(void);
 /* Shown inside the file manager, not in a window of its own. */
 bool core_embedded(void);
+/* Nobody can see the viewer: nothing is drawn, and what only draws can wait. */
+bool core_suspended(void);
 /* Fullscreen and back, in a window of its own. */
 void core_fullscreen_toggle(void);
 /* The file `delta` places on in the list (wrapping), or NULL if there is no other. */

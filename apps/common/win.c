@@ -43,6 +43,8 @@ static struct surface window;
 static struct xdg_surface *xdg_surface;
 static struct xdg_toplevel *toplevel;
 static bool configured, dirty, running, closing;
+static bool suspended; /* nobody can see the window, the compositor says */
+static bool painted;   /* a picture has been shown: the window is mapped */
 static int width, height; /* logical, as the compositor sized the window */
 static int timer_fd = -1;
 
@@ -162,6 +164,11 @@ void win_title(const char *title) {
 /* --- The picture ------------------------------------------------------------- */
 
 static void paint(void) {
+	/* A window nobody sees stays to be painted until somebody does; but for the
+	 * first picture, without which it would never be shown. */
+	if (suspended && painted) {
+		return;
+	}
 	dirty = false;
 	if (!configured) {
 		return;
@@ -175,6 +182,7 @@ static void paint(void) {
 	}
 	app->draw(&picture, width, height);
 	surface_show(&window, &picture, width, height);
+	painted = true;
 	say("draw %dx%d", win_px(width), win_px(height));
 }
 
@@ -202,10 +210,18 @@ static void toplevel_configure(void *data, struct xdg_toplevel *from, int32_t ne
 		int32_t new_height, struct wl_array *states) {
 	/* Full screen as the compositor has it: it also puts a window there, and
 	 * takes it out, by itself. */
-	bool full = false;
+	bool full = false, hidden = false;
 	const uint32_t *state;
 	wl_array_for_each(state, states) {
 		full = full || *state == XDG_TOPLEVEL_STATE_FULLSCREEN;
+		hidden = hidden || *state == XDG_TOPLEVEL_STATE_SUSPENDED;
+	}
+	if (hidden != suspended) {
+		suspended = hidden;
+		say("suspended %s", hidden ? "on" : "off");
+		if (app->suspended != NULL) {
+			app->suspended(hidden);
+		}
 	}
 	if (full != told_fullscreen) {
 		/* (Only a change: one sent before our own asking arrived is not.) */
@@ -361,8 +377,18 @@ static void offer_mime(void *data, struct wl_data_offer *from, const char *type)
 	offer->types[offer->count++] = copy;
 }
 
+/* What a dragged offer says about itself: nothing is taken (device_enter()),
+ * but a listener must have every event of the version bound. */
+static void offer_source_actions(void *data, struct wl_data_offer *from, uint32_t actions) {
+}
+
+static void offer_action(void *data, struct wl_data_offer *from, uint32_t action) {
+}
+
 static const struct wl_data_offer_listener offer_listener = {
 	.offer = offer_mime,
+	.source_actions = offer_source_actions,
+	.action = offer_action,
 };
 
 /* A paste: how long the program that has the clipboard may say nothing and
@@ -396,15 +422,27 @@ static void device_selection(void *data, struct wl_data_device *from, struct wl_
 	selection = offer;
 }
 
-/* Drag and drop is not taken yet: the offers that come with it are let go. */
-static void device_enter(void *data, struct wl_data_device *from, uint32_t serial,
-		struct wl_surface *entered, wl_fixed_t x, wl_fixed_t y, struct wl_data_offer *offer) {
-	if (offer != NULL) {
-		offer_drop(offer);
+static struct wl_data_offer *dragged; /* of a drag over the window */
+
+static void dragged_drop(void) {
+	if (dragged != NULL) {
+		offer_drop(dragged);
+		dragged = NULL;
 	}
 }
 
+/* Drag and drop is not taken yet: the offer is never accepted. It is kept
+ * until the drag has left, as destroying it before ends the whole drag. */
+static void device_enter(void *data, struct wl_data_device *from, uint32_t serial,
+		struct wl_surface *entered, wl_fixed_t x, wl_fixed_t y, struct wl_data_offer *offer) {
+	dragged_drop();
+	dragged = offer;
+	say("drag entered");
+}
+
 static void device_leave(void *data, struct wl_data_device *from) {
+	dragged_drop();
+	say("drag left");
 }
 
 static void device_motion(void *data, struct wl_data_device *from, uint32_t time, wl_fixed_t x,
@@ -660,7 +698,9 @@ static void registry_global(void *data, struct wl_registry *from, uint32_t name,
 		return;
 	}
 	if (strcmp(interface, xdg_wm_base_interface.name) == 0) {
-		wm_base = wl_registry_bind(from, name, &xdg_wm_base_interface, 1);
+		/* Version 6 is the first with the `suspended` state. */
+		wm_base = wl_registry_bind(from, name, &xdg_wm_base_interface,
+			version < 6 ? version : 6);
 		xdg_wm_base_add_listener(wm_base, &wm_listener, NULL);
 	} else if (strcmp(interface, zwp_idle_inhibit_manager_v1_interface.name) == 0) {
 		inhibit_manager = wl_registry_bind(from, name, &zwp_idle_inhibit_manager_v1_interface, 1);
@@ -806,6 +846,7 @@ void win_disconnect(void) {
 			offer_drop(selection);
 			selection = NULL;
 		}
+		dragged_drop();
 		given_free();
 		/* The window from the top down: what hangs on the surface first. */
 		if (inhibitor != NULL) {

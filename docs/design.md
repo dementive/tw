@@ -1264,7 +1264,10 @@ written to each program that asks as that one takes it, from the same `poll`
 (four at once at most), so one that stops reading holds nothing up and one
 that leaves is a write that fails (`SIGPIPE` is ignored; what is started gets
 it back). A paste is waited for, and is had whole or not at all: its owner
-may say nothing for a second, take three in all, and give 16 MiB. `box.c` is a fixed overlay for one-line questions. `fs.c` reads a
+may say nothing for a second, take three in all, and give 16 MiB. A drag from
+another program that passes over the window is not taken: its offer is never
+accepted, and is destroyed only as the drag leaves, as destroying it sooner
+cancels the whole drag. `box.c` is a fixed overlay for one-line questions. `fs.c` reads a
 folder and sorts it as Thunar does (folders first even when descending;
 names without regard to case and with numbers as numbers; a link to nothing
 shown as the link it is), and writes sizes ("1.5 KiB"), dates ("Yesterday
@@ -1637,8 +1640,14 @@ is torn and none is copied twice. tw-files does not draw the view that the
 picture covers. A button pressed over the viewer is its own until it is let
 go: the motion and the release are sent wherever they are, and if the pointer
 is taken away with it down (another workspace shown) a release is made for
-it, as `tw-view` does in a window of its own, so that a drag in it ends. With
-nothing to do both processes are in `poll` with no timeout.
+it, as `tw-view` does in a window of its own, so that a drag in it ends. While
+the window cannot be seen (another workspace, the screen off or locked: the
+xdg `suspended` state) nothing is drawn, only what was never shown at all:
+`win.c` sees to its own window, and tw-files tells the viewer inside it with
+`VP_SUSPENDED`. A video plays on, each frame taken from mpv unrendered
+(`MPV_RENDER_PARAM_SKIP_RENDERING`), as mpv waits for them and would fall
+behind the sound; an animated picture's timer stops until it is drawn again.
+With nothing to do both processes are in `poll` with no timeout.
 
 **Text** (`text.c`, `textfind.c`: search and the work on a large file;
 `highlight.c`; `text_parts.h` is what they and the editor share). The file is read as it is wanted, with

@@ -367,6 +367,7 @@ struct pic {
 	int rotation;            /* quarter turns clockwise, by hand */
 	int frame;
 	bool paused;
+	bool held; /* an animation stopped while nobody could see it */
 	bool dragging;
 	int drag_x, drag_y;
 	long long click_time;
@@ -671,6 +672,10 @@ static void pic_draw(void *state, int width, int height) {
 	p->area_width = area_w;
 	p->area_height = area_h;
 	ui_font(font_size);
+	if (p->held) {
+		p->held = false;
+		animate(p);
+	}
 	if (slot->state == SLOT_READY) {
 		render(p, area_w, area_h);
 		double zoom = zoom_now(p);
@@ -800,9 +805,13 @@ static bool pic_key(void *state, xkb_keysym_t sym, const char *text, unsigned mo
 static void pic_timer(void *state) {
 	struct pic *p = state;
 	if (p->slot->state == SLOT_READY && p->slot->frames > 1 && !p->paused) {
-		p->frame = (p->frame + 1) % p->slot->frames;
 		core_redraw();
-		animate(p);
+		/* Nobody can see it: no more timers until it is drawn again. */
+		p->held = core_suspended();
+		if (!p->held) {
+			p->frame = (p->frame + 1) % p->slot->frames;
+			animate(p);
+		}
 	}
 }
 

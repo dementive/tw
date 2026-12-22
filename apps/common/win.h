@@ -56,6 +56,9 @@ struct win_app {
 	void (*scroll)(int x, int y, int delta, bool wheel, unsigned mods);
 	/* The same sideways, > 0 right. Optional. */
 	void (*sideways)(int x, int y, int delta, bool wheel, unsigned mods);
+	/* Nobody can see the window (`on`), or somebody can again. Meanwhile
+	 * draw() is not called. Optional. */
+	void (*suspended)(bool on);
 	/* The size changed, in logical pixels. Optional. */
 	void (*resize)(int width, int height);
 	/* The time win_timer() set has come. Optional. */

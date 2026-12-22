@@ -36,6 +36,15 @@
 static bool embedded;
 static int socket_fd = -1;
 static bool running;
+static bool suspended; /* nobody can see the window: of its own, or the file manager's */
+
+bool core_suspended(void) {
+	return suspended;
+}
+
+static void suspended_set(bool on) {
+	suspended = on;
+}
 
 /* --- The folder as a list ------------------------------------------------------------------------ */
 
@@ -161,6 +170,7 @@ static const struct win_app window_app = {
 	.scroll = win_scroll_cb,
 	.timer = core_timer_fired,
 	.closed = core_close,
+	.suspended = suspended_set,
 };
 
 /* --- Embedded ----------------------------------------------------------------------------------------- */
@@ -172,6 +182,7 @@ static struct {
 } buffers[2];
 static int timer_fd = -1;
 static bool dirty;
+static bool sent; /* a picture of this size is with the file manager */
 static int watched_fd[8];
 static void (*watched_ready[8])(void);
 
@@ -189,6 +200,7 @@ static void buffers_free(void) {
 /* New pictures for a new size, handed to the file manager. */
 static void buffers_make(int width, int height, int scale) {
 	buffers_free();
+	sent = false;
 	int pixels_w = (width * scale + 60) / 120, pixels_h = (height * scale + 60) / 120;
 	int fds[2];
 	for (size_t i = 0; i < LENGTH(buffers); i++) {
@@ -299,6 +311,10 @@ static void embedded_message(const struct vp_msg *message, int *fds, int fd_coun
 	case VP_ASK_CLOSE:
 		core_close();
 		break;
+	case VP_SUSPENDED:
+		suspended = message->a != 0;
+		say("viewer suspended %s", suspended ? "on" : "off");
+		break;
 	default:
 		break;
 	}
@@ -309,7 +325,8 @@ static void embedded_message(const struct vp_msg *message, int *fds, int fd_coun
 
 /* Draws into a picture the file manager is not using, if something changed. */
 static void embedded_paint(void) {
-	if (!dirty) {
+	/* As win.c has it: nothing for nobody, but for a first picture to show. */
+	if (!dirty || (suspended && sent)) {
 		return;
 	}
 	for (size_t i = 0; i < LENGTH(buffers); i++) {
@@ -317,6 +334,8 @@ static void embedded_paint(void) {
 			dirty = false;
 			core_draw(&buffers[i].picture);
 			buffers[i].busy = true;
+			sent = true;
+			say("viewer frame");
 			send_simple(VP_FRAME, (int)i);
 			return;
 		}

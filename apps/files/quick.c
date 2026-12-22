@@ -56,6 +56,15 @@ void quick_ask_close(void) {
 	}
 }
 
+/* The viewer draws into a picture of this window's: only it knows it is not
+ * seen from here. (A viewer is opened with a key, so one is never born unseen.) */
+void quick_suspended(bool on) {
+	if (child != 0 && socket_fd >= 0) {
+		struct vp_msg message = vp_make(VP_SUSPENDED, on, 0, 0, 0, 0);
+		vp_send(socket_fd, &message, NULL, 0);
+	}
+}
+
 static void buffers_drop(void) {
 	for (size_t i = 0; i < LENGTH(buffers); i++) {
 		if (buffers[i].pixels != NULL) {

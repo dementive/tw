@@ -37,6 +37,7 @@ enum vp_type {
 	VP_MODIFIED,    /* a = 1 while there are changes not saved, 0 after: the file manager keeps the viewer open */
 	/* To the viewer. (Down here, so that the numbers above stay as they were.) */
 	VP_ASK_CLOSE,   /* the window it is in is being closed: it asks what it must, and says VP_QUIT when it may go */
+	VP_SUSPENDED,   /* a = 1 while nobody can see that window, 0 after */
 };
 
 enum {

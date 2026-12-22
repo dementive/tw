@@ -714,6 +714,19 @@ if command -v ffmpeg >/dev/null 2>&1 && case " $TW_VIEW_FORMATS " in *" -DHAVE_M
 	press space
 	expect_after ops "$at" "quick frame" "Space to show a video inside the window"
 	wait_until "the player to load the clip" grep -q "^video loaded zz-video.mp4" "$run_dir/ops.log"
+	# The window out of sight, the viewer inside it is told: it draws no more
+	# frames, and the player goes on to the clip's end.
+	at=$(mark ops)
+	press super+2
+	expect_after ops "$at" "viewer suspended on" "the viewer to hear that it cannot be seen"
+	# (Wherever its end is in the log: a loaded machine may get there first.)
+	expect_said ops "video ended" "the clip to play on while unseen"
+	! tail -n +"$(($at + 1))" "$run_dir/ops.log" | sed -n '/^viewer suspended on$/,$p' | grep -qx "viewer frame" ||
+		fail "the viewer drew a video nobody could see"
+	at=$(mark ops)
+	press super+1
+	expect_after ops "$at" "viewer frame" "the video to be drawn again once seen"
+	expect_after ops "$at" "keyboard" "the keyboard to be back"
 	at=$(mark ops)
 	press Escape
 	expect_after ops "$at" "quick closed" "Escape to close Quick Look on a video"
@@ -1049,7 +1062,7 @@ renaming a "alphaz.mdalphaz.md" ctrl+a ctrl+v
 wait_until "the first line of what was copied to be the name" exists "$fields/pasted"
 # A click in the bar puts the caret there: at its far end, past the text.
 press Escape Escape ctrl+l
-pointer_on field 600 22
+pointer_on field 626 22 # past a path too long for the bar, too
 click
 at=$(mark field)
 press slash i n Return

@@ -56,6 +56,19 @@ static void wake_up(void *data) {
 	}
 }
 
+/* The frame that is waiting, taken and not drawn: nobody can see it, and mpv,
+ * which waits for each to be taken, would fall behind the sound. */
+static void frame_skip(struct video *v) {
+	int skip = 1, zero = 0;
+	mpv_render_param params[] = {
+		{MPV_RENDER_PARAM_SKIP_RENDERING, &skip},
+		{MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, &zero},
+		{MPV_RENDER_PARAM_INVALID, NULL},
+	};
+	mpv_render_context_render(v->render, params);
+	mpv_render_context_report_swap(v->render);
+}
+
 /* --- Where the position shows -------------------------------------------------------------------------- */
 
 /* Where the bar is, in logical pixels: from `left` to `right`. */
@@ -147,6 +160,9 @@ static void events_handle(struct video *v) {
 		uint64_t flags = mpv_render_context_update(v->render);
 		if ((flags & MPV_RENDER_UPDATE_FRAME) != 0) {
 			v->have_frame = true;
+			if (core_suspended()) {
+				frame_skip(v);
+			}
 			core_redraw();
 		}
 	}
