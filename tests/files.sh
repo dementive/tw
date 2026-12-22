@@ -1158,9 +1158,31 @@ expect_after j3 "$at" "conflict answered 0" "Return to answer it"
 press Escape
 unset job_gate
 
+# A folder named with bytes that are not UTF-8 is a window titled with them:
+# sent as they are, the compositor ends the connection and the window is gone.
+odd=$home/odd8/$(printf 'bad\377name')
+mkdir -p "$odd"
+: >"$odd/inside.txt"
+: >"$run_dir/utf8.log"
+env XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 PATH="$bin_dir" \
+	HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_DATA_HOME="$home/.local/share" \
+	TW_MOUNTINFO="$run_dir/mountinfo" "$files_bin" -d "$home/odd8" >"$run_dir/utf8.log" 2>&1 &
+utf8_pid=$!
+client_pids="$client_pids $utf8_pid"
+expect_said utf8 "keyboard" "the window to have the keyboard"
+at=$(mark utf8)
+press Down Return
+expect_after utf8 "$at" "go $odd" "Return to enter the folder with the name that is not UTF-8"
+at=$(mark utf8)
+press ctrl+a
+expect_after utf8 "$at" "selected 1" "the window to still be there after entering it"
+kill -0 "$utf8_pid" || fail "entering a folder named with bytes that are not UTF-8 ended the window"
+kill "$utf8_pid" 2>/dev/null || true
+wait "$utf8_pid" 2>/dev/null || true
+
 kill "$files_pid" 2>/dev/null || true
 wait "$files_pid" 2>/dev/null || true
-if grep -q 'Sanitizer\|runtime error' "$run_dir/fm.log" "$run_dir/ops.log" "$run_dir/thumbs.log" "$run_dir"/j[0-9].log "$run_dir/nav.log" "$run_dir/odd.log" "$run_dir/wheel.log" "$run_dir/list.log" "$run_dir/leave.log" "$run_dir/field.log" "$run_dir/band.log" "$run_dir/stuck.log" "$run_dir/crowd.log"; then
+if grep -q 'Sanitizer\|runtime error' "$run_dir/fm.log" "$run_dir/ops.log" "$run_dir/thumbs.log" "$run_dir"/j[0-9].log "$run_dir/nav.log" "$run_dir/odd.log" "$run_dir/wheel.log" "$run_dir/list.log" "$run_dir/leave.log" "$run_dir/field.log" "$run_dir/band.log" "$run_dir/stuck.log" "$run_dir/crowd.log" "$run_dir/utf8.log"; then
 	fail "sanitizer report in tw-files"
 fi
 stop_tw

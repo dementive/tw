@@ -116,10 +116,47 @@ bool win_is_fullscreen(void) {
 	return want_fullscreen;
 }
 
-void win_title(const char *title) {
-	if (toplevel != NULL) {
-		xdg_toplevel_set_title(toplevel, title);
+/* A title is text for the compositor, which drops the connection of a client
+ * that sends it anything else: a file name is any bytes but "/" and NUL, so a
+ * byte that is not UTF-8 is sent as U+FFFD instead, and a name too long for a
+ * message is cut at a character. */
+static char *title_clean(const char *title) {
+	enum { most = 1000 };
+	char *clean = malloc(strlen(title) * 3 + 1);
+	if (clean == NULL) {
+		return NULL;
 	}
+	size_t used = 0;
+	for (const unsigned char *at = (const unsigned char *)title; *at != '\0';) {
+		size_t length = at[0] < 0x80 ? 1 : at[0] >= 0xc2 && at[0] < 0xe0 ? 2 : at[0] >= 0xe0 && at[0] < 0xf0 ? 3 :
+			at[0] >= 0xf0 && at[0] < 0xf5 ? 4 : 0;
+		bool good = length > 0;
+		for (size_t i = 1; good && i < length; i++) {
+			good = (at[i] & 0xc0) == 0x80; /* a NUL ends the string, and is not one of these */
+		}
+		if (good && length == 3) {
+			good = (at[0] != 0xe0 || at[1] >= 0xa0) && (at[0] != 0xed || at[1] < 0xa0); /* not overlong, not a surrogate */
+		} else if (good && length == 4) {
+			good = (at[0] != 0xf0 || at[1] >= 0x90) && (at[0] != 0xf4 || at[1] < 0x90);
+		}
+		size_t put = good ? length : 3;
+		if (used + put > most) {
+			break;
+		}
+		memcpy(clean + used, good ? (const char *)at : "\xef\xbf\xbd", put);
+		used += put;
+		at += good ? length : 1;
+	}
+	clean[used] = '\0';
+	return clean;
+}
+
+void win_title(const char *title) {
+	char *clean = toplevel != NULL ? title_clean(title) : NULL;
+	if (clean != NULL) {
+		xdg_toplevel_set_title(toplevel, clean);
+	}
+	free(clean);
 }
 
 /* --- The picture ------------------------------------------------------------- */
