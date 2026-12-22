@@ -2081,7 +2081,9 @@ and model by its connector, and of two plugged in that would be called the
 same (a model that gives no serial) each has its connector added
 (`ids.c`). `--apply` finds the block whose screens are
 exactly those plugged in and sends it if the screens differ from it; a mode
-the screen no longer offers keeps the one it has. Keeping a change writes
+the screen no longer offers keeps the one it has. One cancelled because the
+screens changed before tw took it (another run set them) starts over from how
+they are now, five times at most. Keeping a change writes
 that block anew and leaves the others; the file is replaced whole
 (`file.c`); if it cannot be written, the box says so. A screen that is off and was not turned off by the
 change being kept keeps the line it had (`-`, nothing said of it, if it had

@@ -32,11 +32,12 @@ bus=unix:path=$run_dir/bus
 bus_pid=
 
 # start_bus <Wayland display>: a session bus that starts tw-notify for the
-# first notification, with a timeout of 300 ms for the ones that name none.
+# first notification, with a timeout of 3 s for the ones that name none: it has
+# to be on screen before that runs out, on a busy machine too.
 # What tw-notify says ends up in bus.log, next to the bus's own lines.
 start_bus() {
 	mkdir -p "$run_dir/services"
-	printf '[D-BUS Service]\nName=org.freedesktop.Notifications\nExec=%s -d -t 300\n' \
+	printf '[D-BUS Service]\nName=org.freedesktop.Notifications\nExec=%s -d -t 3000\n' \
 		"$notify_bin" >"$run_dir/services/org.freedesktop.Notifications.service"
 	cat >"$run_dir/bus.conf" <<EOF
 <!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
@@ -116,7 +117,7 @@ running && fail "tw-notify runs before any notification"
 # The first notification starts it. It is shown, closes when its time is up,
 # its program is told, and tw-notify leaves.
 first=$(note 0 'First' 'Some text.' "$plain" -1)
-wait_until "the first notification" logged "^show $first 'First' for 300 ms\$"
+wait_until "the first notification" logged "^show $first 'First' for 3000 ms\$"
 wait_until "a picture of it" logged '^draw 380x'
 running || fail "tw-notify does not own its name while it shows a notification"
 wait_until "it to expire" logged "^close $first reason 1\$"

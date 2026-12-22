@@ -168,14 +168,16 @@ wait_until "the window to get the pointer back as the session unlocks" \
 # the button's release reaches it.
 pointer_to 100 100
 pressed=$(count a '^button 272 pressed')
-press down pause:1500 &
+press down until:"$run_dir/locked" up &
 held=$!
+client_pids="$client_pids $held"
 button_down() { [ "$(count a '^button 272 pressed')" -gt "$pressed" ]; }
 wait_until "the button to go down in the window" button_down
 released=$(count a '^button 272 released')
 start_client locker3 --lock
 expect_line locker3 locked "the session to lock with a button held"
 wait_until "the window to lose the pointer as the session locks" last_line_matches a pointer "pointer leave"
+: >"$run_dir/locked"
 wait "$held" # tw has had the release when tw-test-keys exits
 press Return
 expect_line locker3 unlocked "the lock client to unlock"
@@ -271,10 +273,28 @@ expect_state drag "$on" "the drag window to open focused"
 pointer_to 900 100
 wait_until "the strip to come to rest with the drag window under the pointer" \
 	grep -Eq '^pointer (enter|motion) 260 100$' "$run_dir/drag.log"
-# A hand's pace: the drag window asks for the drag in answer to the press,
-# and the drop window says it takes text on entering, both while the button
-# is still down.
-press down pause:300 "move:300,120:$screen_size" pause:300 up
+# The drag window asks for the drag in answer to the press, and the drop
+# window says it takes text on entering, both while the button is still down:
+# the button is held until tw has done with each, not for a time.
+# said_since <name> <point> <line>
+said_since() { since "$1" "$2" | grep -qx "$3"; }
+# drag_press <name> <action>...: a press in a drag window, held from then on;
+# returns once tw has taken the pointer for the drag.
+drag_press() {
+	name=$1
+	shift
+	rm -f "$run_dir"/go*
+	point=$(lines "$name")
+	press down until:"$run_dir/go1" "$@" &
+	holder=$!
+	client_pids="$client_pids $holder"
+	wait_until "tw to take the pointer for the drag" said_since "$name" "$point" 'pointer leave'
+}
+drag_press drag "move:300,120:$screen_size" until:"$run_dir/go2" up
+: >"$run_dir/go1"
+wait_until "the drop window's answer to reach tw" grep -qx 'drag accepted' "$run_dir/drag.log"
+: >"$run_dir/go2"
+wait "$holder"
 expect_line drag "drag started" "a press in the drag window to start a drag"
 expect_line drop "drop enter" "the drag to reach the window beside it"
 expect_line drop "drop" "the drop to arrive"
@@ -284,7 +304,16 @@ expect_line drag "drag finished" "the drop window to finish the drag"
 # A drag carried to an empty workspace lands on nothing there, not on the
 # window it was last over, now out of sight.
 pointer_to 900 100
-press down pause:300 "move:300,120:$screen_size" pause:300 super+9 pause:300 up
+accepted=$(lines drag)
+drag_press drag "move:300,120:$screen_size" until:"$run_dir/go2" super+9 until:"$run_dir/go3" up
+: >"$run_dir/go1"
+wait_until "the drag to reach the window beside it again" said_since drag "$accepted" 'drag accepted'
+# What that window logs from here on is this drag's: it has answered it.
+dropping=$(lines drop)
+: >"$run_dir/go2"
+wait_until "the drag to leave the window now out of sight" said_since drop "$dropping" 'drop leave'
+: >"$run_dir/go3"
+wait "$holder"
 expect_line drag "drag cancelled" "a drag let go over an empty workspace to come to nothing"
 # While it lasted no window had the keyboard; afterwards it is where the focus
 # went, which is nowhere on the empty workspace.
@@ -299,12 +328,12 @@ expect_state drag2 "$on" "a window to drag from"
 pointer_to 300 100
 wait_until "the window under the pointer" \
 	last_line_matches drag2 pointer "pointer (enter|motion) 300 100"
-press down pause:300 "move:320,120:$screen_size" pause:2000 up &
-holder=$!
+drag_press drag2 up
 expect_line drag2 "drag started" "a press to start a drag"
 start_client locker4 --lock
 expect_line locker4 locked "the session to lock with a drag under way"
 expect_line drag2 "drag cancelled" "the lock to end the drag"
+: >"$run_dir/go1"
 wait "$holder"
 press Return
 expect_line locker4 unlocked "the lock screen to unlock"
@@ -345,15 +374,17 @@ wait_until "moving the mouse to show the pointer again" shown_count $((shown + 1
 hidden=$(tw_log_count 'pointer hidden')
 wait_until "a second without moving the pointer to hide it" hidden_count $((hidden + 1))
 shown=$(tw_log_count 'pointer shown')
-click
-wait_until "a click to show the pointer" shown_count $((shown + 1))
 # A pointer held still with a button down stays; nothing of it is hidden under
-# a drag.
-press down pause:1800 up &
+# a drag. The click and the hold come from one program: the second that hides
+# the pointer would pass while another one started.
+press click down until:"$run_dir/unheld" up &
 holder=$!
+client_pids="$client_pids $holder"
+wait_until "a click to show the pointer" shown_count $((shown + 1))
 sleep 1.5
 [ "$(tw_log_count 'pointer hidden')" = "$((hidden + 1))" ] ||
 	fail "the pointer was hidden while a button was held"
+: >"$run_dir/unheld"
 wait "$holder"
 
 # --- A program that holds the keyboard for itself -------------------------------

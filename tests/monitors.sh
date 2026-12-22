@@ -51,6 +51,24 @@ keep "HEADLESS-1 off" "HEADLESS-2 off"
 listed "HEADLESS-2 HEADLESS-2 on 1280x720@0 1.00 0,0" || fail "listed: $(monitors --list)"
 rm "$kept"
 
+# Two at once, as when tw runs it while another does: the one told that the
+# screens have changed meanwhile goes again from there. Held up, tw tells both
+# how the screens are before it takes either's word.
+keep "HEADLESS-1 on 1280x720@0 1.00 1280,0" "HEADLESS-2 on 1280x720@0 1.25 0,0"
+kill -STOP "$tw_pid"
+monitors --apply -d 2>"$run_dir/first.log" &
+first=$!
+monitors --apply -d 2>"$run_dir/second.log" &
+second=$!
+sleep 0.2
+kill -CONT "$tw_pid"
+wait "$first" || fail "one of two tw-monitors --apply at once gave up"
+wait "$second" || fail "one of two tw-monitors --apply at once gave up"
+listed "HEADLESS-2 HEADLESS-2 on 1280x720@0 1.25 0,0" || fail "listed: $(monitors --list)"
+keep "HEADLESS-1 on 1280x720@0 1.00 1280,0" "HEADLESS-2 on 1280x720@0 1.00 0,0"
+monitors --apply || fail "tw refused to set the scale back"
+rm "$kept"
+
 # The box: Down to Scale, Right to the next scale, Return applies, Return
 # keeps. Then a change undone with Escape, and one undone by itself.
 box() { # <name> [settings folder]: the box, saying what it does in $run_dir/<name>.log
@@ -171,7 +189,7 @@ hidden='suspended=1'
 right_off() { keep "HEADLESS-1 off" "HEADLESS-2 on 1280x720@0 1.00 0,0"; monitors --apply; }
 right_on() { keep "HEADLESS-1 on 1280x720@0 1.00 1280,0" "HEADLESS-2 on 1280x720@0 1.00 0,0"; monitors --apply; }
 entered_since() { since "$1" "$2" | grep -qx "output enter $3"; } # <name> <point> <screen>
-start_tw -m 2
+start_tw -m 5
 start_client l1
 press super+shift+l
 start_client r1
@@ -194,7 +212,7 @@ entered_since r2 "$point" HEADLESS-2 && fail "a window moved although its screen
 # off in standby: nothing moves, however long they stay off.
 press super+shift+p
 right_off
-sleep 3
+sleep 6 # longer than the wait
 entered_since r2 "$point" HEADLESS-2 && fail "a window moved while the screens were off"
 
 # With the screens on, after the wait, the windows come over: r2 to

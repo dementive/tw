@@ -25,6 +25,7 @@ no_keys_since() {
 }
 # keyboard_leaves <name>: how many times it has lost the keyboard.
 keyboard_leaves() { grep -c '^keyboard leave' "$run_dir/$1.log" || true; }
+leaves_are() { [ "$(keyboard_leaves "$1")" = "$2" ]; } # <name> <count>
 
 start_tw
 
@@ -145,9 +146,7 @@ sleep 0.1
 before=$(keyboard_leaves a)
 pointer_to 10 10
 pointer_to 0 0
-sleep 0.2
-[ "$(keyboard_leaves a)" = "$((before + 1))" ] ||
-	fail "the hot corner did not open the overview"
+wait_until "the hot corner to open the overview" leaves_are a $((before + 1))
 pointer_to 0 0
 sleep 0.1
 [ "$(keyboard_leaves a)" = "$((before + 1))" ] ||
@@ -157,9 +156,7 @@ pointer_to 0 0
 expect_keyboard a enter "leaving the corner and coming back to close it"
 pointer_to 10 10
 pointer_to 0 0
-sleep 0.2
-[ "$(keyboard_leaves a)" = "$((before + 2))" ] ||
-	fail "the hot corner did not open again after being left"
+wait_until "the hot corner to open again after being left" leaves_are a $((before + 2))
 press Escape
 expect_keyboard a enter "Escape to close the hot corner's overview"
 

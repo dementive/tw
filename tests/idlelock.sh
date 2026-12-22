@@ -78,16 +78,16 @@ expect_state h "$on" "the locker to unlock again"
 stop_tw
 
 # A notification turns the screen on but is not input: it does not put the
-# lock off. Without input since tw started, the lock is due at four seconds;
-# counted from the notification it would come one and a half later.
+# lock off. Without input since tw started, the lock is due at six seconds;
+# counted from the notification it would come three and a half later.
 locked_before=$(grep -c '^locked' "$run_dir/locker.log")
-start_tw -b 1 -l 4
+start_tw -b 1 -l 6
 start_client g
 expect_state g "suspended=1" "the screen to turn off after a second without input"
-sleep 0.5
+sleep 2.5
 start_client news --notification
 expect_state g "suspended=0" "a notification to turn the screen back on"
-sleep 3.1
+sleep 4.5
 locks $((locked_before + 1)) || fail "a notification put the lock off: it counted as input"
 stop_tw
 

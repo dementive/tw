@@ -93,7 +93,8 @@
  *   --lock        a screen locker; pressing Return unlocks ("unlocked")
  *   --drag        a window that starts dragging text each time a button is
  *                 pressed in it: "drag started", then "drag dropped" and
- *                 "drag finished", or "drag cancelled"
+ *                 "drag finished", or "drag cancelled"; "drag accepted" once
+ *                 the window under it has said it will take it
  *   --drop        a window that takes what is dragged onto it: "drop enter",
  *                 "drop leave", "drop"
  *   --menu        a window that opens a menu holding the keyboard and the
@@ -1008,7 +1009,12 @@ static void source_finished(void *data, struct wl_data_source *source) {
 	wl_data_source_destroy(source);
 }
 
+/* The window under the drag said what it would do with it: tw has its answer,
+ * and a button let go now drops. */
 static void source_action(void *data, struct wl_data_source *source, uint32_t action) {
+	if (action != WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE) {
+		say("drag accepted");
+	}
 }
 
 static const struct wl_data_source_listener source_listener = {

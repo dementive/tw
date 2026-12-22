@@ -83,7 +83,8 @@ wait_until "tw-power away to run as the screen goes off" grep -q '^start away$' 
 press x
 expect_state h "$on" "a key press to turn the screen back on"
 wait_until "tw-power back to run as the screen comes on" grep -q '^end back$' "$inputs_log"
-[ "$(cat "$inputs_log" | tr '\n' ,)" = "start away,end away,start back,end back," ] ||
+# The first four lines: the screen goes off again two seconds after the key.
+[ "$(head -n 4 "$inputs_log" | tr '\n' ,)" = "start away,end away,start back,end back," ] ||
 	fail "away and back did not run one after the other: $(cat "$inputs_log" | tr '\n' ,)"
 stop_tw
 echo "ok: blanking, inhibitors, a notification waking the screen, keyboards and mice let sleep with the screen"

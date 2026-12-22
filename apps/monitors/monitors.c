@@ -299,7 +299,9 @@ static const struct zwlr_output_manager_v1_listener manager_listener = {
 
 /* --- Applying ---------------------------------------------------------------- */
 
-/* The answer to the last configuration sent: 0 none yet, 1 taken, -1 not. */
+/* The answer to the last configuration sent: 0 none yet, 1 taken, -1 not,
+ * -2 not because the screens had changed since the compositor last told of
+ * them. */
 static int answer;
 static void (*answered)(bool taken);
 
@@ -322,7 +324,7 @@ static void config_failed(void *data, struct zwlr_output_configuration_v1 *confi
 
 static void config_cancelled(void *data, struct zwlr_output_configuration_v1 *config) {
 	/* The screens changed meanwhile: the compositor took none of it. */
-	config_done(config, -1);
+	config_done(config, -2);
 }
 
 static const struct zwlr_output_configuration_v1_listener config_listener = {
@@ -1108,26 +1110,37 @@ static void global(struct wl_registry *registry, uint32_t name, const char *inte
 /* --apply: what was kept for these screens, if anything and if it differs. */
 static int restore(void) {
 	char *text = kept_read();
-	const char *end = NULL;
-	const char *block = text != NULL ? kept_block(text, &end) : NULL;
-	if (block == NULL) {
-		say("nothing kept for these screens");
-		free(text);
-		return 0;
+	int result = 1;
+	/* Screens that changed before the compositor took it (another run of this
+	 * set them, as tw starts one whenever they change): it has said how they
+	 * are now, so once more from there, a few times at most. */
+	for (int tries = 0; tries < 5; tries++) {
+		const char *end = NULL;
+		const char *block = text != NULL ? kept_block(text, &end) : NULL;
+		if (block == NULL) {
+			say("nothing kept for these screens");
+			result = 0;
+			break;
+		}
+		for (size_t i = 0; i < screen_count; i++) {
+			screens[i].wanted = screens[i].now;
+		}
+		kept_take(block, end);
+		if (!screens_differ()) {
+			say("as kept already");
+			result = 0;
+			break;
+		}
+		screens_apply();
+		while (answer == 0 && box_roundtrip()) {
+		}
+		result = answer > 0 ? 0 : 1;
+		if (answer != -2) {
+			break;
+		}
 	}
-	for (size_t i = 0; i < screen_count; i++) {
-		screens[i].wanted = screens[i].now;
-	}
-	kept_take(block, end);
 	free(text);
-	if (!screens_differ()) {
-		say("as kept already");
-		return 0;
-	}
-	screens_apply();
-	while (answer == 0 && box_roundtrip()) {
-	}
-	return answer > 0 ? 0 : 1;
+	return result;
 }
 
 static void list(void) {

@@ -21,6 +21,8 @@
  *   tilt:N         tilt the wheel N notches right (N < 0: left)
  *   pause:MS       wait, holding what is held, as a hand does; the button
  *                  is let go before this program exits
+ *   until:FILE     the same, until FILE exists: what waits for what tw did
+ *                  cannot be given a number of milliseconds
  *   long:KEY:MS    press KEY and let it go MS later, as a key held down
  *   during:KEY:OTHER:MS:MORE  press KEY, tap OTHER MS later, let KEY go MORE
  *                  ms after that: a modifier touched while a key is held
@@ -85,6 +87,18 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t n
 	} else if (strcmp(interface, zwlr_virtual_pointer_manager_v1_interface.name) == 0) {
 		pointer_manager = wl_registry_bind(registry, name,
 			&zwlr_virtual_pointer_manager_v1_interface, 1);
+	}
+}
+
+/* Holds what is held until the test makes `path`; a minute at most, so that a
+ * test that has failed leaves nothing behind. */
+static void wait_for_file(const char *path) {
+	for (int tries = 0; access(path, F_OK) != 0; tries++) {
+		if (tries == 6000) {
+			fprintf(stderr, "'%s' never appeared\n", path);
+			exit(1);
+		}
+		usleep(10000);
 	}
 }
 
@@ -292,6 +306,10 @@ int main(int argc, char *argv[]) {
 		int ms;
 		if (sscanf(argv[i], "pause:%d", &ms) == 1) {
 			usleep((useconds_t)ms * 1000);
+			continue;
+		}
+		if (strncmp(argv[i], "until:", 6) == 0) {
+			wait_for_file(argv[i] + 6);
 			continue;
 		}
 		uint32_t mods = 0;
