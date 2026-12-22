@@ -1741,13 +1741,17 @@ over the old, a link followed, mode and owner kept), and written over in place
 only if a new file may not be made beside it; any other failure, a full disk
 say, leaves it as it was. The byte order mark, CR LF, and a missing final line
 break are kept. If the file has changed on disk since it was read, Ctrl+S asks (Y
-overwrites). Leaving with changes asks (S saves, D throws them away, Esc goes
+overwrites), and so it does if the file is gone (Y writes it again, with the mode
+it had). A Replace All, and lines indented or outdented together, are put in the
+text as one change from the first line or match to the last: a change for each
+would move everything after it every time, seconds of it in a large file. Leaving with changes asks (S saves, D throws them away, Esc goes
 on). While there are changes the title has a bullet, tw-files does not close
 the viewer when a click lands elsewhere, closing the window asks the same
 question (over Quick Look too: the viewer asks, and tw-files stays), and **if
 the viewer ends all the same (tw or tw-files gone, or it is told to with TERM,
 HUP or INT, as at poweroff or when its terminal is closed) the text is written
-to `$XDG_STATE_HOME/tw-view/recovered/<name>.<time>`**, so nothing typed is
+to `$XDG_STATE_HOME/tw-view/recovered/<name>.<time>`** (a long name cut to 200
+bytes, and `-2`, `-3` after the time if there is one already), so nothing typed is
 lost. A second such signal kills a viewer that is stuck.
 Not done: a second caret, a split, line wrap while editing a very long line
 (a line over 64 KB is refused), tab stops of other widths, spelling, anything
@@ -1831,8 +1835,11 @@ memfd and sends it with the size, the frame delays and the Exif text; the
 viewer maps it read-only (shared memory, so the child's copy is not paid
 twice). While the current picture is shown the next, the one before and the
 one after that are decoded (two at a time, files under 96 MB, the pictures held
-kept under 384 MB with the least recently used going first), so the arrow
-key finds the next picture ready. A picture that is decoded for the first
+kept under 384 MB: what has been gone past goes first, the oldest first, then
+what was read ahead, the furthest first), so the arrow key finds the next picture
+ready. Once one that was read ahead has had to go, no more are read ahead until
+another picture is shown: it would be read again to push out another, for as long
+as the viewer is open, which large photographs did. A picture that is decoded for the first
 time shows "Reading the picture…" for as long as it takes.
 
 **Drawing** is one pass over the screen's pixels at any zoom: a level of a
@@ -1869,7 +1876,11 @@ Look), so one path serves a window and the file manager. mpv decodes (`hwdec`
 `auto-copy` in `config.h`: by the graphics chip when it can, the frames
 copied back) and plays the sound; its own controls, scripts and the owner's
 mpv settings are all off, the controls are the strip at the bottom (play
-state, a seek bar, time, volume). mpv calls two thread-safe callbacks when an
+state, a seek bar, time, volume). With sound alone there
+are no frames, and mpv says where it has got to many times a second: the window
+is drawn again only when the second shown or the bar's end has moved. (`TW_VIEW_AO`
+names mpv's audio output in place of `config.h`'s, for the test, which has no sound
+card.) mpv calls two thread-safe callbacks when an
 event or a frame is waiting; they write an eventfd the viewer's loop is
 already polling, so a paused video runs nothing (3 context switches in 3 s over
 all of mpv's 35 threads, none in the viewer's own) and a playing one runs on

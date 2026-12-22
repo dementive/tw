@@ -339,29 +339,41 @@ static void tab_key(struct text *t, bool back) {
 		edit_insert(t, t->indent_tabs ? "\t" : "    ", t->indent_tabs ? 1 : (size_t)MIN(t->indent_width, 4));
 		return;
 	}
-	buffer_group_begin(t->buf);
-	size_t caret;
-	for (size_t line = last + 1; line-- > first;) {
+	/* The lines are made anew and put in the text once: a change for each would move all
+	 * that follows it every time. */
+	size_t from_start = buffer_line_start(t->buf, first), length = buffer_line_end(t->buf, last) - from_start;
+	char unit[16];
+	size_t unit_length = edit_indent_unit(t, unit, 0), used = 0, caret;
+	char *changed = malloc(length + (last - first + 1) * unit_length + 1);
+	if (changed == NULL) {
+		return;
+	}
+	for (size_t line = first; line <= last; line++) {
 		size_t start = buffer_line_start(t->buf, line), end = buffer_line_end(t->buf, line);
 		if (!back && end > start) {
-			char unit[16];
-			size_t used = edit_indent_unit(t, unit, 0);
-			buffer_replace(t->buf, start, 0, unit, used, &caret);
+			memcpy(changed + used, unit, unit_length);
+			used += unit_length;
 		} else if (back) {
-			size_t take = 0;
 			if (buffer_at(t->buf, start) == '\t') {
-				take = 1;
+				start++;
 			} else {
-				while (take < (size_t)t->indent_width && start + take < end && buffer_at(t->buf, start + take) == ' ') {
-					take++;
+				for (int k = 0; k < t->indent_width && start < end && buffer_at(t->buf, start) == ' '; k++) {
+					start++;
 				}
 			}
-			if (take > 0) {
-				buffer_replace(t->buf, start, take, "", 0, &caret);
-			}
+		}
+		used += buffer_copy(t->buf, start, end - start, changed + used);
+		if (line < last) {
+			changed[used++] = '\n';
 		}
 	}
-	buffer_group_end(t->buf);
+	/* (The same length is the same text: there was nothing to add or take.) */
+	if (used != length) {
+		buffer_break(t->buf);
+		buffer_replace(t->buf, from_start, length, changed, used, &caret);
+		buffer_break(t->buf);
+	}
+	free(changed);
 	/* The lines are still selected, as whole lines. */
 	t->anchor = buffer_line_start(t->buf, first);
 	t->caret = buffer_line_end(t->buf, last);
@@ -504,6 +516,14 @@ bool edit_enter(struct text *t) {
 }
 
 static bool edit_enter_checked(struct text *t) {
+	/* It could not be read when last tried, which left none of what is known about it: tried again. */
+	if (t->fd < 0) {
+		text_remap(t);
+		if (t->fd < 0) {
+			core_redraw(); /* why it could not is in the notice */
+			return false;
+		}
+	}
 	if (t->hex) {
 		edit_notice(t, "This is not a text file: it cannot be edited here");
 		return false;
@@ -548,6 +568,7 @@ static bool edit_enter_checked(struct text *t) {
 	t->bom = bom;
 	t->disk_time = info.st_mtim;
 	t->disk_size = info.st_size;
+	t->disk_mode = info.st_mode & 0777;
 	t->states_done = 1;
 	for (size_t line = 0; line < buffer_lines(buf); line++) {
 		if (buffer_line_end(buf, line) - buffer_line_start(buf, line) > (size_t)line_max) {
@@ -595,22 +616,46 @@ void edit_recover(struct text *t) {
 	used = strlen(dir);
 	snprintf(dir + used, sizeof(dir) - used, "/recovered");
 	mkdir(dir, 0700);
-	snprintf(name, sizeof(name), "%s/%s.%lld", dir, path_base(t->path), (long long)time(NULL));
-	int fd = open(name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
-	if (fd >= 0) {
-		if (t->bom > 0 && write(fd, "\xef\xbb\xbf", 3) != 3) {
-			/* it is written as far as it goes */
+	/* The file's name may be as long as a name can be, and this adds to it: cut, at a character. */
+	const char *base = path_base(t->path);
+	size_t length = strlen(base);
+	if (length > 200) {
+		for (length = 200; length > 0 && ((unsigned char)base[length] & 0xc0) == 0x80; length--) {
 		}
-		bool ok = buffer_write(t->buf, fd);
-		close(fd);
-		say("recovered %s %s", name, ok ? "ok" : "failed");
 	}
+	long long now = (long long)time(NULL);
+	int fd = -1;
+	/* Two files of one name, from two folders, may end in the same second: the second is numbered. */
+	for (int n = 1; n <= 100; n++) {
+		char number[16] = "";
+		if (n > 1) {
+			snprintf(number, sizeof(number), "-%d", n);
+		}
+		snprintf(name, sizeof(name), "%s/%.*s.%lld%s", dir, (int)length, base, now, number);
+		fd = open(name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+		if (fd >= 0 || errno != EEXIST) {
+			break;
+		}
+	}
+	if (fd < 0) {
+		say("recovered %s failed: %s", name, strerror(errno));
+		return;
+	}
+	if (t->bom > 0 && write(fd, "\xef\xbb\xbf", 3) != 3) {
+		/* it is written as far as it goes */
+	}
+	bool ok = buffer_write(t->buf, fd);
+	close(fd);
+	say("recovered %s %s", name, ok ? "ok" : "failed");
 }
 
-static bool disk_changed(const struct text *t) {
+/* Is the file other than as it was read or last saved, or gone? */
+static bool disk_changed(struct text *t) {
 	struct stat now;
-	return stat(t->path, &now) == 0 && (now.st_size != t->disk_size ||
-		now.st_mtim.tv_sec != t->disk_time.tv_sec || now.st_mtim.tv_nsec != t->disk_time.tv_nsec);
+	bool there = stat(t->path, &now) == 0;
+	t->disk_gone = !there && errno == ENOENT;
+	return t->disk_gone || (there && (now.st_size != t->disk_size ||
+		now.st_mtim.tv_sec != t->disk_time.tv_sec || now.st_mtim.tv_nsec != t->disk_time.tv_nsec));
 }
 
 /* Writes the text as the file, whole or not at all (file.h); in place if the folder cannot be
@@ -626,7 +671,8 @@ static bool edit_save(struct text *t, bool force) {
 		target = strdup(t->path);
 	}
 	struct stat info;
-	if (target == NULL || stat(target, &info) != 0) {
+	bool there = target != NULL && stat(target, &info) == 0;
+	if (!there && (target == NULL || errno != ENOENT)) {
 		free(target);
 		edit_notice(t, "Cannot save: %s", strerror(errno));
 		return false;
@@ -637,6 +683,9 @@ static bool edit_save(struct text *t, bool force) {
 	if (!ok && (errno == EACCES || errno == EPERM || errno == EROFS)) {
 		fd = open(target, O_WRONLY | O_TRUNC | O_CLOEXEC);
 		in_place = ok = fd >= 0;
+	}
+	if (ok && !there && fchmod(fd, t->disk_mode) != 0) {
+		/* made again, but not with the mode it had */
 	}
 	ok = ok && (t->bom == 0 || write(fd, "\xef\xbb\xbf", 3) == 3) && buffer_write(t->buf, fd);
 	int saved_errno = errno;
@@ -656,6 +705,7 @@ static bool edit_save(struct text *t, bool force) {
 		if (stat(target, &now) == 0) {
 			t->disk_time = now.st_mtim;
 			t->disk_size = now.st_size;
+			t->disk_mode = now.st_mode & 0777;
 		}
 		buffer_saved(t->buf);
 		core_modified(false);
@@ -760,7 +810,8 @@ void edit_status(const struct text *t, char *out, size_t size) {
 		return;
 	}
 	if (t->confirm == CONFIRM_OVERWRITE) {
-		snprintf(out, size, "The file has changed on disk.   Y: overwrite it   N: do not");
+		snprintf(out, size, t->disk_gone ? "The file is gone.   Y: write it again   N: do not" :
+			"The file has changed on disk.   Y: overwrite it   N: do not");
 		return;
 	}
 	if (t->notice[0] != '\0') {
@@ -848,6 +899,10 @@ static size_t offset_at(struct text *t, int x, int y) {
 	int rows = MAX(1, t->rows), row = MIN(MAX((y - t->area_top) / MAX(1, t->line_h), 0), rows - 1);
 	size_t line = t->top, total = buffer_lines(t->buf);
 	int sub = t->sub, part = 0;
+	if (line >= total) {
+		line = total - 1; /* the text has got shorter and not been drawn since */
+		sub = 0;
+	}
 	for (;;) {
 		int here = text_line_rows(t, line);
 		if (sub + row < here) {
@@ -863,7 +918,9 @@ static size_t offset_at(struct text *t, int x, int y) {
 	}
 	const char *s;
 	size_t n;
-	text_line_get(t, line, &s, &n);
+	if (!text_line_get(t, line, &s, &n)) {
+		return buffer_length(t->buf);
+	}
 	int px = ui_px(x);
 	long across = px <= t->origin_x_px ? 0 : ((long)(px - t->origin_x_px) * 64 + t->cell64 / 2) / MAX(1, t->cell64);
 	int rows_of_line = text_wrap_layout(t, s, n);

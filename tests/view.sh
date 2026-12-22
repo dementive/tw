@@ -140,6 +140,31 @@ if grep -q 'Sanitizer\|runtime error' "$run_dir/pic.log"; then
 	fail "sanitizer report in tw-view on pictures"
 fi
 
+# Pictures too large to be held all at once: those read ahead do not push each other out,
+# to be read again, for as long as the viewer is open. A GIF's screen may be far larger
+# than what is drawn on it: 5200 x 5200 is 103 MB read, so not four in the 384 MB kept.
+if case " $TW_VIEW_FORMATS " in *" -DHAVE_GIF "*) true ;; *) false ;; esac; then
+	big=$run_dir/big-pics
+	mkdir -p "$big"
+	for n in 1 2 3 4; do
+		printf 'GIF89a\120\024\120\024\200\000\000\000\000\000\377\377\377,\000\000\000\000\001\000\001\000\000\002\002D\001\000;' >"$big/g$n.gif"
+	done
+	view big "$big/g1.gif"
+	expect_said big "picture g1.gif 5200x5200 GIF" "a large picture to be shown"
+	wait_until "all four to be read" sh -c "[ \"\$(grep -c '^decoding ' '$run_dir/big.log')\" -ge 4 ]"
+	sleep 2
+	read_times=$(grep -c '^decoding ' "$run_dir/big.log")
+	[ "$read_times" -eq 4 ] || fail "large pictures were read $read_times times over for four"
+	# Going on, the next is there, and what is now ahead is read again.
+	press Right
+	expect_said big "picture g2.gif 5200x5200 GIF" "Right to the next large picture"
+	wait_until "what is ahead to be read again" sh -c "[ \"\$(grep -c '^decoding ' '$run_dir/big.log')\" -ge 5 ]"
+	press Escape
+	wait "$view_pid" || fail "tw-view did not end cleanly after large pictures"
+	! grep -q 'Sanitizer\|runtime error' "$run_dir/big.log" || fail "sanitizer report on large pictures"
+	rm -r "$big"
+fi
+
 # The formats whose libraries are modules of their own: tw-view links none of
 # them, and one that will not load (a library renamed by an update) says so and
 # costs that format alone.
@@ -274,6 +299,22 @@ if command -v ffmpeg >/dev/null 2>&1 && case " $TW_VIEW_FORMATS " in *" -DHAVE_M
 	press Escape
 	wait "$view_pid" || fail "tw-view did not end on Escape after a playlist"
 	rm "$vids/list.mp4"
+	# Sound alone: the position moves on many times a second, what is shown of it about once.
+	ffmpeg -v error -y -f lavfi -i anullsrc=r=8000:cl=mono -t 600 "$vids/long.flac" ||
+		fail "ffmpeg could not make a sound file"
+	export TW_VIEW_AO=null # plays in real time, to nowhere
+	view music "$vids/long.flac"
+	unset TW_VIEW_AO
+	expect_said music "video loaded long.flac" "the music to load"
+	sleep 0.5
+	before=$(grep -c '^draw ' "$run_dir/music.log")
+	sleep 2
+	wait_until "the time to move on" sh -c "[ \"\$(grep -c '^draw ' '$run_dir/music.log')\" -gt $before ]"
+	draws=$(($(grep -c '^draw ' "$run_dir/music.log") - before))
+	[ "$draws" -le 15 ] || fail "tw-view drew $draws times in two seconds of music"
+	press Escape
+	wait "$view_pid" || fail "tw-view did not end on Escape after music"
+	rm "$vids/long.flac"
 	view video "$vids/clip.mp4"
 	expect_said video "show $vids/clip.mp4 video" "the clip to be shown by the video renderer"
 	expect_said video "video loaded clip.mp4" "the clip to load"

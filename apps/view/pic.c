@@ -81,6 +81,9 @@ struct slot {
 
 static struct slot slots[slots_max];
 static unsigned long clock_tick;
+/* What was read ahead did not all fit, and no more is until another picture is
+ * asked for: reading one again would only push another out, for ever. */
+static bool crowded;
 
 /* --- The child ------------------------------------------------------------------------------------- */
 
@@ -214,11 +217,13 @@ static struct slot *slot_start(const char *path, const struct slot *keep) {
 	}
 	*slot = (struct slot){.path = strdup(path), .mtime = info.st_mtime, .size = info.st_size, .state = SLOT_LOADING,
 		.pid = pid, .socket = socket, .used = ++clock_tick};
+	say("decoding %s", path_base(path));
 	core_watch(socket, ready);
 	return slot;
 }
 
 static struct slot *current_slot(void);
+static int wanted(const char *path);
 static void picture_ready(struct slot *slot);
 
 /* A child has said something, or gone. */
@@ -270,18 +275,26 @@ static void ready(void) {
 		if (fd >= 0) {
 			close(fd);
 		}
-		/* Room for what is held: the oldest of the others goes. */
+		/* Room for what is held, never the one shown: what has been gone past
+		 * goes first, the oldest first, then what was read ahead, the furthest
+		 * first, which may be the one just read. */
 		while (held_bytes() > image_cache_bytes) {
 			struct slot *victim = NULL;
+			int least = 0;
 			for (int k = 0; k < slots_max; k++) {
-				if (slots[k].state == SLOT_READY && slots + k != slot && slots + k != current_slot() &&
-						(victim == NULL || slots[k].used < victim->used)) {
+				if (slots[k].state != SLOT_READY || slots + k == current_slot()) {
+					continue;
+				}
+				int want = wanted(slots[k].path);
+				if (victim == NULL || want < least || (want == least && slots[k].used < victim->used)) {
 					victim = &slots[k];
+					least = want;
 				}
 			}
 			if (victim == NULL) {
 				break;
 			}
+			crowded = crowded || least > 0;
 			slot_free(victim);
 		}
 		picture_ready(slot);
@@ -380,29 +393,33 @@ static int score(const char *path, const char *mime, const unsigned char *head, 
 	return decode_supported(path) ? 100 : 0;
 }
 
-/* Read ahead of being looked at: those the arrow keys come to next. */
+/* Read ahead of being looked at: those the arrow keys come to next, the soonest first. */
 static const long ahead[] = {1, -1, 2};
+
+/* How much a picture read ahead is wanted: the sooner come to, the more; 0 if it is not one. */
+static int wanted(const char *path) {
+	int count = (int)(sizeof(ahead) / sizeof(ahead[0]));
+	for (int k = 0; k < count; k++) {
+		const char *next = core_path_at(ahead[k]);
+		if (next != NULL && strcmp(path, next) == 0) {
+			return count - k;
+		}
+	}
+	return 0;
+}
 
 /* Gives up decoding what has been gone past: only the one now shown and those
  * read ahead of it are worth finishing, and there is room for no more. */
 static void abandon_passed(const char *now) {
 	for (int i = 0; i < slots_max; i++) {
-		if (slots[i].state != SLOT_LOADING || strcmp(slots[i].path, now) == 0) {
-			continue;
-		}
-		bool wanted = false;
-		for (size_t k = 0; k < sizeof(ahead) / sizeof(ahead[0]); k++) {
-			const char *path = core_path_at(ahead[k]);
-			wanted = wanted || (path != NULL && strcmp(slots[i].path, path) == 0);
-		}
-		if (!wanted) {
+		if (slots[i].state == SLOT_LOADING && strcmp(slots[i].path, now) != 0 && wanted(slots[i].path) == 0) {
 			slot_free(&slots[i]);
 		}
 	}
 }
 
 static void preload_neighbours(void) {
-	for (size_t i = 0; i < sizeof(ahead) / sizeof(ahead[0]) && decoding_count() < decoding_max; i++) {
+	for (size_t i = 0; !crowded && i < sizeof(ahead) / sizeof(ahead[0]) && decoding_count() < decoding_max; i++) {
 		const char *path = core_path_at(ahead[i]), *now = core_path_at(0);
 		struct stat info;
 		/* (In a folder of two, one of them is the one shown, which is not
@@ -451,6 +468,7 @@ static void *pic_open(const char *path, char *error, size_t error_length) {
 	p->path = strdup(path);
 	p->fit = true;
 	p->zoom = 1;
+	crowded = false;
 	abandon_passed(path);
 	struct slot *slot = slot_find(path);
 	if (slot == NULL) {
@@ -504,7 +522,9 @@ static double fit_zoom(const struct pic *p) {
 	int w, h;
 	turned_size(p, &w, &h);
 	double fit = MIN((double)p->area_width / w, (double)p->area_height / h);
-	return MIN(fit, 1.0); /* a small picture is not blown up to fill the window */
+	/* A small picture is not blown up to fill the window. A window with no room yet, or too low
+	 * for any, gives no size to fit to: and a zoom of nothing must not be kept. */
+	return fit > 0 ? MIN(fit, 1.0) : 1.0;
 }
 
 static double zoom_now(const struct pic *p) {
@@ -733,6 +753,9 @@ static bool pic_key(void *state, xkb_keysym_t sym, const char *text, unsigned mo
 	case XKB_KEY_f: {
 		int w, h;
 		turned_size(p, &w, &h);
+		if (p->area_width <= 0 || p->area_height <= 0) {
+			break; /* nothing to fill */
+		}
 		p->fit = true;
 		unfit(p);
 		p->zoom = MAX((double)p->area_width / w, (double)p->area_height / h);

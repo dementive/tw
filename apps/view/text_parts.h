@@ -111,6 +111,8 @@ struct text {
 	int indent_width;
 	struct timespec disk_time;   /* the file as it was when read or last saved */
 	off_t disk_size;
+	mode_t disk_mode;            /* for making it again, should it be gone */
+	bool disk_gone;              /* asked whether to write over it: it is not there */
 	char notice[160];            /* what went wrong or right, in the status line until the next key */
 	enum confirm confirm;
 	bool leave_quits;            /* after the question, the viewer ends rather than shows the file again */

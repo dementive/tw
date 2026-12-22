@@ -356,7 +356,6 @@ void edit_replace_all(struct text *t) {
 	if (length == 0) {
 		return;
 	}
-	/* The places, then the last first, so that the earlier ones stay where they were. */
 	size_t *places = NULL, room = 0;
 	while (buffer_find(t->buf, t->needle, from, false, fold, &at)) {
 		if (count == room) {
@@ -370,18 +369,28 @@ void edit_replace_all(struct text *t) {
 		places[count++] = at;
 		from = at + length;
 	}
-	buffer_group_begin(t->buf);
-	size_t caret = t->caret, first = SIZE_MAX;
-	for (size_t i = count; i-- > 0;) {
-		if (buffer_replace(t->buf, places[i], length, t->replacement, with, &caret)) {
-			first = places[i];
+	/* From the first match to the end of the last is put in the text once, with each replaced:
+	 * one change moves what follows it once, a change for each would do so every time. */
+	if (count > 0) {
+		size_t start = places[0], end = places[count - 1] + length, used = 0, copied = start, caret;
+		char *changed = malloc(end - start - count * length + count * with + 1);
+		for (size_t i = 0; changed != NULL && i < count; i++) {
+			used += buffer_copy(t->buf, copied, places[i] - copied, changed + used);
+			memcpy(changed + used, t->replacement, with);
+			used += with;
+			copied = places[i] + length;
 		}
-	}
-	buffer_group_end(t->buf);
-	free(places);
-	if (first != SIZE_MAX) {
-		t->caret = t->anchor = MIN(caret, buffer_length(t->buf));
-		edit_changed(t, first);
+		buffer_break(t->buf);
+		bool done = changed != NULL && buffer_replace(t->buf, start, end - start, changed, used, &caret);
+		buffer_break(t->buf);
+		free(changed);
+		free(places);
+		if (!done) {
+			edit_notice(t, "That cannot be put in the text");
+			return;
+		}
+		t->caret = t->anchor = start + with; /* after the first */
+		edit_changed(t, start);
 		edit_reveal(t);
 	}
 	edit_notice(t, count == 0 ? "Not found" : count == 1 ? "Replaced 1 match" : "Replaced %zu matches", count);

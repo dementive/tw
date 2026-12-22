@@ -6,6 +6,7 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <linux/input-event-codes.h>
 #include <math.h>
 #include <poll.h>
 #include <stdio.h>
@@ -1733,25 +1734,31 @@ static uint32_t viewer_hears(int socket) {
 	return message.type;
 }
 
-/* A view lower than the status line at its bottom has no room for a model, which is not drawn past its end. */
-static void low_view(const char *viewer) {
-	char root[] = "/tmp/tw-view-low.XXXXXX";
-	if (mkdtemp(root) == NULL) {
-		failures++;
-		return;
-	}
-	static const char triangle[] = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
-	write_file(root, "t.obj", triangle, strlen(triangle));
-	char path[600];
-	snprintf(path, sizeof(path), "%s/t.obj", root);
+/* A viewer run as the file manager runs one, over a socketpair, on one file in a folder of its own. */
+struct viewer {
+	pid_t pid;
+	int socket, log;
+	char root[32], path[600];
+	char said[4096];
+	size_t used;
+};
+
+static bool viewer_start(struct viewer *v, const char *viewer, const char *name, const void *data, size_t size) {
+	*v = (struct viewer){.root = "/tmp/tw-view-run.XXXXXX"};
 	int pair[2], log[2];
+	if (mkdtemp(v->root) == NULL) {
+		failures++;
+		return false;
+	}
+	write_file(v->root, name, data, size);
+	snprintf(v->path, sizeof(v->path), "%s/%s", v->root, name);
 	if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair) != 0 || pipe(log) != 0) {
 		failures++;
-		return;
+		return false;
 	}
-	pid_t pid = fork();
-	if (pid == 0) {
-		setenv("HOME", root, 1);
+	v->pid = fork();
+	if (v->pid == 0) {
+		setenv("HOME", v->root, 1);
 		close(pair[0]); /* first: 3 may be one of these */
 		close(log[0]);
 		dup2(log[1], 2);
@@ -1761,52 +1768,139 @@ static void low_view(const char *viewer) {
 	}
 	close(pair[1]);
 	close(log[1]);
-	struct vp_msg size = vp_make(VP_SIZE, 800, 10, 120, 0, 0), files = vp_make(VP_FILES, 1, 0, 0, 0, 0);
+	v->socket = pair[0];
+	v->log = log[0];
+	return true;
+}
+
+static void viewer_tell(struct viewer *v, enum vp_type type, int a, int b, int c, int d) {
+	struct vp_msg message = vp_make(type, a, b, c, d, 0);
+	CHECK(vp_send(v->socket, &message, NULL, 0));
+}
+
+static void viewer_open(struct viewer *v) {
+	struct vp_msg files = vp_make(VP_FILES, 1, 0, 0, 0, 0);
 	int list = memfd_create("files", MFD_CLOEXEC);
-	CHECK(list >= 0 && write(list, path, strlen(path) + 1) == (ssize_t)strlen(path) + 1);
-	CHECK(vp_send(pair[0], &size, NULL, 0) && vp_send(pair[0], &files, &list, 1));
+	CHECK(list >= 0 && write(list, v->path, strlen(v->path) + 1) == (ssize_t)strlen(v->path) + 1);
+	CHECK(vp_send(v->socket, &files, &list, 1));
 	close(list);
-	/* Until the model has been read. */
-	char said[4096] = "";
-	size_t used = 0;
-	bool read_it = false;
-	while (!read_it) {
-		struct pollfd fds[2] = {{log[0], POLLIN, 0}, {pair[0], POLLIN, 0}};
+}
+
+/* Waits until the viewer has said `what` with -d. */
+static bool viewer_said(struct viewer *v, const char *what) {
+	while (strstr(v->said, what) == NULL) {
+		struct pollfd fds[2] = {{v->log, POLLIN, 0}, {v->socket, POLLIN, 0}};
 		if (poll(fds, 2, 20000) <= 0) {
-			break;
+			return false;
 		}
 		if (fds[0].revents != 0) {
-			ssize_t got = read(log[0], said + used, sizeof(said) - 1 - used);
+			ssize_t got = read(v->log, v->said + v->used, sizeof(v->said) - 1 - v->used);
 			if (got <= 0) {
-				break;
+				return false;
 			}
-			used += (size_t)got;
-			said[used] = '\0';
-			read_it = strstr(said, "model t.obj 1 ") != NULL;
-		} else if (viewer_hears(pair[0]) == 0) {
-			break;
+			v->used += (size_t)got;
+			v->said[v->used] = '\0';
+		} else if (viewer_hears(v->socket) == 0) {
+			return false;
 		}
 	}
-	CHECK(read_it);
-	/* New pictures: the frame after them is of the model. */
-	CHECK(vp_send(pair[0], &size, NULL, 0));
+	return true;
+}
+
+/* New pictures of this size, and the frame after them. */
+static void viewer_frame(struct viewer *v, int width, int height) {
+	viewer_tell(v, VP_SIZE, width, height, 120, 0);
 	uint32_t heard;
-	while ((heard = viewer_hears(pair[0])) != 0 && heard != VP_BUFFERS) {
+	while ((heard = viewer_hears(v->socket)) != 0 && heard != VP_BUFFERS) {
 	}
-	while (heard != 0 && (heard = viewer_hears(pair[0])) != 0 && heard != VP_FRAME) {
+	while (heard != 0 && (heard = viewer_hears(v->socket)) != 0 && heard != VP_FRAME) {
 	}
 	CHECK(heard == VP_FRAME);
 	if (heard != VP_FRAME) {
-		kill(pid, SIGKILL);
+		kill(v->pid, SIGKILL);
 	}
+}
+
+/* Asked to end, it ends well. */
+static void viewer_end(struct viewer *v) {
 	struct vp_msg end = vp_make(VP_CLOSE, 0, 0, 0, 0, 0);
-	vp_send(pair[0], &end, NULL, 0);
+	vp_send(v->socket, &end, NULL, 0);
 	int status = 0;
-	CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
-	close(pair[0]);
-	close(log[0]);
-	unlink(path);
-	rmdir(root);
+	CHECK(waitpid(v->pid, &status, 0) == v->pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+	close(v->socket);
+	close(v->log);
+	unlink(v->path);
+	rmdir(v->root);
+}
+
+/* A view lower than the status line at its bottom has no room for a model, which is not drawn past its end. */
+static void low_view(const char *viewer) {
+	static const char triangle[] = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+	struct viewer v;
+	if (!viewer_start(&v, viewer, "t.obj", triangle, strlen(triangle))) {
+		return;
+	}
+	viewer_tell(&v, VP_SIZE, 800, 10, 120, 0);
+	viewer_open(&v);
+	CHECK(viewer_said(&v, "model t.obj 1 ")); /* until the model has been read */
+	viewer_frame(&v, 800, 10);
+	viewer_end(&v);
+}
+
+/* A picture moved or filled where there is no room for it (a view lower than its status line, or one
+ * not drawn yet) keeps no zoom of nothing, which it would then be drawn at. */
+static void roomless_picture(const char *viewer) {
+	struct viewer v;
+	if (viewer_start(&v, viewer, "a.png", fixture_png, sizeof(fixture_png))) {
+		viewer_tell(&v, VP_SIZE, 800, 10, 120, 0);
+		viewer_open(&v);
+		CHECK(viewer_said(&v, "picture a.png "));
+		viewer_tell(&v, VP_SCROLL, 10, 5, 8, 0); /* a finger moves it */
+		viewer_frame(&v, 800, 600);
+		viewer_end(&v);
+	}
+	if (viewer_start(&v, viewer, "a.png", fixture_png, sizeof(fixture_png))) {
+		viewer_open(&v);
+		CHECK(viewer_said(&v, "picture a.png "));
+		viewer_tell(&v, VP_KEY, 'f', 0, 0, 0);
+		viewer_frame(&v, 800, 600);
+		viewer_end(&v);
+	}
+}
+
+/* The text shrunk and not drawn since (no pictures were asked for, so nothing is drawn),
+ * its first line shown still the one far down: a click goes to a line that is there. */
+static void click_past_the_end(const char *viewer) {
+	char text[200];
+	size_t used = 0;
+	for (int i = 0; i < 40; i++) {
+		used += (size_t)snprintf(text + used, sizeof(text) - used, "%d\n", i);
+	}
+	struct viewer v;
+	if (!viewer_start(&v, viewer, "a.sh", text, used)) {
+		return;
+	}
+	viewer_open(&v);
+	enum { ctrl = 1 /* WIN_CTRL */, key_end = 0xff57 /* XKB_KEY_End */ };
+	viewer_tell(&v, VP_KEY, key_end, 0, 0, 0);
+	viewer_tell(&v, VP_KEY, 'e', 0, 0, 0);
+	viewer_tell(&v, VP_KEY, 'a', ctrl, 0, 0); /* everything, typed over */
+	struct vp_msg typed = vp_make(VP_KEY, 'x', 0, 0, 0, 0);
+	vp_text(&typed, "xy");
+	CHECK(vp_send(v.socket, &typed, NULL, 0));
+	viewer_tell(&v, VP_BUTTON, 0, 0, BTN_LEFT, 1); /* at the start of what is left */
+	viewer_tell(&v, VP_BUTTON, 0, 0, BTN_LEFT, 0);
+	vp_text(&typed, "z");
+	CHECK(vp_send(v.socket, &typed, NULL, 0));
+	viewer_tell(&v, VP_KEY, 's', ctrl, 0, 0);
+	CHECK(viewer_said(&v, "saved "));
+	char saved[16] = "";
+	FILE *file = fopen(v.path, "r");
+	CHECK(file != NULL && fread(saved, 1, sizeof(saved) - 1, file) == 3 && strcmp(saved, "zxy") == 0);
+	if (file != NULL) {
+		fclose(file);
+	}
+	viewer_end(&v);
 }
 
 int main(int argc, char **argv) {
@@ -1824,6 +1918,8 @@ int main(int argc, char **argv) {
 	drawings();
 	if (argc > 1) {
 		low_view(argv[1]);
+		roomless_picture(argv[1]);
+		click_past_the_end(argv[1]);
 	}
 	markdown();
 	markdown_limits();

@@ -38,6 +38,7 @@ struct video {
 	double target; /* where the last seek was asked to go; mpv reports where it landed */
 	bool looping;
 	bool scrubbing;
+	int drawn_second, drawn_along; /* what the controls last showed of the position */
 	char error[200];
 	long long click_time;
 };
@@ -53,6 +54,21 @@ static void wake_up(void *data) {
 	if (wake_fd >= 0 && write(wake_fd, &one, sizeof(one)) < 0) {
 		/* the loop is gone */
 	}
+}
+
+/* --- Where the position shows -------------------------------------------------------------------------- */
+
+/* Where the bar is, in logical pixels: from `left` to `right`. */
+static void bar_place(int width, int *left, int *right) {
+	*left = padding + 28;
+	*right = width - padding - 190;
+}
+
+/* How far along the bar the position is, in logical pixels. */
+static int bar_along(const struct video *v, int width) {
+	int left, right;
+	bar_place(width, &left, &right);
+	return v->duration > 0 ? (int)((right - left) * MIN(MAX(v->position / v->duration, 0.0), 1.0)) : 0;
 }
 
 /* --- Properties and events --------------------------------------------------------------------------- */
@@ -94,6 +110,11 @@ static void events_handle(struct video *v) {
 			}
 			if (strcmp(property->name, "time-pos") == 0 && property->format == MPV_FORMAT_DOUBLE) {
 				v->position = *(double *)property->data;
+				/* The time is shown in whole seconds and the bar in whole pixels: a position that
+				 * changes neither, as most of the many a second do, is nothing to draw. */
+				if ((int)v->position == v->drawn_second && bar_along(v, core_width()) == v->drawn_along) {
+					break;
+				}
 			} else if (strcmp(property->name, "duration") == 0 && property->format == MPV_FORMAT_DOUBLE) {
 				v->duration = *(double *)property->data;
 			} else if (strcmp(property->name, "pause") == 0 && property->format == MPV_FORMAT_FLAG) {
@@ -181,8 +202,12 @@ static void *video_open(const char *path, char *error, size_t error_length) {
 		mpv_set_option_string(v->mpv, "msg-level", "all=warn");
 	}
 	mpv_set_option_string(v->mpv, "hwdec", video_hwdec);
-	if (video_audio_output[0] != '\0') {
-		mpv_set_option_string(v->mpv, "ao", video_audio_output);
+	const char *output = getenv("TW_VIEW_AO"); /* for the tests, which have no sound card */
+	if (output == NULL) {
+		output = video_audio_output;
+	}
+	if (output[0] != '\0') {
+		mpv_set_option_string(v->mpv, "ao", output);
 	}
 	if (mpv_initialize(v->mpv) < 0) {
 		snprintf(error, error_length, "Cannot start the player");
@@ -244,12 +269,6 @@ static void time_text(double seconds, char *out, size_t length) {
 	}
 }
 
-/* Where the bar is, in logical pixels: from `left` to `right`. */
-static void bar_place(int width, int *left, int *right) {
-	*left = padding + 28;
-	*right = width - padding - 190;
-}
-
 static void video_draw(void *state, int width, int height) {
 	struct video *v = state;
 	int area_h = ui_px(height - status_height);
@@ -285,10 +304,11 @@ static void video_draw(void *state, int width, int height) {
 		24, colour_text);
 	int bar_y = top + status_height / 2 - 2;
 	ui_round(left, bar_y, right - left, 4, 2, colour_line, 255);
+	v->drawn_second = (int)v->position;
+	v->drawn_along = bar_along(v, width);
 	if (v->duration > 0) {
-		double ratio = MIN(MAX(v->position / v->duration, 0.0), 1.0);
-		ui_round(left, bar_y, MAX(4, (int)((right - left) * ratio)), 4, 2, colour_accent, 255);
-		ui_round(left + (int)((right - left) * ratio) - 5, bar_y - 3, 10, 10, 5, 0xffffff, 255);
+		ui_round(left, bar_y, MAX(4, v->drawn_along), 4, 2, colour_accent, 255);
+		ui_round(left + v->drawn_along - 5, bar_y - 3, 10, 10, 5, 0xffffff, 255);
 	}
 	char now[32], total[32], text[96];
 	time_text(v->position, now, sizeof(now));

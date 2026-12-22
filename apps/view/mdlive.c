@@ -102,7 +102,7 @@ static size_t is_marker(const char *text, struct line line) {
  * one on its own line). */
 static bool closes_fence(const char *text, struct line line, size_t column, char mark, int length) {
 	line.start = skip_blanks(text, line, column);
-	char found;
+	char found = 0; /* (set whenever there is a fence, which the compiler cannot tell) */
 	int n = fence_of(text, line, &found);
 	return n >= length && found == mark && blank(text, (struct line){skip_blanks(text, line, 3) + (size_t)n, line.end});
 }

@@ -237,6 +237,55 @@ press ctrl+s y
 holds "$f" 'zcat dog cat\ncat\n'
 press Escape
 
+# Replaced as one change: matches side by side, at the start and at the end of the text,
+# replaced by nothing and by more; the caret is left after the first.
+printf 'aaaa\nxx aaa\naa' >"$f"
+edit
+press ctrl+h a a Return BackSpace Return ctrl+s
+holds "$f" '\nxx a\n'
+press ctrl+z ctrl+s
+holds "$f" 'aaaa\nxx aaa\naa'
+press ctrl+shift+z ctrl+s
+holds "$f" '\nxx a\n'
+press ctrl+z ctrl+h a a Return l o n g Return q ctrl+s
+holds "$f" 'longqlong\nxx longa\nlong'
+press ctrl+z ctrl+z ctrl+s
+holds "$f" 'aaaa\nxx aaa\naa'
+
+# Lines selected are moved in and out together, an empty one left alone, each as one step.
+press Escape Escape # forgets what was looked for, then leaves
+printf 'one\n\n\ttwo\n    three\n' >"$f"
+edit
+press ctrl+a Tab ctrl+s
+holds "$f" '    one\n\n    \ttwo\n        three\n'
+press ctrl+z ctrl+s
+holds "$f" 'one\n\n\ttwo\n    three\n'
+press ctrl+shift+z ctrl+s
+holds "$f" '    one\n\n    \ttwo\n        three\n'
+press ctrl+a shift+Tab ctrl+s
+holds "$f" 'one\n\n\ttwo\n    three\n'
+press shift+Tab ctrl+s
+holds "$f" 'one\n\ntwo\nthree\n'
+# (With nothing left to take out, nothing is changed: undo undoes the step before.)
+press shift+Tab ctrl+z ctrl+s
+holds "$f" 'one\n\n\ttwo\n    three\n'
+press Escape
+
+# A file taken away while it is edited (another program moved it) is asked about,
+# and written again with the mode it had.
+printf 'kept\n' >"$f"
+chmod 750 "$f"
+edit
+rm "$f"
+press x ctrl+s
+sleep 0.3
+[ ! -e "$f" ] || fail "a file that had gone was made again unasked"
+press y
+holds "$f" 'xkept\n'
+[ "$(stat -c %a "$f")" = 750 ] || fail "a file made again did not get the mode it had"
+chmod 644 "$f"
+press Escape
+
 # What the file had besides its text stays: CR LF line endings, no break at the end, its mode.
 printf 'a\r\nb' >"$f"
 chmod 640 "$f"
@@ -278,6 +327,26 @@ at=$(mark l)
 press e
 expect_after l "$at" "edit refused" "text that is not UTF-8 not to be edited"
 kill "$l_pid"
+
+# A file that could not be read when it was looked at (another program was putting a
+# new one in its place) and is there again: a double click reads it before editing.
+s=$dir/again.sh
+printf '# one\n' >"$s"
+view r "$s"
+rm "$s"
+at=$(mark r)
+press j
+expect_after r "$at" "reloaded" "the file to be found gone"
+printf '# two\n' >"$s"
+point r 100 40
+at=$(mark r)
+press click click
+expect_after r "$at" "edit on" "a double click to edit a file that is there again"
+press ctrl+Home x ctrl+s
+holds "$s" 'x# two\n'
+press Escape
+press q
+wait "$view_pid" || fail "tw-view ended with status $? after editing a file made again"
 
 # A double click on the text starts editing there.
 printf 'double click\n' >"$f"
@@ -468,6 +537,30 @@ for signal in TERM HUP; do
 	grep -q xyz "$home/state/tw-view/recovered/$signal".txt.* || fail "what was typed is not kept on SIG$signal"
 	holds "$dir/$signal.txt" 'text\n'
 done
+
+# What is kept has a name of its own: numbered if two of one name end in one second, and
+# cut if the file's is as long as a name may be.
+now=$(date +%s)
+i=0
+while [ "$i" -lt 60 ]; do
+	: >"$home/state/tw-view/recovered/same.txt.$((now + i))"
+	i=$((i + 1))
+done
+for name in "$dir/same.txt" "$long"; do
+	printf 'text\n' >"$name"
+	view named "$name"
+	at=$(mark named)
+	press e
+	expect_after named "$at" "edit on" "e to edit before the viewer is ended"
+	at=$(mark named)
+	press u v w
+	expect_after named "$at" "draw 640x720" "the typing to be shown"
+	sleep 0.3
+	kill -TERM "$view_pid"
+	wait "$view_pid" || fail "tw-view ended with status $? on SIGTERM"
+done
+grep -q uvw "$home"/state/tw-view/recovered/same.txt.*-2 || fail "a second file of one name was not kept"
+grep -q uvw "$home/state/tw-view/recovered/$(printf '%0200d' 0)".* || fail "a file with a long name was not kept"
 
 # Should tw itself go with changes not saved, they are kept.
 printf 'text\n' >"$f"
