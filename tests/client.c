@@ -25,7 +25,8 @@
  *   token, activate, activate forged                    see the focus modes below
  *   x11 connected, x11 served, x11 closed               with --x11
  *   windows monitor <name> <shown>, windows window <id> <monitor> <workspace>
- *                      <flags> <app_id> | <title>, windows done    with
+ *                      <flags> <app_id> | <title>, windows place <id> <x>,<y>
+ *                      <w>x<h>, windows active <monitor>, windows done    with
  *                      TW_TEST_WINDOWS=list or steal in the environment: the
  *                      snapshot of tw_windows_v1, asked for as the client
  *                      starts. With steal it also asks, at once and at every
@@ -807,6 +808,18 @@ static void windows_window(void *data, struct tw_windows_v1 *proxy, uint32_t id,
 	}
 }
 
+static void windows_levels(void *data, struct tw_windows_v1 *proxy) {
+}
+
+static void windows_place(void *data, struct tw_windows_v1 *proxy, uint32_t id,
+		int32_t x, int32_t y, int32_t w, int32_t h) {
+	printf("windows place %u %d,%d %dx%d\n", id, x, y, w, h);
+}
+
+static void windows_active(void *data, struct tw_windows_v1 *proxy, const char *monitor) {
+	printf("windows active %s\n", monitor);
+}
+
 static void windows_done(void *data, struct tw_windows_v1 *proxy) {
 	say("windows done");
 }
@@ -815,6 +828,9 @@ static const struct tw_windows_v1_listener windows_listener = {
 	.monitor = windows_monitor,
 	.window = windows_window,
 	.done = windows_done,
+	.levels_changed = windows_levels,
+	.place = windows_place,
+	.active = windows_active,
 };
 
 /* Asks to go everywhere. Honoured only for a client that has the keyboard,
@@ -1341,7 +1357,7 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t n
 		tearing_manager = wl_registry_bind(registry, name,
 			&wp_tearing_control_manager_v1_interface, 1);
 	} else if (strcmp(interface, tw_windows_v1_interface.name) == 0 && getenv("TW_TEST_WINDOWS") != NULL) {
-		windows_proxy = wl_registry_bind(registry, name, &tw_windows_v1_interface, 1);
+		windows_proxy = wl_registry_bind(registry, name, &tw_windows_v1_interface, 3);
 		tw_windows_v1_add_listener(windows_proxy, &windows_listener, NULL);
 		windows_steal = strcmp(getenv("TW_TEST_WINDOWS"), "steal") == 0;
 	} else if (strcmp(interface, wl_data_device_manager_interface.name) == 0 && version >= 3) {

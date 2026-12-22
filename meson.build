@@ -153,6 +153,8 @@ protocols = {
 	'xdg-foreign-unstable-v2': wl_protocol_dir / 'unstable/xdg-foreign/xdg-foreign-unstable-v2.xml',
 	'content-type-v1': wl_protocol_dir / 'staging/content-type/content-type-v1.xml',
 	'tearing-control-v1': wl_protocol_dir / 'staging/tearing-control/tearing-control-v1.xml',
+	'ext-data-control-v1': wl_protocol_dir / 'staging/ext-data-control/ext-data-control-v1.xml',
+	'single-pixel-buffer-v1': wl_protocol_dir / 'staging/single-pixel-buffer/single-pixel-buffer-v1.xml',
 	'ext-foreign-toplevel-list-v1': wl_protocol_dir / 'staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml',
 	'ext-image-capture-source-v1': wl_protocol_dir / 'staging/ext-image-capture-source/ext-image-capture-source-v1.xml',
 	'ext-image-copy-capture-v1': wl_protocol_dir / 'staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml',
@@ -161,7 +163,7 @@ protocols = {
 	'wlr-data-control-unstable-v1': 'protocols/wlr-data-control-unstable-v1.xml',
 	'wlr-virtual-pointer-unstable-v1': 'protocols/wlr-virtual-pointer-unstable-v1.xml',
 	'wlr-output-management-unstable-v1': 'protocols/wlr-output-management-unstable-v1.xml',
-	# tw's own: the windows and workspaces, for tw-control's list.
+	# tw's own: the windows and workspaces, for tw-control's list and tw-shot.
 	'tw-windows-v1': 'protocols/tw-windows-v1.xml',
 }
 server_header = {}
@@ -364,6 +366,44 @@ tw_light = executable(
 	install: true,
 )
 
+# tw-shot: pictures of the screen, for the Print key. Draws no text.
+tw_shot = executable(
+	'tw-shot',
+	'apps/shot/shot.c',
+	'apps/shot/grab.c',
+	'apps/shot/copy.c',
+	'apps/shot/pick.c',
+	'apps/shot/encode.c',
+	'apps/common/file.c',
+	'apps/common/keys.c',
+	'apps/common/once.c',
+	'apps/common/path.c',
+	'apps/common/say.c',
+	'apps/common/seat.c',
+	client_header['tw-windows-v1'],
+	protocol_code['tw-windows-v1'],
+	client_header['wlr-layer-shell-unstable-v1'],
+	protocol_code['wlr-layer-shell-unstable-v1'],
+	protocol_code['xdg-shell'],
+	client_header['viewporter'],
+	protocol_code['viewporter'],
+	client_header['single-pixel-buffer-v1'],
+	protocol_code['single-pixel-buffer-v1'],
+	client_header['cursor-shape-v1'],
+	protocol_code['cursor-shape-v1'],
+	protocol_code['tablet-v2'],
+	client_header['ext-image-capture-source-v1'],
+	protocol_code['ext-image-capture-source-v1'],
+	protocol_code['ext-foreign-toplevel-list-v1'],
+	client_header['ext-image-copy-capture-v1'],
+	protocol_code['ext-image-copy-capture-v1'],
+	client_header['ext-data-control-v1'],
+	protocol_code['ext-data-control-v1'],
+	include_directories: 'apps/common',
+	dependencies: [wayland_client, xkbcommon, libpng],
+	install: true,
+)
+
 apps_draw = fontconfig.found() and freetype.found()
 build_notify = apps_draw and not get_option('notify').disabled()
 app_protocols = [
@@ -469,6 +509,7 @@ if apps_draw
 		'apps/common/seat.c',
 		'apps/common/surface.c',
 		'apps/launch/launch.c',
+		'apps/common/once.c',
 		'apps/common/box.c',
 		'apps/common/draw.c',
 		app_protocols,
@@ -506,6 +547,7 @@ if apps_draw
 		'apps/common/seat.c',
 		'apps/common/surface.c',
 		'apps/control/control.c',
+		'apps/common/once.c',
 		'apps/control/parse.c',
 		'apps/light/light.c',
 		'apps/light/set.c',
@@ -806,6 +848,19 @@ if apps_draw
 	))
 endif
 
+# tw-shot: what is taken of a screen, its pixels, the PNG made of them; and,
+# for tests/shot.sh, what is in a PNG.
+shot_test = executable(
+	'shot-test',
+	'tests/shot_test.c',
+	'apps/shot/pick.c',
+	'apps/shot/encode.c',
+	'apps/common/path.c',
+	include_directories: ['apps/common', 'apps/shot'],
+	dependencies: libpng,
+)
+test('shot-parts', shot_test)
+
 # The text buffer of the viewer's editor: edits, undo, lines, line endings.
 test('buffer', executable(
 	'buffer-test',
@@ -1017,6 +1072,8 @@ headless_tests = {
 	# setting the screens from a program, and tw-monitors
 	'monitors': [tw, test_client, test_keys, tw_monitors, test_capture],
 	# tw-control against stand-ins for what it runs
+	# tw-shot: the screen, a window, a part of the screen, saved and copied
+	'shot': [tw, test_client, test_keys, tw_shot, shot_test, test_clip, tw_monitors],
 	'control': [tw, test_client, test_keys, tw_control, test_radios, tw_light],
 	# the volume keys and tw-control's sound rows against the PipeWire and
 	# WirePlumber installed, with made-up devices; skipped where there are none

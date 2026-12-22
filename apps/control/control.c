@@ -48,6 +48,7 @@
 #include "set.h"
 #include "draw.h"
 #include "proc.h"
+#include "once.h"
 #include "say.h"
 #include "tw-windows-v1-client-protocol.h"
 
@@ -2000,7 +2001,7 @@ int main(int argc, char *argv[]) {
 			return 2;
 		}
 	}
-	if (!box_only_one("tw-control")) {
+	if (!only_one("tw-control")) {
 		return 0;
 	}
 	proc_at_once(8); /* none of them is heavy, and one that hangs holds its place */

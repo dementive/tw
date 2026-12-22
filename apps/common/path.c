@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -68,4 +69,31 @@ char *path_clean(const char *path) {
 	clean[used] = '\0';
 	free(whole);
 	return clean;
+}
+
+char *path_user_dir(const char *line, const char *key, const char *home) {
+	size_t length = strlen(key);
+	if (strncmp(line, key, length) != 0 || line[length] != '=') {
+		return NULL;
+	}
+	const char *value = line + length + 1;
+	const char *end = value + strcspn(value, "\r\n");
+	if (*value == '"') {
+		value++;
+		end = value + strcspn(value, "\"\r\n");
+	}
+	bool rooted = *value == '/';
+	bool in_home = strncmp(value, "$HOME", 5) == 0 && (value[5] == '/' || value + 5 == end);
+	if (in_home) {
+		value += 5;
+	}
+	while (end > value && end[-1] == '/') {
+		end--;
+	}
+	char *path = NULL;
+	if ((!in_home && !rooted) || asprintf(&path, "%s%.*s", in_home ? home : "",
+			(int)(end - value), value) < 0) {
+		return NULL;
+	}
+	return path;
 }

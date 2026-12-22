@@ -41,6 +41,7 @@
 #include "config.h"
 #include "draw.h"
 #include "proc.h"
+#include "once.h"
 #include "say.h"
 
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
@@ -840,7 +841,7 @@ int main(int argc, char *argv[]) {
 	if (dmenu) {
 		lines_read();
 	} else {
-		if (!box_only_one("tw-launch")) {
+		if (!only_one("tw-launch")) {
 			return 0;
 		}
 		entries_read();

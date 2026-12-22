@@ -88,18 +88,7 @@ static void special_load(void) {
 	size_t room = 0;
 	while (in != NULL && getline(&line, &room, in) > 0) {
 		for (size_t k = 0; k < LENGTH(kinds) && special_count < LENGTH(special); k++) {
-			size_t length = strlen(kinds[k].key);
-			if (strncmp(line, kinds[k].key, length) != 0 || line[length] != '=') {
-				continue;
-			}
-			char *value = line + length + 1;
-			value[strcspn(value, "\r\n")] = '\0';
-			if (value[0] == '"') {
-				value++;
-				value[strcspn(value, "\"")] = '\0';
-			}
-			char *path = strncmp(value, "$HOME", 5) == 0 ? path_join(home, value[5] == '/' ? value + 6 : value + 5) :
-				strdup(value);
+			char *path = path_user_dir(line, kinds[k].key, home);
 			if (path != NULL) {
 				special[special_count].path = path;
 				special[special_count++].icon = kinds[k].icon;

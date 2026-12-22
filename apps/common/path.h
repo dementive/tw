@@ -18,5 +18,9 @@ char *path_join(const char *folder, const char *name);
  * string; links in it are left as they are, so ".." after one leads back to
  * the folder that holds it. */
 char *path_clean(const char *path);
+/* The folder a line of ~/.config/user-dirs.dirs names, if it is the one for
+ * `key` (XDG_PICTURES_DIR="$HOME/Pictures"), in a new string; NULL if it is
+ * not, or names none. */
+char *path_user_dir(const char *line, const char *key, const char *home);
 
 #endif

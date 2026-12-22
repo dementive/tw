@@ -13,6 +13,7 @@ static struct wp_cursor_shape_manager_v1 *cursor_shapes;
 static struct wp_cursor_shape_device_v1 *cursor; /* the pointer's */
 static uint32_t serial;
 
+static struct wl_surface *over; /* may have been destroyed: only compared */
 static int pointer_x = -1, pointer_y = -1;
 static uint32_t enter_serial;
 static enum seat_cursor shape;
@@ -32,6 +33,10 @@ struct wl_seat *seat_get(void) {
 	return seat;
 }
 
+struct wl_surface *seat_surface(void) {
+	return over;
+}
+
 bool seat_has_keyboard(void) {
 	return keyboard != NULL;
 }
@@ -44,6 +49,7 @@ static void cursor_send(void) {
 		[SEAT_CURSOR_POINTER] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER,
 		[SEAT_CURSOR_TEXT] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_TEXT,
 		[SEAT_CURSOR_RESIZE_COLUMN] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_COL_RESIZE,
+		[SEAT_CURSOR_CROSSHAIR] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_CROSSHAIR,
 	};
 	if (pointer == NULL || enter_serial == 0 || shape_sent) {
 		return;
@@ -76,6 +82,7 @@ void seat_cursor(enum seat_cursor to) {
 static void pointer_enter(void *data, struct wl_pointer *from, uint32_t entered,
 		struct wl_surface *surface, wl_fixed_t x, wl_fixed_t y) {
 	enter_serial = entered;
+	over = surface;
 	shape_sent = false; /* the cursor is ours to set on entering */
 	pointer_x = wl_fixed_to_int(x);
 	pointer_y = wl_fixed_to_int(y);

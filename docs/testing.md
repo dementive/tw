@@ -50,6 +50,8 @@ tests run each script against a made-up machine: a directory standing in for
 | `layout` | `src/layout.c`: column widths, stacking, scrolling, the spring, the column slide's easing (ends, never goes back, ease-out), the spring under critical damping (passes its target once, settles, the same at any frame rate) and the rubber band's resistance, the overview's packing (cards in rows and centred at one zoom, the largest that fits; empty workspaces left out; no overlap or overflow, a card wider than the screen, the zoom clamp, edge-rounding mapping, the card under a point), the refresh-rate choice, what the power supplies call for (the cable moving, a low battery), the lid decisions, which connector is the laptop's own, an output rule naming a connector or a monitor by make, model and serial |
 | `control-parse` | `apps/control/parse.c`: `wpctl get-volume` and `wpctl status` as PipeWire 1.6.12 printed them (sinks told from sources, clients and Video's own sinks), and text that is neither refused |
 | `sound` | the volume keys and `tw-control`'s sound rows against the installed `wpctl`, PipeWire and WirePlumber: a pair of the test's own with made-up speakers, headphones and microphone, WirePlumber on its `policy` profile, which opens no sound card, and the test failing before it changes anything if other devices show; what each key sets and what its notification says, no louder than 100%, the rows, muting, the level and the default output changed from the box; skipped where those programs are not installed |
+| `shot-parts` | `apps/shot/`'s boxes, clicks and scales, pixel formats, the PNG read back pixel by pixel, and the line of `user-dirs.dirs` |
+| `shot` | `tw-shot` and its keys on two screens: the screen and the window with the focus, a part drawn either way and past the screen's edge, frozen while a window closes behind it, a click on a dialog and on a window, Return; by colour and size; each saved whole, two in a second both kept, the clipboard's bytes the file's, the notification; Escape, a right click, the key again and a folder that cannot be written, all saying and saving nothing; the user's own folder; a screen at scale 1.25 |
 | `light` | `apps/light/light.c` against made-up devices: which backlight and which keyboard light are taken, levels read, what `5%+`, `1-` and the like ask for (a coarse device still moving, a least level that going down stops at), wrong requests and devices that say no level refused |
 | `monitors-ids` | `apps/monitors/ids.c`: what a screen is called in the file kept: by make, model and serial, by connector without them, and two alike told apart by connector |
 | `hardening` | what the build did to the programs, not what it was asked: `tw`, `tw-lock` and `tw-view` position independent, with read-only relocations done at start (`-z relro -z now`) and no executable stack. A toolchain that drops one fails here |
@@ -223,6 +225,10 @@ must be empty.
 - **Real sound devices.** `sound` makes its own: what `wpctl status` lists
   for real cards, Bluetooth headsets and their profiles is only the recorded
   output in `control-parse`.
+- **Screenshots on a real screen.** The `shot` test passes with the GPU
+  drawing too (`tw_renderer=gles2`, by hand; the driver's own leaks fail a
+  sanitizer build), on headless screens. Not seen: a real monitor's formats,
+  how the shade looks, a fullscreen game taken.
 - **The mouse's speed.** A headless tw has no libinput device, so nothing
   shows that the flat profile and the speed reach one.
 - **Real programs' dialogs and bells.** `dialogs` and `smoke` use the test

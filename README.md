@@ -67,7 +67,8 @@ keys do the same.
 | Mod+, / Mod+. | pull the window on the right into this column / put this window into a column of its own |
 | Mod+Alt+L | lock |
 | Mod+Shift+P | screen off until the next input |
-| Print / Shift+Print | screenshot of the screen / of a region |
+| Print / Ctrl+Print | screenshot of the screen / of the focused window, saved in the pictures folder and copied |
+| Shift+Print | the same of what you choose while the screen stands still: drag for a part, click for a window, Enter for the whole screen, Escape or a right click for none |
 | Mod+Shift+E | quit |
 | Ctrl+Alt+F1 … F12 | text consoles |
 
@@ -118,6 +119,7 @@ Everything is compile-time: edit, `meson compile -C build-release`, install.
 | The monitors box: size, font, colours, the scales offered, how long a change waits to be kept | [apps/monitors/config.h](apps/monitors/config.h) |
 | The control box (Mod+Escape): size, colours, the clock, the steps, the commands it runs | [apps/control/config.h](apps/control/config.h) |
 | Notifications: font, size, colours, how long they stay | [apps/notify/config.h](apps/notify/config.h) |
+| Screenshots: the file's name, how hard it is compressed, the shade around what is chosen | [apps/shot/config.h](apps/shot/config.h) |
 | Whether Bluetooth is kept off, and the Thunderbolt rule | build options `-Dbluetooth`, `-Dthunderbolt` |
 | Programs to start with the session, without a rebuild | `~/.config/tw/autostart`, an executable script |
 

@@ -325,8 +325,6 @@ static const char control[] = "tw-control";
 static const char locker[] = "tw-lock";
 /* The scratchpad's terminal: the rule above sends app_id "scratch" there. */
 static const char scratch_terminal[] = "footclient -E -N -a scratch || foot -a scratch";
-static const char screenshot[] = "grim";
-static const char screenshot_region[] = "grim -g \"$(slurp)\"";
 
 /*
  * The volume, brightness and keyboard-light keys show the new level in a
@@ -341,6 +339,13 @@ static const char screenshot_region[] = "grim -g \"$(slurp)\"";
 	" --hint=string:x-canonical-private-synchronous:" tag " \"" text "\""
 #define VOLUME(device) "$(wpctl get-volume " device \
 	" | awk '{printf \"%d%%%s\", $2 * 100 + 0.5, $3 ? \", muted\" : \"\"}')"
+/* Pictures of the screen, saved in the pictures folder and copied: tw-shot is
+ * tw's own (apps/shot), and ends well only when it has taken one. */
+#define SHOT(what) "tw-shot " what SHOW("screenshot", "Screenshot saved and copied")
+static const char screenshot[] = SHOT("screen");
+static const char screenshot_window[] = SHOT("window");
+static const char screenshot_region[] = SHOT("region");
+
 /* tw-light is tw's own: it reads /sys and asks logind. */
 #define LEVEL(light) "$(tw-light " light ")"
 #define SPEAKERS "@DEFAULT_AUDIO_SINK@"
@@ -491,6 +496,7 @@ static const struct tw_binding bindings[] = {
 	{MOD | ALT,     XKB_KEY_l,          action_lock,                        {0}},
 	{MOD | SHIFT,   XKB_KEY_p,          action_blank,                       {0}},
 	{0,             XKB_KEY_Print,      action_spawn,                       {.s = screenshot}},
+	{CTRL,          XKB_KEY_Print,      action_spawn,                       {.s = screenshot_window}},
 	{SHIFT,         XKB_KEY_Print,      action_spawn,                       {.s = screenshot_region}},
 
 	/* Directions: I up, J left, K down, L right, or the arrow keys. */

@@ -12,6 +12,7 @@
 struct wl_keyboard;
 struct wl_registry;
 struct wl_seat;
+struct wl_surface;
 
 /* A cursor by name, which the compositor's theme draws, or none at all. */
 enum seat_cursor {
@@ -19,6 +20,7 @@ enum seat_cursor {
 	SEAT_CURSOR_POINTER, /* a hand */
 	SEAT_CURSOR_TEXT,
 	SEAT_CURSOR_RESIZE_COLUMN, /* between two columns */
+	SEAT_CURSOR_CROSSHAIR,
 	SEAT_CURSOR_NONE,
 };
 
@@ -46,6 +48,8 @@ bool seat_global(const struct seat_app *app, struct wl_registry *registry, uint3
 	const char *interface, uint32_t version);
 /* The seat, or NULL if the compositor has none that will do. */
 struct wl_seat *seat_get(void);
+/* The surface the pointer is on, or was last: for an app with several. */
+struct wl_surface *seat_surface(void);
 /* The keyboard has been asked for. */
 bool seat_has_keyboard(void);
 /* The cursor over the app's surfaces, from now on. */

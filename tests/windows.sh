@@ -43,6 +43,13 @@ expect_state alpha "$on" "the window on workspace 1 to be focused"
 peek seen
 expect_line seen "windows done" "the snapshot to come"
 wait_until "a monitor, the workspace it shows" grep -q '^windows monitor HEADLESS-1 1$' "$run_dir/seen.log"
+# Where each is, for those on screen, and the monitor with the focus. The one
+# asking is not on screen yet; the screen is 1280x720.
+alpha_id=$(grep '^windows window .* org.example.alpha ' "$run_dir/seen.log" | cut -d' ' -f3)
+grep -q "^windows place $alpha_id 0,0 640x720\$" "$run_dir/seen.log" ||
+	fail "alpha is not said to be in the left half: $(grep '^windows' "$run_dir/seen.log")"
+[ "$(grep -c '^windows place' "$run_dir/seen.log")" = 1 ] || fail "a window out of sight has a place"
+grep -qx "windows active HEADLESS-1" "$run_dir/seen.log" || fail "no monitor is said to have the focus"
 # Ids differ and are never reused; the order is workspace by workspace, the
 # strip before the dialogs, and what has the focus says so.
 window() { grep "^windows window [0-9]* HEADLESS-1 $1 " "$run_dir/seen.log"; }

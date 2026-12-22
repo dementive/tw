@@ -2138,7 +2138,7 @@ volume, the output sound plays through, the microphone, the screen's
 brightness, the battery, the power mode, the monitors box, and
 locking, logging out, restarting and powering off. Like the
 launcher it runs only while it is open and the key closes it again
-(`box_only_one()` in `box.c`). A row is left out when there is nothing
+(`only_one()` in `once.c`). A row is left out when there is nothing
 behind it: no battery, one sound output. It has no keyboard light: see
 [The built-in keyboard](#the-built-in-keyboard).
 
@@ -2156,7 +2156,9 @@ request is answered with a snapshot (a `monitor` event for each, a `window`
 event for each, `done`) built from `strip_each_window()`, the same walk that
 Mod+B uses, and nothing is kept for the client but its place in a list, for
 `levels_changed` (below): no listener per window, no event as a title
-changes. The box asks as it opens and each time the page is
+changes. From version 3 a window on screen is followed by a `place`, where it
+is in its monitor's pixels, and the snapshot names the monitor with the focus
+(`active`): `tw-shot` needs both. The box asks as it opens and each time the page is
 opened, so a window that opens while it is up shows the next time. `focus`
 and `show` are honoured only from the client that has the keyboard, and not
 while locked (`windows_may_go()`): the proof of a user's hand that
@@ -2236,6 +2238,40 @@ another program changes while the box is up is not followed.
 **The wheel** goes down a list. On the first page it changes what is under
 the pointer, as Left and Right do, but switches nothing on or off (Wi-Fi,
 Bluetooth, the microphone): a wheel passes over rows it does not mean.
+
+## Pictures of the screen: tw-shot
+
+Print runs `tw-shot screen`, Ctrl+Print `tw-shot window`, Shift+Print
+`tw-shot region` (`apps/shot/`). It runs for the moment that takes, links
+libpng and no font, and is tw's own because `grim` and `slurp` either saved a
+picture or copied it, and let the screen go on under the choice of a region.
+
+**Taking it** (`grab.c`). One frame of the screen through
+ext-image-copy-capture, in its own pixels and without the pointer, in
+whatever format the renderer reads fastest; `pick.c` turns each row into
+0xRRGGBB as the PNG is written, so there is never a second copy of a 4K
+picture. A window is cut out of the picture of its screen, where tw says it
+is (`place`), with whatever lies over it: capturing the window by itself
+gives it at scale 1, blurred on a scaled screen.
+
+**Choosing a part.** Every screen is taken first, and each picture is then
+shown on its own screen as an overlay layer surface: the buffer it was
+captured into, handed back. What is chosen is what was there when the key was
+pressed. The shade and the line around the choice are eight single-pixel
+buffers on subsurfaces that the compositor stretches, so a drag draws nothing
+and moves eight rectangles, once a frame at most; a mouse that rests wakes
+nobody. A drag stays on the screen it began on. A click, which is a drag
+shorter than `drag_threshold`, takes the window there, a dialog before what is
+behind it. The same key ends it (`once.c`).
+
+**Saving it.** The PNG is made in memory, put on the clipboard and written to
+the pictures folder (`user-dirs.dirs`, else `~/Pictures`), whole or not at
+all, under a name made with `O_EXCL` so that two in one second keep both. The
+copy is given through data-control, and `copy_leave()` waits until tw has
+read it: not only written to the pipe but taken out of it, since tw drops what
+it was still reading of a program that is gone. From then on tw keeps it
+([the clipboard](#the-clipboard)). The exit status is 0 only for a picture
+that was saved, and the key's command shows the notification on that.
 
 ## The screen's and the keyboard's light (tw-light)
 
@@ -2469,7 +2505,8 @@ stay up with a black screen and no keyboard, so the login ends and can be
 started again.
 
 The desktop portals are not the script's: `tw-portals.conf`, installed for
-xdg-desktop-portal, has screen capture and screenshots served by the wlr
+xdg-desktop-portal, has screen capture and screenshots (for programs that ask
+the portal for one, which takes `grim` and `slurp`) served by the wlr
 backend and everything else (file dialogs) by the GTK one.
 
 Nor is the power key. logind powers the machine off at a short press

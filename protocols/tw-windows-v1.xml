@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="tw_windows_v1">
   <!-- tw's own, not wlroots': what tw-control's list of windows and
-       workspaces needs, which ext-foreign-toplevel-list does not say (where a
+       workspaces, and tw-shot, need, which ext-foreign-toplevel-list does not say (where a
        window is) and wlr-foreign-toplevel-management cannot be asked to
        say. A snapshot on request: tw keeps nothing for a client between
        one request and the next. -->
-  <interface name="tw_windows_v1" version="2">
+  <interface name="tw_windows_v1" version="3">
     <description summary="the windows and workspaces, and going to one">
       A snapshot of every monitor, its workspaces and the windows on them,
       and requests to go to a window or a workspace. A request to go
@@ -23,7 +23,9 @@
         window event for each window on them, and then done. Monitors, and
         the windows of each, come in the order the user knows them: its
         workspaces from the first to the scratchpad, and on each the strip from
-        left to right and top to bottom, then its dialogs.
+        left to right and top to bottom, then its dialogs, the one in front
+        first. From version 3 a place event follows the window event of each
+        window that is on screen, and an active event comes before done.
       </description>
     </request>
 
@@ -74,6 +76,24 @@
         The command a key runs to change the volume, the microphone or a
         backlight has ended: whoever shows these should read them again.
       </description>
+    </event>
+
+    <event name="place" since="3">
+      <description summary="where a window is on its monitor">
+        For a window that is on screen, where it is in the monitor's own
+        pixels, from its top left corner, as a picture of the monitor has it.
+        It may reach past the monitor's edges.
+      </description>
+      <arg name="id" type="uint"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </event>
+
+    <event name="active" since="3">
+      <description summary="the monitor that has the focus"/>
+      <arg name="monitor" type="string"/>
     </event>
   </interface>
 </protocol>

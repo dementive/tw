@@ -1014,7 +1014,8 @@ static void handle_request_activate(struct wl_listener *listener, void *data) {
 /* --- tw_windows_v1 ------------------------------------------------------------ */
 
 /* The state of the world, said on request and kept nowhere: the windows
- * and workspaces tw-control lists, and the requests to go to one. */
+ * and workspaces tw-control lists and tw-shot takes pictures of, and the
+ * requests to go to one. */
 
 /* As much of a window's title or app_id as the list takes: a whole one can
  * fill more than a message holds, and whoever asked would be disconnected.
@@ -1032,6 +1033,27 @@ static const char *shortened(const char *text, char (*to)[256]) {
 	return *to;
 }
 
+/* Where a window on screen is, in the pixels of its monitor. */
+static void windows_send_place(struct wl_resource *resource, struct tw_window *window) {
+	const struct tw_output *output = window->workspace->desk->output;
+	struct wlr_box monitor;
+	wlr_output_layout_get_box(window->server->output_layout, output->wlr_output, &monitor);
+	if (!window->scene_tree->node.enabled || wlr_box_empty(&monitor)) {
+		return;
+	}
+	int x, y, width = window->width, height = window->height;
+	wlr_scene_node_coords(&window->scene_tree->node, &x, &y);
+	if (window->overviewed) {
+		width = window->overview_box.width;
+		height = window->overview_box.height;
+	}
+	double scale = output->wlr_output->scale;
+	int left = (int)lround((x - monitor.x) * scale), top = (int)lround((y - monitor.y) * scale);
+	tw_windows_v1_send_place(resource, window->id, left, top,
+		(int)lround((x - monitor.x + width) * scale) - left,
+		(int)lround((y - monitor.y + height) * scale) - top);
+}
+
 static void windows_send_window(struct tw_window *window, void *data) {
 	struct wl_resource *resource = data;
 	struct tw_workspace *workspace = window->workspace;
@@ -1044,6 +1066,9 @@ static void windows_send_window(struct tw_window *window, void *data) {
 		(uint32_t)workspace_index(workspace) + 1, flags,
 		shortened(window->xdg_toplevel->app_id, &app_id),
 		shortened(window->xdg_toplevel->title, &title));
+	if (wl_resource_get_version(resource) >= TW_WINDOWS_V1_PLACE_SINCE_VERSION) {
+		windows_send_place(resource, window);
+	}
 }
 
 static void windows_list(struct wl_client *client, struct wl_resource *resource) {
@@ -1061,6 +1086,10 @@ static void windows_list(struct wl_client *client, struct wl_resource *resource)
 		}
 	}
 	strip_each_window(server, windows_send_window, resource);
+	output = server->active->desk->output;
+	if (output != NULL && wl_resource_get_version(resource) >= TW_WINDOWS_V1_ACTIVE_SINCE_VERSION) {
+		tw_windows_v1_send_active(resource, output->wlr_output->name);
+	}
 	tw_windows_v1_send_done(resource);
 }
 
@@ -1320,7 +1349,7 @@ void window_init(struct tw_server *server) {
 	wl_signal_add(&server->activation->events.new_token, &server->new_token);
 
 	wl_list_init(&server->window_listers);
-	server->windows = wl_global_create(server->display, &tw_windows_v1_interface, 2, server,
+	server->windows = wl_global_create(server->display, &tw_windows_v1_interface, 3, server,
 		windows_bind);
 	wl_list_init(&server->captured);
 	server->toplevel_list = wlr_ext_foreign_toplevel_list_v1_create(server->display, 1);
