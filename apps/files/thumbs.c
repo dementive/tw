@@ -391,6 +391,10 @@ struct request {
 };
 
 static struct request *pending;
+/* The mark that one could not be made could not be saved either (a full disk,
+ * a cache that is not writable), so it would be run again at every redraw:
+ * none is started until the folder is left. */
+static bool unmarked;
 
 static void request_free(struct request *request) {
 	free(request->name);
@@ -434,10 +438,10 @@ static void request_finish(enum proc_end end, const char *output, void *data) {
 	if (!ok) {
 		/* A mark that it cannot be done, a picture of one clear pixel. */
 		struct image *mark = image_new(1, 1);
-		if (mark != NULL) {
-			image_save(request->fail, mark, keys, values, 3);
-			image_free(mark);
+		if (mark == NULL || !image_save(request->fail, mark, keys, values, 3)) {
+			unmarked = true;
 		}
+		image_free(mark);
 	}
 	for (struct request **at = &pending; *at != NULL; at = &(*at)->next) {
 		if (*at == request) {
@@ -461,6 +465,13 @@ static struct image *lookup(const char *path, const char *mime, time_t mtime, of
 	char *root = cache_root();
 	char *uri = thumb_uri(path);
 	if (root == NULL || uri == NULL) {
+		free(root);
+		free(uri);
+		return NULL;
+	}
+	/* No thumbnails of thumbnails: each would be a new file that needs one. */
+	size_t root_length = strlen(root);
+	if (strncmp(path, root, root_length) == 0 && path[root_length] == '/') {
 		free(root);
 		free(uri);
 		return NULL;
@@ -509,7 +520,7 @@ static struct image *lookup(const char *path, const char *mime, time_t mtime, of
 			goto out;
 		}
 	}
-	if (!file_make_path(class_dir, 0700) || fail_dir == NULL || !file_make_path(fail_dir, 0700)) {
+	if (unmarked || !file_make_path(class_dir, 0700) || fail_dir == NULL || !file_make_path(fail_dir, 0700)) {
 		free(fail_dir);
 		free(fail);
 		goto out;
@@ -588,6 +599,7 @@ static void request_dropped(void *data) {
 }
 
 void thumbs_leave(void) {
+	unmarked = false;
 	proc_forget(request_finish, request_dropped);
 }
 
@@ -607,6 +619,7 @@ bool thumbs_busy(void) {
 
 void thumbs_close(void) {
 	thumbs_cancel();
+	unmarked = false;
 	for (size_t i = 0; i < thumbnailer_count; i++) {
 		free(thumbnailers[i].exec);
 		free(thumbnailers[i].try_exec);

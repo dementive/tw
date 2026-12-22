@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/input-event-codes.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,6 +39,7 @@ static uint32_t *listed;
 static size_t listed_count;
 static enum win_cursor viewer_cursor;   /* what the viewer asked the pointer to look like over it */
 static bool modified;                  /* the viewer is editing and has changes not saved */
+static unsigned held;                  /* buttons down that were pressed over the viewer, from BTN_LEFT up */
 
 bool quick_is_open(void) {
 	return child != 0;
@@ -98,6 +100,7 @@ void quick_close(void) {
 	list_drop();
 	sent_width = sent_height = 0;
 	modified = false;
+	held = 0;
 	viewer_cursor = WIN_CURSOR_DEFAULT;
 	title_restore();
 	win_inhibit(false);
@@ -388,16 +391,36 @@ void quick_key(xkb_keysym_t sym, const char *text, unsigned mods) {
 	vp_send(socket_fd, &message, NULL, 0);
 }
 
+static void button_send(int x, int y, unsigned button, bool pressed, unsigned mods) {
+	struct vp_msg message = vp_make(VP_BUTTON, x, y, (int)button, pressed, (int)mods);
+	vp_send(socket_fd, &message, NULL, 0);
+}
+
 void quick_button(int x, int y, unsigned button, bool pressed, unsigned mods) {
-	/* A release goes to the viewer from anywhere: what it was dragging is let go. */
-	if (socket_fd >= 0 && (!pressed || inside(x, y))) {
-		struct vp_msg message = vp_make(VP_BUTTON, x - view_area.x, y - view_area.y, (int)button, pressed, (int)mods);
-		vp_send(socket_fd, &message, NULL, 0);
+	/* A button pressed over the viewer is its own until it is let go,
+	 * wherever that is; no other release is. */
+	unsigned bit = button - BTN_LEFT < 32 ? 1u << (button - BTN_LEFT) : 0;
+	if (socket_fd >= 0 && (pressed ? inside(x, y) : (held & bit) != 0)) {
+		held = pressed ? held | bit : held & ~bit;
+		button_send(x - view_area.x, y - view_area.y, button, pressed, mods);
 	}
 }
 
+bool quick_held(void) {
+	return held != 0;
+}
+
+void quick_let_go(void) {
+	for (unsigned i = 0; i < 32; i++) {
+		if ((held & 1u << i) != 0 && socket_fd >= 0) {
+			button_send(-1, -1, BTN_LEFT + i, false, 0);
+		}
+	}
+	held = 0;
+}
+
 void quick_motion(int x, int y, unsigned mods) {
-	if (socket_fd >= 0 && inside(x, y)) {
+	if (socket_fd >= 0 && (held != 0 || inside(x, y))) {
 		win_cursor(viewer_cursor); /* over the viewer again: its pointer, not the one the pane had */
 		struct vp_msg message = vp_make(VP_MOTION, x - view_area.x, y - view_area.y, 0, 0, (int)mods);
 		vp_send(socket_fd, &message, NULL, 0);

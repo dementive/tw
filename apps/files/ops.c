@@ -196,13 +196,15 @@ static bool remove_moved(const char *path) {
 	chmod(path, 0700);
 	DIR *dir = opendir(path);
 	bool ok = dir != NULL;
-	for (struct dirent *item; dir != NULL && (item = readdir(dir)) != NULL;) {
+	struct dirent *item;
+	while (dir != NULL && (errno = 0, item = readdir(dir)) != NULL) {
 		if (strcmp(item->d_name, ".") != 0 && strcmp(item->d_name, "..") != 0) {
 			char *child = path_join(path, item->d_name);
 			ok = child != NULL && remove_moved(child) && ok;
 			free(child);
 		}
 	}
+	ok = ok && errno == 0; /* a folder not listed to its end is not all gone */
 	if (dir != NULL) {
 		closedir(dir);
 	}
@@ -271,7 +273,8 @@ static int resolve(const char *source, char **target, bool folder, bool *replaci
 		return 1;
 	}
 	if (!replace_all) {
-		tell('C', source, *target, folder ? "1" : "0");
+		/* One folder is merged into another; anything else is replaced. */
+		tell('C', source, *target, folder && S_ISDIR(info.st_mode) ? "1" : "0");
 		char line[32] = "";
 		size_t used = 0;
 		while (used + 1 < sizeof(line)) {
@@ -436,15 +439,26 @@ static bool copy_file(const char *source, const char *target, const struct stat 
 
 /* What is at `target`, which is to be replaced by `src`, is cleared away
  * unless it can be written over or filled in: a folder by a folder is merged,
- * a file by a file is replaced when the new one is renamed over it. */
+ * a file by a file is replaced when the new one is renamed over it. A folder
+ * is never removed for what is not one. */
 static bool replace_prepare(const char *source, const struct stat *src, const char *target, bool *merge) {
-	struct stat existing;
+	struct stat existing, pointed;
 	*merge = false;
 	if (lstat(target, &existing) != 0) {
 		return true;
 	}
-	/* A folder is not replaced by what is in it, which would go with it. */
-	if (S_ISDIR(existing.st_mode) && inside(source, &existing)) {
+	if (S_ISDIR(existing.st_mode) && !S_ISDIR(src->st_mode)) {
+		failed(source, EISDIR);
+		return false;
+	}
+	/* What goes to make room must not be the source or hold it (a folder by
+	 * what is in it, a link by itself), the source must not hold the target (a
+	 * file in a folder by that folder), nor be a link that leads to it, which
+	 * would be left leading to itself. */
+	if ((!S_ISREG(existing.st_mode) && inside(source, &existing)) ||
+			(S_ISDIR(src->st_mode) && inside(target, src)) ||
+			(S_ISLNK(src->st_mode) && stat(source, &pointed) == 0 && pointed.st_dev == existing.st_dev &&
+				pointed.st_ino == existing.st_ino)) {
 		failed(source, EINVAL);
 		return false;
 	}
@@ -455,7 +469,7 @@ static bool replace_prepare(const char *source, const struct stat *src, const ch
 	if (S_ISREG(src->st_mode) && S_ISREG(existing.st_mode)) {
 		return true;
 	}
-	if (!file_remove_tree(target)) {
+	if (unlink(target) != 0) {
 		failed(target, errno);
 		return false;
 	}
@@ -525,7 +539,16 @@ static bool copy_tree(const char *source, const char *target, bool merging, bool
 			failed(source, errno);
 			return false;
 		}
-		for (struct dirent *item; (item = readdir(dir)) != NULL && !stopped;) {
+		while (!stopped) {
+			errno = 0; /* what copying the one before left is not the listing's */
+			struct dirent *item = readdir(dir);
+			if (item == NULL) {
+				if (errno != 0) {
+					failed(source, errno);
+					ok = false; /* not all of it was seen: the source stays */
+				}
+				break;
+			}
 			if (strcmp(item->d_name, ".") == 0 || strcmp(item->d_name, "..") == 0) {
 				continue;
 			}
@@ -735,7 +758,9 @@ static void step_run(const struct step *step) {
 		step_create(step);
 		break;
 	case STEP_RMDIR:
-		if (rmdir(step->a) != 0) {
+		if (rmdir(step->a) == 0) {
+			did(STEP_RMDIR, step->a, NULL, NULL);
+		} else {
 			failed(step->a, errno);
 		}
 		break;
@@ -920,8 +945,10 @@ static struct step *inverse(const struct step *done, size_t count, size_t *out_c
 		case STEP_RESTORE:
 			undo[used++] = step_make(STEP_TRASH, step->a, NULL, NULL);
 			break;
-		case STEP_DELETE:
 		case STEP_RMDIR:
+			undo[used++] = step_make(STEP_MKDIR, step->a, NULL, NULL);
+			break;
+		case STEP_DELETE:
 		case STEP_EMPTY:
 		case STEP_PURGE:
 			break; /* nothing brings these back */

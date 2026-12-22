@@ -120,8 +120,23 @@ static void win_key_cb(xkb_keysym_t sym, const char *text, unsigned mods) {
 	core_key(sym, text, mods);
 }
 
+static unsigned held; /* buttons down, from BTN_LEFT up */
+
 static void win_button_cb(int x, int y, uint32_t button, bool pressed, unsigned mods) {
+	unsigned bit = button - BTN_LEFT < 32 ? 1u << (button - BTN_LEFT) : 0;
+	held = pressed ? held | bit : held & ~bit;
 	core_button(x, y, button, pressed, mods);
+}
+
+/* A button still down when the pointer is taken away is not heard of again,
+ * and what it was dragging would follow the pointer when that is back. */
+static void win_left_cb(void) {
+	for (unsigned i = 0; i < 32; i++) {
+		if ((held & 1u << i) != 0) {
+			core_button(-1, -1, BTN_LEFT + i, false, 0);
+		}
+	}
+	held = 0;
 }
 
 static void win_motion_cb(int x, int y, unsigned mods) {
@@ -142,6 +157,7 @@ static const struct win_app window_app = {
 	.key = win_key_cb,
 	.button = win_button_cb,
 	.motion = win_motion_cb,
+	.left = win_left_cb,
 	.scroll = win_scroll_cb,
 	.timer = core_timer_fired,
 	.closed = core_close,

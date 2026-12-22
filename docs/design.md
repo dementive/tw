@@ -1431,7 +1431,8 @@ Specification says: `index.theme`, the directory whose size is nearest,
 `rsvg-convert`**, a program of librsvg run in the background once for each
 icon and size, into a cache of PNGs
 (`~/.cache/tw-files/icons/<md5 of the file and size>.png`, drawn again when
-the SVG is newer) that every later start reads: no SVG code is in `tw-files`
+the SVG is newer; one that could not be drawn is not tried again, whether or
+not that could be saved there) that every later start reads: no SVG code is in `tw-files`
 and nothing is drawn twice. This is not the vendored nanosvg the plan named:
 Breeze's icons use `<use>` and CSS (`.ColorScheme-Text`, `currentColor`),
 which nanosvg does not read, so its folders would come out black and its
@@ -1452,7 +1453,11 @@ in), into a temporary name beside it; the picture it made is read and
 written again with `Thumb::URI`, `Thumb::MTime`, `Thumb::Size` and
 `Thumb::Mimetype` added, which most thumbnailers do not write, and renamed
 into place. One that fails (or takes over 30 s) leaves a mark in
-`fail/tw-files/`, so it is not run again for that file. They run three at a
+`fail/tw-files/`, so it is not run again for that file; where the mark cannot
+be saved either (a full disk, a cache that is not writable) none is started
+until the folder is left, or each redraw would start it again. A file in the
+thumbnail cache gets no thumbnail, as the standard says: each would be a new
+file that needs one, without end. They run three at a
 time (**Programs**, above), only for the entries drawn. An entry holds
 its thumbnail, scaled to the box, until it is more than a screen from
 view. A screenful either side of the window is asked for ahead too
@@ -1547,19 +1552,25 @@ on a filesystem without it): the job says so and the source stays. Where the
 filesystem can share the blocks (`FICLONE`) no bytes move, else
 `copy_file_range`. A name too long to add to gives way, in the temporary
 name, a "(copy 1)" and the trash. Mode and times come across; a folder merged
-into another asks about each name in it unless Replace All was chosen. A folder is never copied into itself, nor replaced by something
-inside it, which would go with it; both are told by device and inode, so a
-link on the way changes nothing. A move is a `rename`; across filesystems,
-and onto a folder that is there, it is a copy and then a delete of what was
-copied, and **what was skipped stays where it was**, with the folders that
-hold it. The copy is written out to its drive (`syncfs`) before anything is
+into another asks about each name in it unless Replace All was chosen.
+**A folder is never removed to make room**: a file or a link that meets one
+is refused (`EISDIR`, Keep Both still works), whatever was answered, as `cp`
+does. A folder is never copied into itself, nor replaced by something inside
+it, which would go with it, nor takes the place of a file it holds, and a
+link never takes the place of what it leads to, which would leave it leading
+to itself; all are told by device and inode, so a link on the way changes
+nothing. A move is a `rename`; across filesystems, and onto a folder that is
+there, it is a copy and then a delete of what was copied, and **what was
+skipped stays where it was**, with the folders that hold it. A folder whose
+listing fails half way is an error and not its end, so that move deletes
+nothing. The copy is written out to its drive (`syncfs`) before anything is
 deleted; the card says so, and where it fails the original stays.
 
 **Undo** (Ctrl+Z, Ctrl+Shift+Z, ten deep). Each step the child did is told
 back as it was done, and what undoes it is made from that: a copy or a link
 by *trashing* what was made, a move by moving back, a trashing by restoring,
-a new folder by `rmdir` (which fails if something was put in it), a
-restoring by trashing again. Nothing undo does loses anything, which is why a
+a new folder by `rmdir` (which fails if something was put in it, and which
+undoing again makes anew), a restoring by trashing again. Nothing undo does loses anything, which is why a
 copy is not undone by deleting; a replacement and a permanent delete are not
 recorded, since what they overwrote cannot be had back. Undoing makes the
 steps for redoing, the other way round.
@@ -1618,9 +1629,11 @@ memory) never joins tw-files, and it is gone when Quick Look is.
 timer) and only into a picture the file manager is not showing: the one on
 show is the viewer's again when the next arrives, so there are two, no frame
 is torn and none is copied twice. tw-files does not draw the view that the
-picture covers, and a button's release goes to the viewer wherever it is
-made, so that a drag in it ends. With nothing to do both processes are in
-`poll` with no timeout.
+picture covers. A button pressed over the viewer is its own until it is let
+go: the motion and the release are sent wherever they are, and if the pointer
+is taken away with it down (another workspace shown) a release is made for
+it, as `tw-view` does in a window of its own, so that a drag in it ends. With
+nothing to do both processes are in `poll` with no timeout.
 
 **Text** (`text.c`, `textfind.c`: search and the work on a large file;
 `highlight.c`; `text_parts.h` is what they and the editor share). The file is read as it is wanted, with

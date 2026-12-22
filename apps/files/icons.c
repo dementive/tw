@@ -415,9 +415,8 @@ struct drawing {
 
 static void drawn(enum proc_end end, const char *output, void *data) {
 	struct drawing *drawing = data;
-	if (end == PROC_OK && rename(drawing->temporary, drawing->final) == 0) {
-		/* Found by the next look. */
-	} else {
+	bool ok = end == PROC_OK && rename(drawing->temporary, drawing->final) == 0;
+	if (!ok) {
 		unlink(drawing->temporary);
 		/* A picture of nothing, so that it is not tried again. */
 		struct image *none = image_new(1, 1);
@@ -430,6 +429,8 @@ static void drawn(enum proc_end end, const char *output, void *data) {
 	for (size_t i = 0; i < slot_count; i++) {
 		if (strcmp(slots[i].key, drawing->key) == 0) {
 			slots[i].pending = false;
+			/* Kept here too: the mark in the cache may not have been saved. */
+			slots[i].failed = !ok;
 			break;
 		}
 	}

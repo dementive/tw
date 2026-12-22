@@ -1723,9 +1723,8 @@ static void button(int x, int y, uint32_t which, bool pressed, unsigned mods) {
 	if (!pressed) {
 		/* A release ends what its press began, wherever it is made: a drag in the
 		 * window, also with a dialog or menu come up meanwhile, or the viewer's. */
-		if (dragging == DRAG_NONE) {
-			quick_button(x, y, which, false, mods);
-		} else if (which == BTN_LEFT) {
+		quick_button(x, y, which, false, mods);
+		if (dragging != DRAG_NONE && which == BTN_LEFT) {
 			if (dragging == DRAG_BAND) {
 				say("band %ld", view_selected_count(view));
 			}
@@ -1842,6 +1841,7 @@ static void button(int x, int y, uint32_t which, bool pressed, unsigned mods) {
 /* Taken away with a button still down (another workspace was shown, say):
  * whatever was being dragged is over. */
 static void pointer_left(void) {
+	quick_let_go();
 	if (dragging != DRAG_NONE) {
 		say("pointer gone");
 		band_end();
@@ -1862,6 +1862,10 @@ static void motion(int x, int y, unsigned mods) {
 			timer_set(TIMER_BAND, band_tick_ms);
 		}
 		win_redraw();
+		return;
+	}
+	if (quick_held()) {
+		quick_motion(x, y, mods); /* a drag in the viewer, as the band above */
 		return;
 	}
 	if (x < 0) {

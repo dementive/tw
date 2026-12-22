@@ -760,7 +760,7 @@ test('files-fs', executable(
 	'apps/common/file.c',
 	'apps/common/trash.c',
 	include_directories: ['apps/files', 'apps/common'],
-	dependencies: libpng,
+	dependencies: [libpng, libdl],
 ))
 
 # tw-view: highlighting, and the messages between it and tw-files.

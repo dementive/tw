@@ -31,9 +31,14 @@ bool quick_covers(void);
 void quick_draw(struct picture *picture);
 void quick_key(xkb_keysym_t sym, const char *text, unsigned mods);
 /* Each takes a position in the window; those outside the view area are not sent,
- * but for a button's release. */
+ * but while a button pressed over the viewer is held: then the motion and that
+ * button's release are its own, wherever they are. */
 void quick_button(int x, int y, unsigned button, bool pressed, unsigned mods);
 void quick_motion(int x, int y, unsigned mods);
 void quick_scroll(int x, int y, int delta, bool wheel, unsigned mods);
+/* Whether such a button is down. */
+bool quick_held(void);
+/* The pointer was taken away, buttons and all: the viewer hears them let go. */
+void quick_let_go(void);
 
 #endif

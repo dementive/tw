@@ -960,7 +960,7 @@ bool text_button(void *state, int x, int y, unsigned button, bool pressed, unsig
 	if (text_live(t) && t->prompt == PROMPT_NONE && t->confirm == CONFIRM_NONE) {
 		return textmd_live_button(t, x, y, button, pressed, mods);
 	}
-	if (text_preview_split(t) && x > t->last_width / 2) {
+	if (pressed && text_preview_split(t) && x > t->last_width / 2) {
 		bool took = mdview_button(t->md, x, y, button, pressed);
 		size_t task;
 		if (mdview_task_clicked(t->md, &task)) {
@@ -972,6 +972,10 @@ bool text_button(void *state, int x, int y, unsigned button, bool pressed, unsig
 		return false;
 	}
 	if (!pressed) {
+		/* Both sides of a split: it may be let go over the other one. */
+		if (text_preview_split(t)) {
+			mdview_button(t->md, x, y, button, false);
+		}
 		t->selecting = false;
 		return true;
 	}

@@ -578,11 +578,22 @@ press space
 expect_after ops "$at" "quick frame" "Space to open Quick Look and draw a frame"
 wait_until "the viewer to show the file" grep -q "^show $work/zz-first.txt text" "$run_dir/ops.log"
 [ -n "$(viewers)" ] || fail "no tw-view is running for Quick Look"
-# A drag in the viewer that is let go outside it, on the side pane: it hears of that.
+# A drag in the viewer that goes out of it, over the side pane: it goes on
+# hearing of the pointer, and of the release there.
 at=$(mark ops)
-press "move:400,300:$screen_size" down "move:60,300:$screen_size" up
+press "move:400,300:$screen_size" down "move:60,300:$screen_size" pause:300 up
 wait_until "the viewer to hear of a release made outside it" \
 	sh -c "tail -n +$((at + 1)) '$run_dir/ops.log' | grep -q '^release -'"
+tail -n +"$((at + 1))" "$run_dir/ops.log" | grep -q '^pointer -' ||
+	fail "the viewer did not follow a drag that left it"
+# Another workspace takes the pointer with the button still down, and the
+# release never comes: the viewer is told of one.
+sleep 0.5 # or this press on the text is a double click, which edits it
+at=$(mark ops)
+press "move:400,300:$screen_size" down super+2 pause:300 "move:410,310:$screen_size" pause:300 up
+expect_after ops "$at" "release -1 -1" "the viewer's drag to end with the pointer"
+press super+1
+sleep 0.3
 at=$(mark ops)
 press Right
 wait_until "the next file to be shown" grep -q "^show $work/zz-second.sh text" "$run_dir/ops.log"

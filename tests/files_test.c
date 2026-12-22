@@ -4,6 +4,8 @@
  */
 #define _GNU_SOURCE
 #pragma GCC diagnostic ignored "-Wformat-truncation" /* paths of test folders */
+#include <dirent.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -473,6 +475,29 @@ ssize_t readlink(const char *path, char *buffer, size_t size) {
 	return syscall(SYS_readlinkat, AT_FDCWD, path, buffer, size);
 }
 
+/* A drive that stops answering half way through a listing: the folder that is
+ * `flaky` fails once, after the first name in it. */
+static struct stat flaky;
+static bool flaky_given;
+
+struct dirent *readdir(DIR *dir) {
+	static struct dirent *(*next)(DIR *);
+	if (next == NULL) {
+		*(void **)&next = dlsym(RTLD_NEXT, "readdir64");
+	}
+	struct stat info;
+	bool this = flaky.st_ino != 0 && fstat(dirfd(dir), &info) == 0 && info.st_dev == flaky.st_dev &&
+		info.st_ino == flaky.st_ino;
+	if (this && flaky_given) {
+		flaky.st_ino = 0;
+		errno = EIO;
+		return NULL;
+	}
+	struct dirent *item = next(dir);
+	flaky_given = flaky_given || (this && item != NULL && item->d_name[0] != '.');
+	return item;
+}
+
 static void on_progress(long long done, long long all, const char *what) {
 	(void)done;
 	(void)all;
@@ -768,7 +793,18 @@ static void jobs(void) {
 	job_undo = NULL;
 	job_undo_count = 0;
 	run(undo, undo_count);
-	CHECK(errors == 1 && exists(c));
+	CHECK(errors == 1 && exists(c) && job_undo_count == 0);
+	/* Once it is empty it is taken away, and that can be redone. */
+	snprintf(target, sizeof(target), "%s/newdir/keep", a);
+	unlink(target);
+	run(one(STEP_RMDIR, c, NULL), 1);
+	CHECK(errors == 0 && !exists(c) && job_undo_count == 1 && job_undo[0].kind == STEP_MKDIR);
+	undo = job_undo;
+	undo_count = job_undo_count;
+	job_undo = NULL;
+	job_undo_count = 0;
+	run(undo, undo_count);
+	CHECK(errors == 0 && exists(c) && job_undo_count == 1 && job_undo[0].kind == STEP_RMDIR);
 	snprintf(c, sizeof(c), "%s/blank", a);
 	run(one(STEP_CREATE, c, NULL), 1);
 	CHECK(exists(c) && stat(c, &info) == 0 && info.st_size == 0);
@@ -850,6 +886,83 @@ static void jobs(void) {
 	snprintf(c, sizeof(c), "%s/alias/deeper", a);
 	run(one(STEP_COPY, nest, c), 1);
 	CHECK(errors == 1 && !exists(c));
+
+	/* A file is not replaced by a link that leads to it, which would be left
+	 * leading to itself; by a relative link too. */
+	char real[1100], lead[1100];
+	snprintf(real, sizeof(real), "%s/real", b);
+	snprintf(lead, sizeof(lead), "%s/real", a);
+	touch(b, "real", "precious");
+	CHECK(symlink("../dst/real", lead) == 0);
+	for (int copy = 0; copy < 2; copy++) {
+		next_answer = ANSWER_REPLACE;
+		run(one(copy != 0 ? STEP_COPY : STEP_MOVE, lead, real), 1);
+		CHECK(errors == 1 && lstat(real, &info) == 0 && S_ISREG(info.st_mode) &&
+			strcmp(slurp(real), "precious") == 0 && lstat(lead, &info) == 0);
+	}
+	/* Nor is a link replaced by itself, which would go before it was copied. */
+	snprintf(c, sizeof(c), "%s/alias-of-src", root);
+	CHECK(symlink("src", c) == 0);
+	snprintf(c, sizeof(c), "%s/alias-of-src/real", root);
+	next_answer = ANSWER_REPLACE;
+	run(one(STEP_COPY, lead, c), 1);
+	CHECK(errors == 1 && lstat(lead, &info) == 0 && S_ISLNK(info.st_mode));
+
+	/* A folder is never removed for a file or a link of its name, whatever
+	 * the answer. */
+	char file[1100], folder[1100], kept[1100];
+	snprintf(folder, sizeof(folder), "%s/notes", b);
+	mkdir(folder, 0755);
+	touch(folder, "diary", "years");
+	snprintf(kept, sizeof(kept), "%s/diary", folder);
+	for (int i = 0; i < 8; i++) {
+		snprintf(file, sizeof(file), "%s/notes", a);
+		unlink(file);
+		if ((i & 4) != 0) {
+			CHECK(symlink("late", file) == 0);
+		} else {
+			touch(a, "notes", "short");
+		}
+		next_answer = (i & 2) != 0 ? ANSWER_REPLACE_ALL : ANSWER_REPLACE;
+		run(one((i & 1) != 0 ? STEP_COPY : STEP_MOVE, file, folder), 1);
+		CHECK(errors == 1 && !conflict_was_folder && lstat(file, &info) == 0 && exists(kept) &&
+			strcmp(slurp(kept), "years") == 0);
+	}
+	/* Nor a file by the folder it is in, moved or copied into itself. */
+	char outer[1100], sub[1100], same_name[1100];
+	snprintf(outer, sizeof(outer), "%s/F", a);
+	snprintf(sub, sizeof(sub), "%s/F/sub", a);
+	snprintf(same_name, sizeof(same_name), "%s/F/sub/F", a);
+	mkdir(outer, 0755);
+	mkdir(sub, 0755);
+	touch(sub, "F", "precious");
+	for (int copy = 0; copy < 2; copy++) {
+		next_answer = ANSWER_REPLACE;
+		run(one(copy != 0 ? STEP_COPY : STEP_MOVE, outer, same_name), 1);
+		CHECK(errors == 1 && exists(same_name) && strcmp(slurp(same_name), "precious") == 0);
+	}
+
+	/* A listing that fails is not a folder's end: a move that is a copy and a
+	 * delete keeps the source, of which not all was seen. (Onto a folder that
+	 * is there is such a move on any filesystem.) */
+	char from[1100], onto[1100];
+	snprintf(from, sizeof(from), "%s/flaky", a);
+	snprintf(onto, sizeof(onto), "%s/flaky", b);
+	mkdir(from, 0755);
+	mkdir(onto, 0755);
+	for (char name[] = "f1"; name[1] <= '6'; name[1]++) {
+		touch(from, name, name);
+	}
+	CHECK(stat(from, &flaky) == 0);
+	flaky_given = false;
+	next_answer = ANSWER_REPLACE;
+	run(one(STEP_MOVE, from, onto), 1);
+	flaky.st_ino = 0;
+	CHECK(errors == 1 && job_done_count == 0);
+	for (char name[] = "f1"; name[1] <= '6'; name[1]++) {
+		snprintf(c, sizeof(c), "%s/%s", from, name);
+		CHECK(exists(c));
+	}
 
 	/* A name that is taken while a file or a link is being copied to it was not
 	 * asked about: what is there stays. */
@@ -1262,6 +1375,39 @@ static void thumbnails_and_icons(void) {
 	free(uri);
 	snprintf(command, sizeof(command), "%s/thumbnails/fail/tw-files/%s.png", cache, hex);
 	CHECK(access(command, R_OK) == 0);
+	/* Nor is it run again and again where the mark cannot be saved (a folder
+	 * stands where it would be written: a full disk, say). */
+	snprintf(path, sizeof(path), "%s/unsaved.bad", files);
+	touch(files, "unsaved.bad", "x");
+	stat(path, &info);
+	uri = thumb_uri(path);
+	thumb_md5(uri, hex);
+	free(uri);
+	snprintf(command, sizeof(command), "%s/thumbnails/fail/tw-files/%s.png", cache, hex);
+	mkdir(command, 0755);
+	before = changes;
+	CHECK(thumb_get(path, "application/x-bad", info.st_mtime, info.st_size, 100, &state) == NULL && state == THUMB_PENDING);
+	CHECK(wait_for_change(before));
+	CHECK(thumb_get(path, "application/x-bad", info.st_mtime, info.st_size, 100, &state) == NULL && state == THUMB_NONE);
+	CHECK(!thumbs_busy());
+	snprintf(command, sizeof(command), "%s/ran-bad", root);
+	CHECK(line_count(command) == 2);
+	/* The folder left, it may be tried once more. */
+	thumbs_leave();
+	before = changes;
+	CHECK(thumb_get(path, "application/x-bad", info.st_mtime, info.st_size, 100, &state) == NULL && state == THUMB_PENDING);
+	CHECK(wait_for_change(before));
+	CHECK(line_count(command) == 3);
+	thumbs_leave();
+	/* No thumbnail is made of a file in the thumbnail cache. */
+	snprintf(path, sizeof(path), "%s/thumbnails/large/%s.png", cache, "0123456789abcdef0123456789abcdef");
+	snprintf(command, sizeof(command), "%s/made.png", root);
+	struct image *cached = image_load(command);
+	CHECK(cached != NULL && image_save(path, cached, NULL, NULL, 0));
+	image_free(cached);
+	stat(path, &info);
+	CHECK(thumb_get(path, "image/png", info.st_mtime, info.st_size, 100, &state) == NULL && state == THUMB_NONE);
+	CHECK(!thumbs_busy());
 	/* One turned away because too many wait is asked for again later, not
 	 * given up for good; and those of a folder left behind are let go, so that
 	 * the next one's are made at once. */
@@ -1397,6 +1543,25 @@ static void thumbnails_and_icons(void) {
 	}
 	CHECK(!icons_busy() && icon_get(long_name, 1, 60) != NULL && icon_get(long_name, 1, 100) != NULL);
 	CHECK(line_count(command) == 3);
+	/* One that cannot be drawn, nor marked so in the cache (a folder stands
+	 * where the mark would be written), is not drawn again and again. */
+	snprintf(script, sizeof(script), "#!/bin/sh\necho x >>'%s/failed'\nexit 1\n", root);
+	touch(bin, "rsvg-convert", script);
+	char *source = icon_find("folder", 80);
+	CHECK(source != NULL);
+	snprintf(path, sizeof(path), "%s@80", source != NULL ? source : "");
+	free(source);
+	thumb_md5(path, hex);
+	snprintf(path, sizeof(path), "%s/tw-files/icons/%s.png", cache, hex);
+	CHECK(mkdir(path, 0755) == 0);
+	struct timespec old[2] = {{0, 0}, {0, 0}}; /* older than the SVG: not taken for its drawing */
+	utimensat(AT_FDCWD, path, old, 0);
+	before = changes;
+	CHECK(icon_get(svg, 1, 80) == NULL && icons_busy());
+	CHECK(wait_for_change(before));
+	CHECK(icon_get(svg, 1, 80) == NULL && !icons_busy());
+	snprintf(command, sizeof(command), "%s/failed", root);
+	CHECK(line_count(command) == 1);
 	icons_close();
 	test_watch(proc_fd(), NULL);
 	proc_close();

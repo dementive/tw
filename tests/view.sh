@@ -111,6 +111,13 @@ sleep 1
 [ "$(lines pic)" -eq "$drawn" ] || fail "tw-view drew a picture again with nothing to do"
 press equal equal minus 0 1 z z f r shift+r p i i
 kill -0 "$view_pid" || fail "tw-view ended on a picture's keys"
+# Another workspace takes the pointer in the middle of a drag, and the release
+# never comes: the drag is over all the same, not to go on when it is back.
+at=$(mark pic)
+press "move:200,300:$screen_size" down "move:220,320:$screen_size" super+2 pause:300 "move:230,330:$screen_size" pause:300 up
+expect_after pic "$at" "release -1 -1" "the picture's drag to end with the pointer"
+press super+1
+sleep 0.3
 at=$(mark pic)
 press Right
 expect_after pic "$at" "show $pics/p2.png image" "Right to the damaged picture"
