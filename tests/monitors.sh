@@ -51,6 +51,14 @@ keep "HEADLESS-1 off" "HEADLESS-2 off"
 listed "HEADLESS-2 HEADLESS-2 on 1280x720@0 1.00 0,0" || fail "listed: $(monitors --list)"
 rm "$kept"
 
+# A program may let go of the modes it was told of. The next change was looked
+# for among them, and ended tw (the patches to wlroots).
+XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 "$client_bin" --release-mode ||
+	fail "tw did not outlive a program that had let go of the screens' modes"
+XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 "$client_bin" --refresh 0 ||
+	fail "tw refused to put the screens' rate back"
+listed "HEADLESS-1 HEADLESS-1 on 1280x720@0 1.00 1280,0" || fail "listed: $(monitors --list)"
+
 # Two at once, as when tw runs it while another does: the one told that the
 # screens have changed meanwhile goes again from there. Held up, tw tells both
 # how the screens are before it takes either's word.

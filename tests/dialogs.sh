@@ -43,6 +43,11 @@ expect_state lost "$on fullscreen=0 tiled=1" "a window with a made-up parent to 
 press super+q
 expect_line lost closed "Mod+Q to close it"
 
+# A window that has given itself a name and is a window no more, while its
+# surface stays, was used after it was freed (the patches to wlroots).
+XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 "$client_bin" --export-gone ||
+	fail "tw did not outlive a parent that had gone"
+
 # --- Larger than the screen --------------------------------------------------------
 TW_TEST_OWN_SIZE=1000x900 start_client tall --import "$handle"
 expect_state tall "configure 1000x720 $on" "a dialog higher than the screen to be asked to fit"

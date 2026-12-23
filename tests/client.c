@@ -133,6 +133,9 @@
  *   --import <handle>  a window that names that one as its parent before it
  *                      first shows itself
  *   --import-late <handle>  the same, once it has been told its first size
+ *   --export-gone      names a window, lets it stop being one while its surface
+ *                      stays, makes it another's parent, and exits: 0 if tw
+ *                      is there to answer
  *
  * Holding the pointer, as games and 3D editors do:
  *   --lock-pointer     a window that locks the pointer when it enters. It
@@ -146,6 +149,8 @@
  * Setting screens, then exiting:
  *   --refresh <mHz>    every screen, headless ones being 1280x720, to draw at
  *                      that rate, 1000 being once a second
+ *   --release-mode     lets go of the mode of every screen while another
+ *                      connection sets them, and exits: 0 if tw answers
  *   --screen-off <n>   turns off the screen announced in place n, from 0
  *   --place <x> <y>    puts every screen, headless ones being 1280x720, at x,y
  *                      and exits 0 if tw took that, 1 if it refused
@@ -561,6 +566,10 @@ static void exported_handle(void *data, struct zxdg_exported_v2 *object, const c
 static const struct zxdg_exported_v2_listener exported_listener = {
 	.handle = exported_handle,
 };
+
+static void handle_keep(void *data, struct zxdg_exported_v2 *object, const char *handle) {
+	snprintf(data, 128, "%s", handle);
+}
 
 static void imported_destroyed(void *data, struct zxdg_imported_v2 *object) {
 	say("parent gone");
@@ -1474,6 +1483,93 @@ static int screens_set(int off, int millihertz) {
 	_exit(heads_answer == 1 ? 0 : 1);
 }
 
+static void head_text(void *data, struct zwlr_output_head_v1 *head, const char *text) {
+}
+
+static void head_number(void *data, struct zwlr_output_head_v1 *head, int32_t number) {
+}
+
+static void head_unsigned(void *data, struct zwlr_output_head_v1 *head, uint32_t number) {
+}
+
+static void head_two(void *data, struct zwlr_output_head_v1 *head, int32_t x, int32_t y) {
+}
+
+static void head_scale(void *data, struct zwlr_output_head_v1 *head, wl_fixed_t scale) {
+}
+
+static void head_gone(void *data, struct zwlr_output_head_v1 *head) {
+}
+
+/* Let go of at once. It is named again as the current one, in an event
+ * libwayland then drops. */
+static void head_mode(void *data, struct zwlr_output_head_v1 *head,
+		struct zwlr_output_mode_v1 *mode) {
+	zwlr_output_mode_v1_release(mode);
+}
+
+static void head_current(void *data, struct zwlr_output_head_v1 *head,
+		struct zwlr_output_mode_v1 *mode) {
+}
+
+static const struct zwlr_output_head_v1_listener releasing_listener = {
+	.name = head_text,
+	.description = head_text,
+	.physical_size = head_two,
+	.mode = head_mode,
+	.enabled = head_number,
+	.current_mode = head_current,
+	.position = head_two,
+	.transform = head_number,
+	.scale = head_scale,
+	.finished = head_gone,
+	.make = head_text,
+	.model = head_text,
+	.serial_number = head_text,
+	.adaptive_sync = head_unsigned,
+};
+
+static void releasing_head(void *data, struct zwlr_output_manager_v1 *manager,
+		struct zwlr_output_head_v1 *head) {
+	zwlr_output_head_v1_add_listener(head, &releasing_listener, NULL);
+}
+
+static void releasing_done(void *data, struct zwlr_output_manager_v1 *manager, uint32_t serial) {
+}
+
+static const struct zwlr_output_manager_v1_listener releasing_manager_listener = {
+	.head = releasing_head,
+	.done = releasing_done,
+	.finished = heads_finished,
+};
+
+static void releasing_global(void *data, struct wl_registry *registry, uint32_t name,
+		const char *interface, uint32_t version) {
+	/* Version 3 is the first in which a mode can be let go of. */
+	if (strcmp(interface, zwlr_output_manager_v1_interface.name) == 0 && version >= 3) {
+		struct zwlr_output_manager_v1 *manager =
+			wl_registry_bind(registry, name, &zwlr_output_manager_v1_interface, 3);
+		zwlr_output_manager_v1_add_listener(manager, &releasing_manager_listener, NULL);
+	}
+}
+
+static const struct wl_registry_listener releasing_registry_listener = {
+	.global = releasing_global,
+	.global_remove = manager_global_remove,
+};
+
+static int release_mode(void) {
+	struct wl_display *other = wl_display_connect(NULL);
+	if (other == NULL) {
+		return 1;
+	}
+	wl_registry_add_listener(wl_display_get_registry(other), &releasing_registry_listener, NULL);
+	wl_display_roundtrip(other);
+	wl_display_roundtrip(other);
+	wl_display_roundtrip(other);
+	return screens_set(-1, 30000); /* it exits */
+}
+
 /* --- X11 sockets ------------------------------------------------------------ */
 
 static int x11_client(const char *kind, const char *display_name) {
@@ -1641,6 +1737,9 @@ int main(int argc, char *argv[]) {
 		place_y = atoi(argv[3]);
 		return screens_set(-1, 60000);
 	}
+	if (strcmp(mode, "--release-mode") == 0) {
+		return release_mode();
+	}
 	if (strcmp(mode, "--screen-off") == 0 && argc == 3) {
 		return screens_set(atoi(argv[2]), 0);
 	}
@@ -1764,6 +1863,19 @@ int main(int argc, char *argv[]) {
 		fullscreen_hidden = strcmp(mode, "--fullscreen-hidden") == 0;
 		if (fickle) {
 			xdg_toplevel_set_fullscreen(toplevel, NULL);
+		}
+		if (strcmp(mode, "--export-gone") == 0) {
+			static char handle[128];
+			static const struct zxdg_exported_v2_listener keep_listener = {.handle = handle_keep};
+			zxdg_exported_v2_add_listener(zxdg_exporter_v2_export_toplevel(exporter, surface),
+				&keep_listener, handle);
+			wl_display_roundtrip(display);
+			xdg_toplevel_destroy(toplevel); /* its xdg_surface stays */
+			struct wl_surface *child = wl_compositor_create_surface(compositor);
+			xdg_surface_get_toplevel(xdg_wm_base_get_xdg_surface(wm_base, child));
+			zxdg_imported_v2_set_parent_of(zxdg_importer_v2_import_toplevel(importer, handle), child);
+			int answered = wl_display_roundtrip(display);
+			_exit(handle[0] != '\0' && answered >= 0 ? 0 : 1);
 		}
 		if (strcmp(mode, "--export") == 0) {
 			exported = zxdg_exporter_v2_export_toplevel(exporter, surface);

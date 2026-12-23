@@ -1,0 +1,66 @@
+Two more ways a program can end the session. A window that gave itself a name
+for other programs (xdg-foreign) and then gave up its role was used after it
+was freed. And a program that let go of an output's mode, or that came while
+an output without modes was off, was looked for among those that have it, and
+not found: an assertion, or in a release build a wild pointer.
+
+diff --git a/types/wlr_output_management_v1.c b/types/wlr_output_management_v1.c
+index 910bcbe..1ea5292 100644
+--- a/types/wlr_output_management_v1.c
++++ b/types/wlr_output_management_v1.c
+@@ -774,9 +774,14 @@ static void head_send_state(struct wlr_output_head_v1 *head,
+ 				break;
+ 			}
+ 		}
+-		assert(found);
++		// tw: a client may have released the mode, or have bound while the head
++		// was off and had no custom mode to be told of.
++		if (!found && head->state.mode == NULL) {
++			mode_resource = head_send_mode(head, head_resource, NULL);
++			found = mode_resource != NULL;
++		}
+ 
+-		if (head->state.mode == NULL) {
++		if (found && head->state.mode == NULL) {
+ 			// Fake a single output mode if output doesn't support modes
+ 			struct wlr_output_mode virtual_mode = {
+ 				.width = head->state.custom_mode.width,
+@@ -786,7 +791,9 @@ static void head_send_state(struct wlr_output_head_v1 *head,
+ 			send_mode_state(mode_resource, &virtual_mode);
+ 		}
+ 
+-		zwlr_output_head_v1_send_current_mode(head_resource, mode_resource);
++		if (found) {
++			zwlr_output_head_v1_send_current_mode(head_resource, mode_resource);
++		}
+ 	}
+ 
+ 	if (state & HEAD_STATE_POSITION) {
+diff --git a/types/wlr_xdg_foreign_v1.c b/types/wlr_xdg_foreign_v1.c
+index 1c59839..c930e3a 100644
+--- a/types/wlr_xdg_foreign_v1.c
++++ b/types/wlr_xdg_foreign_v1.c
+@@ -227,7 +227,8 @@ static void xdg_exporter_handle_export(struct wl_client *wl_client,
+ 	zxdg_exported_v1_send_handle(exported->resource, exported->base.handle);
+ 
+ 	exported->xdg_toplevel_destroy.notify = handle_xdg_toplevel_destroy;
+-	wl_signal_add(&xdg_toplevel->base->events.destroy, &exported->xdg_toplevel_destroy);
++	// tw: the toplevel may go before its xdg_surface does.
++	wl_signal_add(&xdg_toplevel->events.destroy, &exported->xdg_toplevel_destroy);
+ }
+ 
+ static const struct zxdg_exporter_v1_interface xdg_exporter_impl = {
+diff --git a/types/wlr_xdg_foreign_v2.c b/types/wlr_xdg_foreign_v2.c
+index 58071f4..28ea1dc 100644
+--- a/types/wlr_xdg_foreign_v2.c
++++ b/types/wlr_xdg_foreign_v2.c
+@@ -229,7 +229,8 @@ static void xdg_exporter_handle_export(struct wl_client *wl_client,
+ 	zxdg_exported_v2_send_handle(exported->resource, exported->base.handle);
+ 
+ 	exported->xdg_toplevel_destroy.notify = handle_xdg_toplevel_destroy;
+-	wl_signal_add(&xdg_toplevel->base->events.destroy, &exported->xdg_toplevel_destroy);
++	// tw: the toplevel may go before its xdg_surface does.
++	wl_signal_add(&xdg_toplevel->events.destroy, &exported->xdg_toplevel_destroy);
+ }
+ 
+ static const struct zxdg_exporter_v2_interface xdg_exporter_impl = {

@@ -104,14 +104,16 @@ wlroots = subproject(
 	],
 ).get_variable('wlroots')
 # Meson patches what it fetches, not what an earlier tw had it fetch before
-# the patch was there. A copy without it is refused: any program could end the
-# session.
-if run_command('grep', '-qF', '// tw: ',
-		meson.project_source_root() / 'subprojects/wlroots/types/xdg_shell/wlr_xdg_popup.c',
-		check: false).returncode() != 0
-	error('subprojects/wlroots lacks tw\'s patch: run "meson subprojects update --reset wlroots" ' +
-		'in tw\'s directory, then build again')
-endif
+# the patches were there. A copy without one of them is refused: any program
+# could end the session. A file of each patch says whether it is in.
+foreach patched : ['xdg_shell/wlr_xdg_popup.c', 'wlr_output_management_v1.c']
+	if run_command('grep', '-qF', '// tw: ',
+			meson.project_source_root() / 'subprojects/wlroots/types' / patched,
+			check: false).returncode() != 0
+		error('subprojects/wlroots lacks tw\'s patches: run "meson subprojects update --reset wlroots" ' +
+			'in tw\'s directory, then build again')
+	endif
+endforeach
 
 # md4c, with which tw-view reads Markdown, is small and changes its interface
 # between releases, and is not otherwise on every system: built in, from a
