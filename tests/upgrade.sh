@@ -413,6 +413,23 @@ transaction -Syu foo
 stopped "a new package that is not in the cache"
 mv "$tmp/away" "$tmp/cache/foo-2-1-x86_64.pkg.tar.zst"
 
+# A tw that was built and could not be kept whole (a full disk; here an mv that
+# has none left) stops the upgrade, and is not installed in part.
+good
+cat >"$tmp/tools/mv" <<END
+#!/bin/sh
+case \$2 in
+*/staged.new) mkdir -p "\$2/usr"; echo "mv: No space left on device" >&2; exit 1 ;;
+esac
+PATH=/usr/bin:/bin
+exec mv "\$@"
+END
+chmod +x "$tmp/tools/mv"
+transaction -Syu foo
+stopped "a new tw that could not be kept"
+[ ! -e "$state/staged" ] && [ ! -e "$state/staged.new" ] || fail "part of it was kept"
+rm "$tmp/tools/mv"
+
 # --- Ctrl-C while tw is being tried ----------------------------------------------
 # The terminal sends it to pacman's whole process group, the gate and all it
 # runs: none may have left that group, or the gate waits for it to end.
@@ -463,3 +480,11 @@ untouched "the upgrade that was allowed"
 transaction -Syu foo
 stopped "the upgrade after it"
 nothing_left "at the end"
+
+# --- No source kept -----------------------------------------------------------------
+gate_run "$gate" forget
+passed "forgetting the source"
+[ ! -e "$state/source" ] || fail "the source was not forgotten"
+says new 'build failed'
+transaction -Syu foo
+passed "an upgrade with no source to try it on"

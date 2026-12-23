@@ -100,6 +100,24 @@ ran 'systemctl daemon-reload' || fail "systemd was not reloaded after the remova
 install DESTDIR="$tmp/stage" -- "$tmp/prefix/bin/tw-notify" || fail "the step failed for a staged install"
 [ -e "$tmp/prefix/bin/tw-notify" ] || fail "a staged install removed a file of the running system"
 
+# --- The source kept for tw-gate --------------------------------------------------
+# One that cannot be kept leaves none: the last, older than what was installed,
+# would be built and installed over it with the next upgrade.
+cat >"$tmp/gate" <<EOF
+#!/bin/sh
+echo "gate \$*" >>'$log'
+[ "\$1" != source ] || [ ! -e '$tmp/full' ]
+EOF
+chmod +x "$tmp/gate"
+install MESON_SOURCE_ROOT=/src MESON_BUILD_ROOT=/src/b -- "--gate=$tmp/gate" || fail "the step failed with a gate"
+ran 'gate source /src /src/b' || fail "the source was not kept"
+! ran 'gate forget' || fail "a source that was kept was forgotten"
+: >"$tmp/full"
+install MESON_SOURCE_ROOT=/src MESON_BUILD_ROOT=/src/b -- "--gate=$tmp/gate" ||
+	fail "a source that could not be kept failed the install"
+ran 'gate forget' || fail "the last source was left in the place of one that could not be kept"
+grep -q 'could not keep a copy' "$tmp/err" || fail "a source that could not be kept went unsaid"
+
 # --- A reload that fails does not fail the install ------------------------------
 : >"$tmp/broken"
 install SUDO_USER=somebody || fail "a failed reload failed the install"

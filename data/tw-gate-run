@@ -23,6 +23,8 @@
 # <dir>/stage is the new tw, installed as into an empty system.
 set -u
 umask 022
+# What bsdtar says is looked at below, and names need not be ASCII.
+export LC_ALL=C.UTF-8
 
 if [ "${1:-}" != --inside ]; then
 	exec unshare --mount --pid --net --fork --kill-child --mount-proc -- "$0" --inside "$@"

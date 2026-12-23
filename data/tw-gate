@@ -14,6 +14,7 @@
 #   sudo tw-gate source <dir> [<build dir>]
 #                               build from this copy of tw's source from now on
 #                               (`meson install` does this by itself)
+#   sudo tw-gate forget         keep none: nothing is tried until one is again
 #
 # It builds from a copy of the source that only root can write, taken as tw
 # was installed: never from a tree being worked in, and nothing running as an
@@ -255,13 +256,17 @@ accept() { # keeps what was built for `post`
 	if [ -d "$work/new/stage" ]; then
 		chown -R 0:0 "$work/new/stage" 2>/dev/null
 		chmod -R go-w "$work/new/stage"
-		mv "$work/new/stage" "$state/staged"
+		# Under its own name only once it is whole: the disk may fill up.
+		if ! mv "$work/new/stage" "$state/staged.new" || ! mv "$state/staged.new" "$state/staged"; then
+			rm -rf "$state/staged.new"
+			refuse "the tw built against the new packages could not be kept to install,"
+		fi
 		say "tw stands up to it. The tw built against it is installed afterwards."
 	fi
 }
 
 pre() {
-	rm -rf "$state/staged"
+	rm -rf "$state/staged" "$state/staged.new"
 	work=$(mktemp -d "$scratch/tw-gate.XXXXXX") || exit 1
 	chmod 755 "$work"
 	cat >"$work/targets" || exit 1
@@ -344,7 +349,8 @@ pre() {
 post() {
 	[ -d "$state/staged" ] || return 0
 	# Each file is written beside the old one and renamed over it: a disk that
-	# fills up, or the power going, leaves the old one whole.
+	# fills up, or the power going, leaves the old one whole. It is on the disk
+	# before it has the name, or the name could be all the power leaves.
 	if ! (cd "$state/staged" && find . ! -type d) | (
 		status=0
 		while IFS= read -r file; do
@@ -352,6 +358,7 @@ post() {
 			new=$root/$file.tw-new
 			mkdir -p "$root/$(dirname "$file")" &&
 				cp -P --remove-destination --preserve=mode "$state/staged/$file" "$new" &&
+				{ [ -L "$new" ] || sync "$new"; } &&
 				mv -fT "$new" "$root/$file" ||
 				{ rm -f "$new"; say "could not install /$file" >&2; status=1; }
 		done
@@ -377,8 +384,9 @@ source)
 	copy_source "$2" "${3:-}" || exit 1
 	say "kept a copy of tw's source to try upgrades with."
 	;;
+forget) rm -rf "$state/source" ;;
 *)
-	echo "usage: tw-gate removing|pre|post|allow|source <directory> [<build directory>]" >&2
+	echo "usage: tw-gate removing|pre|post|allow|forget|source <directory> [<build directory>]" >&2
 	exit 2
 	;;
 esac

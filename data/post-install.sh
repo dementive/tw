@@ -38,8 +38,12 @@ done
 # What tw-gate builds from, and tries each system upgrade against: this source,
 # as it is now, with this build's options.
 if [ -n "$gate" ] && [ -x "$gate" ] && [ -n "${MESON_SOURCE_ROOT:-}" ]; then
-	"$gate" source "$MESON_SOURCE_ROOT" "${MESON_BUILD_ROOT:-}" ||
+	# Without one, not with the last one: the tw built from that, older than
+	# the one just installed, would take its place with the next upgrade.
+	"$gate" source "$MESON_SOURCE_ROOT" "${MESON_BUILD_ROOT:-}" || {
+		"$gate" forget
 		echo "tw: could not keep a copy of the source: system upgrades will not be tried on tw" >&2
+	}
 fi
 
 command -v systemctl >/dev/null 2>&1 || exit 0
