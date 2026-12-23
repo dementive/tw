@@ -610,10 +610,19 @@ static struct network *network_at(const char *path) {
 			return &looked[i];
 		}
 	}
-	if (looked_count == LENGTH(wifi.networks)) {
+	struct network *network = NULL;
+	if (looked_count < LENGTH(wifi.networks)) {
+		network = &looked[looked_count++];
+	}
+	/* Full: the user's own have the place of one that is not. */
+	for (size_t i = looked_count; network == NULL && i-- > 0;) {
+		if (!looked[i].connected && !looked[i].known) {
+			network = &looked[i];
+		}
+	}
+	if (network == NULL) {
 		return NULL;
 	}
-	struct network *network = &looked[looked_count++];
 	*network = (struct network){0};
 	copy(network->path, sizeof(network->path), path);
 	return network;
@@ -912,16 +921,38 @@ static bool bluetooth_driver(void) {
 	return found;
 }
 
+static int reach(const struct device *device) {
+	return device->near ? device->rssi : -200; /* not seen: farther than any */
+}
+
+/* The one to give up of a list that is full: a stranger, without a name if
+ * there is one, else the farthest. NULL if all are the user's. */
+static struct device *device_least(void) {
+	struct device *least = NULL;
+	for (size_t i = 0; i < bt.device_count; i++) {
+		struct device *device = &bt.devices[i];
+		if (device->connected || device->paired) {
+			continue;
+		}
+		if (least == NULL || (!device->named && least->named) ||
+				(device->named == least->named && reach(device) < reach(least))) {
+			least = device;
+		}
+	}
+	return least;
+}
+
 static struct device *device_at(const char *path) {
 	for (size_t i = 0; i < bt.device_count; i++) {
 		if (strcmp(bt.devices[i].path, path) == 0) {
 			return &bt.devices[i];
 		}
 	}
-	if (bt.device_count == LENGTH(bt.devices)) {
+	struct device *device = bt.device_count < LENGTH(bt.devices) ?
+		&bt.devices[bt.device_count++] : device_least();
+	if (device == NULL) {
 		return NULL;
 	}
-	struct device *device = &bt.devices[bt.device_count++];
 	*device = (struct device){0};
 	copy(device->path, sizeof(device->path), path);
 	return device;

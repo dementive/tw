@@ -84,7 +84,7 @@ struct thing {
 	char id[32], name[32], type[8];
 	int strength, connected, known, paired;
 };
-static struct thing things[16];
+static struct thing things[80];
 static size_t thing_count;
 static int powered;
 

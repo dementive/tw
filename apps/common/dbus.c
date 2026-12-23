@@ -18,7 +18,10 @@ static void (*lost_handler)(int fd);
 static uint32_t serial; /* of the last message sent */
 static bool unwanted;   /* the answer being written is to a call that wants none */
 static bool reading;    /* `in` is being gone through, and stays until done */
-static uint8_t out[8192];
+#ifndef DBUS_LONGEST
+#define DBUS_LONGEST 8192 /* of what is sent; the tests' stand-ins answer with more */
+#endif
+static uint8_t out[DBUS_LONGEST];
 static struct bus_writer writer;
 static uint8_t *in;
 static size_t in_size, in_capacity;

@@ -36,6 +36,9 @@
  * TW_TEST_OWN_SIZE=<w>x<h> is the size it takes when it may pick one, 640x480
  * unless set.
  *
+ * TW_TEST_SHRINK=1 has it draw itself 500x300 the first time it is asked for a
+ * size ("shrunk"), as a program that thinks better of it does.
+ *
  * TW_TEST_WM_VERSION caps the xdg_wm_base version bound, 6 unless set, as an
  * older toolkit would.
  *
@@ -652,6 +655,12 @@ static void xdg_surface_configure(void *data, struct xdg_surface *xdg_surface, u
 		xdg_surface_set_window_geometry(window_xdg_surface, 0, 0, 1 << 30, 1 << 30);
 	}
 	draw(width, height);
+	static bool shrank;
+	if (getenv("TW_TEST_SHRINK") != NULL && pending_width > 0 && !shrank) {
+		shrank = true;
+		draw(500, 300);
+		say("shrunk");
+	}
 }
 
 static const struct xdg_surface_listener xdg_surface_listener = {

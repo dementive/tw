@@ -232,6 +232,15 @@ static void window_hold(struct tw_window *window, const struct wlr_box *area,
 	const struct wlr_xdg_toplevel_state *state = &window->xdg_toplevel->current;
 	int room_x = area->width - 2 * gap, room_y = area->height - 2 * gap;
 	int width = geometry->width, height = geometry->height;
+	if (window->held_width > 0 && width > 0 && height > 0 && width <= room_x && height <= room_y &&
+			(width != window->held_width || height != window->held_height)) {
+		/* It has taken a size of its own that fits. The one it was asked for
+		 * would go out again with the next change of its state, and it would
+		 * grow back to that as the focus moves. */
+		window->held_width = window->held_height = 0;
+		wlr_xdg_toplevel_set_size(window->xdg_toplevel, width, height);
+		return;
+	}
 	if ((width <= room_x && height <= room_y) || (state->min_width > 0 &&
 			state->min_width == state->max_width && state->min_height == state->max_height)) {
 		return;

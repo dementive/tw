@@ -407,10 +407,12 @@ static bool run_bindings(struct tw_keyboard *keyboard, xkb_keycode_t keycode, bo
 	return false;
 }
 
+/* Kept one higher than they are: 0 marks a free place, and is a key's code
+ * too, if one only a program's keyboard has. */
 static void consumed_add(struct tw_keyboard *keyboard, uint32_t keycode) {
 	for (size_t i = 0; i < LENGTH(keyboard->consumed); i++) {
 		if (keyboard->consumed[i] == 0) {
-			keyboard->consumed[i] = keycode;
+			keyboard->consumed[i] = keycode + 1;
 			return;
 		}
 	}
@@ -418,7 +420,7 @@ static void consumed_add(struct tw_keyboard *keyboard, uint32_t keycode) {
 
 static bool consumed_remove(struct tw_keyboard *keyboard, uint32_t keycode) {
 	for (size_t i = 0; i < LENGTH(keyboard->consumed); i++) {
-		if (keyboard->consumed[i] == keycode) {
+		if (keyboard->consumed[i] == keycode + 1) {
 			keyboard->consumed[i] = 0;
 			return true;
 		}
@@ -428,7 +430,7 @@ static bool consumed_remove(struct tw_keyboard *keyboard, uint32_t keycode) {
 
 static bool consumed_contains(struct tw_keyboard *keyboard, uint32_t keycode) {
 	for (size_t i = 0; i < LENGTH(keyboard->consumed); i++) {
-		if (keyboard->consumed[i] == keycode) {
+		if (keyboard->consumed[i] == keycode + 1) {
 			return true;
 		}
 	}

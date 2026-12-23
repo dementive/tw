@@ -256,14 +256,19 @@ static void manager_head(void *data, struct zwlr_output_manager_v1 *object,
 	zwlr_output_head_v1_add_listener(head, &head_listener, screen);
 }
 
+static size_t picked;    /* the screen the rows are about */
+
 static void screens_changed(void);
 
 /* The compositor has said all there is: screens gone are dropped, and what
  * the box shows follows. */
 static void manager_done(void *data, struct zwlr_output_manager_v1 *object, uint32_t done) {
 	serial = done;
-	size_t kept = 0;
+	size_t kept = 0, pick = 0; /* the first, if the one picked is gone */
 	for (size_t i = 0; i < screen_count; i++) {
+		if (i == picked && !screens[i].gone) {
+			pick = kept;
+		}
 		if (screens[i].gone) {
 			screen_free(&screens[i]);
 			continue;
@@ -274,6 +279,7 @@ static void manager_done(void *data, struct zwlr_output_manager_v1 *object, uint
 		kept++;
 	}
 	screen_count = kept;
+	picked = pick;
 	heard = true;
 	for (size_t i = 0; i < screen_count; i++) {
 		const struct screen *screen = &screens[i];
@@ -578,7 +584,6 @@ static bool kept_write(void) {
 enum row { ROW_SCREEN, ROW_ON, ROW_MODE, ROW_SCALE, ROW_PLACE, ROWS };
 static const char *const row_names[ROWS] = {"Screen", "On", "Mode", "Scale", "Place"};
 
-static size_t picked;    /* the screen the rows are about */
 static enum row row;     /* the row Left and Right change */
 static bool confirming;  /* a change is applied, waiting to be kept */
 static int seconds_left; /* until it goes back by itself */
@@ -898,19 +903,34 @@ static size_t shown_count; /* how many screens the box was showing */
  * and be refused. */
 static void (*after_answer)(void);
 
+/* Going back to how the screens were: how often it is still tried, and what is
+ * said once it is done. */
+static int reverting;
+static const char *reverted;
+
+static void back_send(void) {
+	for (size_t i = 0; i < screen_count; i++) {
+		screens[i].wanted = screens[i].before;
+	}
+	screens_apply();
+}
+
+static void back_saying(const char *text) {
+	confirming = false;
+	box_timer(0);
+	/* Refused if the screens changed before it came, as when tw runs this for
+	 * one just plugged in: then once more from there, a few times at most. */
+	reverting = 5;
+	reverted = text;
+	back_send();
+}
+
 static void back(void) {
 	if (answer == 0) {
 		after_answer = back;
 		return;
 	}
-	for (size_t i = 0; i < screen_count; i++) {
-		screens[i].wanted = screens[i].before;
-	}
-	confirming = false;
-	box_timer(0);
-	screens_apply();
-	say_status("Back as it was.");
-	say("back");
+	back_saying("Back as it was.");
 }
 
 static void applied(bool taken) {
@@ -919,12 +939,24 @@ static void applied(bool taken) {
 	}
 	void (*then)(void) = after_answer;
 	after_answer = NULL;
+	if (reverting > 0) {
+		if (taken) {
+			reverting = 0;
+			say_status(reverted);
+			say("back");
+		} else if (--reverting > 0) {
+			box_roundtrip();
+			back_send();
+		} else {
+			say_status("The screens would not go back to how they were.");
+		}
+		return;
+	}
 	if (!taken && confirming) {
 		/* Not all of it was taken, but some may have been: back to how it
 		 * was, once the compositor has said how the screens are now. */
 		box_roundtrip();
-		back();
-		say_status("The screens would not take that.");
+		back_saying("The screens would not take that.");
 		return;
 	}
 	box_redraw();
@@ -982,13 +1014,12 @@ static void screens_changed(void) {
 		struct screen *screen = &screens[i];
 		/* One not seen yet may have taken the place of one that went. */
 		if (!screen->seen ||
-				(!confirming && (counted || setting_equal(&screen->wanted, &screen->last)))) {
+				(!confirming && reverting == 0 && (counted || setting_equal(&screen->wanted, &screen->last)))) {
 			screen->wanted = screen->before = screen->now;
 		}
 		screen->last = screen->now;
 		screen->seen = true;
 	}
-	picked = picked < screen_count ? picked : 0;
 	box_redraw();
 }
 
@@ -1007,6 +1038,9 @@ static void key(xkb_keysym_t sym, const char *text, bool ctrl, bool alt) {
 			back();
 		}
 		return;
+	}
+	if (reverting > 0 && sym != XKB_KEY_Escape) {
+		return; /* in a moment */
 	}
 	switch (sym) {
 	case XKB_KEY_Escape:
@@ -1042,7 +1076,7 @@ static void key(xkb_keysym_t sym, const char *text, bool ctrl, bool alt) {
 }
 
 static void click(int x, int y) {
-	if (confirming) {
+	if (confirming || reverting > 0) {
 		return;
 	}
 	int px = box_px(x), py = box_px(y);
@@ -1065,7 +1099,7 @@ static void click(int x, int y) {
 }
 
 static void scroll(int x, int y, int steps) {
-	if (confirming) {
+	if (confirming || reverting > 0) {
 		return;
 	}
 	int top = border + padding + preview_height + padding;

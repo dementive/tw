@@ -599,6 +599,26 @@ EOF
 	asked bluez 'Connect /org/bluez/hci0/new' || fail "the device paired was not connected"
 	press Escape Escape
 	wait_until "the box to go" gone "$box"
+	# More strangers about than the lists hold: the user's own are in them.
+	{
+		echo "powered 1"
+		for n in 1 2 3 4 5 6 7; do
+			for m in 0 1 2 3 4 5 6 7 8 9; do echo "device d$n$m Phone$n$m -80 0 0"; done
+		done
+		echo "device mine Headphones -90 1 1"
+	} >"$run_dir/bluez"
+	{
+		echo "powered 1"
+		for n in 1 2 3 4 5 6 7; do
+			for m in 0 1 2 3 4 5 6 7 8 9; do echo "network n$n$m Other$n$m psk -80 0 0"; done
+		done
+		echo "network home Home psk -90 1 1"
+	} >"$run_dir/iwd"
+	system_bus=$run_dir/system-bus control crowd
+	expect_row crowd "Bluetooth: on, Headphones"
+	expect_row crowd "Wi-Fi: Home"
+	press Escape
+	wait_until "the box to go" gone "$box"
 fi
 
 # Logging out stops tw, as Mod+Shift+E does.

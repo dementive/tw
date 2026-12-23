@@ -24,6 +24,8 @@
  *   until:FILE     the same, until FILE exists: what waits for what tw did
  *                  cannot be given a number of milliseconds
  *   long:KEY:MS    press KEY and let it go MS later, as a key held down
+ *   zero           press and release the key with code 0, which no keyboard has
+ *                  but a program's may
  *   during:KEY:OTHER:MS:MORE  press KEY, tap OTHER MS later, let KEY go MORE
  *                  ms after that: a modifier touched while a key is held
  *   finger:PX:N    a touchpad scroll: N events of PX pixels each (down; PX < 0
@@ -306,6 +308,12 @@ int main(int argc, char *argv[]) {
 		int ms;
 		if (sscanf(argv[i], "pause:%d", &ms) == 1) {
 			usleep((useconds_t)ms * 1000);
+			continue;
+		}
+		if (strcmp(argv[i], "zero") == 0) {
+			zwp_virtual_keyboard_v1_key(keyboard, event_time(), 0, WL_KEYBOARD_KEY_STATE_PRESSED);
+			zwp_virtual_keyboard_v1_key(keyboard, event_time(), 0, WL_KEYBOARD_KEY_STATE_RELEASED);
+			sync_display(display);
 			continue;
 		}
 		if (strncmp(argv[i], "until:", 6) == 0) {

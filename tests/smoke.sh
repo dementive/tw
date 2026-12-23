@@ -167,6 +167,9 @@ press super+f
 key_lines() { [ "$(grep -c '^key ' "$run_dir/$1.log")" = "$2" ]; }
 press x
 wait_until "only the unbound key to reach the focused window" key_lines a 2
+# The key with code 0, which a program's keyboard may have, is let go of too.
+press zero
+expect_line a "key 0 released" "the key with code 0 to be let go of"
 
 press super+q
 wait_until "Mod+Q to close the focused window" grep -q "^closed" "$run_dir/a.log"

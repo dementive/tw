@@ -2760,7 +2760,8 @@ static void window_return(struct tw_window *window, struct tw_workspace *to) {
 		}
 	}
 	window->home = NULL;
-	if (to->focused == NULL) {
+	/* Never one that is pinned: only the pointer gives it the focus. */
+	if (to->focused == NULL && !(window->floating && window->pin != TW_PIN_NONE)) {
 		to->focused = window;
 	}
 }

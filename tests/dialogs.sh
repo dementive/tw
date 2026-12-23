@@ -54,6 +54,15 @@ expect_state tall "configure 1000x720 $on" "a dialog higher than the screen to b
 grep -q '^configure 0x0 ' "$run_dir/tall.log" || fail "the dialog was not first let to pick its size"
 press super+q
 expect_line tall closed "Mod+Q to close it"
+# One that then takes a smaller size of its own keeps it as the focus moves.
+TW_TEST_SHRINK=1 TW_TEST_OWN_SIZE=1000x900 start_client less --import "$handle"
+expect_line less shrunk "a dialog asked to fit to take a size of its own"
+expect_state less "configure 500x300 $on" "it to be left at that size"
+press super+2 super+1
+wait_until "the focus to have gone and come back" sh -c "[ \$(grep -c '^keyboard enter' '$run_dir/less.log') = 2 ]"
+expect_state less "configure 500x300 $on" "it to still be"
+press super+q
+expect_line less closed "Mod+Q to close it"
 # One of a fixed size cannot, and is not asked to.
 start_client fixed --fixed 1000x900
 expect_state fixed "configure 0x0 $on" "a dialog of a fixed size to float"

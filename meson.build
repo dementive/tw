@@ -1000,6 +1000,7 @@ test_radios = executable(
 	'apps/common/dbus.c',
 	'apps/common/say.c',
 	include_directories: 'apps/common',
+	c_args: '-DDBUS_LONGEST=65536',
 )
 test_clip = executable(
 	'tw-test-clip',

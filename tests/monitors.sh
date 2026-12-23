@@ -118,6 +118,26 @@ thrice_back() { [ "$(grep -c '^back$' "$run_dir/one.log")" = 3 ]; }
 wait_until "an unanswered change to go back by itself" thrice_back
 wait_until "the screen back at 1.25" listed "HEADLESS-1 HEADLESS-1 on 1280x720@0 1.25 1280,0"
 
+# The screens change by something else just as Escape goes back: refused for
+# coming too late, it is sent again, and not said to be done before it is.
+# Held up, the box has Escape and that change to read at once.
+other=$run_dir/other
+mkdir -p "$other"
+printf 'HEADLESS-1\ton\t1280x720@0\t1.50\t1280,0\nHEADLESS-2\ton\t1280x720@0\t1.50\t0,0\n' \
+	>"$other/tw-monitors"
+applies=$(grep -cx applied "$run_dir/one.log")
+press Right Return
+wait_until "the change to be applied" sh -c "[ \$(grep -cx applied '$run_dir/one.log') -gt $applies ]"
+kill -STOP "$box_pid"
+press Escape
+env XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 XDG_CONFIG_HOME="$other" "$monitors_bin" --apply ||
+	fail "tw refused a change by something else"
+kill -CONT "$box_pid"
+fourth_back() { [ "$(grep -c '^back$' "$run_dir/one.log")" = 4 ]; }
+wait_until "going back to be done" fourth_back
+listed "HEADLESS-1 HEADLESS-1 on 1280x720@0 1.25 1280,0" ||
+	fail "said to be back as it was: $(monitors --list)"
+
 # With the other screen off, the one left cannot be turned off.
 press Tab Up Up Right Return Return
 wait_until "HEADLESS-2 to be off" listed "HEADLESS-2 HEADLESS-2 off"
@@ -145,8 +165,6 @@ grep -q "$(printf '^HEADLESS-2\ton\t.*\t1\\.00\t')" "$config/dots/screens" ||
 
 # A screen turned off by something else (a laptop's lid does it to its own) is
 # not what a change to another keeps: its line stays as it was.
-other=$run_dir/other
-mkdir -p "$other"
 keep "HEADLESS-1 on 1280x720@0 1.00 1280,0" "HEADLESS-2 on 1280x720@0 1.00 0,0"
 monitors --apply || fail "tw refused both screens on"
 printf 'HEADLESS-1\toff\nHEADLESS-2\ton\t1280x720@0\t1.00\t0,0\n' >"$other/tw-monitors"
@@ -380,6 +398,28 @@ wait_until "a picture of the screen that stays, where the other was" \
 	eval "since screen $point | grep -q '^frame '"
 sleep 0.2
 colour_is "$dim" || fail "the screen that stays is dimmed $(pixel), not $dim: the other's dim was left on it"
+
+stop_tw
+
+# A pinned window goes with its screen's others and back, and is not what the
+# screen it returns to focuses: only the pointer gives it that.
+start_tw -m 0
+start_client left
+press super+shift+l
+TW_TEST_APP_ID=firefox TW_TEST_TITLE=Picture-in-Picture start_client pip
+wait_until "the pinned window to be there" grep -q '^configure ' "$run_dir/pip.log"
+keep "HEADLESS-1 off" "HEADLESS-2 on 1280x720@0 1.00 0,0"
+monitors --apply || fail "tw refused the right screen off"
+listed "HEADLESS-1 HEADLESS-1 off" || fail "listed: $(monitors --list)"
+sleep 0.5
+keep "HEADLESS-1 on 1280x720@0 1.00 1280,0" "HEADLESS-2 on 1280x720@0 1.00 0,0"
+monitors --apply || fail "tw refused the right screen back on"
+sleep 0.5
+press super+shift+h super+shift+l
+sleep 0.3
+if grep -q 'activated=1\|^keyboard enter' "$run_dir/pip.log"; then
+	fail "a pinned window had the focus once its screen was back"
+fi
 
 stop_tw
 for log in "$run_dir"/*.log; do
