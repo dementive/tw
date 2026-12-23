@@ -1,10 +1,11 @@
 #define _GNU_SOURCE
 #include "file.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <ftw.h>
 #include <limits.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -38,33 +39,68 @@ bool file_make_path(const char *path, mode_t mode) {
 	return ok;
 }
 
-/* A folder that could not be read was made readable: another pass over the tree
- * takes what is in it. */
-static bool opened_up;
-static int remove_error;
+static const volatile sig_atomic_t *remove_stop;
 
-static int remove_one(const char *path, const struct stat *info, int flag, struct FTW *ftw) {
-	bool folder = flag == FTW_D || flag == FTW_DP || flag == FTW_DNR;
-	if ((folder ? rmdir(path) : unlink(path)) == 0) {
-		return 0;
+void file_remove_stop(const volatile sig_atomic_t *stop) {
+	remove_stop = stop;
+}
+
+/* Removes `name` in `folder`, and all in it. By descriptors and not by paths:
+ * a folder of the tree that somebody exchanges for a link meanwhile leads
+ * nowhere else. Another drive (`device` is the tree's) is not entered. */
+static bool remove_in(int folder, const char *name, dev_t device) {
+	struct stat info;
+	if (remove_stop != NULL && *remove_stop) {
+		errno = ECANCELED;
+		return false;
 	}
-	if ((errno == EACCES || errno == EPERM) && ftw->level > 0) {
-		/* In a folder of the tree that may not be written to, as a Go module
-		 * cache has them. Never the one the tree itself is in. */
-		char *parent = strndup(path, (size_t)ftw->base - 1);
-		bool made = parent != NULL && chmod(parent, 0700) == 0;
-		free(parent);
-		if (made && (folder ? rmdir(path) : unlink(path)) == 0) {
-			return 0;
+	if (fstatat(folder, name, &info, AT_SYMLINK_NOFOLLOW) != 0) {
+		return errno == ENOENT;
+	}
+	if (!S_ISDIR(info.st_mode)) {
+		return unlinkat(folder, name, 0) == 0;
+	}
+	if (info.st_dev == device) {
+		const int how = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+		int fd = openat(folder, name, how);
+		if (fd < 0 && errno == EACCES && fchmodat(folder, name, 0700, AT_SYMLINK_NOFOLLOW) == 0) {
+			fd = openat(folder, name, how);
+		}
+		if (fd < 0) {
+			return false;
+		}
+		/* One that may not be written to, as a Go module cache has them. */
+		if ((info.st_mode & 0700) != 0700) {
+			fchmod(fd, 0700);
+		}
+		DIR *dir = fdopendir(fd);
+		if (dir == NULL) {
+			close(fd);
+			return false;
+		}
+		/* Again until a pass finds nothing: what is removed while a folder is
+		 * read may have it leave out others. */
+		bool ok = true, found = true;
+		while (ok && found) {
+			found = false;
+			rewinddir(dir);
+			struct dirent *item;
+			while (ok && (errno = 0, item = readdir(dir)) != NULL) {
+				if (strcmp(item->d_name, ".") != 0 && strcmp(item->d_name, "..") != 0) {
+					found = true;
+					ok = remove_in(fd, item->d_name, device);
+				}
+			}
+			ok = ok && errno == 0;
+		}
+		int error = errno;
+		closedir(dir);
+		errno = error;
+		if (!ok) {
+			return false;
 		}
 	}
-	remove_error = errno;
-	if (flag == FTW_DNR && errno == ENOTEMPTY && chmod(path, 0700) == 0) {
-		opened_up = true;
-		return 0;
-	}
-	/* One that still holds what the next pass will take. */
-	return remove_error == ENOTEMPTY && opened_up ? 0 : -1;
+	return unlinkat(folder, name, AT_REMOVEDIR) == 0;
 }
 
 bool file_remove_tree(const char *path) {
@@ -72,23 +108,21 @@ bool file_remove_tree(const char *path) {
 	if (lstat(path, &info) != 0) {
 		return errno == ENOENT;
 	}
-	if (!S_ISDIR(info.st_mode)) {
-		return unlink(path) == 0;
-	}
-	chmod(path, 0700);
-	for (int pass = 0; pass < 64; pass++) {
-		opened_up = false;
-		remove_error = 0;
-		int result = nftw(path, remove_one, 32, FTW_DEPTH | FTW_PHYS | FTW_MOUNT);
-		if (!opened_up) {
-			if (result != 0 && remove_error != 0) {
-				errno = remove_error;
-			}
-			return result == 0;
+	return remove_in(AT_FDCWD, path, info.st_dev);
+}
+
+int file_rename(const char *from, const char *to, bool replacing) {
+	int renamed = renameat2(AT_FDCWD, from, AT_FDCWD, to, replacing ? 0 : RENAME_NOREPLACE);
+	if (renamed != 0 && !replacing && (errno == EINVAL || errno == ENOSYS)) {
+		/* A filesystem that has no such flag: looked at first. */
+		struct stat info;
+		if (lstat(to, &info) == 0) {
+			errno = EEXIST;
+			return -1;
 		}
+		renamed = rename(from, to);
 	}
-	errno = remove_error;
-	return false;
+	return renamed;
 }
 
 /* The folder a path is in, in a new string. */
@@ -174,10 +208,16 @@ bool file_write_open(struct file_write *file, const char *path, mode_t mode) {
 		goto failed;
 	}
 	if (there) {
+		mode_t keep = old.st_mode & 07777;
 		if (fchown(fd, old.st_uid, old.st_gid) != 0) {
-			/* not this user's to give: the new file is theirs */
+			/* Not this user's to give: the new file is theirs, in the group
+			 * it was in if they are too, and runs as nobody else. */
+			keep &= 0777;
+			if (fchown(fd, (uid_t)-1, old.st_gid) != 0) {
+				/* nor is the group */
+			}
 		}
-		fchmod(fd, old.st_mode & 07777);
+		fchmod(fd, keep);
 	}
 	file->stream = fdopen(fd, "w");
 	if (file->stream == NULL) {

@@ -372,18 +372,48 @@ bool trash_put(const char *path, char **stored, char **where, time_t now) {
 
 /* --- Reading it --------------------------------------------------------------------- */
 
+/* The name in files/ that an info file goes with, in a new string. NULL if it
+ * is no info file, or its name is made up to lead out of files/: that of
+ * "...trashinfo" would be the whole trash. */
+static char *stored_name(const char *info_name) {
+	size_t length = strlen(info_name);
+	if (length <= 10 || strcmp(info_name + length - 10, ".trashinfo") != 0) {
+		return NULL;
+	}
+	char *name = strndup(info_name, length - 10);
+	if (name != NULL && (strcmp(name, ".") == 0 || strcmp(name, "..") == 0)) {
+		free(name);
+		return NULL;
+	}
+	return name;
+}
+
+/* An info file, to read. The trash may be a drive's from anywhere: nothing
+ * that is not a small file, which reading could wait for or never end. */
+static FILE *info_open(const char *path) {
+	int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+	struct stat info;
+	FILE *file = fd >= 0 && fstat(fd, &info) == 0 && S_ISREG(info.st_mode) &&
+		info.st_size <= 1 << 16 ? fdopen(fd, "r") : NULL;
+	if (file == NULL && fd >= 0) {
+		close(fd);
+	}
+	return file;
+}
+
 static void add_entry(struct trashed **list, size_t *count, size_t *room, const char *trash,
 		const char *top, const char *name_with_suffix) {
-	size_t length = strlen(name_with_suffix);
-	if (length <= 10 || strcmp(name_with_suffix + length - 10, ".trashinfo") != 0) {
+	char *name = stored_name(name_with_suffix);
+	if (name == NULL) {
 		return;
 	}
 	char *info_dir = path_join(trash, "info");
 	char *info_path = info_dir != NULL ? path_join(info_dir, name_with_suffix) : NULL;
 	free(info_dir);
-	FILE *file = info_path != NULL ? fopen(info_path, "r") : NULL;
+	FILE *file = info_path != NULL ? info_open(info_path) : NULL;
 	free(info_path);
 	if (file == NULL) {
+		free(name);
 		return;
 	}
 	char *path = NULL, *date = NULL, *line = NULL;
@@ -399,6 +429,7 @@ static void add_entry(struct trashed **list, size_t *count, size_t *room, const 
 	free(line);
 	fclose(file);
 	if (path == NULL) {
+		free(name);
 		free(date);
 		return;
 	}
@@ -411,6 +442,7 @@ static void add_entry(struct trashed **list, size_t *count, size_t *room, const 
 		size_t more = *room == 0 ? 16 : *room * 2;
 		struct trashed *grown = realloc(*list, more * sizeof(**list));
 		if (grown == NULL) {
+			free(name);
 			free(original);
 			free(date);
 			return;
@@ -419,7 +451,7 @@ static void add_entry(struct trashed **list, size_t *count, size_t *room, const 
 		*room = more;
 	}
 	(*list)[(*count)++] = (struct trashed){
-		.name = strndup(name_with_suffix, length - 10),
+		.name = name,
 		.original = original,
 		.deleted = date != NULL ? date : strdup(""),
 		.trash = strdup(trash),
@@ -568,11 +600,7 @@ static void holds_any(const char *trash, const char *top, void *data) {
 	char *info = path_join(trash, "info"), *files = path_join(trash, "files");
 	DIR *dir = info != NULL && files != NULL ? opendir(info) : NULL;
 	for (struct dirent *item; !*found && dir != NULL && (item = readdir(dir)) != NULL;) {
-		size_t length = strlen(item->d_name);
-		if (length <= 10 || strcmp(item->d_name + length - 10, ".trashinfo") != 0) {
-			continue;
-		}
-		char *name = strndup(item->d_name, length - 10);
+		char *name = stored_name(item->d_name);
 		char *file = name != NULL ? path_join(files, name) : NULL;
 		struct stat there;
 		*found = file != NULL && lstat(file, &there) == 0;
@@ -621,7 +649,8 @@ bool trash_restore(const struct trashed *entry) {
 		errno = EEXIST;
 	} else {
 		char *parent = path_parent(entry->original);
-		if (parent != NULL && file_make_path(parent, 0755) && rename(from, entry->original) == 0) {
+		if (parent != NULL && file_make_path(parent, 0755) &&
+				file_rename(from, entry->original, false) == 0) {
 			unlink(info);
 			ok = true;
 		}
@@ -650,12 +679,11 @@ bool trash_delete(const struct trashed *entry) {
 /* Whether the file an info file is about is still there, as far as can be
  * told. */
 static bool still_there(const char *files, const char *info_name) {
-	size_t length = strlen(info_name);
-	if (length <= 10 || strcmp(info_name + length - 10, ".trashinfo") != 0) {
+	char *name = stored_name(info_name);
+	if (name == NULL) {
 		return false;
 	}
-	char *name = strndup(info_name, length - 10);
-	char *file = name != NULL ? path_join(files, name) : NULL;
+	char *file = path_join(files, name);
 	struct stat there;
 	bool is = file == NULL || lstat(file, &there) == 0 || errno != ENOENT;
 	free(file);
@@ -674,7 +702,9 @@ static size_t empty_directory(const char *directory, const char *files) {
 			continue;
 		}
 		char *path = path_join(directory, item->d_name);
-		if (path != NULL && file_remove_tree(path)) {
+		/* An info file by itself first: that of what is gone goes too when a
+		 * removal is stopped. */
+		if (path != NULL && ((files != NULL && unlink(path) == 0) || file_remove_tree(path))) {
 			gone++;
 		}
 		free(path);

@@ -1610,11 +1610,19 @@ it, which would go with it, nor takes the place of a file it holds, and a
 link never takes the place of what it leads to, which would leave it leading
 to itself; all are told by device and inode, so a link on the way changes
 nothing. A move is a `rename`; across filesystems, and onto a folder that is
-there, it is a copy and then a delete of what was copied, and **what was
-skipped stays where it was**, with the folders that hold it. A folder whose
+there, it is a copy and then a delete of what was copied, by a list made as
+it is copied (about 150 bytes a file, in the child, until it is done): **what
+was skipped stays where it was**, with the folders that hold it, and so does
+what came or was written to meanwhile, such as a download still going on,
+which is said. A file is copied to its end and not to the size it had, as it
+may be growing, and what is in `/proc` says 0. A copy of another user's
+program does not keep what has it run as its owner. A folder whose
 listing fails half way is an error and not its end, so that move deletes
 nothing. The copy is written out to its drive (`syncfs`) before anything is
 deleted; the card says so, and where it fails the original stays.
+Deleting (`file_remove_tree()`) goes by descriptors and not by paths, so that
+a folder exchanged for a link meanwhile leads nowhere else, and Cancel stops
+it between two files: what is gone by then is gone.
 
 **Undo** (Ctrl+Z, Ctrl+Shift+Z, ten deep). Each step the child did is told
 back as it was done, and what undoes it is made from that: a copy or a link
@@ -2038,8 +2046,11 @@ and cannot gain privileges (`PR_SET_NO_NEW_PRIVS`); no seccomp filter, since
 it starts `ffmpeg` and `rsvg-convert`, and loads format modules. `ffmpeg` is
 told to read files only (`-protocol_whitelist file`), so a playlist cannot send
 it to the network, and dies with the child. The video player (libmpv) is
-set to follow no references (`access-references`), for the same reason: a file
-named `.mp4` that holds a playlist is refused. tw-files treats the viewer's
+set to follow no references (`access-references`) and to open nothing but
+files (`protocol_whitelist`), for the same reason: a file named `.mp4` that
+holds a playlist, or a session description that would have it listen on the
+network, is refused. mpv's own scripts and its clipboard are off: they were
+six threads and a second connection to the compositor for each video. tw-files treats the viewer's
 pictures in Quick Look alike (`handed_over()` in `quick.c`: sealed, as big as
 claimed, a side no more than 16384).
 
@@ -2524,16 +2535,21 @@ idle do nothing ([No sleep](#screen-off-and-lock)).
 polkit, udev, logind and the installing user's systemd read the new files,
 and does nothing for a staged install.
 
-## The patch to wlroots
+## The patches to wlroots
 
-The pinned wlroots carries one patch of tw's
-(`subprojects/packagefiles/wlroots/popup-checks.patch`), for two requests
-that ended it, and with it the session: a menu moved before it is first
-shown or after it is hidden (an assertion), and a bar given a menu whose
-window has gone (a null pointer). Neither can be guarded against from tw,
-since wlroots fails before telling it. `meson.build` refuses a copy of
-wlroots without the patch. Upstream had neither fix when this was written;
-moving the pin means looking again.
+The pinned wlroots carries two patches of tw's, in
+`subprojects/packagefiles/wlroots/`, for four things any program could do
+that ended it, and with it the session. `popup-checks.patch`: a menu moved
+before it is first shown or after it is hidden (an assertion), and a bar
+given a menu whose window has gone (a null pointer).
+`foreign-output-checks.patch`: a window made the parent of another
+(xdg-foreign) after it had given up being a window while its surface stayed
+(used after it was freed), and a screen's mode that a program had let go of,
+or was never told of because it came while the screen was off, named to it
+as the current one (an assertion; a wild pointer in a release build). None
+can be guarded against from tw, since wlroots fails before telling it.
+`meson.build` refuses a copy of wlroots without them. Upstream had none of
+these fixes when this was written; moving the pin means looking again.
 
 ## System updates: tw-gate
 

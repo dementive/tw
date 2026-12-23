@@ -2,6 +2,7 @@
 #ifndef TW_FILE_H
 #define TW_FILE_H
 
+#include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <sys/types.h>
@@ -12,6 +13,12 @@ bool file_make_path(const char *path, mode_t mode);
 /* Removes a file, or a folder and all in it: links are not followed and other
  * drives not entered. True if nothing is left; errno says why not. */
 bool file_remove_tree(const char *path);
+/* A flag that ends a removal under way once it is set (ECANCELED), for a
+ * process that a signal tells to stop. NULL: none. */
+void file_remove_stop(const volatile sig_atomic_t *stop);
+/* rename(), taking over a name that is there only if it is to be replaced: one
+ * that appeared since it was looked for is not (EEXIST). */
+int file_rename(const char *from, const char *to, bool replacing);
 
 /*
  * A file written anew, whole or not at all: into a new file beside it, which

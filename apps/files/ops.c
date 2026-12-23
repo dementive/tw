@@ -147,72 +147,97 @@ static void failed(const char *what, int error) {
 	tell('E', what, strerror(error), NULL);
 }
 
-/* What a move left where it was, because its name was taken and it was skipped. */
-static char **spared;
-static size_t spared_count;
+/*
+ * What a move that is a copy and a delete has copied, in the order it was
+ * done, a folder after what is in it. That, and only that, is deleted
+ * afterwards: what was skipped stays, and so does what came or was written to
+ * meanwhile, as a file still being downloaded is, which the copy lacks.
+ */
+struct taken {
+	char *path;
+	mode_t mode;
+	off_t size;
+	struct timespec modified; /* as they were before it was read */
+};
+static struct taken *taken;
+static size_t taken_count, taken_room;
+static bool taking;  /* a move is copying */
+static bool skipped; /* ...and something of it was left out */
 
-static void spare(const char *path) {
-	char **grown = realloc(spared, (spared_count + 1) * sizeof(*grown));
-	if (grown != NULL) {
-		spared = grown;
-		spared[spared_count] = strdup(path);
-	}
-	if (grown == NULL || spared[spared_count] == NULL) {
-		stopped = 1; /* it could not be remembered, so nothing may be deleted */
+static void take(const char *path, const struct stat *info) {
+	if (!taking) {
 		return;
 	}
-	spared_count++;
+	if (taken_count == taken_room) {
+		size_t more = taken_room == 0 ? 64 : taken_room * 2;
+		struct taken *grown = realloc(taken, more * sizeof(*grown));
+		if (grown == NULL) {
+			return; /* not remembered, so it stays */
+		}
+		taken = grown;
+		taken_room = more;
+	}
+	char *copy = strdup(path);
+	if (copy != NULL) {
+		taken[taken_count++] = (struct taken){copy, info->st_mode, info->st_size, info->st_mtim};
+	}
 }
 
-static void spared_clear(void) {
-	for (size_t i = 0; i < spared_count; i++) {
-		free(spared[i]);
+static void taken_clear(void) {
+	for (size_t i = 0; i < taken_count; i++) {
+		free(taken[i].path);
 	}
-	free(spared);
-	spared = NULL;
-	spared_count = 0;
+	free(taken);
+	taken = NULL;
+	taken_count = taken_room = 0;
 }
 
-static int compare_paths(const void *a, const void *b) {
-	return strcmp(*(char *const *)a, *(char *const *)b);
-}
-
-/* Deletes what has been moved out of a tree: all of it but what was spared,
- * and the folders that hold that. `spared` is sorted. */
-static bool remove_moved(const char *path) {
-	if (spared_count == 0) {
-		return file_remove_tree(path);
-	}
-	if (bsearch(&path, spared, spared_count, sizeof(*spared), compare_paths) != NULL) {
-		return true;
-	}
-	struct stat info;
-	if (lstat(path, &info) != 0) {
-		return errno == ENOENT;
-	}
-	if (!S_ISDIR(info.st_mode)) {
-		return unlink(path) == 0;
-	}
-	chmod(path, 0700);
-	DIR *dir = opendir(path);
-	bool ok = dir != NULL;
-	struct dirent *item;
-	while (dir != NULL && (errno = 0, item = readdir(dir)) != NULL) {
-		if (strcmp(item->d_name, ".") != 0 && strcmp(item->d_name, "..") != 0) {
-			char *child = path_join(path, item->d_name);
-			ok = child != NULL && remove_moved(child) && ok;
-			free(child);
+/* Deletes what was taken. True if all that was to be moved is gone. */
+static bool taken_remove(void) {
+	bool all = !skipped, told = skipped;
+	for (size_t i = 0; i < taken_count; i++) {
+		const struct taken *at = &taken[i];
+		struct stat now;
+		if (lstat(at->path, &now) != 0) {
+			if (errno != ENOENT) {
+				failed(at->path, errno);
+				all = false;
+			}
+			continue;
+		}
+		bool folder = S_ISDIR(at->mode);
+		if ((now.st_mode & S_IFMT) != (at->mode & S_IFMT) || (!folder && (now.st_size != at->size ||
+				now.st_mtim.tv_sec != at->modified.tv_sec || now.st_mtim.tv_nsec != at->modified.tv_nsec))) {
+			tell('E', at->path, "It changed while it was being copied. The original is kept, beside the copy.", NULL);
+			told = true;
+			all = false;
+			continue;
+		}
+		int gone = folder ? rmdir(at->path) : unlink(at->path);
+		if (gone != 0 && (errno == EACCES || errno == EPERM) && i + 1 < taken_count) {
+			/* In a folder of the tree that may not be written to. Not for the
+			 * last, which is the tree itself: what it is in is not of it. */
+			char *parent = path_parent(at->path);
+			if (parent != NULL && chmod(parent, 0700) == 0) {
+				gone = folder ? rmdir(at->path) : unlink(at->path);
+			}
+			free(parent);
+		}
+		if (gone == 0) {
+			continue;
+		}
+		all = false;
+		if (!folder || (errno != ENOTEMPTY && errno != EEXIST)) {
+			failed(at->path, errno);
+			continue;
+		}
+		chmod(at->path, at->mode & 07777); /* it stays, as it was */
+		if (!told) {
+			tell('E', at->path, "Something was put in it while it was being copied. That is kept here.", NULL);
+			told = true;
 		}
 	}
-	ok = ok && errno == 0; /* a folder not listed to its end is not all gone */
-	if (dir != NULL) {
-		closedir(dir);
-	}
-	if (rmdir(path) != 0) {
-		ok = ok && errno == ENOTEMPTY;
-		chmod(path, info.st_mode & 07777); /* it stays, as it was */
-	}
-	return ok;
+	return all;
 }
 
 /* Whether `path`, or a folder it is in, is `folder`: by what they are and not
@@ -321,26 +346,10 @@ static int resolve(const char *source, char **target, bool folder, bool *replaci
 	return 0;
 }
 
-/* rename(), taking over a name that is there only if it is to be replaced: one
- * that appeared since it was asked about is not. */
-static int rename_to(const char *from, const char *to, bool replacing) {
-	int renamed = renameat2(AT_FDCWD, from, AT_FDCWD, to, replacing ? 0 : RENAME_NOREPLACE);
-	if (renamed != 0 && !replacing && (errno == EINVAL || errno == ENOSYS)) {
-		/* A filesystem that has no such flag: looked at first. */
-		struct stat info;
-		if (lstat(to, &info) == 0) {
-			errno = EEXIST;
-			return -1;
-		}
-		renamed = rename(from, to);
-	}
-	return renamed;
-}
-
 /* Copies the bytes of one file, through a temporary name beside it that is
  * renamed over the target at the end, so that a copy that stops half way
  * leaves nothing and a replaced file is replaced only by a whole one. */
-static bool copy_file(const char *source, const char *target, const struct stat *info, bool replacing) {
+static bool copy_file(const char *source, const char *target, bool replacing) {
 	/* Not blocking: what was a file when it was looked at may be a pipe by
 	 * now, and opening that would wait for ever. */
 	int in = open(source, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
@@ -365,7 +374,7 @@ static bool copy_file(const char *source, const char *target, const struct stat 
 		close(in);
 		return false;
 	}
-	int out = open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, (info->st_mode & 07777) | 0600);
+	int out = open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
 	if (out < 0) {
 		failed(target, errno);
 		close(in);
@@ -375,47 +384,57 @@ static bool copy_file(const char *source, const char *target, const struct stat 
 	bool ok = true;
 	/* Where the filesystem can share the blocks, it does: no bytes move. */
 	if (ioctl(out, FICLONE, in) == 0) {
-		copied += info->st_size;
+		copied += opened.st_size;
 	} else {
+		/* To its end, and not to the size it had: it may be growing, and some
+		 * files (/proc, some network drives) say 0 and hold something. */
 		static char buffer[1 << 16];
-		off_t left = info->st_size;
 		bool ranged = true;
-		while (left > 0 && ok && !stopped) {
-			ssize_t got = -1;
+		while (ok && !stopped) {
+			ssize_t got = 0;
 			if (ranged) {
-				got = copy_file_range(in, NULL, out, NULL, (size_t)(left < (1 << 24) ? left : (1 << 24)), 0);
-				if (got < 0 && (errno == EXDEV || errno == EINVAL || errno == ENOSYS || errno == EOPNOTSUPP)) {
-					ranged = false;
+				got = copy_file_range(in, NULL, out, NULL, 1 << 24, 0);
+				/* Also after "nothing left", which read() is asked to confirm. */
+				ranged = got > 0;
+				if (got < 0 && errno != EXDEV && errno != EINVAL && errno != ENOSYS && errno != EOPNOTSUPP) {
+					failed(target, errno);
+					ok = false;
+					break;
 				}
 			}
 			if (!ranged) {
-				ssize_t read_count = read(in, buffer, sizeof(buffer));
-				got = read_count;
-				for (ssize_t at = 0; read_count > 0 && at < read_count;) {
-					ssize_t wrote = write(out, buffer + at, (size_t)(read_count - at));
+				got = read(in, buffer, sizeof(buffer));
+				if (got < 0 && errno == EINTR) {
+					continue;
+				}
+				if (got < 0) {
+					failed(source, errno);
+					ok = false;
+				}
+				for (ssize_t at = 0; at < got;) {
+					ssize_t wrote = write(out, buffer + at, (size_t)(got - at));
 					if (wrote < 0) {
-						got = -1;
+						failed(target, errno);
+						ok = false;
 						break;
 					}
 					at += wrote;
 				}
 			}
-			if (got < 0) {
-				failed(target, errno);
-				ok = false;
-			} else if (got == 0) {
+			if (got <= 0) {
 				break;
-			} else {
-				left -= got;
-				copied += got;
-				report(path_base(source), false);
 			}
+			copied += got;
+			report(path_base(source), false);
 		}
 	}
 	if (ok && !stopped) {
-		/* Mode and the modification time come across, as a copy keeps them. */
-		fchmod(out, info->st_mode & 07777);
-		struct timespec times[2] = {info->st_atim, info->st_mtim};
+		/* Mode and the modification time come across, as a copy keeps them.
+		 * Not what has a program run as its owner, where that is another. */
+		struct stat made;
+		bool same = fstat(out, &made) == 0 && made.st_uid == opened.st_uid && made.st_gid == opened.st_gid;
+		fchmod(out, opened.st_mode & (same ? 07777 : 01777));
+		struct timespec times[2] = {opened.st_atim, opened.st_mtim};
 		futimens(out, times);
 	}
 	close(in);
@@ -424,7 +443,7 @@ static bool copy_file(const char *source, const char *target, const struct stat 
 		ok = false;
 	}
 	if (ok && !stopped) {
-		if (rename_to(temporary, target, replacing) != 0) {
+		if (file_rename(temporary, target, replacing) != 0) {
 			failed(target, errno);
 			ok = false;
 		}
@@ -432,6 +451,8 @@ static bool copy_file(const char *source, const char *target, const struct stat 
 	if (!ok || stopped) {
 		unlink(temporary);
 		ok = false;
+	} else {
+		take(source, &opened);
 	}
 	free(temporary);
 	return ok;
@@ -493,7 +514,7 @@ static bool copy_into(const char *source, const char *target) {
 	int what = resolve(source, &to, S_ISDIR(info.st_mode), &replacing);
 	bool ok = what > 0; /* skipped: not a failure */
 	if (what > 0) {
-		spare(source);
+		skipped = true;
 	} else if (what == 0) {
 		ok = (!replacing || replace_prepare(source, &info, to, &merge)) && copy_tree(source, to, merge, replacing);
 	} else if (what < 0) {
@@ -521,6 +542,7 @@ static bool copy_tree(const char *source, const char *target, bool merging, bool
 			failed(target, errno);
 			return false;
 		}
+		take(source, &info);
 		return true;
 	}
 	if (S_ISDIR(info.st_mode)) {
@@ -565,10 +587,11 @@ static bool copy_tree(const char *source, const char *target, bool merging, bool
 			struct timespec times[2] = {info.st_atim, info.st_mtim};
 			utimensat(AT_FDCWD, target, times, 0);
 		}
+		take(source, &info);
 		return ok;
 	}
 	if (S_ISREG(info.st_mode)) {
-		return copy_file(source, target, &info, replacing);
+		return copy_file(source, target, replacing);
 	}
 	failed(source, ENOTSUP); /* a device or a socket is not copied */
 	return false;
@@ -635,7 +658,7 @@ static void step_move(const struct step *step) {
 		report(path_base(step->a), true);
 		bool moved = false;
 		if (!merge) {
-			if (rename_to(step->a, target, replacing) == 0) {
+			if (file_rename(step->a, target, replacing) == 0) {
 				moved = true;
 				if (!replacing) {
 					did(STEP_MOVE, step->a, target, NULL);
@@ -645,23 +668,20 @@ static void step_move(const struct step *step) {
 				moved = true; /* nothing more to try */
 			}
 		}
-		spared_clear();
+		taking = true;
+		skipped = false;
 		if (!moved && copy_tree(step->a, target, merge, replacing) && !stopped) {
 			/* Across filesystems, or into a folder that is there: what was
-			 * copied is deleted, and what was skipped stays. */
-			if (spared_count > 0) {
-				qsort(spared, spared_count, sizeof(*spared), compare_paths);
-			}
+			 * copied is deleted, and nothing else. */
 			report("writing to the disk", true);
 			if (!written_out(target)) {
 				failed(target, errno); /* and the source stays */
-			} else if (!remove_moved(step->a)) {
-				failed(step->a, errno);
-			} else if (!replacing) {
+			} else if (taken_remove() && !replacing) {
 				did(STEP_MOVE, step->a, target, NULL);
 			}
 		}
-		spared_clear();
+		taking = false;
+		taken_clear();
 	}
 	free(target);
 }
@@ -680,7 +700,7 @@ static void step_trash(const struct step *step) {
 
 static void step_delete(const struct step *step) {
 	report(path_base(step->a), true);
-	if (!file_remove_tree(step->a)) {
+	if (!file_remove_tree(step->a) && !stopped) {
 		failed(step->a, errno);
 	}
 }
@@ -773,7 +793,7 @@ static void step_run(const struct step *step) {
 	case STEP_PURGE: {
 		struct trashed entry = {.name = step->b, .trash = step->c, .original = (char *)"", .deleted = (char *)""};
 		report(step->b, true);
-		if (!trash_delete(&entry)) {
+		if (!trash_delete(&entry) && !stopped) {
 			failed(step->b, errno);
 		}
 		break;
@@ -785,6 +805,7 @@ static void step_run(const struct step *step) {
 static void child_run(const struct step *steps, size_t count) {
 	struct sigaction action = {.sa_handler = on_term};
 	sigaction(SIGTERM, &action, NULL);
+	file_remove_stop(&stopped); /* a folder being deleted is one step, however large */
 	/* A window that has gone is a write that fails, which stops the work with
 	 * time to take away what was half copied; the signal would not. */
 	signal(SIGPIPE, SIG_IGN);

@@ -23,6 +23,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "file.h"
 #include "fs.h"
 #include "apps.h"
 #include "bookmarks.h"
@@ -522,6 +523,24 @@ static void trash(void) {
 	CHECK(trash_has_entries());
 	CHECK(trash_empty() == 1);
 	CHECK(!trash_has_entries());
+	/* What a drive's trash holds may be made to do harm. Names that would be
+	 * the trash itself, or all of it, are none; and an info file that is a pipe,
+	 * which would be waited for, is not read. Emptying takes them all. */
+	touch(trash_dir, "files/mine", "x");
+	touch(trash_dir, "info/mine.trashinfo", "[Trash Info]\nPath=mine\n");
+	touch(trash_dir, "info/..trashinfo", "[Trash Info]\nPath=holiday.jpg\n");
+	touch(trash_dir, "info/...trashinfo", "[Trash Info]\nPath=holiday.jpg\n");
+	char pipe_info[1200];
+	snprintf(pipe_info, sizeof(pipe_info), "%s/info/pipe.trashinfo", trash_dir);
+	CHECK(mkfifo(pipe_info, 0600) == 0);
+	struct trashed *made_up;
+	size_t made_up_count = trash_list(&made_up);
+	CHECK(made_up_count == 1 && strcmp(made_up[0].name, "mine") == 0);
+	trash_list_free(made_up, made_up_count);
+	CHECK(trash_empty() == 1);
+	CHECK(!trash_has_entries() && !exists(pipe_info));
+	snprintf(pipe_info, sizeof(pipe_info), "%s/info/..trashinfo", trash_dir);
+	CHECK(!exists(pipe_info));
 	if (old_mounts != NULL) {
 		setenv("TW_MOUNTINFO", old_mounts, 1);
 	} else {
@@ -709,6 +728,57 @@ static void jobs(void) {
 	snprintf(data, sizeof(data), "%s/data", root);
 	mkdir(data, 0700);
 	setenv("XDG_DATA_HOME", data, 1);
+
+	/* Removing a folder: one that may be listed but not entered, with a folder
+	 * in it, goes at the first try; and a flag that is set ends it. */
+	snprintf(c, sizeof(c), "%s/closed", a);
+	mkdir(c, 0700);
+	snprintf(c, sizeof(c), "%s/closed/in", a);
+	mkdir(c, 0700);
+	snprintf(c, sizeof(c), "%s/closed", a);
+	chmod(c, 0600);
+	static volatile sig_atomic_t stop = 1;
+	file_remove_stop(&stop);
+	errno = 0;
+	CHECK(!file_remove_tree(c) && errno == ECANCELED && exists(c));
+	stop = 0;
+	CHECK(file_remove_tree(c) && !exists(c));
+	file_remove_stop(NULL);
+
+	/* A file that says it is empty and is not, as all of /proc does. */
+	snprintf(c, sizeof(c), "%s/version", b);
+	run(one(STEP_COPY, "/proc/version", c), 1);
+	CHECK(errors == 0 && exists(c) && strncmp(slurp(c), "Linux", 5) == 0);
+
+	/* A move that is a copy and a delete, onto a folder that is there. What was
+	 * written to or came meanwhile is not in the copy, and is not deleted. */
+	char moved[1100], into[1100];
+	snprintf(moved, sizeof(moved), "%s/busy", a);
+	snprintf(into, sizeof(into), "%s/busy", b);
+	mkdir(moved, 0755);
+	mkdir(into, 0755);
+	touch(moved, "log", "early");
+	snprintf(c, sizeof(c), "%s/log", moved);
+	appears = c;
+	next_answer = ANSWER_REPLACE;
+	run(one(STEP_MOVE, moved, into), 1);
+	appears = NULL;
+	CHECK(errors == 1 && !job_cancelled && strcmp(slurp(c), "theirs") == 0);
+	snprintf(c, sizeof(c), "%s/log", into);
+	CHECK(strcmp(slurp(c), "early") == 0);
+	snprintf(c, sizeof(c), "%s/busy/new", a);
+	appears = c;
+	run(one(STEP_MOVE, moved, into), 1);
+	appears = NULL;
+	char came[1200];
+	snprintf(came, sizeof(came), "%s/new", into);
+	CHECK(exists(c) || exists(came)); /* listed in time to be moved, or left */
+	snprintf(c, sizeof(c), "%s/log", moved);
+	CHECK(!exists(c));
+	run(one(STEP_DELETE, into, NULL), 1);
+	run(one(STEP_DELETE, moved, NULL), 1);
+	CHECK(errors == 0);
+	next_answer = ANSWER_SKIP;
 
 	/* Names that are not taken. */
 	touch(a, "x.tar.gz", "1");
