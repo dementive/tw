@@ -143,6 +143,9 @@ struct job {
 static struct job running[slots];
 static struct job waiting[waiting_max];
 static size_t waiting_count, at_once = 3;
+/* Ended for taking too long and not gone yet: one stuck reading a drive that
+ * does not answer goes when the drive does. */
+static pid_t lingering[slots * 2];
 static int poller = -1, timer = -1;
 
 /* What an event of the poller is about: a place, and which of its two. */
@@ -247,10 +250,35 @@ static bool start(struct job *job, size_t slot) {
 	return true;
 }
 
+/* Has a program that was killed go, waiting no longer than one needs that can. */
+static void bury(pid_t pid, int pidfd) {
+	struct pollfd gone = {pidfd, POLLIN, 0};
+	poll(&gone, 1, 50);
+	if (waitpid(pid, NULL, WNOHANG) != 0) {
+		return;
+	}
+	for (size_t i = 0; i < sizeof(lingering) / sizeof(lingering[0]); i++) {
+		if (lingering[i] == 0) {
+			lingering[i] = pid;
+			return;
+		}
+	}
+	/* Too many to note: it stays a zombie until this program ends. */
+}
+
+static void bury_lingering(void) {
+	for (size_t i = 0; i < sizeof(lingering) / sizeof(lingering[0]); i++) {
+		if (lingering[i] != 0 && waitpid(lingering[i], NULL, WNOHANG) != 0) {
+			lingering[i] = 0;
+		}
+	}
+}
+
 /* Starts what waits while there are places. One that cannot be started takes
  * its place too, due at once, so that `done` is called as for any other and
  * never from inside proc_run(). */
 static void fill(void) {
+	bury_lingering();
 	for (size_t slot = 0; slot < at_once && waiting_count > 0;) {
 		if (running[slot].pid != 0) {
 			slot++;
@@ -297,9 +325,10 @@ static enum proc_end stop(struct job *job, bool overdue) {
 	if (overdue) {
 		kill(-job->pid, SIGKILL);
 		kill(job->pid, SIGKILL); /* if it had no time to take its group */
+		bury(job->pid, job->pidfd);
 	}
 	int status = 0;
-	while (waitpid(job->pid, &status, 0) < 0 && errno == EINTR) {
+	while (!overdue && waitpid(job->pid, &status, 0) < 0 && errno == EINTR) {
 	}
 	drain(job); /* what a program it left behind prints later is not waited for */
 	unwatch(job->pidfd);

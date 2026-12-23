@@ -527,7 +527,8 @@ static struct image *lookup(const char *path, const char *mime, time_t mtime, of
 	}
 	struct request *request = calloc(1, sizeof(*request));
 	char *temporary = NULL;
-	if (request == NULL || asprintf(&temporary, "%s/.tw-files-%s", class_dir, name) < 0) {
+	if (request == NULL || asprintf(&temporary, "%s/.tw-files-%d-%s", class_dir,
+			(int)getpid(), name) < 0 /* another window may want it too */) {
 		free(request);
 		free(fail_dir);
 		free(fail);

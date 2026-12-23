@@ -418,6 +418,8 @@ static void drawn(enum proc_end end, const char *output, void *data) {
 	bool ok = end == PROC_OK && rename(drawing->temporary, drawing->final) == 0;
 	if (!ok) {
 		unlink(drawing->temporary);
+	}
+	if (end != PROC_OK) {
 		/* A picture of nothing, so that it is not tried again. */
 		struct image *none = image_new(1, 1);
 		if (none != NULL) {
@@ -489,7 +491,8 @@ static const struct image *picture(const char *file, int px) {
 		struct drawing *drawing = calloc(1, sizeof(*drawing));
 		char size[16];
 		snprintf(size, sizeof(size), "%d", px);
-		if (drawing != NULL && asprintf(&drawing->temporary, "%s/.%s.tmp", dir, hex) >= 0) {
+		if (drawing != NULL && asprintf(&drawing->temporary, "%s/.%s.%d.tmp", dir,
+				hex, (int)getpid()) >= 0) { /* another window may be drawing it too */
 			drawing->key = strdup(slot->key);
 			drawing->final = strdup(cached);
 			const char *argv[] = {"rsvg-convert", "-w", size, "-h", size, "-a", "-o", drawing->temporary,

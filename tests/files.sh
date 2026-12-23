@@ -208,6 +208,15 @@ expect_after fm "$at" "go $tree/sub" "a search for inn to go to the folder of in
 at=$(mark fm)
 press alt+shift+j
 expect_after fm "$at" "go $tree" "Alt+Shift+J to go back"
+# A click on what was found is Return on it.
+at=$(mark fm)
+press ctrl+s i n n
+pointer_to 300 58
+click
+expect_after fm "$at" "go $tree/sub" "a click on inner.txt to go to its folder"
+at=$(mark fm)
+press alt+shift+j
+expect_after fm "$at" "go $tree" "Alt+Shift+J to go back again"
 at=$(mark fm)
 press alt+shift+l
 expect_after fm "$at" "go $tree/sub" "Alt+Shift+L to go forward"
@@ -308,6 +317,18 @@ press ctrl+shift+z
 expect_after ops "$at" "redo 1" "Redo to run"
 wait_until "the copy to be back" exists "$work/a (copy 1).txt"
 finished ops "$at"
+
+# Some programs name a folder with a "/" at the end: it keeps its name.
+env XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 "$clip_bin" copy \
+	"text/uri-list=file://$tree/sub/deeper/" >"$run_dir/slash.log" &
+client_pids="$client_pids $!"
+wait_until "a folder to be copied by another program" grep -q '^ready' "$run_dir/slash.log"
+at=$(mark ops)
+press ctrl+v
+expect_after ops "$at" "paste 1" "Ctrl+V to paste a folder"
+wait_until "the folder under its own name" exists "$work/deeper"
+finished ops "$at"
+rm -r "$work/deeper"
 
 # Cut, go into another folder and paste: it is moved, and Undo moves it back.
 select_file b.txt b period

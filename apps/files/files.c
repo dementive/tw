@@ -1358,24 +1358,28 @@ static char *location_target(void) {
 	return typed;
 }
 
+/* Goes to what the bar offers or was given, and closes it. The path is freed. */
+static void location_visit(char *path) {
+	bool was_search = searching;
+	location_close();
+	if (path != NULL && path[0] != '\0') {
+		if (was_search && !is_directory(path)) {
+			/* A file found: its folder, with the file selected. */
+			char *folder = path_parent(path);
+			go(folder != NULL ? folder : "/", path_base(path));
+			free(folder);
+		} else {
+			go(path, NULL);
+		}
+	}
+	free(path);
+}
+
 static void location_key(xkb_keysym_t sym, const char *text, unsigned mods) {
 	if (sym == XKB_KEY_Escape) {
 		location_close();
 	} else if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) {
-		char *path = location_target();
-		bool was_search = searching;
-		location_close();
-		if (path != NULL && path[0] != '\0') {
-			if (was_search && !is_directory(path)) {
-				/* A file found: its folder, with the file selected. */
-				char *folder = path_parent(path);
-				go(folder != NULL ? folder : "/", path_base(path));
-				free(folder);
-			} else {
-				go(path, NULL);
-			}
-		}
-		free(path);
+		location_visit(location_target());
 	} else if (sym == XKB_KEY_Down || (sym == XKB_KEY_n && (mods & WIN_CTRL) != 0)) {
 		if (location_found_count > 0) {
 			location_sel = (location_sel + 1) % (int)location_found_count;
@@ -1791,12 +1795,7 @@ static void button(int x, int y, uint32_t which, bool pressed, unsigned mods) {
 	if (editing) {
 		int row;
 		if (dropdown_row_at(x, y, &row)) {
-			char *path = strdup(location_found[row]);
-			location_close();
-			if (path != NULL) {
-				go(path, NULL);
-			}
-			free(path);
+			location_visit(strdup(location_found[row]));
 			return;
 		}
 		if (y < toolbar_height && x >= location_left()) {

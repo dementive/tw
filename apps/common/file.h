@@ -20,6 +20,10 @@ void file_remove_stop(const volatile sig_atomic_t *stop);
  * that appeared since it was looked for is not (EEXIST). */
 int file_rename(const char *from, const char *to, bool replacing);
 
+/* Whether two paths are names of one entry of a folder, as "a" and "A" are on
+ * a drive that does not tell capitals apart. */
+bool file_same_entry(const char *a, const char *b);
+
 /*
  * A file written anew, whole or not at all: into a new file beside it, which
  * takes its place once it is on the disk. A link is followed, and the file it

@@ -17,6 +17,10 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <linux/fs.h>
+#include <sched.h>
+#include <sys/ioctl.h>
+#include <sys/mount.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -2078,6 +2082,13 @@ static void pinned(void) {
 	CHECK(lstat(file, &info) == 0 && S_ISLNK(info.st_mode));
 	CHECK(strstr(slurp(kept), "file:///home/dm/again\n") != NULL);
 	CHECK(system_in(root, "test \"$(ls -A kept gtk-3.0 | grep -c '\\.tw')\" = 0"));
+	/* One that cannot be read is not written anew with what little was. */
+	if (geteuid() != 0) {
+		CHECK(chmod(kept, 0200) == 0);
+		CHECK(!bookmarks_add(file, "/home/dm/more") && !bookmarks_remove(file, "/home/dm/again"));
+		CHECK(chmod(kept, 0600) == 0);
+		CHECK(strcmp(slurp(kept), "file:///home/dm/again\n") == 0);
+	}
 	char command[800];
 	snprintf(command, sizeof(command), "rm -rf '%s'", root);
 	if (system(command) != 0) {
@@ -2111,6 +2122,60 @@ static void fuzzy(void) {
 	CHECK(fuzzy_score(long_pattern, long_text) == FUZZY_NO_MATCH);
 }
 
+/* Writes one line to a file of /proc. */
+static bool put(const char *path, const char *text) {
+	int fd = open(path, O_WRONLY | O_CLOEXEC);
+	bool ok = fd >= 0 && write(fd, text, strlen(text)) == (ssize_t)strlen(text);
+	close(fd);
+	return ok;
+}
+
+/* Changing only the capitals of a name, on a drive that does not tell them
+ * apart, as a USB stick does not. It takes a mount of its own, and so a kernel
+ * that lets a user have one: elsewhere nothing is checked. */
+static void capitals(void) {
+	pid_t child = fork();
+	if (child == 0) {
+		char user[64], group[64], root[] = "/tmp/tw-files-capitals.XXXXXX";
+		snprintf(user, sizeof(user), "0 %u 1", (unsigned)getuid());
+		snprintf(group, sizeof(group), "0 %u 1", (unsigned)getgid());
+		if (mkdtemp(root) == NULL) {
+			_exit(1);
+		}
+		int before = failures;
+		if (unshare(CLONE_NEWUSER | CLONE_NEWNS) == 0 && put("/proc/self/setgroups", "deny") &&
+				put("/proc/self/uid_map", user) && put("/proc/self/gid_map", group) &&
+				mount("none", "/", NULL, MS_REC | MS_PRIVATE, NULL) == 0 &&
+				mount("tmpfs", root, "tmpfs", 0, "casefold") == 0) {
+			char folder[100], from[128], to[128];
+			snprintf(folder, sizeof(folder), "%s/stick", root);
+			mkdir(folder, 0755);
+			int fd = open(folder, O_RDONLY | O_CLOEXEC), flags = FS_CASEFOLD_FL;
+			if (ioctl(fd, FS_IOC_SETFLAGS, &flags) == 0) {
+				touch(folder, "photo.jpg", "x");
+				snprintf(from, sizeof(from), "%s/photo.jpg", folder);
+				snprintf(to, sizeof(to), "%s/Photo.JPG", folder);
+				CHECK(file_same_entry(from, to));
+				run(one(STEP_MOVE, from, to), 1);
+				CHECK(errors == 0 && conflicts == 0 && job_done_count == 1);
+				DIR *dir = opendir(folder);
+				int found = 0;
+				for (struct dirent *item; (item = readdir(dir)) != NULL;) {
+					found += strcmp(item->d_name, "Photo.JPG") == 0;
+				}
+				closedir(dir);
+				CHECK(found == 1);
+			}
+			close(fd);
+			umount2(root, MNT_DETACH);
+		}
+		_exit(failures != before);
+	}
+	int status;
+	CHECK(child > 0 && waitpid(child, &status, 0) == child && status == 0);
+	CHECK(system("rmdir /tmp/tw-files-capitals.??????") == 0);
+}
+
 /* What ran, in the order it ended: a letter for each. */
 static char ran[16], printed[64];
 static enum proc_end ended;
@@ -2130,6 +2195,13 @@ static long long test_ms(void) {
 	struct timespec now;
 	clock_gettime(CLOCK_MONOTONIC, &now);
 	return (long long)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+/* While set, programs cannot be killed, as one that waits for a drive that
+ * does not answer cannot. Stands in for the call proc.c makes. */
+static bool unkillable;
+int kill(pid_t pid, int number) {
+	return unkillable ? 0 : (int)syscall(SYS_kill, pid, number);
 }
 
 static void programs(void) {
@@ -2205,6 +2277,28 @@ static void programs(void) {
 	kill(fork_pid, SIGKILL);
 	waitpid(fork_pid, NULL, 0);
 
+	/* One that does not go when it is killed is told as overdue all the same,
+	 * and not waited for; nor is it as the app ends. Gone at last, it is no
+	 * zombie once another runs. */
+	memset(ran, 0, sizeof(ran));
+	unkillable = true;
+	began = test_ms();
+	run_one("k", "sleep 2", 100, 0);
+	proc_wait(5000);
+	CHECK(strcmp(ran, "k") == 0 && ended == PROC_OVERDUE && test_ms() - began < 1500);
+	run_one("l", "sleep 2", 5000, 0);
+	began = test_ms();
+	proc_cancel();
+	CHECK(ran[1] == '\0' && test_ms() - began < 1500);
+	unkillable = false;
+	siginfo_t left;
+	CHECK(waitid(P_ALL, 0, &left, WEXITED | WNOWAIT) == 0);
+	while (waitid(P_ALL, 0, &left, WEXITED | WNOWAIT) == 0 && test_ms() - began < 5000) {
+		run_one("m", "true", 5000, 0);
+		proc_wait(5000);
+	}
+	CHECK(waitid(P_ALL, 0, &left, WEXITED | WNOWAIT) < 0 && errno == ECHILD);
+
 	/* What is cancelled is not told. */
 	memset(ran, 0, sizeof(ran));
 	run_one("h", "sleep 20", 5000, 0);
@@ -2227,6 +2321,7 @@ int main(void) {
 	openers();
 	jumping();
 	jobs();
+	capitals();
 	images();
 	names_and_types();
 	thumbnails_and_icons();

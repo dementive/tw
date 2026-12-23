@@ -17,6 +17,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "../common/file.h"
 #include "../common/path.h"
 #include "../common/win.h"
 #include "apps.h"
@@ -175,7 +176,10 @@ static void on_conflict(const char *source, const char *target, bool folder) {
 
 static void on_error(const char *what, const char *why) {
 	job_errors++;
-	if (strcmp(why, strerror(EXDEV)) == 0) {
+	if (strcmp(why, strerror(EXDEV)) == 0 && strcmp(job_title(), "Restoring") == 0) {
+		snprintf(job_last_error, sizeof(job_last_error), "\"%s\" cannot be put back: its place is on "
+			"another drive than the trash now. It stays in the trash.", path_base(what));
+	} else if (strcmp(why, strerror(EXDEV)) == 0) {
 		snprintf(job_last_error, sizeof(job_last_error), "\"%s\" cannot be moved to the trash: there is "
 			"no trash on its drive. Shift+Delete deletes it for good.", path_base(what));
 	} else {
@@ -474,9 +478,15 @@ static char **clipboard_paths(size_t *count, bool *cut) {
 			path = strchr(path, '/'); /* file://localhost/path */
 		}
 		if (path != NULL) {
+			/* Without the "/" some programs end a folder with: the name in
+			 * the new place is what follows the last one. */
 			char *decoded = trash_unescape(path);
-			if (decoded != NULL) {
-				paths[(*count)++] = decoded;
+			char *clean = decoded != NULL ? path_clean(decoded) : NULL;
+			free(decoded);
+			if (clean != NULL && strcmp(clean, "/") != 0) {
+				paths[(*count)++] = clean;
+			} else {
+				free(clean);
 			}
 		}
 	}
@@ -597,7 +607,7 @@ static void rename_commit(void) {
 	} else {
 		char *from = path_join(view->folder.path, old), *to = path_join(view->folder.path, name);
 		struct stat info;
-		if (from != NULL && to != NULL && lstat(to, &info) == 0) {
+		if (from != NULL && to != NULL && lstat(to, &info) == 0 && !file_same_entry(from, to)) {
 			message_set("The name \"%s\" is already used in this folder. Please use a different name.", name);
 		} else if (from != NULL && to != NULL) {
 			struct step *steps = steps_new(1);

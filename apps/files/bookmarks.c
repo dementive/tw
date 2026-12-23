@@ -22,9 +22,11 @@ char *bookmarks_file(void) {
 	return file;
 }
 
-/* The lines of a file, each without its line break. */
-static char **lines_read(const char *file, size_t *count) {
+/* The lines of a file, each without its line break. False if it is there and
+ * could not be read whole: it must not be written anew from what was. */
+static bool lines_read(const char *file, char ***result, size_t *count) {
 	FILE *in = fopen(file, "r");
+	bool whole = in != NULL || errno == ENOENT;
 	char **lines = NULL, *line = NULL;
 	size_t room = 0, line_room = 0;
 	*count = 0;
@@ -34,17 +36,25 @@ static char **lines_read(const char *file, size_t *count) {
 			room = room == 0 ? 16 : room * 2;
 			char **grown = realloc(lines, room * sizeof(*grown));
 			if (grown == NULL) {
+				whole = false;
 				break;
 			}
 			lines = grown;
 		}
-		lines[(*count)++] = strdup(line);
+		lines[*count] = strdup(line);
+		if (lines[*count] == NULL) {
+			whole = false;
+			break;
+		}
+		(*count)++;
 	}
 	free(line);
 	if (in != NULL) {
+		whole = whole && !ferror(in);
 		fclose(in);
 	}
-	return lines;
+	*result = lines;
+	return whole;
 }
 
 static void lines_free(char **lines, size_t count) {
@@ -75,7 +85,8 @@ static bool line_parse(const char *line, char **path, char **label) {
 
 size_t bookmarks_read(const char *file, struct bookmark **list) {
 	size_t count, used = 0;
-	char **lines = lines_read(file, &count);
+	char **lines;
+	lines_read(file, &lines, &count);
 	*list = calloc(count + 1, sizeof(**list));
 	for (size_t i = 0; *list != NULL && i < count; i++) {
 		char *path, *label;
@@ -109,7 +120,11 @@ static bool lines_write(const char *file, char **lines, size_t count) {
 
 bool bookmarks_add(const char *file, const char *path) {
 	size_t count;
-	char **lines = lines_read(file, &count);
+	char **lines;
+	if (!lines_read(file, &lines, &count)) {
+		lines_free(lines, count);
+		return false;
+	}
 	for (size_t i = 0; i < count; i++) {
 		char *there, *label;
 		if (line_parse(lines[i], &there, &label)) {
@@ -143,7 +158,11 @@ bool bookmarks_add(const char *file, const char *path) {
 /* Rewrites the file with the line of `path` removed or given a label. */
 static bool change(const char *file, const char *path, const char *label, bool remove_it) {
 	size_t count;
-	char **lines = lines_read(file, &count);
+	char **lines;
+	if (!lines_read(file, &lines, &count)) {
+		lines_free(lines, count);
+		return false;
+	}
 	bool found = false;
 	for (size_t i = 0; i < count; i++) {
 		char *there, *old_label;

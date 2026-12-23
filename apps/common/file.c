@@ -125,6 +125,13 @@ int file_rename(const char *from, const char *to, bool replacing) {
 	return renamed;
 }
 
+bool file_same_entry(const char *a, const char *b) {
+	struct stat x, y;
+	/* With more than one link they may be two names of one file. */
+	return lstat(a, &x) == 0 && lstat(b, &y) == 0 && x.st_dev == y.st_dev &&
+		x.st_ino == y.st_ino && (S_ISDIR(x.st_mode) || x.st_nlink == 1);
+}
+
 /* The folder a path is in, in a new string. */
 static char *folder_of(const char *path) {
 	const char *slash = strrchr(path, '/');

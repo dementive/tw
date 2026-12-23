@@ -651,6 +651,26 @@ static void step_move(const struct step *step) {
 		free(target);
 		return;
 	}
+	if (file_same_entry(step->a, target)) {
+		/* Only its capitals change, where they are not told apart. Renamed
+		 * to itself it would stay as it is: by another name, then. */
+		char *folder = path_parent(target), *between = NULL;
+		if (folder == NULL || asprintf(&between, "%s/.tw-files-%d.part", folder, (int)getpid()) < 0) {
+			between = NULL;
+			failed(step->a, ENOMEM);
+		} else if (file_rename(step->a, between, false) != 0) {
+			failed(step->a, errno);
+		} else if (file_rename(between, target, false) != 0) {
+			failed(step->a, errno);
+			file_rename(between, step->a, false);
+		} else {
+			did(STEP_MOVE, step->a, target, NULL);
+		}
+		free(folder);
+		free(between);
+		free(target);
+		return;
+	}
 	int what = resolve(step->a, &target, S_ISDIR(info.st_mode), &replacing);
 	if (what < 0) {
 		stopped = 1;
