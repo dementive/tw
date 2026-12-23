@@ -324,6 +324,44 @@ static bool punctuation(char c) {
 	return c != '\0' && strchr("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~", c) != NULL;
 }
 
+/* For each "[" of the line where the "]" that closes it is, and for each "(" after a "]" where the first ")" after
+ * it is; 0 for none. In a new array. */
+static uint32_t *closings_find(const char *s, size_t from, size_t n, const bool *literal) {
+	uint32_t *closing = n < UINT32_MAX ? calloc(n + 1, sizeof(*closing)) : NULL;
+	if (closing == NULL) {
+		return NULL;
+	}
+	/* The ones still open are a list through their own places, the last first (one higher than it is: 0 ends it). */
+	uint32_t open = 0;
+	for (size_t k = from; k < n; k++) {
+		if (literal[k]) {
+			continue;
+		}
+		if (s[k] == '[') {
+			closing[k] = open;
+			open = (uint32_t)k + 1;
+		} else if (s[k] == ']' && open > 0) {
+			uint32_t was = open - 1;
+			open = closing[was];
+			closing[was] = (uint32_t)k;
+		}
+	}
+	while (open > 0) {
+		uint32_t was = open - 1;
+		open = closing[was];
+		closing[was] = 0;
+	}
+	uint32_t paren = 0;
+	for (size_t k = n; k-- > from;) {
+		if (s[k] == ')' && !literal[k]) {
+			paren = (uint32_t)k;
+		} else if (s[k] == '(' && k > from && s[k - 1] == ']') {
+			closing[k] = paren;
+		}
+	}
+	return closing;
+}
+
 /* The emphasis and strike marks of the text of a line from `from` to `to`. */
 static void emphasis(const char *s, size_t from, size_t to, uint16_t *st, const bool *literal) {
 	struct delim {
@@ -528,30 +566,24 @@ static void style_line(const char *s, size_t n, uint16_t *st) {
 		}
 		i++;
 	}
+	uint32_t *closing = NULL;
 	for (size_t i = at; i < n; i++) {
 		bool image = s[i] == '!' && i + 1 < n && s[i + 1] == '[' && !literal[i];
 		if ((s[i] != '[' && !image) || literal[i]) {
 			continue;
 		}
-		size_t open = image ? i + 1 : i, depth = 0, close = 0;
-		for (size_t k = open; k < n; k++) {
-			if (s[k] == '[' && !literal[k]) {
-				depth++;
-			} else if (s[k] == ']' && !literal[k] && --depth == 0) {
-				close = k;
+		if (closing == NULL) {
+			/* Looked for once for all of them: a line of brackets alone would have each look to its end. */
+			closing = closings_find(s, at, n, literal);
+			if (closing == NULL) {
 				break;
 			}
 		}
+		size_t open = image ? i + 1 : i, close = closing[open];
 		if (close == 0 || close + 1 >= n || s[close + 1] != '(') {
 			continue;
 		}
-		size_t paren = 0;
-		for (size_t k = close + 2; k < n; k++) {
-			if (s[k] == ')' && !literal[k]) {
-				paren = k;
-				break;
-			}
-		}
+		size_t paren = close + 2 < n ? closing[close + 1] : 0;
 		if (paren == 0) {
 			continue;
 		}
@@ -570,6 +602,7 @@ static void style_line(const char *s, size_t n, uint16_t *st) {
 		st[paren] |= MS_MARK;
 		i = paren;
 	}
+	free(closing);
 	emphasis(s, at, n, st, literal);
 	free(literal);
 }
@@ -794,7 +827,7 @@ static bool prose_box(const struct md_live *live, const struct md_metrics *m, in
 			has_word = false;
 			p.from += cut;
 			p.length -= cut;
-			p.width64 = m->width64(m->context, p.face, p.size, text + p.from, p.length);
+			p.width64 = p.width64 > used ? p.width64 - used : 1; /* not measured again: it may be long */
 		}
 		p.x64 = pen64;
 		ok = row_add(&row, &row_count, &row_room, &p) && ok;

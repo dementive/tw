@@ -212,7 +212,7 @@ static unsigned char *command_output(char *const argv[], size_t *size) {
 }
 
 static bool decode_png(const char *path, struct decoded *d, char *error, size_t error_length) {
-	return from_image(d, image_load(path), "PNG", error, error_length);
+	return from_image(d, image_load_within(path, pixels_max), "PNG", error, error_length);
 }
 
 static bool decode_svg(const char *path, struct decoded *d, char *error, size_t error_length) {
@@ -223,7 +223,7 @@ static bool decode_svg(const char *path, struct decoded *d, char *error, size_t 
 		decode_fail(error, error_length, "Drawing an SVG needs rsvg-convert (librsvg), which did not produce a picture");
 		return false;
 	}
-	bool ok = from_image(d, image_load_memory(png, size), "SVG", error, error_length);
+	bool ok = from_image(d, image_load_memory(png, size, pixels_max), "SVG", error, error_length);
 	free(png);
 	return ok;
 }
@@ -239,7 +239,7 @@ static bool decode_ffmpeg(const char *path, struct decoded *d, const char *forma
 		decode_fail(error, error_length, "Nothing here reads this picture (ffmpeg did not either)");
 		return false;
 	}
-	bool ok = from_image(d, image_load_memory(png, size), format, error, error_length);
+	bool ok = from_image(d, image_load_memory(png, size, pixels_max), format, error, error_length);
 	free(png);
 	return ok;
 }

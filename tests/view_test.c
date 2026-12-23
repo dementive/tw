@@ -12,8 +12,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <stdbool.h>
 #include <unistd.h>
@@ -23,6 +25,7 @@
 #include "exif.h"
 #include "highlight.h"
 #include "mesh.h"
+#include "image.h"
 #include "markdown.h"
 #include "proto.h"
 #include "reader.h"
@@ -539,6 +542,14 @@ static void pictures(void) {
 	CHECK(decode_supported("x/photo.JPEG") && decode_supported("a.CR2") && decode_supported("a.svg") &&
 		decode_supported("a.tiff") && !decode_supported("a.txt") && !decode_supported("noext"));
 
+	/* A picture wider than an app would take in itself, as a panorama is: only the decoder's own limit counts. */
+	struct image *panorama = image_new(20000, 2);
+	snprintf(path, sizeof(path), "%s/panorama.png", root);
+	CHECK(panorama != NULL && image_save(path, panorama, NULL, NULL, 0));
+	image_free(panorama);
+	CHECK(decode_file(path, &d, error, sizeof(error)) && d.width == 20000 && d.height == 2);
+	decoded_free(&d);
+
 #ifdef HAVE_GIF
 	/* An animation: two frames, a tenth of a second each, the second the negative. */
 	write_file(root, "anim.gif", fixture_anim_gif, sizeof(fixture_anim_gif));
@@ -778,6 +789,46 @@ static void mesh_files(void) {
 	/* A header that says vertices twice (the sanitizer sees what is dropped),
 	 * and one with a great many of something that has nothing in it, which is
 	 * not to be counted through. */
+	/* A face with a hundred corners, in each format, is a hundred corners: 98 triangles. */
+	static const char *const round_of[] = {"round.obj", "round.ply"};
+	for (int kind = 0; kind < 2; kind++) {
+		snprintf(path, sizeof(path), "%s/%s", root, round_of[kind]);
+		FILE *made = fopen(path, "w");
+		if (kind == 1) {
+			fprintf(made, "ply\nformat ascii 1.0\nelement vertex 100\n");
+			/* More said of each than there once was room for. */
+			for (int i = 0; i < 40; i++) {
+				fprintf(made, "property float extra%d\n", i);
+			}
+			fprintf(made, "property float x\nproperty float y\nproperty float z\n"
+				"element face 1\nproperty list uchar int vertex_indices\nend_header\n");
+		}
+		for (int i = 0; i < 100; i++) {
+			fprintf(made, kind == 0 ? "v " : "");
+			for (int k = 0; kind == 1 && k < 40; k++) {
+				fprintf(made, "9 ");
+			}
+			fprintf(made, "%f %f 0\n", cos(i * 2 * M_PI / 100), sin(i * 2 * M_PI / 100));
+		}
+		fprintf(made, kind == 0 ? "f" : "100");
+		for (int i = 0; i < 100; i++) {
+			fprintf(made, " %d", kind == 0 ? i + 1 : i);
+		}
+		fprintf(made, "\n");
+		fclose(made);
+		CHECK(mesh_load(path, &mesh, error, sizeof(error)) && mesh.triangles == 98 && mesh.upper[0] > 0.9f && mesh.upper[0] < 1.1f);
+		mesh_free(&mesh);
+	}
+	/* What there is no room for is refused, and not read as something else. */
+	snprintf(path, sizeof(path), "%s/much.ply", root);
+	FILE *much = fopen(path, "w");
+	fprintf(much, "ply\nformat ascii 1.0\nelement vertex 1\n");
+	for (int i = 0; i < 200; i++) {
+		fprintf(much, "property float p%d\n", i);
+	}
+	fprintf(much, "end_header\n");
+	fclose(much);
+	CHECK(!mesh_load(path, &mesh, error, sizeof(error)) && strstr(error, "more of each") != NULL);
 	static const char twice[] = "ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n1 1 1\n";
 	write_file(root, "twice.ply", twice, strlen(twice));
 	snprintf(path, sizeof(path), "%s/twice.ply", root);
@@ -817,6 +868,23 @@ static void mesh_files(void) {
 	snprintf(path, sizeof(path), "%s/self.gltf", root);
 	CHECK(mesh_load(path, &mesh, error, sizeof(error)) && mesh.triangles == 1);
 	mesh_free(&mesh);
+	/* A buffer in a file whose name has a space, written as an address; and one outside the folder is not read. */
+	static const float corners_of[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+	write_file(root, "my model.bin", (const char *)corners_of, sizeof(corners_of));
+	mkdir(strcat(strcpy(path, root), "/sub"), 0755);
+	static const char beside[] = "{\"nodes\":[{\"mesh\":0}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}],"
+		"\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}],"
+		"\"bufferViews\":[{\"buffer\":0,\"byteLength\":36}],\"buffers\":[{\"byteLength\":36,\"uri\":\"%smy%%20model.bin\"}]}";
+	char written[700];
+	snprintf(written, sizeof(written), beside, "");
+	write_file(root, "beside.gltf", written, strlen(written));
+	snprintf(path, sizeof(path), "%s/beside.gltf", root);
+	CHECK(mesh_load(path, &mesh, error, sizeof(error)) && mesh.triangles == 1);
+	mesh_free(&mesh);
+	snprintf(written, sizeof(written), beside, "%2e%2E/");
+	write_file(root, "sub/above.gltf", written, strlen(written));
+	snprintf(path, sizeof(path), "%s/sub/above.gltf", root);
+	CHECK(!mesh_load(path, &mesh, error, sizeof(error)));
 	static const char orphans[] = "{\"nodes\":[{\"mesh\":0},{\"translation\":[10,0,0],\"children\":[0]}]," TRIANGLE;
 	write_file(root, "orphans.gltf", orphans, strlen(orphans));
 	snprintf(path, sizeof(path), "%s/orphans.gltf", root);
@@ -1059,6 +1127,24 @@ static void drawings(void) {
 	snprintf(path, sizeof(path), "%s/c.dxf", root);
 	CHECK(dxf_load(path, &d, error, sizeof(error)) && d.count == 3);
 	dxf_free(&d);
+	/* A block goes where its own base point says, and may have in it one that comes after it; one in itself is left
+	 * out. What faces away is seen from behind, but not a line, which is where it says. */
+	static const char blocks[] = "0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n2\nOUT\n10\n100\n20\n50\n"
+		"0\nLINE\n10\n100\n20\n50\n11\n101\n21\n50\n0\nINSERT\n2\nIN\n10\n102\n20\n50\n0\nINSERT\n2\nOUT\n10\n0\n20\n0\n0\nENDBLK\n"
+		"0\nBLOCK\n2\nIN\n10\n0\n20\n0\n0\nLINE\n10\n0\n20\n0\n11\n0\n21\n1\n0\nENDBLK\n0\nENDSEC\n"
+		"0\nSECTION\n2\nENTITIES\n0\nINSERT\n2\nOUT\n10\n7\n20\n8\n"
+		"0\nINSERT\n2\nIN\n10\n5\n20\n0\n210\n0\n220\n0\n230\n-1\n"
+		"0\nLWPOLYLINE\n90\n2\n70\n0\n10\n1\n20\n1\n10\n2\n20\n1\n230\n-1\n"
+		"0\nLINE\n10\n3\n20\n0\n11\n4\n21\n0\n230\n-1\n0\nENDSEC\n0\nEOF\n";
+	write_file(root, "blocks.dxf", blocks, strlen(blocks));
+	snprintf(path, sizeof(path), "%s/blocks.dxf", root);
+	CHECK(dxf_load(path, &d, error, sizeof(error)) && d.count == 5);
+	static const float placed[5][4] = {{7, 8, 8, 8}, {9, 8, 9, 9}, {-5, 0, -5, 1}, {-1, 1, -2, 1}, {3, 0, 4, 0}};
+	for (size_t i = 0; i < d.count && i < 5; i++) {
+		CHECK(d.segments[i].x0 == placed[i][0] && d.segments[i].y0 == placed[i][1] &&
+			d.segments[i].x1 == placed[i][2] && d.segments[i].y1 == placed[i][3]);
+	}
+	dxf_free(&d);
 	/* A file with nothing in it, one in binary form, one that is not DXF, and every seventh byte's piece of the first. */
 	static const char nothing[] = "0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n";
 	write_file(root, "empty.dxf", nothing, strlen(nothing));
@@ -1234,6 +1320,13 @@ static void markdown(void) {
 	}
 	md_doc_free(&doc);
 
+	/* An address may be written with entities. */
+	text = "[a](http://x.y/?a=1&amp;b=2) ![p](one&#32;two.png) [c](x&nosuch;y)\n";
+	CHECK(md_doc_read(&doc, text, strlen(text)));
+	CHECK(doc.link_count == 3 && strcmp(doc.links[0], "http://x.y/?a=1&b=2") == 0 &&
+		strcmp(doc.links[1], "one two.png") == 0 && strcmp(doc.links[2], "x&nosuch;y") == 0);
+	md_doc_free(&doc);
+
 	/* Tasks, with where the box's character is. */
 	text = "- [x] done\n- [ ] open\n";
 	CHECK(md_doc_read(&doc, text, strlen(text)));
@@ -1292,6 +1385,24 @@ static void markdown(void) {
 	int first = md_page_y_of_slug(&page, "hello-world"), second = md_page_y_of_slug(&page, "hello-world-1");
 	CHECK(first >= 0 && second > first && md_page_y_of_slug(&page, "other_name-here") > second);
 	CHECK(md_page_y_of_slug(&page, "nothing") == -1);
+	/* A list's mark is none of the page's words: finding and selecting go by where those are. */
+	{
+		struct md_doc list;
+		struct md_page listed;
+		const char *items = "first words\n\n- one\n- [x] two\n";
+		CHECK(page_of(items, 400, &list, &listed));
+		int marks = 0;
+		for (size_t i = 0; i < listed.item_count; i++) {
+			if (listed.items[i].kind == MI_TEXT && (listed.items[i].flags & MI_LABEL) != 0) {
+				marks++;
+				CHECK(!md_item_in(&listed, i, 0, listed.plain_length));
+				CHECK(strncmp(listed.plain + listed.items[i].plain, marks == 1 ? "one" : "two", 3) == 0);
+			}
+		}
+		CHECK(marks == 2);
+		md_page_free(&listed);
+		md_doc_free(&list);
+	}
 	/* From the source to the page and back. */
 	size_t at_second = strstr(text, "more text") - text;
 	int y = md_page_y_of_source(&page, at_second);
@@ -1472,6 +1583,52 @@ static uint16_t style_at(const char *text, size_t at) {
 }
 
 /* What a small file must not be able to do. */
+static double seconds(void) {
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return (double)now.tv_sec + (double)now.tv_nsec / 1e9;
+}
+
+/* A long text of one thing over and over, laid out and coloured: each of these had a part of it looked through again
+ * for every other part, which took seconds with each layout. */
+static void markdown_takes_no_longer(void) {
+	static const char *const again[] = {"# a\n", "word", "[", "[](", "[a](b) "};
+	enum { length = 400000 };
+	char *text = malloc(length + 1);
+	uint16_t *styles = malloc(length * sizeof(*styles));
+	uint8_t *classes = malloc(length);
+	if (text == NULL || styles == NULL || classes == NULL) {
+		failures++;
+		free(text);
+		free(styles);
+		free(classes);
+		return;
+	}
+	for (size_t i = 0; i < sizeof(again) / sizeof(again[0]); i++) {
+		size_t part = strlen(again[i]);
+		for (size_t at = 0; at < length; at++) {
+			text[at] = again[i][at % part];
+		}
+		text[length] = '\0';
+		double from = seconds();
+		struct md_doc doc;
+		struct md_page page;
+		if (page_of(text, 800, &doc, &page)) {
+			if (i == 0) {
+				CHECK(md_page_y_of_slug(&page, "a-99999") > md_page_y_of_slug(&page, "a-99998"));
+			}
+			md_page_free(&page);
+			md_doc_free(&doc);
+		}
+		md_styles(text, length, styles);
+		lang_line(lang_find("a.md", "", 0), 0, text, length, classes);
+		CHECK(seconds() - from < 20); /* a second or so, under the sanitizers */
+	}
+	free(text);
+	free(styles);
+	free(classes);
+}
+
 static void markdown_limits(void) {
 	struct md_doc doc;
 	/* An image with no description, and no other text in the document. */
@@ -1943,6 +2100,7 @@ int main(int argc, char **argv) {
 	}
 	markdown();
 	markdown_limits();
+	markdown_takes_no_longer();
 	live_blocks();
 	if (failures == 0) {
 		puts("ok");

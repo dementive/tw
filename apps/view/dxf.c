@@ -18,7 +18,7 @@
 enum {
 	file_max = 1 << 30,
 	pairs_max = 3 * 4096 + 64, /* the group codes of one entity that are kept: a polyline's vertices have up to three */
-	block_depth_max = 8,
+	block_depth_max = 64,
 	arc_steps_full = 96,
 };
 
@@ -145,10 +145,22 @@ static double number(const struct entity *e, int code, double fallback) {
 
 /* --- Segments ---------------------------------------------------------------------------------------- */
 
+/* A block put in a place: moved, scaled and turned, and seen from behind if `mirrored`. */
+struct insertion {
+	char name[64];
+	double x, y, sx, sy, rotation;
+	bool mirrored;
+};
+
 struct block {
 	char name[64];
+	double base_x, base_y;            /* the point of it that goes where it is inserted */
 	struct segment *segments;
 	size_t count, room;
+	/* The blocks in it, which may be defined after it: they become segments of its own when it is first used. */
+	struct insertion *inserts;
+	size_t insert_count, insert_room;
+	bool filling;                     /* that is going on: a block in itself is left out */
 };
 
 struct parser {
@@ -156,6 +168,7 @@ struct parser {
 	struct block *blocks;
 	size_t block_count;
 	struct block *current;            /* the block being defined, or NULL for the drawing */
+	bool mirrored;                    /* what is added is seen from behind: its x is the other way */
 	struct { char name[64]; int colour; } *layers;
 	size_t layer_count, layer_room;
 	size_t polyline_room;
@@ -163,6 +176,10 @@ struct parser {
 };
 
 static bool add_segment(struct parser *p, struct segment s) {
+	if (p->mirrored) {
+		s.x0 = -s.x0;
+		s.x1 = -s.x1;
+	}
 	if (!isfinite(s.x0) || !isfinite(s.y0) || !isfinite(s.x1) || !isfinite(s.y1)) {
 		return true;
 	}
@@ -277,25 +294,44 @@ static void bulge_segments(struct parser *p, double x0, double y0, double x1, do
 	}
 }
 
-/* Places a block's segments, moved, scaled and turned. */
-static void insert_block(struct parser *p, const char *name, double x, double y, double sx, double sy, double rotation, int depth) {
+/* Places a block's segments. */
+static void insert_block(struct parser *p, const struct insertion *in, int depth) {
 	if (depth > block_depth_max) {
 		return;
 	}
 	for (size_t b = 0; b < p->block_count; b++) {
-		if (strcmp(p->blocks[b].name, name) != 0) {
+		struct block *block = &p->blocks[b];
+		if (strcmp(block->name, in->name) != 0) {
 			continue;
 		}
-		double cr = cos(rotation), sr = sin(rotation);
+		if (block->filling) {
+			return;
+		}
+		if (block->insert_count > 0) {
+			struct block *outer = p->current;
+			p->current = block;
+			block->filling = true;
+			for (size_t i = 0; i < block->insert_count; i++) {
+				insert_block(p, &block->inserts[i], depth + 1);
+			}
+			block->filling = false;
+			block->insert_count = 0;
+			p->current = outer;
+		}
+		double x = in->x, y = in->y, sx = in->sx, sy = in->sy;
+		double cr = cos(in->rotation), sr = sin(in->rotation);
+		p->mirrored = in->mirrored;
 		for (size_t i = 0; i < p->blocks[b].count; i++) {
 			struct segment s = p->blocks[b].segments[i];
-			double ax = s.x0 * sx, ay = s.y0 * sy, bx = s.x1 * sx, by = s.y1 * sy;
+			double ax = (s.x0 - block->base_x) * sx, ay = (s.y0 - block->base_y) * sy;
+			double bx = (s.x1 - block->base_x) * sx, by = (s.y1 - block->base_y) * sy;
 			struct segment moved = {(float)(x + ax * cr - ay * sr), (float)(y + ax * sr + ay * cr), (float)(x + bx * cr - by * sr),
 				(float)(y + bx * sr + by * cr), s.colour};
 			if (!add_segment(p, moved)) {
-				return;
+				break;
 			}
 		}
+		p->mirrored = false;
 		return;
 	}
 }
@@ -304,6 +340,7 @@ static void insert_block(struct parser *p, const char *name, double x, double y,
 
 /* A polyline being gathered from POLYLINE, VERTEX... and SEQEND. */
 struct polyline {
+	bool mirrored;
 	double x[4096], y[4096], bulge[4096];
 	int count;
 	bool closed;
@@ -311,17 +348,43 @@ struct polyline {
 };
 
 static void flush_polyline(struct parser *p, struct polyline *line) {
+	p->mirrored = line->mirrored;
 	for (int i = 0; i + 1 < line->count; i++) {
 		bulge_segments(p, line->x[i], line->y[i], line->x[i + 1], line->y[i + 1], line->bulge[i], line->colour);
 	}
 	if (line->closed && line->count > 1) {
 		bulge_segments(p, line->x[line->count - 1], line->y[line->count - 1], line->x[0], line->y[0], line->bulge[line->count - 1], line->colour);
 	}
+	p->mirrored = false;
 	line->count = 0;
 }
 
-static void entity_handle(struct parser *p, const struct entity *e, struct polyline *line, bool *in_polyline, int depth) {
+/* Puts a block in the drawing, or notes it in the block being defined. */
+static void insertion_handle(struct parser *p, const char *name, struct insertion in) {
+	snprintf(in.name, sizeof(in.name), "%.63s", name);
+	struct block *block = p->current;
+	if (block == NULL) {
+		insert_block(p, &in, 0);
+		return;
+	}
+	if (block->insert_count == block->insert_room) {
+		size_t more = block->insert_room == 0 ? 8 : block->insert_room * 2;
+		struct insertion *grown = realloc(block->inserts, more * sizeof(*grown));
+		if (grown == NULL) {
+			p->out->truncated = true;
+			return;
+		}
+		block->inserts = grown;
+		block->insert_room = more;
+	}
+	block->inserts[block->insert_count++] = in;
+}
+
+static void entity_handle(struct parser *p, const struct entity *e, struct polyline *line, bool *in_polyline) {
 	const char *type = e->type;
+	/* What has a front was drawn from there; one that faces away is seen through the page, as when what it was
+	 * drawn in was mirrored. (Lines, points, ellipses and curves say where they are as it is.) */
+	bool mirrored = number(e, 230, 1) < 0;
 	uint32_t colour = colour_of(p, e);
 	if (strcmp(type, "VERTEX") == 0 && *in_polyline) {
 		if (line->count < 4096) {
@@ -351,6 +414,7 @@ static void entity_handle(struct parser *p, const struct entity *e, struct polyl
 		struct polyline *lw = line;
 		lw->count = 0;
 		lw->colour = colour;
+		lw->mirrored = mirrored;
 		lw->closed = ((int)number(e, 70, 0) & 1) != 0;
 		for (int i = 0; i < e->count; i++) {
 			if (e->pairs[i].code == 10 && lw->count < 4096) {
@@ -374,14 +438,19 @@ static void entity_handle(struct parser *p, const struct entity *e, struct polyl
 	} else if (strcmp(type, "POLYLINE") == 0) {
 		line->count = 0;
 		line->colour = colour;
+		line->mirrored = mirrored;
 		line->closed = ((int)number(e, 70, 0) & 1) != 0;
 		*in_polyline = true;
 	} else if (strcmp(type, "CIRCLE") == 0) {
 		double r = number(e, 40, 0);
+		p->mirrored = mirrored;
 		arc_segments(p, number(e, 10, 0), number(e, 20, 0), r, r, 0, 0, 2 * M_PI, colour);
+		p->mirrored = false;
 	} else if (strcmp(type, "ARC") == 0) {
 		double r = number(e, 40, 0);
+		p->mirrored = mirrored;
 		arc_segments(p, number(e, 10, 0), number(e, 20, 0), r, r, 0, number(e, 50, 0) * M_PI / 180, number(e, 51, 360) * M_PI / 180, colour);
+		p->mirrored = false;
 	} else if (strcmp(type, "ELLIPSE") == 0) {
 		double mx = number(e, 11, 1), my = number(e, 21, 0), major = hypot(mx, my), ratio = number(e, 40, 1);
 		double a0 = number(e, 41, 0), a1 = number(e, 42, 2 * M_PI);
@@ -421,10 +490,11 @@ static void entity_handle(struct parser *p, const struct entity *e, struct polyl
 		double x = number(e, 10, 0), y = number(e, 20, 0);
 		add_segment(p, (struct segment){(float)x, (float)y, (float)x, (float)y, colour});
 	} else if (strcmp(type, "INSERT") == 0 && first(e, 2) != NULL) {
-		insert_block(p, first(e, 2), number(e, 10, 0), number(e, 20, 0), number(e, 41, 1), number(e, 42, 1), number(e, 50, 0) * M_PI / 180, depth);
+		insertion_handle(p, first(e, 2), (struct insertion){.x = number(e, 10, 0), .y = number(e, 20, 0),
+			.sx = number(e, 41, 1), .sy = number(e, 42, 1), .rotation = number(e, 50, 0) * M_PI / 180, .mirrored = mirrored});
 	} else if (strcmp(type, "DIMENSION") == 0 && first(e, 2) != NULL) {
 		/* A dimension's lines and arrows are a block of their own, already in place. */
-		insert_block(p, first(e, 2), 0, 0, 1, 1, 0, depth);
+		insertion_handle(p, first(e, 2), (struct insertion){.sx = 1, .sy = 1});
 	} else if (strcmp(type, "TEXT") == 0 || strcmp(type, "MTEXT") == 0 || strcmp(type, "HATCH") == 0 || strcmp(type, "SOLID") == 0 ||
 			strcmp(type, "LEADER") == 0 || strcmp(type, "ATTRIB") == 0 || strcmp(type, "IMAGE") == 0) {
 		p->out->skipped++;
@@ -563,6 +633,8 @@ bool dxf_load(const char *path, struct drawing *out, char *error, size_t error_l
 				p.current = &p.blocks[p.block_count++];
 				*p.current = (struct block){0};
 				snprintf(p.current->name, sizeof(p.current->name), "%.63s", first(e, 2));
+				p.current->base_x = number(e, 10, 0);
+				p.current->base_y = number(e, 20, 0);
 				continue;
 			}
 			if (strcmp(e->type, "ENDBLK") == 0) {
@@ -575,7 +647,7 @@ bool dxf_load(const char *path, struct drawing *out, char *error, size_t error_l
 			}
 		}
 		if (strcmp(section, "ENTITIES") == 0 || strcmp(section, "BLOCKS") == 0) {
-			entity_handle(&p, e, line, &in_polyline, 0);
+			entity_handle(&p, e, line, &in_polyline);
 		}
 	}
 	if (ok && in_polyline) {
@@ -585,6 +657,7 @@ bool dxf_load(const char *path, struct drawing *out, char *error, size_t error_l
 	out->blocks = p.block_count;
 	for (size_t b = 0; b < p.block_count; b++) {
 		free(p.blocks[b].segments);
+		free(p.blocks[b].inserts);
 	}
 	free(p.blocks);
 	free(p.layers);

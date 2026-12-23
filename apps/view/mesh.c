@@ -279,6 +279,10 @@ static bool obj_load(const char *path, struct soup *soup, char *error, size_t er
 	char *folder = path_parent(path);
 	float *v = NULL, *vn = NULL;
 	uint32_t *vc = NULL;
+	struct corner {
+		long v, n; /* which vertex, and which normal or -1 */
+	} *corner = NULL; /* of the face being read */
+	size_t corner_room = 0;
 	size_t v_count = 0, v_room = 0, n_count = 0, n_room = 0;
 	struct material *materials = NULL;
 	size_t material_count = 0;
@@ -350,9 +354,8 @@ static bool obj_load(const char *path, struct soup *soup, char *error, size_t er
 			}
 		} else if (line[0] == 'f' && line[1] == ' ') {
 			/* A face: corners "v", "v/t", "v//n" or "v/t/n", a fan of triangles. */
-			long corner_v[64], corner_n[64];
-			int corners = 0;
-			for (char *at = line + 1; *at != '\0' && corners < 64;) {
+			size_t corners = 0;
+			for (char *at = line + 1; *at != '\0';) {
 				while (*at == ' ' || *at == '\t' || *at == '\r') {
 					at++;
 				}
@@ -382,23 +385,30 @@ static bool obj_load(const char *path, struct soup *soup, char *error, size_t er
 					corners = 0;
 					break;
 				}
-				corner_v[corners] = index;
-				corner_n[corners] = normal >= 0 && normal < (long)n_count ? normal : -1;
-				corners++;
+				if (corners == corner_room) {
+					corner_room = corner_room == 0 ? 64 : corner_room * 2;
+					struct corner *grown = realloc(corner, corner_room * sizeof(*grown));
+					if (grown == NULL) {
+						ok = false;
+						break;
+					}
+					corner = grown;
+				}
+				corner[corners++] = (struct corner){index, normal >= 0 && normal < (long)n_count ? normal : -1};
 			}
-			for (int k = 1; k + 1 < corners && ok; k++) {
-				int ids[3] = {0, k, k + 1};
+			for (size_t k = 1; k + 1 < corners && ok; k++) {
+				size_t ids[3] = {0, k, k + 1};
 				float p[9], n[9];
 				uint32_t c[3];
 				bool normals = true;
 				for (int j = 0; j < 3; j++) {
-					memcpy(p + j * 3, v + corner_v[ids[j]] * 3, 3 * sizeof(float));
-					if (corner_n[ids[j]] >= 0) {
-						memcpy(n + j * 3, vn + corner_n[ids[j]] * 3, 3 * sizeof(float));
+					memcpy(p + j * 3, v + corner[ids[j]].v * 3, 3 * sizeof(float));
+					if (corner[ids[j]].n >= 0) {
+						memcpy(n + j * 3, vn + corner[ids[j]].n * 3, 3 * sizeof(float));
 					} else {
 						normals = false;
 					}
-					c[j] = vc[corner_v[ids[j]]] != 0 ? vc[corner_v[ids[j]]] : colour;
+					c[j] = vc[corner[ids[j]].v] != 0 ? vc[corner[ids[j]].v] : colour;
 				}
 				ok = soup_add(soup, p, normals ? n : NULL, c[0] != 0 || c[1] != 0 || c[2] != 0 ? c : NULL) || soup->truncated;
 				if (soup->truncated) {
@@ -413,6 +423,7 @@ static bool obj_load(const char *path, struct soup *soup, char *error, size_t er
 	free(v);
 	free(vn);
 	free(vc);
+	free(corner);
 	free(materials);
 	free(folder);
 	free(text);
@@ -456,10 +467,15 @@ struct ply_property {
 	bool list;
 };
 
+enum {
+	ply_elements_max = 16,
+	ply_properties_max = 128, /* a Gaussian splat has 62 */
+};
+
 struct ply_element {
 	char name[32];
 	size_t count;
-	struct ply_property properties[24];
+	struct ply_property properties[ply_properties_max];
 	int property_count;
 };
 
@@ -516,11 +532,13 @@ static bool ply_load(const char *path, struct soup *soup, struct meshdata *mesh,
 	float *vertices = NULL;
 	uint32_t *vertex_colours = NULL;
 	size_t vertex_count = 0;
-	struct ply_element elements[8];
+	struct ply_element *elements = calloc(ply_elements_max, sizeof(*elements));
+	long *face = NULL;
+	size_t face_room = 0;
 	int element_count = 0;
 	bool binary = false, big = false;
 	char *header_end = strstr(data, "end_header");
-	if (size < 10 || strncmp(data, "ply", 3) != 0 || header_end == NULL) {
+	if (elements == NULL || size < 10 || strncmp(data, "ply", 3) != 0 || header_end == NULL) {
 		fail(error, error_length, "Not a PLY it can read");
 		goto out;
 	}
@@ -534,14 +552,22 @@ static bool ply_load(const char *path, struct soup *soup, struct meshdata *mesh,
 		if (got >= 2 && strcmp(word, "format") == 0) {
 			binary = strncmp(a, "binary", 6) == 0;
 			big = strcmp(a, "binary_big_endian") == 0;
-		} else if (got >= 3 && strcmp(word, "element") == 0 && element_count < 8) {
+		} else if (got >= 3 && strcmp(word, "element") == 0) {
+			if (element_count == ply_elements_max) {
+				fail(error, error_length, "The PLY has more kinds of things in it than can be read");
+				goto out;
+			}
 			struct ply_element *element = &elements[element_count++];
 			*element = (struct ply_element){0};
 			snprintf(element->name, sizeof(element->name), "%s", a);
 			element->count = (size_t)strtoull(b, NULL, 10);
 		} else if (got >= 3 && strcmp(word, "property") == 0 && element_count > 0) {
 			struct ply_element *element = &elements[element_count - 1];
-			if (element->property_count < 24) {
+			if (element->property_count == ply_properties_max) {
+				/* Left out, all that follows would be read from the wrong place. */
+				fail(error, error_length, "The PLY says more of each thing than can be read");
+				goto out;
+			} else {
 				struct ply_property *property = &element->properties[element->property_count++];
 				*property = (struct ply_property){0};
 				if (strcmp(a, "list") == 0 && got == 5) {
@@ -581,8 +607,7 @@ static bool ply_load(const char *path, struct soup *soup, struct meshdata *mesh,
 		}
 		for (size_t i = 0; i < element->count && !reader.failed; i++) {
 			float xyz[3] = {0, 0, 0}, rgb[3] = {-1, -1, -1};
-			long face[64];
-			int face_corners = 0;
+			size_t face_corners = 0;
 			for (int p = 0; p < element->property_count; p++) {
 				const struct ply_property *property = &element->properties[p];
 				if (property->list) {
@@ -590,8 +615,17 @@ static bool ply_load(const char *path, struct soup *soup, struct meshdata *mesh,
 					count = count == SIZE_MAX ? 0 : count; /* less than none */
 					for (size_t k = 0; k < count && !reader.failed; k++) {
 						size_t value = whole(ply_value(&reader, property->type));
-						if (is_face && face_corners < 64 && (strcmp(property->name, "vertex_indices") == 0 ||
+						if (is_face && !reader.failed && (strcmp(property->name, "vertex_indices") == 0 ||
 								strcmp(property->name, "vertex_index") == 0)) {
+							if (face_corners == face_room) {
+								face_room = face_room == 0 ? 64 : face_room * 2;
+								long *grown = realloc(face, face_room * sizeof(*grown));
+								if (grown == NULL) {
+									fail(error, error_length, "Out of memory");
+									goto out;
+								}
+								face = grown;
+							}
 							face[face_corners++] = value < LONG_MAX ? (long)value : -1;
 						}
 					}
@@ -619,8 +653,8 @@ static bool ply_load(const char *path, struct soup *soup, struct meshdata *mesh,
 				vertex_colours[i] = rgb[0] >= 0 ? pack(rgb[0], rgb[1], rgb[2]) : 0;
 				vertex_count = i + 1;
 			} else if (is_face && vertices != NULL) {
-				for (int k = 1; k + 1 < face_corners; k++) {
-					int ids[3] = {0, k, k + 1};
+				for (size_t k = 1; k + 1 < face_corners; k++) {
+					size_t ids[3] = {0, k, k + 1};
 					float p[9];
 					uint32_t c[3];
 					bool valid = true;
@@ -656,6 +690,8 @@ static bool ply_load(const char *path, struct soup *soup, struct meshdata *mesh,
 		ok = true;
 	}
 out:
+	free(elements);
+	free(face);
 	free(vertices);
 	free(vertex_colours);
 	free(data);
@@ -910,10 +946,27 @@ static bool gltf_buffer_load(const char *uri, const char *folder, struct gltf_bu
 		out->owned = true;
 		return true;
 	}
-	char *path = path_join(folder, uri);
+	/* Its name as it is on the disk, which is what is looked at: "%2e%2e" is ".." too. */
+	char *name = strdup(uri);
+	if (name == NULL) {
+		return false;
+	}
+	size_t used = 0;
+	for (const char *c = uri; *c != '\0'; c++) {
+		if (c[0] == '%' && isxdigit((unsigned char)c[1]) && isxdigit((unsigned char)c[2])) {
+			char hex[3] = {c[1], c[2], '\0'};
+			name[used++] = (char)strtol(hex, NULL, 16);
+			c += 2;
+		} else {
+			name[used++] = *c;
+		}
+	}
+	name[used] = '\0';
+	char *path = path_join(folder, name);
 	char error[64];
 	size_t size;
-	char *text = path != NULL && strstr(uri, "..") == NULL && uri[0] != '/' ? file_text(path, &size, error, sizeof(error)) : NULL;
+	char *text = path != NULL && strstr(name, "..") == NULL && name[0] != '/' ? file_text(path, &size, error, sizeof(error)) : NULL;
+	free(name);
 	free(path);
 	if (text == NULL) {
 		return false;

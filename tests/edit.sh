@@ -465,6 +465,51 @@ press Escape
 press q
 wait "$view_pid" 2>/dev/null || true
 
+# Going to a line shows it and puts the caret there, on the page as in the source; and the page of a file only
+# looked at goes there too, where `e` then starts.
+number() { grep -n "$1" "$m" | cut -d : -f 1; }
+n=0
+while [ $n -lt 300 ]; do printf 'para%s\n\n' $n; n=$((n + 1)); done >"$m"
+view_md goto
+press ctrl+g 5 0 1 Return pause:300
+point goto 300 300
+press click pause:100 z ctrl+s
+wait_until "what was typed to be saved" grep -q z "$m"
+[ "$(number z)" -gt 450 ] || fail "a click after going to line 501 was on line $(number z)"
+press ctrl+g 3 0 1 Return y ctrl+s
+wait_until "what was typed next to be saved" grep -q y "$m"
+[ "$(number y)" = 301 ] || fail "what was typed after going to line 301 went to line $(number y)"
+press Escape q
+wait "$view_pid" 2>/dev/null || true
+view look "$m"
+expect_said look "show $m text" "the file to be looked at"
+press ctrl+g 4 0 1 Return pause:300 e
+expect_said look "edit on" "e to edit it from there"
+press x ctrl+s
+wait_until "what was typed there to be saved" grep -q x "$m"
+[ "$(number x)" -gt 350 ] || fail "e after going to line 401 of the page began on line $(number x)"
+press Escape q
+wait "$view_pid" 2>/dev/null || true
+
+# A picture whose name is typed letter by letter is shown however many letters it took: each name so far is one
+# that is not there.
+python3 -I -c '
+import struct, sys, zlib
+def part(name, data):
+    return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
+open(sys.argv[1], "wb").write(b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", 4, 4, 8, 2, 0, 0, 0)) +
+    part(b"IDAT", zlib.compress((b"\0" + b"\xff\0\0" * 4) * 4)) + part(b"IEND", b""))' "$dir/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.png"
+printf 'words\n\n![]()\n\nend\n' >"$m"
+view_md names
+press super+f pause:500 ctrl+p Down Down End Left # with the page beside the text
+n=0
+set --
+while [ $n -lt 32 ]; do set -- "$@" a pause:80; n=$((n + 1)); done
+press "$@" period p n g
+expect_said names "md image ready" "the picture named to be shown"
+press ctrl+s Escape q
+wait "$view_pid" 2>/dev/null || true
+
 # A page that the text has outgrown is not left as it was, saying nothing of what is typed: the source is shown.
 printf 'small\n' >"$m"
 view_md grown

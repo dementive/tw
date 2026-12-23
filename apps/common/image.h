@@ -15,11 +15,18 @@ struct image {
 	uint32_t *pixels;
 };
 
-/* A PNG file as a picture, or NULL if it is not one, is too big (more than
- * 64 million pixels), or cannot be read. */
+enum {
+	image_pixels_usual = 64 * 1000 * 1000, /* the most of a picture an app takes in itself */
+};
+
+/* A PNG file as a picture, or NULL if it is not one, is too big, or cannot be
+ * read. */
 struct image *image_load(const char *path);
-/* The same from a PNG held in memory. */
-struct image *image_load_memory(const void *data, size_t size);
+/* The same with a limit of the caller's, as a child that does nothing else may
+ * have. */
+struct image *image_load_within(const char *path, long pixels_max);
+/* And from a PNG held in memory. */
+struct image *image_load_memory(const void *data, size_t size, long pixels_max);
 void image_free(struct image *image);
 /* The value of a text chunk of a PNG file ("Thumb::MTime"), without reading
  * its pixels. False if the file has none of that name. */

@@ -60,7 +60,8 @@ one that arrives later changes nothing. A dialog that may be resized and
 comes out larger than the room there is is asked, once for each size it
 takes, for one that fits (`window_hold()`): GTK 3 does not know the bounds
 xdg-shell tells it, and its file dialog, as tall as it was on a larger
-screen, had its buttons below the edge.
+screen, had its buttons below the edge. One that settles on a smaller size of
+its own is left at that.
 A window is sized at its first commit for what it asked to be, so that its
 first frame fits; as it maps, `strip_add()` settles its state again from
 what it asks for then, since a client can change its mind in between. That
@@ -1257,7 +1258,8 @@ program inherits that), no file left open, and no zombie. The app learns
 whether it started at all. One whose answer is wanted runs beside the app,
 which goes on: a few at a time and the rest waiting, each with a time limit
 after which it and what it started are ended, so that nothing that hangs
-takes the app with it. The app waits on one descriptor for all of them (an
+takes the app with it (nor does one that cannot be ended, reading a drive that
+does not answer: it is told as overdue and forgotten). The app waits on one descriptor for all of them (an
 epoll of a pidfd and a pipe each and one timer), which is silent while none
 runs. `done` is only ever called from there, never from inside the call
 that asked, also for a program that could not be started.
@@ -1435,7 +1437,8 @@ Add to Sidebar and Remove from Sidebar; a right click on a pinned entry offers
 Open, Open in New Tab and Window, Rename (a label after the path, as GTK
 writes it) and Remove, a middle click opens it in a tab. The file is written
 whole (`file.c`); lines that are not local folders
-(a network address) are kept as they were. A pinned folder that is gone is
+(a network address) are kept as they were, and one that could not be read
+whole is not written. A pinned folder that is gone is
 not shown and not forgotten.
 
 **Open With** (`apps.c`). The menu of what is selected has Open With: the
@@ -1989,7 +1992,8 @@ a core in the viewer's thread, the decoders' threads on top.
 
 **3D meshes** (`model.c`, `mesh.c`, `raster.c`). STL (binary and text), OBJ
 (quads and polygons as fans, negative indices, normals, `mtllib` colours,
-vertex colours), PLY (text and binary of both byte orders, vertex colours,
+vertex colours), PLY (text and binary of both byte orders, vertex colours, up
+to 128 values said of each vertex and what has more refused,
 and a cloud of points when there are no faces; one that is cut off shows what
 is there and says so) and glTF and GLB (an own JSON
 reader, accessors with strides, normalised and integer types, buffers in the
@@ -2024,7 +2028,9 @@ the 157 MB package, which is not on this machine.
 lines, polylines (new and old, with bulges as arcs), circles, arcs,
 ellipses, splines (through their fit points, else along their control
 points: a curve is not worked out), the edges of 3D faces, points, the blocks
-that INSERT and DIMENSION put in (scaled, turned, to eight levels), colours
+that INSERT and DIMENSION put in (by their base point, scaled, turned, with
+the blocks in them, which may be defined later), what is drawn facing away
+mirrored (an extrusion of -1; one at another angle is drawn flat), colours
 from the entity or its layer by AutoCAD's colour index made for a dark
 background. Text, hatches and the like are counted ("Not shown") and not
 drawn; a binary DXF and DWG are refused with the reason. The segments (up to
@@ -2111,7 +2117,8 @@ side. Return sends the whole configuration; the screens then go back as
 they were unless Return keeps it within `keep_seconds` (10), since a mode a
 screen cannot show leaves nothing to read on it. Return held down is one
 Return, so the one that applies does not go on to keep. A change taken only in part
-goes back too, and so does one still unanswered when a screen is plugged in
+goes back too (sent again, five times at most, if the screens changed before
+it came, and said to be done only once it is), and so does one still unanswered when a screen is plugged in
 or unplugged, for the screens that remain. A screen that was off as the box
 opened has said no scale or mode, and is turned on at scale 1 in the mode it
 asks for. A key that comes before
@@ -2218,7 +2225,8 @@ password: the password is typed on the box's last line, shown as dots, and
 handed back in answer; it is cleared once answered. A Return still held from
 picking the network does not answer it. Each connection and pairing under way
 keeps the name, and for Bluetooth the device, it was asked for with: another
-may be picked before it is answered. Opening the Bluetooth
+may be picked before it is answered. Each list holds 64: with more about, the
+user's own (connected, paired, known) take the places of strangers. Opening the Bluetooth
 list registers an agent for pairing without a PIN (`NoInputNoOutput`) and
 looks for devices until the list is closed; a device found is paired,
 trusted and connected by one Return. Both agents and the looking go with
@@ -2599,12 +2607,15 @@ it and installed afterwards. Anything that keeps the trial from coming to an
 end stops pacman, with how to go past it (`tw-gate allow`), and so does
 Ctrl-C.
 
-The tried tw is installed file by file, each written beside the old one and
-renamed over it, so a full disk leaves the old file whole; what was built is
-then kept, for `tw-gate post` to be run again.
+What passed is kept whole or, on a full disk, stops pacman. It is installed
+file by file, each written beside the old one, brought to the disk and
+renamed over it, so a full disk or the power going leaves the old file whole;
+what was built is then kept, for `tw-gate post` to be run again.
 
 **What root installs** is built from `/var/lib/tw/source`, copied there by
-`meson install` and writable by root only, with that build's options. A
+`meson install` and writable by root only, with that build's options. If it
+cannot be copied none is kept (`tw-gate forget`), and upgrades go untried: the
+copy before it would put an older tw over the one just installed. A
 working tree, which any program of the user's can write, is never built by
 the hook: that would hand every such program root at the next upgrade.
 

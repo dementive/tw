@@ -41,7 +41,11 @@ static bool decode_webp(const unsigned char *data, size_t size, struct decoded *
 		decode_fail(error, error_length, "The animated WebP is damaged");
 		return false;
 	}
-	int frames = (int)info.frame_count < decode_frames_max ? (int)info.frame_count : decode_frames_max;
+	int frames = info.frame_count < decode_frames_max ? (int)info.frame_count : decode_frames_max;
+	/* Frames that would not fit are left off the end. */
+	while (frames > 1 && (long long)info.canvas_width * info.canvas_height * frames * 4 > bytes_max) {
+		frames--;
+	}
 	if (!decode_allocate(d, (int)info.canvas_width, (int)info.canvas_height, frames > 0 ? frames : 1, error, error_length)) {
 		WebPAnimDecoderDelete(decoder);
 		return false;

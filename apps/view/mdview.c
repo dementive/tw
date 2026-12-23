@@ -129,9 +129,11 @@ struct mdimage {
 	uint32_t *pixels;
 	size_t map_size;
 	int width, height;
+	unsigned long round; /* of the last page laid out that names it */
 };
 
 static struct mdimage images[images_max];
+static unsigned long image_round;       /* one more with each page laid out */
 static struct mdview *image_owner;      /* whose pictures these are: one page at a time */
 static int image_decode_width;          /* for the child, set before it is started */
 
@@ -195,18 +197,21 @@ static void image_child(const char *path, int socket) {
 	reader_reply(socket, &result, sizeof(result), result.ok ? fd : -1);
 }
 
+static void image_drop(struct mdimage *image) {
+	if (image->state == IMG_LOADING) {
+		core_watch(image->socket, NULL);
+		reader_cancel(image->socket, image->pid);
+	}
+	if (image->pixels != NULL) {
+		munmap(image->pixels, image->map_size);
+	}
+	free(image->path);
+	memset(image, 0, sizeof(*image));
+}
+
 static void images_clear(void) {
 	for (int i = 0; i < images_max; i++) {
-		struct mdimage *image = &images[i];
-		if (image->state == IMG_LOADING) {
-			core_watch(image->socket, NULL);
-			reader_cancel(image->socket, image->pid);
-		}
-		if (image->pixels != NULL) {
-			munmap(image->pixels, image->map_size);
-		}
-		free(image->path);
-		memset(image, 0, sizeof(*image));
+		image_drop(&images[i]);
 	}
 }
 
@@ -239,6 +244,9 @@ static char *image_path(const struct mdview *view, const char *url) {
 	return full;
 }
 
+/* The place of the picture at `path`. With `make` one is given it if there is one: a free one, or that of a picture
+ * the page has not named for the longest, neither in this layout nor in the last. A name being typed is a picture
+ * with every letter. */
 static struct mdimage *image_find(const char *path, bool make) {
 	for (int i = 0; i < images_max; i++) {
 		if (images[i].path != NULL && strcmp(images[i].path, path) == 0) {
@@ -248,14 +256,22 @@ static struct mdimage *image_find(const char *path, bool make) {
 	if (!make) {
 		return NULL;
 	}
+	struct mdimage *place = NULL;
 	for (int i = 0; i < images_max; i++) {
 		if (images[i].path == NULL) {
-			images[i].path = strdup(path);
-			images[i].socket = -1;
-			return &images[i];
+			place = &images[i];
+			break;
+		}
+		if (images[i].round + 1 < image_round && (place == NULL || images[i].round < place->round)) {
+			place = &images[i];
 		}
 	}
-	return NULL;
+	if (place != NULL) {
+		image_drop(place);
+		place->path = strdup(path);
+		place->socket = -1;
+	}
+	return place;
 }
 
 static size_t images_held(void) {
@@ -339,6 +355,9 @@ static enum md_image_state measure_image(void *context, const char *url, int *wi
 	}
 	struct mdimage *image = image_find(path, true);
 	free(path);
+	if (image != NULL) {
+		image->round = image_round;
+	}
 	if (image == NULL || image->state == IMG_FAILED) {
 		return MD_IMAGE_FAILED;
 	}
@@ -468,6 +487,7 @@ static void layout_if_needed(struct mdview *view, int width, int text_px, int co
 		.image = measure_image, .text_size = text_px, .code_size = code_px, .width = width};
 	struct md_live live = {.source = view->live_text, .length = view->live_length, .start = view->live_start,
 		.end = view->live_end, .kind = view->live_kind};
+	image_round++;
 	view->laid_out = md_layout(&view->doc, &metrics, view->live ? &live : NULL, &view->page);
 	view->built_width = width;
 	view->built_text = text_px;
@@ -690,7 +710,7 @@ static size_t plain_at(struct mdview *view, int px, int py) {
 		return 0;
 	}
 	int rel = px - (view->column_x + best->x);
-	if (rel <= 0) {
+	if (rel <= 0 || (best->flags & MI_LABEL) != 0) {
 		return best->plain;
 	}
 	face_use(best->face, best->size);
@@ -734,7 +754,7 @@ static char *selection_text(const struct mdview *view, size_t *length) {
 static void selection_draw(const struct mdview *view, const struct md_item *item, const struct md_item *next, int ix, int iy) {
 	size_t from, to;
 	selection_range(view, &from, &to);
-	if (from == to || item->plain >= to || item->plain + item->length <= from) {
+	if (from == to || (item->flags & MI_LABEL) != 0 || item->plain >= to || item->plain + item->length <= from) {
 		return;
 	}
 	size_t a = from > item->plain ? from - item->plain : 0, b = MIN(to - item->plain, item->length);

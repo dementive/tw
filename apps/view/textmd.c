@@ -93,8 +93,9 @@ void textmd_preview_sync(struct text *t) {
 			mdview_reload(t->md, text, length);
 			free(text);
 			t->preview_line = (size_t)-1;
+			t->preview_rev = buffer_revision(t->buf);
 		}
-		t->preview_rev = buffer_revision(t->buf);
+		/* Else it stays as it was, too much for a page: a task's box is where it was then (textmd_task_toggle()). */
 	}
 	size_t line = buffer_line_of(t->buf, t->caret);
 	if (line != t->preview_line) {
@@ -106,7 +107,10 @@ void textmd_preview_sync(struct text *t) {
 /* A click on the box of a task in the page: the box in the text is ticked or not. */
 void textmd_task_toggle(struct text *t, size_t offset) {
 	char now = buffer_at(t->buf, offset);
-	if (now != ' ' && now != 'x' && now != 'X') {
+	/* The page may be of an earlier text: only what is still a box is one. */
+	if (t->preview_rev != buffer_revision(t->buf) || offset == 0 ||
+			buffer_at(t->buf, offset - 1) != '[' || buffer_at(t->buf, offset + 1) != ']' ||
+			(now != ' ' && now != 'x' && now != 'X')) {
 		return;
 	}
 	size_t caret;
@@ -128,8 +132,9 @@ void textmd_live_sync(struct text *t) {
 		char *text = length <= (size_t)md_max * 2 ? buffer_text(t->buf, 0, length) : NULL;
 		bool made = text != NULL && mdview_live_set(t->md, text, length, t->caret, t->anchor);
 		free(text);
-		t->preview_rev = buffer_revision(t->buf);
-		if (!made) {
+		if (made) {
+			t->preview_rev = buffer_revision(t->buf);
+		} else {
 			/* The source instead: a page left as it was would not show what is typed. */
 			t->source_mode = true;
 			mdview_live_off(t->md);

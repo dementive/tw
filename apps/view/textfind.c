@@ -141,6 +141,14 @@ static void show_line(struct text *t, size_t number) {
 	t->sub = 0;
 	if (t->buf != NULL) {
 		t->caret = t->anchor = buffer_line_start(t->buf, t->top);
+		t->want_col = -1;
+		buffer_break(t->buf);
+		if (t->md != NULL) {
+			mdview_live_column_reset(t->md);
+		}
+		edit_reveal(t);
+	} else if (text_rendering(t)) {
+		mdview_show_source(t->md, textmd_offset_of_line(t, t->top));
 	}
 }
 

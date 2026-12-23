@@ -578,6 +578,7 @@ static uint8_t markup_line(uint8_t state, const char *s, size_t n, uint8_t *cls)
 
 /* Inline Markdown in a stretch of a line. */
 static void markdown_inline(const char *s, size_t n, uint8_t *cls) {
+	bool links = true; /* there may be more of them */
 	for (size_t i = 0; i < n;) {
 		char c = s[i];
 		if (c == '`') {
@@ -599,10 +600,12 @@ static void markdown_inline(const char *s, size_t n, uint8_t *cls) {
 					continue;
 				}
 			}
-		} else if (c == '[') {
+		} else if (c == '[' && links) {
 			size_t close = find(s, n, i + 1, "](", false);
+			links = close < n; /* none after this one, then: not looked for again */
 			if (close < n) {
 				size_t end = find(s, n, close + 2, ")", false);
+				links = end < n;
 				if (end < n) {
 					paint(cls, i, close + 1, C_FUNCTION);
 					paint(cls, close + 1, end + 1, C_COMMENT);

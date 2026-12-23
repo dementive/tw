@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include <fcntl.h>
+#include <limits.h>
 #include <png.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,11 +9,7 @@
 
 #include "image.h"
 
-enum {
-	pixels_max = 64 * 1000 * 1000,
-};
-
-struct image *image_new(int width, int height) {
+static struct image *new_within(int width, int height, long pixels_max) {
 	if (width <= 0 || height <= 0 || (long)width * height > pixels_max) {
 		return NULL;
 	}
@@ -25,6 +22,10 @@ struct image *image_new(int width, int height) {
 	}
 	*image = (struct image){.width = width, .height = height, .pixels = pixels};
 	return image;
+}
+
+struct image *image_new(int width, int height) {
+	return new_within(width, height, image_pixels_usual);
 }
 
 void image_free(struct image *image) {
@@ -74,7 +75,7 @@ static bool png_open(const char *path, FILE **file, png_structp *png, png_infop 
 }
 
 /* Reads a picture from an open file, which it closes. */
-static struct image *load_from(FILE *file) {
+static struct image *load_from(FILE *file, long pixels_max) {
 	png_structp png;
 	png_infop info;
 	if (!png_open_file(file, &png, &info)) {
@@ -96,7 +97,8 @@ static struct image *load_from(FILE *file) {
 	png_read_info(png, info);
 	png_uint_32 width = png_get_image_width(png, info), height = png_get_image_height(png, info);
 	int depth = png_get_bit_depth(png, info), type = png_get_color_type(png, info);
-	if (width == 0 || height == 0 || width > 16384 || height > 16384) {
+	/* libpng has its own limit to each, a million. */
+	if (width == 0 || height == 0 || width > INT_MAX || height > INT_MAX) {
 		png_error(png, "size");
 	}
 	if (depth == 16) {
@@ -117,7 +119,7 @@ static struct image *load_from(FILE *file) {
 	png_set_add_alpha(png, 0xff, PNG_FILLER_AFTER);
 	int passes = png_set_interlace_handling(png);
 	png_read_update_info(png, info);
-	struct image *out_image = image = image_new((int)width, (int)height);
+	struct image *out_image = image = new_within((int)width, (int)height, pixels_max);
 	unsigned char *line = row = malloc((size_t)width * 4);
 	if (out_image == NULL || line == NULL) {
 		png_error(png, "memory");
@@ -149,11 +151,15 @@ static struct image *load_from(FILE *file) {
 }
 
 struct image *image_load(const char *path) {
-	return load_from(fopen(path, "rb"));
+	return image_load_within(path, image_pixels_usual);
 }
 
-struct image *image_load_memory(const void *data, size_t size) {
-	return load_from(fmemopen((void *)data, size, "rb"));
+struct image *image_load_within(const char *path, long pixels_max) {
+	return load_from(fopen(path, "rb"), pixels_max);
+}
+
+struct image *image_load_memory(const void *data, size_t size, long pixels_max) {
+	return load_from(fmemopen((void *)data, size, "rb"), pixels_max);
 }
 
 bool image_text(const char *path, const char *key, char *out, size_t length) {

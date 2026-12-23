@@ -135,6 +135,7 @@ enum md_item_flags {
 	MI_MARK = 8,
 	MI_TASK = 16,       /* the box of a task: `source` is where the character in its brackets is */
 	MI_EXACT = 32,      /* a text: its bytes are those of the source from `source` on */
+	MI_LABEL = 128,     /* a text that is not of the page's words, a list's mark: `plain` is where those after it begin */
 	MI_EDIT = 64,       /* part of the block being edited, shown as it is written */
 };
 

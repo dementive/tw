@@ -601,20 +601,14 @@ void edit_recover(struct text *t) {
 	const char *state = getenv("XDG_STATE_HOME"), *home = getenv("HOME");
 	char dir[4096];
 	if (state != NULL && state[0] == '/') {
-		snprintf(dir, sizeof(dir), "%s", state);
+		snprintf(dir, sizeof(dir), "%s/tw-view/recovered", state);
 	} else if (home != NULL) {
-		snprintf(dir, sizeof(dir), "%s/.local/state", home);
+		snprintf(dir, sizeof(dir), "%s/.local/state/tw-view/recovered", home);
 	} else {
 		return;
 	}
 	char name[4400];
-	mkdir(dir, 0700);
-	size_t used = strlen(dir);
-	snprintf(dir + used, sizeof(dir) - used, "/tw-view");
-	mkdir(dir, 0700);
-	used = strlen(dir);
-	snprintf(dir + used, sizeof(dir) - used, "/recovered");
-	mkdir(dir, 0700);
+	file_make_path(dir, 0700); /* if it cannot be, neither can the file, which is said */
 	/* The file's name may be as long as a name can be, and this adds to it: cut, at a character. */
 	const char *base = path_base(t->path);
 	size_t length = strlen(base);

@@ -92,17 +92,30 @@ static bool arena_put(struct md_doc *doc, const char *text, size_t length, size_
 	return true;
 }
 
+static size_t entity_decode(const char *entity, size_t length, char *out);
+
 static int link_new(struct reader *r, const MD_ATTRIBUTE *attribute) {
 	struct md_doc *doc = r->doc;
 	if (!grow((void **)&doc->links, &doc->link_room, doc->link_count, sizeof(*doc->links))) {
 		r->failed = true;
 		return -1;
 	}
-	char *url = strndup(attribute->text != NULL ? attribute->text : "", attribute->size);
+	/* What an entity stands for is never longer than it is. */
+	char *url = malloc((size_t)attribute->size + 4);
 	if (url == NULL) {
 		r->failed = true;
 		return -1;
 	}
+	size_t used = 0;
+	for (size_t i = 0; attribute->text != NULL && attribute->substr_offsets[i] < attribute->size; i++) {
+		const char *part = attribute->text + attribute->substr_offsets[i];
+		size_t length = attribute->substr_offsets[i + 1] - attribute->substr_offsets[i];
+		char decoded[8];
+		size_t n = attribute->substr_types[i] == MD_TEXT_ENTITY ? entity_decode(part, length, decoded) : 0;
+		memcpy(url + used, n > 0 ? decoded : part, n > 0 ? n : length);
+		used += n > 0 ? n : length;
+	}
+	url[used] = '\0';
 	doc->links[doc->link_count] = url;
 	return (int)doc->link_count++;
 }
@@ -597,6 +610,13 @@ struct lay {
 	const struct md_live *live;   /* the block being edited, if there is one */
 	int natural;        /* the width the last inline layout wanted, in pixels */
 	int longest;        /* the longest word in it */
+	struct slug *slugs; /* the headings' names so far, by their hash: `slug_room` places, a power of two */
+	size_t slug_count, slug_room;
+};
+
+struct slug {
+	const char *name; /* its block's; NULL: free */
+	size_t number;    /* the last one put after it, for another heading of that name */
 };
 
 static int percent(int value, int per) {
@@ -904,7 +924,7 @@ static void inline_layout(struct lay *l, const struct md_node *node, int x0, int
 			if (atom.exact) {
 				atom.source += cut;
 			}
-			atom.width64 = width_of(l, atom.face, atom.size, atom.text, atom.length);
+			atom.width64 = MAX(1, atom.width64 - used); /* not measured again: it may be a megabyte */
 			atom.glue = true;
 		}
 		if (pending_space) {
@@ -934,9 +954,48 @@ static void block_record(struct lay *l, size_t source, int y0, int y1, char *slu
 	page->blocks[page->block_count++] = (struct md_block){source, y0, y1 - y0, slug};
 }
 
+/* The place of a name in the table: its own, or the free one it would have. */
+static struct slug *slug_place(const struct lay *l, const char *name) {
+	uint32_t hash = 2166136261u;
+	for (const char *c = name; *c != '\0'; c++) {
+		hash = (hash ^ (unsigned char)*c) * 16777619u;
+	}
+	size_t at = hash & (l->slug_room - 1);
+	while (l->slugs[at].name != NULL && strcmp(l->slugs[at].name, name) != 0) {
+		at = (at + 1) & (l->slug_room - 1);
+	}
+	return &l->slugs[at];
+}
+
+/* Room for one more, half of the table staying free. */
+static bool slug_grow(struct lay *l) {
+	if (l->slug_count * 2 < l->slug_room) {
+		return true;
+	}
+	struct slug *old = l->slugs;
+	size_t old_room = l->slug_room, room = old_room == 0 ? 64 : old_room * 2;
+	struct slug *slugs = calloc(room, sizeof(*slugs));
+	if (slugs == NULL) {
+		return false;
+	}
+	l->slugs = slugs;
+	l->slug_room = room;
+	for (size_t i = 0; i < old_room; i++) {
+		if (old[i].name != NULL) {
+			*slug_place(l, old[i].name) = old[i];
+		}
+	}
+	free(old);
+	return true;
+}
+
 /* What a link to a heading says: lower case, words joined with hyphens, marks left out (as GitHub does), and a
  * number after a name already used. */
-static char *slug_make(const struct lay *l, const struct md_node *node) {
+static char *slug_make(struct lay *l, const struct md_node *node) {
+	/* After a failure a name in the table may be freed. */
+	if (l->failed || !slug_grow(l)) {
+		return NULL;
+	}
 	char *slug = calloc(1, 1);
 	size_t used = 0;
 	for (size_t i = 0; slug != NULL && i < node->run_count; i++) {
@@ -962,21 +1021,19 @@ static char *slug_make(const struct lay *l, const struct md_node *node) {
 	if (slug == NULL) {
 		return NULL;
 	}
-	size_t same = 0;
-	for (size_t i = 0; i < l->page->block_count; i++) {
-		const char *other = l->page->blocks[i].slug;
-		size_t n = strlen(slug);
-		if (other != NULL && strncmp(other, slug, n) == 0 && (other[n] == '\0' || (other[n] == '-' && isdigit((unsigned char)other[n + 1])))) {
-			same++;
-		}
-	}
-	if (same > 0) {
+	struct slug *place = slug_place(l, slug), *first = place;
+	while (place->name != NULL) {
 		char *numbered = NULL;
-		if (asprintf(&numbered, "%s-%zu", slug, same) >= 0) {
+		if (asprintf(&numbered, "%s-%zu", first->name, ++first->number) < 0) {
 			free(slug);
-			slug = numbered;
+			return NULL;
 		}
+		free(slug);
+		slug = numbered;
+		place = slug_place(l, slug);
 	}
+	*place = (struct slug){.name = slug};
+	l->slug_count++;
 	return slug;
 }
 
@@ -1356,7 +1413,8 @@ static void list_block(struct lay *l, int index, int x0, int x1, struct ctx ctx)
 			} else {
 				item_push(l, &(struct md_item){.kind = MI_TEXT, .x = bx + box / 6, .y = by + (box - height_of(l, MF_BOLD, box)) / 2,
 					.width = box, .height = height_of(l, MF_BOLD, box), .text = "\xe2\x9c\x93", .length = 3, .face = MF_BOLD,
-					.size = MAX(6, box * 85 / 100), .colour = md_colour_code_back, .link = -1, .source = node->source});
+					.size = MAX(6, box * 85 / 100), .colour = md_colour_code_back, .flags = MI_LABEL, .link = -1,
+					.plain = l->page->plain_length, .source = node->source});
 			}
 		} else {
 			const char *bullet = ctx.depth == 0 ? "\xe2\x80\xa2" : ctx.depth == 1 ? "\xe2\x97\xa6" : "\xe2\x96\xaa";
@@ -1368,7 +1426,8 @@ static void list_block(struct lay *l, int index, int x0, int x1, struct ctx ctx)
 			int w = (width_of(l, MF_TEXT, l->m->text_size, marker, strlen(marker)) + 32) / 64;
 			item_push(l, &(struct md_item){.kind = MI_TEXT, .x = x0 + marker_room - w - percent(l->em, 40), .y = marker_y,
 				.width = w, .height = text_h, .text = marker, .length = strlen(marker), .face = MF_TEXT,
-				.size = l->m->text_size, .colour = ordered ? ctx.colour : md_colour_dim, .link = -1, .source = node->source});
+				.size = l->m->text_size, .colour = ordered ? ctx.colour : md_colour_dim, .flags = MI_LABEL, .link = -1,
+				.plain = l->page->plain_length, .source = node->source});
 		}
 		struct ctx item_ctx = inner;
 		block_children(l, item, x0 + marker_room, x1, item_ctx);
@@ -1504,6 +1563,7 @@ bool md_layout(const struct md_doc *doc, const struct md_metrics *metrics, const
 	page->height = lay.y;
 	free(lay.atoms);
 	free(lay.line);
+	free(lay.slugs);
 	if (lay.failed) {
 		md_page_free(page);
 		return false;
@@ -1560,5 +1620,5 @@ int md_page_y_of_slug(const struct md_page *page, const char *slug) {
 
 bool md_item_in(const struct md_page *page, size_t index, size_t from, size_t to) {
 	const struct md_item *item = &page->items[index];
-	return item->kind == MI_TEXT && item->plain < to && item->plain + item->length > from;
+	return item->kind == MI_TEXT && (item->flags & MI_LABEL) == 0 && item->plain < to && item->plain + item->length > from;
 }
