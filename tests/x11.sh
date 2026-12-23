@@ -169,4 +169,15 @@ stop_tw
 [ ! -e "/tmp/.X11-unix/X$number" ] && [ ! -e "/tmp/.X$number-lock" ] ||
 	fail "the X11 socket or lock file was left behind after a takeover"
 
+# --- A pipe where the lock file goes: tw takes another display, and does not wait
+# for whoever left it there to write to it --------------------------------------
+trap 'rm -f "/tmp/.X$number-lock"; cleanup' EXIT
+mkfifo "/tmp/.X$number-lock"
+rm -f "$run_dir/display"
+start_tw -s "$startup"
+wait_until "the startup command to run" test -s "$run_dir/display"
+[ "$(cat "$run_dir/display")" != "$display" ] || fail "tw took a display whose lock file is a pipe"
+stop_tw
+rm "/tmp/.X$number-lock"
+
 echo "ok: X11 display $display, helper on demand, restart, failure, uninstalled, stopped when unused, cleanup, takeover after a crash"

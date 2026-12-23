@@ -102,7 +102,10 @@ static bool lock_display(int display) {
 			}
 			return written;
 		}
-		if (errno != EEXIST || (fd = open(path, O_RDONLY | O_CLOEXEC)) < 0) {
+		/* Not blocking: another user may have left a pipe there, which would
+		 * be waited for with the screen already taken. */
+		if (errno != EEXIST ||
+				(fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW)) < 0) {
 			return false;
 		}
 		ssize_t bytes = read(fd, text, sizeof(text) - 1);

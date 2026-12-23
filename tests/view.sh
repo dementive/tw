@@ -333,6 +333,15 @@ if command -v ffmpeg >/dev/null 2>&1 && case " $TW_VIEW_FORMATS " in *" -DHAVE_M
 	press Escape
 	wait "$view_pid" || fail "tw-view did not end on Escape after a playlist"
 	rm "$vids/list.mp4"
+	# Nor is a session description, which would have the player listen on the
+	# network for the film.
+	printf 'v=0\no=- 0 0 IN IP4 127.0.0.1\ns=x\nc=IN IP4 127.0.0.1\nt=0 0\nm=video 45678 RTP/AVP 96\na=rtpmap:96 H264/90000\n' \
+		>"$vids/session.mp4"
+	view session "$vids/session.mp4"
+	expect_said session "video failed .*" "a session description named as a video to be refused"
+	press Escape
+	wait "$view_pid" || fail "tw-view did not end on Escape after a session description"
+	rm "$vids/session.mp4"
 	# Sound alone: the position moves on many times a second, what is shown of it about once.
 	ffmpeg -v error -y -f lavfi -i anullsrc=r=8000:cl=mono -t 600 "$vids/long.flac" ||
 		fail "ffmpeg could not make a sound file"

@@ -179,8 +179,12 @@ static void ready(void) {
 			win_title(message.text);
 			break;
 		case VP_CURSOR:
-			viewer_cursor = (enum win_cursor)message.a;
-			win_cursor(viewer_cursor);
+			/* The viewer has read a file from anywhere: a number out of
+			 * range is not looked up. */
+			if (message.a >= 0 && message.a <= WIN_CURSOR_RESIZE_COLUMN) {
+				viewer_cursor = (enum win_cursor)message.a;
+				win_cursor(viewer_cursor);
+			}
 			break;
 		case VP_INHIBIT:
 			/* A video is playing: the screen stays on, and tw does not slow the window. */

@@ -80,6 +80,7 @@ int reader_receive(int socket, pid_t pid, void *data, size_t size, int *fd) {
 		}
 	}
 	close(socket);
+	kill(pid, SIGKILL); /* it has nothing more to say, and may not mean to end */
 	waitpid(pid, NULL, 0);
 	if (got != (ssize_t)size) {
 		if (*fd >= 0) {

@@ -202,13 +202,20 @@ static void *video_open(const char *path, char *error, size_t error_length) {
 		return NULL;
 	}
 	/* The player is only a decoder and a clock here: no controls of its own, no
-	 * scripts, none of the owner's mpv settings (they are for mpv's own window). */
+	 * scripts, none of the owner's mpv settings (they are for mpv's own window).
+	 * The scripts that come with it are each a thread and an interpreter, and
+	 * its clipboard a connection to the compositor; a player too old to know one
+	 * of them refuses the option, which is as good. */
 	static const char *const options[][2] = {
 		{"config", "no"}, {"terminal", "no"}, {"load-scripts", "no"}, {"ytdl", "no"}, {"osc", "no"},
 		{"osd-level", "0"}, {"input-default-bindings", "no"}, {"input-vo-keyboard", "no"},
 		{"input-cursor", "no"}, {"cursor-autohide", "no"}, {"keep-open", "yes"}, {"vo", "libmpv"},
 		{"audio-display", "embedded-first"}, {"idle", "yes"}, {"msg-level", "all=no"},
+		{"load-stats-overlay", "no"}, {"load-console", "no"}, {"load-auto-profiles", "no"},
+		{"load-select", "no"}, {"load-positioning", "no"}, {"load-commands", "no"},
+		{"load-context-menu", "no"}, {"clipboard-backends", ""},
 		{"access-references", "no"}, /* a playlist in a file named .mp4 must not lead out of it */
+		{"demuxer-lavf-o", "protocol_whitelist=[file,crypto,data]"}, /* nor a session description to the network */
 	};
 	for (size_t i = 0; i < sizeof(options) / sizeof(options[0]); i++) {
 		mpv_set_option_string(v->mpv, options[i][0], options[i][1]);
