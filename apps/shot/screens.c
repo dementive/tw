@@ -10,6 +10,7 @@
 #include "color-management-v1-client-protocol.h"
 #include "copy.h"
 #include "keys.h"
+#include "once.h"
 #include "say.h"
 #include "screens.h"
 #include "seat.h"
@@ -56,6 +57,7 @@ static struct pick_window focused;
 static bool windows_said;
 
 void fail(const char *why) {
+	only_one_done();
 	fprintf(stderr, "tw-shot: %s\n", why);
 	exit(1);
 }

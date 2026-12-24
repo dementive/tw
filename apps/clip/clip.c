@@ -131,6 +131,7 @@ static void notify(const char *title, const char *text, bool urgent) {
 }
 
 static _Noreturn void refuse(const char *why) {
+	only_one_done(); /* the key begins another as soon as this is said */
 	fprintf(stderr, "tw-clip: %s\n", why);
 	notify("Not recorded", why, true);
 	exit(1);
@@ -827,6 +828,7 @@ int main(int argc, char *argv[]) {
 		return 1;
 	}
 	if (region && !choose()) {
+		only_one_done();
 		say("cancelled");
 		return 1;
 	}

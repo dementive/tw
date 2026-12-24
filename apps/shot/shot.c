@@ -101,6 +101,8 @@ int main(int argc, char *argv[]) {
 	if (region) {
 		part = choose(false);
 		if (part.end == CHOOSE_NONE) {
+			wl_display_flush(display);
+			only_one_done(); /* the key chooses again as soon as this is said */
 			say("cancelled");
 			return 1;
 		}
