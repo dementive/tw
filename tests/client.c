@@ -36,6 +36,11 @@
  * TW_TEST_OWN_SIZE=<w>x<h> is the size it takes when it may pick one, 640x480
  * unless set.
  *
+ * TW_TEST_PAGE=<rows>[,<header>[,<notch>]] is a page of so many rows to scroll
+ * through (page.h), under a header that stands still if one is given. The wheel
+ * takes it 60 pixels a notch, or as many as is said, gliding there; a touchpad as
+ * far as it says. With <notch> 0 it shows something else each time instead.
+ *
  * TW_TEST_SHRINK=1 has it draw itself 500x300 the first time it is asked for a
  * size ("shrunk"), as a program that thinks better of it does.
  *
@@ -208,6 +213,8 @@
 #include "xdg-foreign-unstable-v2-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
+#include "page.h"
+
 #define KEY_RETURN 28 /* evdev codes of the Return, F and G keys */
 #define KEY_F 33
 #define KEY_G 34
@@ -293,6 +300,11 @@ static void say(const char *line) {
 	fflush(stdout);
 }
 
+/* TW_TEST_PAGE */
+static int page_rows, page_header, page_notch = 60;
+static int page_top, page_goal; /* the row at the top, and the one it goes to */
+static int page_other;          /* how often it has shown something else */
+
 static void draw_on(struct wl_surface *target, struct wl_buffer **current,
 		int32_t width, int32_t height) {
 	int32_t stride = width * 4;
@@ -318,7 +330,8 @@ static void draw_on(struct wl_surface *target, struct wl_buffer **current,
 		int32_t x = (int32_t)(i % (size_t)width), y = (int32_t)(i / (size_t)width);
 		bool inside = x >= margin && x < width - margin &&
 			y >= margin && y < height - margin;
-		pixels[i] = inside ? pixel : 0;
+		pixels[i] = !inside ? 0 : page_rows == 0 || target != surface ? pixel :
+			y < page_header ? PAGE_HEADER : page_at(x, page_top + y + page_other * 100003);
 	}
 	munmap(pixels, size);
 
@@ -386,6 +399,43 @@ static void draw(int32_t width, int32_t height) {
 	if (!announced) {
 		announced = true;
 		wl_callback_add_listener(wl_display_sync(display), &mapped_listener, NULL);
+	}
+}
+
+/* --- A page that is scrolled ------------------------------------------------- */
+
+static bool page_going;
+
+static void page_step(void *data, struct wl_callback *callback, uint32_t time);
+static const struct wl_callback_listener page_listener = {.done = page_step};
+
+/* A part of the way in every frame, as a browser does. */
+static void page_step(void *data, struct wl_callback *callback, uint32_t time) {
+	if (callback != NULL) {
+		wl_callback_destroy(callback);
+	}
+	int left = page_goal - page_top;
+	page_going = left != 0;
+	if (!page_going) {
+		return;
+	}
+	page_top += abs(left) < 8 ? left : left / 2;
+	wl_callback_add_listener(wl_surface_frame(surface), &page_listener, NULL);
+	draw(drawn_width, drawn_height);
+}
+
+static void page_scroll(int by) {
+	int most = page_rows - drawn_height;
+	if (page_notch == 0) {
+		page_other++;
+		draw(drawn_width, drawn_height);
+		return;
+	}
+	page_goal += by;
+	page_goal = page_goal > most ? most : page_goal;
+	page_goal = page_goal < 0 ? 0 : page_goal;
+	if (!page_going) {
+		page_step(NULL, NULL, 0);
 	}
 }
 
@@ -1060,8 +1110,11 @@ static void pointer_axis_stop(void *data, struct wl_pointer *wl_pointer, uint32_
 		uint32_t axis) {
 }
 
+static int axis_notches;
+
 static void pointer_axis_discrete(void *data, struct wl_pointer *wl_pointer, uint32_t axis,
 		int32_t discrete) {
+	axis_notches = discrete;
 }
 
 /* --- Drag and drop ---------------------------------------------------------- */
@@ -1218,6 +1271,10 @@ static void pointer_axis(void *data, struct wl_pointer *wl_pointer, uint32_t tim
 		uint32_t axis, wl_fixed_t value) {
 	printf("axis %u %d\n", axis, wl_fixed_to_int(value));
 	fflush(stdout);
+	if (page_rows > 0 && axis == WL_POINTER_AXIS_VERTICAL_SCROLL) {
+		page_scroll(axis_notches != 0 ? axis_notches * page_notch : wl_fixed_to_int(value));
+	}
+	axis_notches = 0;
 }
 
 static const struct wl_pointer_listener pointer_listener = {
@@ -1736,6 +1793,9 @@ static void notification_changes(void) {
 
 int main(int argc, char *argv[]) {
 	const char *mode = argc > 1 ? argv[1] : "";
+	if (getenv("TW_TEST_PAGE") != NULL) {
+		sscanf(getenv("TW_TEST_PAGE"), "%d,%d,%d", &page_rows, &page_header, &page_notch);
+	}
 
 	if (strcmp(mode, "--refresh") == 0 && argc == 3) {
 		return screens_set(-1, atoi(argv[2]));

@@ -21,6 +21,8 @@
 
 #include "encode.h"
 #include "path.h"
+#include "marks.h"
+#include "page.h"
 #include "pick.h"
 #include "stitch.h"
 
@@ -221,24 +223,6 @@ enum {
 	view_h = 400,
 	page_h = 3000,
 };
-#define WHITE 0xffffffffu
-
-static uint32_t mixed(uint32_t a, uint32_t b) {
-	uint32_t hash = a * 0x9e3779b1u ^ b * 0x85ebca77u;
-	hash = (hash ^ hash >> 15) * 0x2c1b3c6du;
-	return hash ^ hash >> 13;
-}
-
-/* Lines of made-up text, 16 rows each with 6 blank, some shorter than others
- * and some left out. */
-static uint32_t page_at(int x, int y) {
-	int line = y / 22, row = y % 22;
-	int length = 200 + (int)(mixed((uint32_t)line, 1) % 380);
-	if (row >= 16 || x < 20 || x > length || mixed((uint32_t)line, 2) % 9 == 0) {
-		return WHITE;
-	}
-	return mixed((uint32_t)(x / 2), (uint32_t)(y / 2)) % 3 == 0 ? 0xff202020 : WHITE;
-}
 
 /* The same line over and over. */
 static uint32_t page_repeats(int x, int y) {
@@ -630,7 +614,39 @@ static void test_jpeg(void) {
 	assert(jpeg_encode(made_up_row, &width, width, 70000, 90, &size) == NULL);
 }
 
+/* shot-test page <file.png> <rows> <header>: whether it is all of a page (page.h)
+ * of so many rows, in a window whose own first `header` rows stand still. */
+static int page_check(const char *path, int rows, int header) {
+	png_image image = {.version = PNG_IMAGE_VERSION};
+	if (png_image_begin_read_from_file(&image, path) == 0) {
+		fprintf(stderr, "%s: %s\n", path, image.message);
+		return 1;
+	}
+	image.format = PNG_FORMAT_RGB;
+	unsigned char *pixels = malloc(PNG_IMAGE_SIZE(image));
+	if (pixels == NULL || png_image_finish_read(&image, NULL, pixels, 0, NULL) == 0) {
+		free(pixels);
+		return 1;
+	}
+	int wrong = 0;
+	for (uint32_t i = 0; i < image.width * image.height; i++) {
+		uint32_t pixel = (uint32_t)pixels[i * 3] << 16 | (uint32_t)pixels[i * 3 + 1] << 8 |
+			pixels[i * 3 + 2];
+		int x = (int)(i % image.width), y = (int)(i / image.width);
+		uint32_t right = y < header ? PAGE_HEADER : page_at(x, y);
+		if (pixel != (right & 0xffffff) && wrong++ == 0) {
+			printf("%d,%d is %06x; ", x, y, pixel);
+		}
+	}
+	free(pixels);
+	printf("%ux%u, %d wrong\n", image.width, image.height, wrong);
+	return wrong != 0 || (int)image.height != rows;
+}
+
 static int describe(int argc, char *argv[]) {
+	if (argc == 5 && strcmp(argv[1], "page") == 0) {
+		return page_check(argv[2], atoi(argv[3]), atoi(argv[4]));
+	}
 	png_image image = {.version = PNG_IMAGE_VERSION};
 	if (png_image_begin_read_from_file(&image, argv[1]) == 0) {
 		fprintf(stderr, "%s: %s\n", argv[1], image.message);
@@ -667,6 +683,129 @@ static int describe(int argc, char *argv[]) {
 	return 0;
 }
 
+/* --- The editor's marks ------------------------------------------------------------- */
+
+enum { paper_w = 320, paper_h = 160 };
+
+/* Something written in two colours, a different thing for each `what`. */
+static uint32_t *paper(uint32_t what, uint32_t ink, uint32_t back) {
+	uint32_t *pixels = malloc((size_t)paper_w * paper_h * 4);
+	assert(pixels != NULL);
+	for (uint32_t i = 0; i < paper_w * paper_h; i++) {
+		pixels[i] = mixed(i % paper_w / 3 + what, i / paper_w / 3) % 4 == 0 ? ink : back;
+	}
+	return pixels;
+}
+
+static struct mark *mark_from(enum mark_kind kind, float x0, float y0, float x1, float y1) {
+	struct mark *mark = mark_new(kind);
+	assert(mark != NULL);
+	mark->from = (struct point){x0, y0};
+	mark->to = (struct point){x1, y1};
+	mark->width = 4;
+	mark->color = 0xe03030;
+	mark->seed = 77;
+	return mark;
+}
+
+/* What is hidden is gone: two different texts come out as the very same
+ * picture, so nothing of either is in it. Beside it nothing is touched. */
+static void test_marks_hide(void) {
+	uint32_t *papers[2] = {paper(1, 0xff102030, 0xfff0f0e0), paper(5000, 0xff102030, 0xfff0f0e0)};
+	uint32_t *whole = paper(1, 0xff102030, 0xfff0f0e0);
+	struct pick_box box = {0};
+	for (int i = 0; i < 2; i++) {
+		struct mark *mark = mark_from(MARK_HIDE, 250, 120, 40, 30); /* drawn backwards */
+		mark_look(mark, papers[i], paper_w, paper_w, paper_h);
+		const struct sheet sheet = {papers[i], paper_w, paper_w, paper_h, 1, 0, 0};
+		mark_draw(&sheet, mark);
+		box = mark_bounds(mark);
+		mark_drop(mark);
+	}
+	assert(box.x <= 40 && box.y <= 30 && box.x + box.width >= 250 && box.y + box.height >= 120);
+	for (int y = 0; y < paper_h; y++) {
+		for (int x = 0; x < paper_w; x++) {
+			bool in = x >= box.x && y >= box.y && x < box.x + box.width && y < box.y + box.height;
+			size_t at = (size_t)y * paper_w + (size_t)x;
+			assert(papers[0][at] == (in ? papers[1][at] : whole[at]));
+		}
+	}
+	free(whole);
+	free(papers[0]);
+	free(papers[1]);
+}
+
+/* Each kind draws, inside its bounds, and is hit where it is. In strips, as it
+ * is saved, it is the same as at once. */
+static void test_marks_draw(void) {
+	static const enum mark_kind kinds[] = {MARK_ARROW, MARK_LINE, MARK_BOX, MARK_ELLIPSE,
+		MARK_PEN, MARK_MARKER, MARK_NUMBER, MARK_HIDE};
+	for (size_t k = 0; k < sizeof(kinds) / sizeof(kinds[0]); k++) {
+		struct mark *mark = mark_from(kinds[k], 60, 40, 200, 110);
+		mark->number = 3;
+		mark->width = kinds[k] == MARK_NUMBER ? 24 : 4;
+		for (int i = 0; i < 8 && (kinds[k] == MARK_PEN || kinds[k] == MARK_MARKER); i++) {
+			assert(mark_point(mark, 60 + (float)i * 20, 40 + (float)i * 10));
+		}
+		uint32_t *before = paper(9, 0xff000000, WHITE), *at_once = paper(9, 0xff000000, WHITE);
+		uint32_t *strips = paper(9, 0xff000000, WHITE);
+		mark_look(mark, before, paper_w, paper_w, paper_h);
+		mark_draw(&(struct sheet){at_once, paper_w, paper_w, paper_h, 1, 0, 0}, mark);
+		for (int y = 0; y < paper_h; y += 32) {
+			mark_draw(&(struct sheet){strips + y * paper_w, paper_w, paper_w, 32, 1, 0, y}, mark);
+		}
+		assert(memcmp(at_once, strips, (size_t)paper_w * paper_h * 4) == 0);
+		struct pick_box box = mark_bounds(mark);
+		int touched = 0;
+		for (int y = 0; y < paper_h; y++) {
+			for (int x = 0; x < paper_w; x++) {
+				bool changed = at_once[y * paper_w + x] != before[y * paper_w + x];
+				touched += changed;
+				assert(!changed || (x >= box.x - 1 && y >= box.y - 1 && x <= box.x + box.width &&
+					y <= box.y + box.height));
+			}
+		}
+		assert(touched > 50);
+		assert(mark_hit(mark, 60, 41, 3) || kinds[k] == MARK_ELLIPSE);
+		assert(!mark_hit(mark, 300, 150, 3));
+		free(before);
+		free(at_once);
+		free(strips);
+		mark_drop(mark);
+	}
+}
+
+static void test_marks_history(void) {
+	struct history history;
+	assert(history_begin(&history, (struct pick_box){0, 0, 100, 100}));
+	assert(!history_undo(&history) && !history_redo(&history));
+	assert(history_add(&history, mark_from(MARK_LINE, 1, 1, 9, 9)));
+	assert(history_add(&history, mark_from(MARK_BOX, 5, 5, 50, 50)));
+	assert(history_crop(&history, (struct pick_box){10, 10, 20, 20}));
+	assert(history_now(&history)->count == 2 && history_now(&history)->crop.width == 20);
+	assert(history_undo(&history));
+	assert(history_now(&history)->count == 2 && history_now(&history)->crop.width == 100);
+	/* A mark that is moved is another; the one before it is still in the past. */
+	struct mark *moved = mark_again(history_now(&history)->all[0]);
+	assert(moved != NULL);
+	mark_move(moved, 30, 0);
+	assert(history_replace(&history, 0, moved));
+	assert(!history_redo(&history)); /* what was undone went with that */
+	assert(history_now(&history)->all[0]->from.x == 31);
+	assert(history_undo(&history) && history_now(&history)->all[0]->from.x == 1);
+	assert(history_redo(&history) && history_now(&history)->all[0]->from.x == 31);
+	assert(history_remove(&history, 0) && history_now(&history)->count == 1);
+	assert(history_now(&history)->all[0]->kind == MARK_BOX);
+	/* More than it keeps. */
+	for (int i = 0; i < 1000; i++) {
+		assert(history_add(&history, mark_from(MARK_LINE, 1, 1, 9, 9)));
+	}
+	assert(history_now(&history)->count == 1001);
+	while (history_undo(&history)) {
+	}
+	history_end(&history);
+}
+
 int main(int argc, char *argv[]) {
 	if (argc > 1) {
 		return describe(argc, argv);
@@ -682,6 +821,9 @@ int main(int argc, char *argv[]) {
 	test_jpeg();
 	test_grips();
 	test_stitch();
+	test_marks_hide();
+	test_marks_draw();
+	test_marks_history();
 	puts("ok");
 	return 0;
 }

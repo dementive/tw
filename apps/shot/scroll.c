@@ -189,14 +189,15 @@ static void go_fine(void) {
 
 /* --- The way through ----------------------------------------------------------- */
 
-/* Up to the top. A key ends that, and not the capture. */
-static void rewind_all(uint32_t window) {
+/* Up to the top. A key ends that, and not the capture. True if it was reached. */
+static bool rewind_all(uint32_t window) {
 	int64_t end = now_ms() + rewind_seconds * 1000;
 	size_t cells = (size_t)((region.width + 7) / 8) * (size_t)region.height;
 	struct sight was = {malloc(cells * sizeof(uint32_t))};
 	if (was.cells == NULL) {
-		return;
+		return false;
 	}
+	bool reached = false;
 	snprintf(word, sizeof(word), "Going to the top. A key starts from here.");
 	veil_update(cover);
 	int nearly = 0, unmoved = 0;
@@ -211,12 +212,14 @@ static void rewind_all(uint32_t window) {
 		nearly = changed <= few ? nearly + 1 : 0;
 		unmoved = changed <= still ? unmoved + 1 : 0;
 		if (unmoved == 2 || nearly == 3) {
+			reached = true;
 			break;
 		}
 		notches = notches < 300 ? notches * 2 : notches;
 	}
 	sight_free(&was);
 	stopped = 0;
+	return reached;
 }
 
 static const char not_together[] = "The pictures did not fit together: this is the first";
@@ -376,7 +379,8 @@ bool scroll_take(struct screen *screen, uint32_t window, struct pick_box box, in
 	for (int i = 0; i < tries; i++) {
 		fine = 0;
 		if (!from_here && !failed) {
-			rewind_all(window);
+			/* Where it was given up is where it begins, also the next time. */
+			from_here = !rewind_all(window);
 		}
 		struct stitch *stitch = failed || !still_there(window) ? NULL :
 			stitch_new(region.width, region.height, rows < scroll_rows ? (int)rows : scroll_rows);

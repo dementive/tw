@@ -954,6 +954,7 @@ shot_test = executable(
 	'apps/shot/pick.c',
 	'apps/shot/encode.c',
 	'apps/shot/stitch.c',
+	'apps/shot/marks.c',
 	'apps/common/path.c',
 	include_directories: ['apps/common', 'apps/shot'],
 	c_args: shot_args,
@@ -1190,6 +1191,9 @@ headless_tests = {
 	# tw-control against stand-ins for what it runs
 	# tw-shot: the screen, a window, a part of the screen, saved and copied
 	'shot': [tw, test_client, test_keys, tw_shot, shot_test, test_clip, tw_monitors],
+	# tw-shot-edit: the Print key's chooser and the editor; a page scrolled through
+	'shotedit': [tw, test_client, test_keys, tw_shot, shot_test, test_clip, tw_shot_edit],
+	'shotscroll': [tw, test_client, test_keys, tw_shot, shot_test, test_clip, tw_shot_edit],
 	'control': [tw, test_client, test_keys, tw_control, test_radios, tw_light],
 	# the machine sent to sleep: tw-sleep against a made-up logind, and tw
 	# starting it, ending it, and waking the screens or not
