@@ -309,6 +309,7 @@ static struct place *place_get(void) {
 	for (size_t i = 0; i < places; i++) {
 		if (spots[i] == NULL) {
 			spots[i] = place_new();
+			say("take: place %zu%s", i + 1, spots[i] == NULL ? " cannot be had" : "");
 			return spots[i];
 		}
 		if (spots[i]->lent == 0 && spots[i] != latest && spots[i] != taking) {

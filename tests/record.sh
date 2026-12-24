@@ -331,11 +331,21 @@ fi
 # A drive that is full says it in another word, on the same way out. Not from
 # the start: the memory pictures go through is held to the limit too.
 if command -v prlimit >/dev/null 2>&1; then
+	# Both of the pictures it goes by turns through are there by then.
+	placed=$(count '^take: place')
 	record super+Print
+	wait_until "the memory for its pictures" more '^take: place' "$((placed + 1))"
 	prlimit --pid "$(recorder)" --fsize=50000 || fail "could not limit the file"
 	saved "Recording cut short: File too large. *" "a file that cannot grow to end it"
 	"$look_bin" look "$video" "1000:100,100=$red" >"$run_dir/look.log" ||
 		fail "what was written before it does not play"
+
+	# Before the second is there, no more pictures come: that is not gone on with
+	# as if all were well: it ends after five seconds, and what it then writes is
+	# too large. It takes the limit in a sixtieth of a second to see that.
+	record super+Print
+	prlimit --pid "$(recorder)" --fsize=50000 || fail "could not limit the file"
+	saved "Recording cut short: File too large. *" "that to end it too"
 fi
 
 # --- The lock ---------------------------------------------------------------------------------------------------

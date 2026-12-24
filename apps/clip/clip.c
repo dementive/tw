@@ -55,6 +55,7 @@
 enum {
 	setup_seconds = 10, /* a compositor that has said nothing by then never will */
 	screens_most = 16,
+	without_seconds = 5, /* a card that is behind catches up long before */
 	settle_us = 150000, /* a screen that shows nothing new for this long stands still */
 	check_us = 2000000, /* how often the room on the drive is looked at */
 };
@@ -460,8 +461,14 @@ static const struct take_app take_app = {
  * another follows, and every two seconds for the file's sake: all that a
  * screen that stands still costs besides its sound. */
 static void time_up(void) {
+	static int without; /* pictures left out, one after the other */
 	if (!take_waiting()) {
 		take_next();
+		without = take_waiting() ? 0 : without + 1;
+		if (without == without_seconds * frames_per_second) {
+			end("There was no memory for more pictures");
+			return;
+		}
 		timer_set(take_waiting() && came > 0 ? came + settle_us :
 			now_us() + 1000000 / frames_per_second);
 		return;
