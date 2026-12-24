@@ -920,6 +920,7 @@ cat >"$tmp/session/tw" <<EOF
 #!/bin/sh
 [ ! -e '$tmp/no-library' ] || exit 127 # what the loader leaves when a library is missing
 [ "\$1" = -h ] && exit 0
+[ "\$1" != -s ] || echo "\$3 \$4 \$#" >'$tmp/options'
 [ -z "\${TW_X11:-}" ] || export DISPLAY="\$TW_X11" # tw opened an X11 display
 [ "\$1" = -s ] && WAYLAND_DISPLAY=wayland-9 PATH='$tmp/session-bin' exec /bin/sh -c "\$2"
 EOF
@@ -1029,6 +1030,12 @@ env -i PATH="$data:$bin:$PATH" HOME="$tmp/home" TW_SYS="$sys" TW_DEV="$dev" TW_R
 on_bus && loaded && [ ! -e "$flag" ] || fail "TW_ALL_GPUS=1 did not bring back the switched-off GPU"
 wait_until "the switch-off check after the session start" settled
 on_bus && loaded || fail "the GPU brought back for TW_ALL_GPUS=1 was switched off again"
+
+# What tw-session is given goes to tw, after the session's own option.
+[ "$(cat "$tmp/options")" = "  2" ] || fail "tw got options nobody gave: $(cat "$tmp/options")"
+env -i PATH="$tmp/exit-bin:$PATH" HOME="$tmp/home" TW_SYS="$tmp/nothing" TW_RUN="$tmp/nothing" \
+	sh "$tmp/session/tw-session" -z 60 >/dev/null 2>&1
+[ "$(cat "$tmp/options")" = "-z 60 4" ] || fail "tw did not get tw-session's options: $(cat "$tmp/options")"
 
 # A tw that cannot start for want of a library, as after a system update:
 # the session says how to build it again, and only then.

@@ -125,7 +125,7 @@ Everything is compile-time: edit, `meson compile -C build-release`, install.
 | Programs to start with the session, without a rebuild | `~/.config/tw/autostart`, an executable script |
 
 `tw -h` lists its options: `-d` logs what it does, `-b`, `-l`, `-z`
-and `-x` override the screen-off, lock, sleep and X11 timeouts.
+and `-x` override the screen-off, lock, sleep and X11 timeouts. `tw-session` hands its options on to `tw`.
 
 ## What tw does by itself
 

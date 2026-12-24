@@ -10,6 +10,9 @@
 #   TW_A11Y=1         keep the accessibility bus, for a screen reader
 #   TW_SESSION_PRINT=1  print which GPUs would be used, and start nothing
 #
+# Options are handed on to tw: `tw-session -z 60` sleeps after a minute without
+# input, on any machine.
+#
 # Programs to start with the session are listed in config.h (autostart). For
 # anything not worth a rebuild there is also ~/.config/tw/autostart, an
 # executable script.
@@ -237,7 +240,7 @@ check=$(dirname "$0")/tw-check
 # no wakeups. A signal that ends the session reaches tw too, and the trap
 # keeps this shell until tw is gone (tw itself gets the default handling).
 trap : HUP TERM
-"$tw" -s "$startup"
+"$tw" -s "$startup" "$@"
 status=$?
 if command -v systemctl >/dev/null 2>&1; then
 	systemctl --user unset-environment $service_env DISPLAY 2>/dev/null
