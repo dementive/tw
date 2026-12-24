@@ -2563,6 +2563,14 @@ saved.
 what was there had, roughly, and of chance: two different texts come out as the
 very same picture, so there is nothing to recover from it.
 
+**What it costs**, release build, headless with the software renderer, a screen of
+3840x2160: 40 ms from the start of the program to the frozen picture, as before
+there was an editor, and 84 ms to the words over it; `tw-shot screen` is done in
+85 ms (88 before). While choosing, `tw-shot-edit` has 2.4 MiB of its own beside the
+screens' pictures (32 MiB each at that size); the editor has 60 MiB with a whole
+such screen in it, which are that picture and its own window. Scrolling took 15 s
+for a page of 16679 rows in Firefox and 19 s for 57035 rows in `less`.
+
 A PDF (`encode.c`) is one page with the picture in it, written by hand; a JPEG
 needs libjpeg-turbo, as `tw-view` does.
 

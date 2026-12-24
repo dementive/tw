@@ -151,6 +151,20 @@ press Escape
 left "Escape to close it, unchanged"
 run edit /dev/null && fail "nothing was opened as a picture"
 
+# --- Without the editor ---------------------------------------------------------------------
+# Where it was not built, Print takes a picture all the same, as Shift+Print does.
+cp "$shot_bin" "$run_dir/tw-shot-alone"
+before=$(files)
+showing=$(count '^showing')
+PATH=/nowhere XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 HOME="$home" XDG_CONFIG_HOME= \
+	"$run_dir/tw-shot-alone" -d pick >>"$log" 2>&1 &
+alone=$!
+wait_until "the screen to stand still without the editor" more '^showing' "$showing"
+press "move:100,100:$screen_size" down "move:150,150:$screen_size" "move:300,200:$screen_size" up
+wait "$alone" || fail "without the editor no picture was taken"
+[ "$(files)" = $((before + 1)) ] || fail "without the editor no picture was saved"
+[ "$(size)" = 200x100 ] || fail "without the editor it is $(size)"
+
 # --- Locked ---------------------------------------------------------------------------------
 before=$(files)
 start_client locker --lock

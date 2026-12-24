@@ -232,6 +232,15 @@ must be empty.
 - **Real sound devices.** `sound` makes its own: what `wpctl status` lists
   for real cards, Bluetooth headsets and their profiles is only the recorded
   output in `control-parse`.
+- **Scrolling through real programs.** Tried headless, at scales 1 and 1.25, each
+  picture looked at: Firefox (a long page with a header, a sidebar, a floating
+  button and smooth scrolling), `less` in foot (3000 lines), `tw-files` (400
+  files as icons), `tw-view` (all of `design.md`). Not tried: Chromium, Electron
+  and GTK or Qt programs, a page that loads more as it is scrolled, and any of it
+  on a real screen with the graphics card, where frames come at another pace.
+- **Pictures of a screen in HDR.** Tried headless with the graphics card: saved,
+  edited and scrolled ones have the colours the window drew, and the frozen
+  picture reaches the screen unchanged. Not on a monitor that shows HDR.
 - **Screenshots on a real screen.** The `shot` test passes with the GPU
   drawing too (`tw_renderer=gles2`, by hand; the driver's own leaks fail a
   sanitizer build), on headless screens. Not seen: a real monitor's formats,
