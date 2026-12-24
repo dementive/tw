@@ -122,6 +122,11 @@ foreach patched : [
 			'in tw\'s directory, then build again')
 	endif
 endforeach
+# A build directory keeps the options wlroots had when it was set up.
+if not subproject('wlroots').get_variable('features')['vulkan-renderer']
+	error('this build directory builds wlroots without Vulkan, which HDR needs. Run "meson configure ' +
+		meson.project_build_root() + ' -Dwlroots:renderers=gles2,vulkan", then build again')
+endif
 
 # md4c, with which tw-view reads Markdown, is small and changes its interface
 # between releases, and is not otherwise on every system: built in, from a
