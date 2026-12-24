@@ -10,6 +10,7 @@
 #include "draw.h"
 #include "edit.h"
 #include "encode.h"
+#include "keys.h"
 #include "marks.h"
 #include "save.h"
 #include "say.h"
@@ -98,7 +99,7 @@ static const char *const format_endings[] = {".png", ".jpg", ".pdf"};
 
 static const struct edit_picture *base;
 static struct history history;
-static size_t kept_at;      /* the step of the history that has been saved */
+static unsigned long kept;  /* the serial of the step that has been saved */
 static bool only_here;
 static bool finished;       /* left with "Done" */
 
@@ -126,7 +127,7 @@ static int pan_x, pan_y;
 static bool typing;
 static struct field field;
 static bool cropping;
-static struct pick_box crop, crop_was;
+static struct pick_box crop, crop_was; /* `crop_was`: as it began to be pulled */
 
 static char said[160];
 
@@ -142,11 +143,11 @@ static void tell(const char *text) {
 }
 
 static bool unsaved(void) {
-	return history.at != kept_at || only_here;
+	return history_now(&history)->serial != kept || only_here;
 }
 
 static void have_kept(void) {
-	kept_at = history.at;
+	kept = history_now(&history)->serial;
 	only_here = false;
 }
 
@@ -158,7 +159,8 @@ static struct pick_box shown(void) {
 
 /* --- Text --------------------------------------------------------------------------- */
 
-static uint8_t *text_cover(const char *text, int size, bool coverage, int *width, int *height) {
+static uint8_t *text_cover(const char *text, int size, const struct pick_box *part, int *width,
+		int *height) {
 	font_use(font_words);
 	font_size_set(size);
 	int line = font_line_height(), lines = 1, wide = 0;
@@ -175,16 +177,18 @@ static uint8_t *text_cover(const char *text, int size, bool coverage, int *width
 	*width = wide + 2;
 	*height = line * lines;
 	uint8_t *amount = NULL;
-	struct picture drawn = {.width = *width, .height = *height, .fd = -1};
-	if (coverage) {
+	struct picture drawn = {.fd = -1};
+	if (part != NULL) {
+		drawn.width = part->width;
+		drawn.height = part->height;
 		drawn.pixels = calloc((size_t)drawn.width * (size_t)drawn.height, sizeof(uint32_t));
 		amount = malloc((size_t)drawn.width * (size_t)drawn.height);
 	}
 	if (drawn.pixels != NULL && amount != NULL) {
-		int y = font_ascent();
+		int y = font_ascent() - part->y;
 		for (const char *at = text;; y += line) {
 			size_t length = strcspn(at, "\n");
-			text_draw(&drawn, 1, y, at, length, false, 0xffffff);
+			text_draw(&drawn, 1 - part->x, y, at, length, false, 0xffffff);
 			if (at[length] == '\0') {
 				break;
 			}
@@ -267,13 +271,14 @@ static bool take_out(bool copy, bool file) {
 		printf("%s\n", path);
 		fflush(stdout);
 	}
-	if ((copy && copied) || path != NULL) {
+	if (file ? path != NULL : copied) {
 		have_kept();
 	}
 	const char *name = path != NULL ? strrchr(path, '/') : NULL;
 	char text[sizeof(said)];
 	if (file && path == NULL) {
-		snprintf(text, sizeof(text), format == FORMAT_JPEG ?
+		snprintf(text, sizeof(text), format == FORMAT_JPEG &&
+			history_now(&history)->crop.height > 65535 ?
 			"It could not be saved: a JPEG has at most 65535 rows" : "It could not be saved");
 	} else if (copy && !copied) {
 		snprintf(text, sizeof(text), "%sit is too large for the clipboard",
@@ -734,12 +739,12 @@ static void caret_draw(void) {
 		lines += *at == '\n';
 	}
 	int size = (int)lround(draft->width * zoom);
-	text_cover(line != NULL ? line + 1 : text, size, false, &width, &height);
+	text_cover(line != NULL ? line + 1 : text, size, NULL, &width, &height);
 	struct pick_box at = to_window((struct pick_box){(int)draft->from.x, (int)draft->from.y, 0, 0});
 	double scale = unit();
 	int x = at.x + (int)(width / scale), y = at.y + (int)(height * (lines - 1) / scale);
 	int all_width = 0, all_height = 0;
-	text_cover(field.text, size, false, &all_width, &all_height);
+	text_cover(field.text, size, NULL, &all_width, &all_height);
 	frame_area((struct pick_box){at.x - 6, at.y - 4, (int)(all_width / scale) + 14,
 		(int)(all_height / scale) + 8}, color_accent);
 	ui_blend(x, y, 2, (int)(height / scale), 0xffffff, 255);
@@ -844,17 +849,23 @@ static void draw(struct picture *picture, int width, int height) {
 	int left = view_x < 0 ? (int)-view_x : 0, top = view_y < 0 ? (int)-view_y : 0;
 	double from_x = view_x < 0 ? 0 : view_x, from_y = view_y < 0 ? 0 : view_y;
 	int wide = (int)(box.width * zoom - from_x), high = (int)(box.height * zoom - from_y);
-	wide = wide > area_width - left ? area_width - left : wide < 1 ? 1 : wide;
-	high = high > area_height - top ? area_height - top : high < 1 ? 1 : high;
-	const struct sheet sheet = {picture->pixels + (size_t)(area_top + top) * (size_t)picture->width +
-		left, picture->width, wide, high, zoom, floor(from_x + box.x * zoom),
+	wide = wide < 1 ? 1 : wide;
+	high = high < 1 ? 1 : high;
+	wide = wide > area_width - left ? area_width - left : wide;
+	high = high > area_height - top ? area_height - top : high;
+	/* A window that has no room for more than the buttons. */
+	bool room = wide > 0 && high > 0 && area_top + top + high <= picture->height;
+	const struct sheet sheet = {!room ? NULL : picture->pixels +
+		(size_t)(area_top + top) * (size_t)picture->width + left, picture->width, wide, high, zoom, floor(from_x + box.x * zoom),
 		floor(from_y + box.y * zoom)};
-	base_draw(&sheet);
+	if (room) {
+		base_draw(&sheet);
+	}
 	const struct marks *marks = history_now(&history);
-	for (size_t i = 0; i < marks->count; i++) {
+	for (size_t i = 0; room && i < marks->count; i++) {
 		mark_draw(&sheet, draft != NULL && draft_of == (long)i ? draft : marks->all[i]);
 	}
-	if (draft != NULL && draft_of < 0) {
+	if (room && draft != NULL && draft_of < 0) {
 		mark_draw(&sheet, draft);
 	}
 	if (cropping) {
@@ -960,7 +971,8 @@ static void crop_end(bool keep) {
 		return;
 	}
 	cropping = false;
-	if (keep && memcmp(&crop, &crop_was, sizeof(crop)) != 0) {
+	struct pick_box now = history_now(&history)->crop;
+	if (keep && memcmp(&crop, &now, sizeof(crop)) != 0) {
 		history_crop(&history, crop);
 		title_set();
 	}
@@ -971,6 +983,7 @@ static void crop_end(bool keep) {
 /* Ends whatever is half done, so that something else can begin. */
 static void settle(void) {
 	typing_end();
+	crop = doing == PULLING_CROP ? crop_was : crop; /* it may be of no size yet */
 	crop_end(true);
 	if (doing != IDLE) {
 		draft_drop();
@@ -1015,7 +1028,7 @@ static void act_do(enum act act) {
 		tool = act;
 		selected = act == ACT_SELECT ? selected : -1;
 		if (act == ACT_CROP) {
-			crop = crop_was = history_now(&history)->crop;
+			crop = history_now(&history)->crop;
 			cropping = true;
 			view_fit();
 		}
@@ -1345,7 +1358,6 @@ static void release(void) {
 		if (crop.width < 4 || crop.height < 4) {
 			crop = crop_was;
 		}
-		crop_was = history_now(&history)->crop;
 	}
 	doing = IDLE;
 }
@@ -1431,7 +1443,11 @@ static void nudge(int dx, int dy, unsigned mods) {
 		if (mark != NULL) {
 			mark_move(mark, (float)(dx * step), (float)(dy * step));
 			look_again(mark);
-			history_replace(&history, (size_t)selected, mark);
+			/* A key held down is one step. */
+			static unsigned long moved;
+			bool same = keys_repeated() && marks->serial == moved;
+			(same ? history_amend : history_replace)(&history, (size_t)selected, mark);
+			moved = history_now(&history)->serial;
 		}
 	} else {
 		pan(dx * win_px(60), dy * win_px(60));
@@ -1464,6 +1480,11 @@ static void ctrl_key(xkb_keysym_t sym, unsigned mods) {
 static void key(xkb_keysym_t sym, const char *text, unsigned mods) {
 	if (zoom == 0) {
 		return;
+	}
+	if (keys_repeated() && (asking || (!typing && (sym == XKB_KEY_Return ||
+			sym == XKB_KEY_KP_Enter || sym == XKB_KEY_Escape)) ||
+			((mods & WIN_CTRL) != 0 && (sym == XKB_KEY_s || (sym == XKB_KEY_c && !typing))))) {
+		return; /* held down it is still done once */
 	}
 	if (asking) {
 		act_do(sym == XKB_KEY_s || sym == XKB_KEY_Return ? ACT_ASK_SAVE :

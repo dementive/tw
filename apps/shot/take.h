@@ -7,7 +7,7 @@
 #include "pick.h"
 #include "screens.h"
 
-/* Says the file's name on stdout. False if it could not be saved. */
+/* Says the file's name on stdout. False if it could not be saved, or not copied. */
 bool take(const struct screen *screen, struct pick_box box);
 
 #endif

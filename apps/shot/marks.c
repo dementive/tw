@@ -4,7 +4,8 @@
 
 #include "marks.h"
 
-uint8_t *(*marks_text)(const char *text, int size, bool coverage, int *width, int *height);
+uint8_t *(*marks_text)(const char *text, int size, const struct pick_box *part, int *width,
+	int *height);
 
 enum {
 	history_most = 200,
@@ -100,6 +101,11 @@ static float number_radius(const struct mark *mark) {
 	return mark->width * 0.78f;
 }
 
+/* With the ring around it. */
+static float number_edge(const struct mark *mark) {
+	return number_radius(mark) + mark->width * 0.08f;
+}
+
 struct pick_box mark_bounds(const struct mark *mark) {
 	float left = fminf(mark->from.x, mark->to.x), right = fmaxf(mark->from.x, mark->to.x);
 	float top = fminf(mark->from.y, mark->to.y), bottom = fmaxf(mark->from.y, mark->to.y);
@@ -118,7 +124,7 @@ struct pick_box mark_bounds(const struct mark *mark) {
 		break;
 	case MARK_TEXT:
 		if (marks_text != NULL && mark->text != NULL) {
-			marks_text(mark->text, (int)mark->width, false, &width, &height);
+			marks_text(mark->text, (int)mark->width, NULL, &width, &height);
 		}
 		left = mark->from.x;
 		top = mark->from.y;
@@ -129,7 +135,7 @@ struct pick_box mark_bounds(const struct mark *mark) {
 	case MARK_NUMBER:
 		left = right = mark->from.x;
 		top = bottom = mark->from.y;
-		over = number_radius(mark) + 2;
+		over = number_edge(mark) + 2;
 		break;
 	case MARK_ARROW:
 		over = head_length(mark);
@@ -330,7 +336,7 @@ static struct marks *history_step(struct history *history) {
 		history->room *= 2;
 	}
 	const struct marks *now = &history->steps[history->at];
-	struct marks next = {.count = now->count, .crop = now->crop};
+	struct marks next = {.count = now->count, .crop = now->crop, .serial = ++history->made};
 	next.all = malloc((now->count + 1) * sizeof(struct mark *));
 	if (next.all == NULL) {
 		return NULL;
@@ -361,6 +367,17 @@ bool history_replace(struct history *history, size_t at, struct mark *mark) {
 	}
 	mark_drop(next->all[at]);
 	next->all[at] = mark;
+	return true;
+}
+
+bool history_amend(struct history *history, size_t at, struct mark *mark) {
+	struct marks *now = &history->steps[history->at];
+	if (mark == NULL) {
+		return false;
+	}
+	mark_drop(now->all[at]);
+	now->all[at] = mark;
+	now->serial = ++history->made;
 	return true;
 }
 
@@ -570,15 +587,28 @@ static bool dark(uint32_t color) {
 static void text_draw_at(const struct sheet *sheet, const char *text, int size, double x, double y,
 		uint32_t color, int edge) {
 	int width = 0, height = 0;
-	uint8_t *amount = marks_text != NULL && size > 0 ?
-		marks_text(text, size, true, &width, &height) : NULL;
-	if (amount == NULL) {
+	if (marks_text == NULL || size <= 0) {
 		return;
 	}
+	marks_text(text, size, NULL, &width, &height);
 	int left = (int)lround(x - sheet->x), top = (int)lround(y - sheet->y);
 	uint32_t around = dark(color) ? 0xffffff : 0x1a1a1a;
 	struct pick_box box = pick_clip((struct pick_box){left - edge, top - edge, width + edge * 2,
 		height + edge * 2}, sheet->width, sheet->height);
+	/* As much of the text as is seen, and what the edge beside that is of. */
+	int first_x = box.x - left - edge, first_y = box.y - top - edge;
+	first_x = first_x < 0 ? 0 : first_x;
+	first_y = first_y < 0 ? 0 : first_y;
+	int end_x = box.x + box.width - left + edge, end_y = box.y + box.height - top + edge;
+	const struct pick_box part = {first_x, first_y, (end_x < width ? end_x : width) - first_x,
+		(end_y < height ? end_y : height) - first_y};
+	uint8_t *amount = box.width > 0 && box.height > 0 && part.width > 0 && part.height > 0 ?
+		marks_text(text, size, &part, &width, &height) : NULL;
+	if (amount == NULL) {
+		return;
+	}
+	left += part.x;
+	top += part.y;
 	for (int row = box.y; row < box.y + box.height && box.width > 0; row++) {
 		uint32_t *out = sheet->pixels + (size_t)row * (size_t)sheet->stride;
 		for (int column = box.x; column < box.x + box.width; column++) {
@@ -586,19 +616,19 @@ static void text_draw_at(const struct sheet *sheet, const char *text, int size, 
 			uint32_t near = 0;
 			for (int dy = -edge; dy <= edge && edge > 0; dy++) {
 				for (int dx = -edge; dx <= edge; dx++) {
-					if (dx * dx + dy * dy > edge * edge + 1 || ty + dy < 0 || ty + dy >= height ||
-							tx + dx < 0 || tx + dx >= width) {
+					if (dx * dx + dy * dy > edge * edge + 1 || ty + dy < 0 || ty + dy >= part.height ||
+							tx + dx < 0 || tx + dx >= part.width) {
 						continue;
 					}
-					uint8_t there = amount[(ty + dy) * width + tx + dx];
+					uint8_t there = amount[(ty + dy) * part.width + tx + dx];
 					near = there > near ? there : near;
 				}
 			}
 			if (near > 0) {
 				out[column] = 0xff000000 | mixed(out[column], around, near * 220 / 255);
 			}
-			uint32_t here = ty >= 0 && ty < height && tx >= 0 && tx < width ?
-				amount[ty * width + tx] : 0;
+			uint32_t here = ty >= 0 && ty < part.height && tx >= 0 && tx < part.width ?
+				amount[ty * part.width + tx] : 0;
 			if (here > 0) {
 				out[column] = 0xff000000 | mixed(out[column], color, here);
 			}
@@ -619,10 +649,14 @@ static void hide_draw(const struct sheet *sheet, const struct mark *mark) {
 	struct pick_box box = mark_bounds(mark);
 	int least = box.width < box.height ? box.width : box.height;
 	int square = least / hide_across > hide_least ? least / hide_across : hide_least;
-	int left = (int)floor(box.x * sheet->scale - sheet->x);
-	int top = (int)floor(box.y * sheet->scale - sheet->y);
-	int right = (int)ceil((box.x + box.width) * sheet->scale - sheet->x);
-	int bottom = (int)ceil((box.y + box.height) * sheet->scale - sheet->y);
+	/* Made smaller it does not seem to cover more than it does. */
+	int left = (int)ceil(box.x * sheet->scale - sheet->x);
+	int top = (int)ceil(box.y * sheet->scale - sheet->y);
+	int right = (int)floor((box.x + box.width) * sheet->scale - sheet->x);
+	int bottom = (int)floor((box.y + box.height) * sheet->scale - sheet->y);
+	if (right <= left || bottom <= top) {
+		return;
+	}
 	struct pick_box part = pick_clip((struct pick_box){left, top, right - left, bottom - top},
 		sheet->width, sheet->height);
 	for (int y = part.y; y < part.y + part.height && part.width > 0; y++) {
@@ -691,10 +725,10 @@ void mark_draw(const struct sheet *sheet, const struct mark *mark) {
 		text[length] = '\0';
 		uint32_t on = dark(mark->color) || mark->color == 0xe5322d ? 0xffffff : 0x1a1a1a;
 		int size = (int)lround(mark->width * sheet->scale * (length > 2 ? 0.7 : 0.95));
-		sheet_disc(sheet, mark->from, number_radius(mark) + mark->width * 0.08f, on);
+		sheet_disc(sheet, mark->from, number_edge(mark), on);
 		sheet_disc(sheet, mark->from, number_radius(mark), mark->color);
 		if (marks_text != NULL && size > 0) {
-			marks_text(text, size, false, &width, &height);
+			marks_text(text, size, NULL, &width, &height);
 			text_draw_at(sheet, text, size, mark->from.x * sheet->scale - width / 2.0,
 				mark->from.y * sheet->scale - height / 2.0, on, 0);
 		}

@@ -68,12 +68,14 @@ struct marks {
 	struct mark **all;
 	size_t count;
 	struct pick_box crop;
+	unsigned long serial; /* another for each step there ever was */
 };
 
 /* What was, so that it can be again. */
 struct history {
 	struct marks *steps;
 	size_t count, room, at; /* `at`: the one that is now */
+	unsigned long made;
 };
 bool history_begin(struct history *history, struct pick_box crop);
 void history_end(struct history *history);
@@ -82,6 +84,8 @@ const struct marks *history_now(const struct history *history);
  * history's from then on, also where there is no memory for it. */
 bool history_add(struct history *history, struct mark *mark);
 bool history_replace(struct history *history, size_t at, struct mark *mark);
+/* The same without a step: the present one is changed, and has another serial. */
+bool history_amend(struct history *history, size_t at, struct mark *mark);
 bool history_remove(struct history *history, size_t at);
 bool history_crop(struct history *history, struct pick_box crop);
 bool history_undo(struct history *history);
@@ -106,10 +110,12 @@ void sheet_shape(const struct sheet *sheet, const struct point *corners, size_t 
 void sheet_disc(const struct sheet *sheet, struct point middle, float radius, uint32_t color);
 
 /*
- * What knows a font. Makes a picture of `text`, whose lines are parted by \n, at
- * `size` pixels: how much of each pixel it covers, 0 to 255, to be freed, or NULL.
- * With `coverage` false it is only measured.
+ * What knows a font. Says how large `text`, whose lines are parted by \n, is at
+ * `size` pixels. Makes a picture of the `part` of it, a box in that: how much of
+ * each pixel is covered, 0 to 255, to be freed, or NULL. Without a part it is
+ * only measured.
  */
-extern uint8_t *(*marks_text)(const char *text, int size, bool coverage, int *width, int *height);
+extern uint8_t *(*marks_text)(const char *text, int size, const struct pick_box *part,
+	int *width, int *height);
 
 #endif

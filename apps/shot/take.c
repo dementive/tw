@@ -39,11 +39,12 @@ bool take(const struct screen *screen, struct pick_box box) {
 		printf("%s\n", path);
 		fflush(stdout);
 	}
-	if (!copied || !copy_leave(display, copy_ms)) {
+	copied = copied && copy_leave(display, copy_ms);
+	if (!copied) {
 		fprintf(stderr, "tw-shot: it could not be left on the clipboard\n");
 	}
-	bool saved = path != NULL;
+	bool both = path != NULL && copied;
 	free(png);
 	free(path);
-	return saved;
+	return both;
 }

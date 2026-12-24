@@ -153,6 +153,9 @@ static void act(enum choose_do what) {
 		cancel();
 		return;
 	}
+	if (dragging) {
+		return; /* what is under the hand is finished first */
+	}
 	if (held_on != NULL) {
 		box = choice_pixels(veil);
 		id = held_window;

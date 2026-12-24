@@ -651,6 +651,7 @@ if apps_draw
 		'apps/common/ui.c',
 		'apps/common/win.c',
 		shot_sources,
+		client_header['xdg-shell'],
 		shot_protocols,
 		app_protocols,
 		include_directories: 'apps/common',

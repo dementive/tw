@@ -319,6 +319,10 @@ static int glyph_draw(struct picture *picture, uint32_t code, int x, int baselin
 	if (bitmap->pixel_mode != FT_PIXEL_MODE_GRAY) {
 		return (int)glyph->advance.x;
 	}
+	if (x + glyph->bitmap_left >= picture->width ||
+			x + glyph->bitmap_left + (int)bitmap->width <= 0) {
+		return (int)glyph->advance.x; /* beside it */
+	}
 	for (int row = 0; row < (int)bitmap->rows; row++) {
 		int at_y = baseline - glyph->bitmap_top + row;
 		if (at_y < 0 || at_y >= picture->height) {

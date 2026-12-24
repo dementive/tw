@@ -775,6 +775,37 @@ static void test_marks_draw(void) {
 	}
 }
 
+/* A mark is inside its bounds however large it is: what is saved is made of
+ * strips, and one that its bounds are not in does not have it drawn. */
+static void test_marks_large(void) {
+	struct mark *mark = mark_from(MARK_NUMBER, 200, 90, 200, 90);
+	mark->number = 8;
+	mark->width = 80;
+	uint32_t *before = paper(9, 0xff000000, WHITE), *after = paper(9, 0xff000000, WHITE);
+	mark_draw(&(struct sheet){after, paper_w, paper_w, paper_h, 1, 0, 0}, mark);
+	struct pick_box box = mark_bounds(mark);
+	for (int y = 0; y < paper_h; y++) {
+		for (int x = 0; x < paper_w; x++) {
+			assert(after[y * paper_w + x] == before[y * paper_w + x] || (x >= box.x && y >= box.y &&
+				x < box.x + box.width && y < box.y + box.height));
+		}
+	}
+	free(before);
+	free(after);
+	mark_drop(mark);
+}
+
+/* Half as large, what is hidden does not look larger than it is. */
+static void test_marks_hide_small(void) {
+	uint32_t *all = paper(9, WHITE, WHITE);
+	struct mark *mark = mark_from(MARK_HIDE, 41, 31, 101, 91);
+	mark_draw(&(struct sheet){all, paper_w, paper_w / 2, paper_h / 2, 0.5, 0, 0}, mark);
+	assert(all[40 * paper_w + 20] == WHITE && all[40 * paper_w + 50] == WHITE);
+	assert(all[40 * paper_w + 21] != WHITE && all[40 * paper_w + 49] != WHITE);
+	free(all);
+	mark_drop(mark);
+}
+
 static void test_marks_history(void) {
 	struct history history;
 	assert(history_begin(&history, (struct pick_box){0, 0, 100, 100}));
@@ -796,6 +827,21 @@ static void test_marks_history(void) {
 	assert(history_redo(&history) && history_now(&history)->all[0]->from.x == 31);
 	assert(history_remove(&history, 0) && history_now(&history)->count == 1);
 	assert(history_now(&history)->all[0]->kind == MARK_BOX);
+	/* Every step that ever was has a serial of its own, also in an old one's
+	 * place: that is what tells whether the present one was saved. */
+	unsigned long saved = history_now(&history)->serial;
+	assert(history_undo(&history) && history_now(&history)->serial != saved);
+	assert(history_redo(&history) && history_now(&history)->serial == saved);
+	assert(history_undo(&history) && history_add(&history, mark_from(MARK_LINE, 1, 1, 9, 9)));
+	assert(history_now(&history)->serial != saved);
+	/* Changed without a step: one undo takes back both. */
+	saved = history_now(&history)->serial;
+	assert(history_replace(&history, 0, mark_from(MARK_LINE, 2, 1, 9, 9)));
+	assert(history_amend(&history, 0, mark_from(MARK_LINE, 3, 1, 9, 9)));
+	assert(history_now(&history)->serial != saved && history_now(&history)->all[0]->from.x == 3);
+	assert(history_undo(&history) && history_now(&history)->serial == saved);
+	assert(history_now(&history)->all[0]->from.x == 31);
+	assert(history_undo(&history) && history_remove(&history, 0));
 	/* More than it keeps. */
 	for (int i = 0; i < 1000; i++) {
 		assert(history_add(&history, mark_from(MARK_LINE, 1, 1, 9, 9)));
@@ -824,6 +870,8 @@ int main(int argc, char *argv[]) {
 	test_marks_hide();
 	test_marks_draw();
 	test_marks_history();
+	test_marks_large();
+	test_marks_hide_small();
 	puts("ok");
 	return 0;
 }

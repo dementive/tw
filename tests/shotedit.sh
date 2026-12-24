@@ -53,6 +53,12 @@ wait_until "Space to save it" announced 1
 [ "$(size)" = 151x80 ] || fail "it is $(size)"
 [ "$(colour 0,0)" = "$red" ] || fail "it is $(colour 0,0)"
 copied
+# Space while a part is being drawn waits for it, and takes no whole screen.
+does '^worded' "the chooser" Print
+does '^held 200x100' "a part to be held" "move:100,100:$screen_size" down \
+	"move:150,150:$screen_size" "move:200,180:$screen_size" space "move:300,200:$screen_size" up
+press Escape
+does '^cancelled' "Escape to end it" Escape
 # Escape lets go of what is held, then ends it.
 draw_part
 press Escape
@@ -102,6 +108,42 @@ press b "move:560,339:$screen_size" down "move:600,380:$screen_size" "move:720,3
 does '^Saved as' "it to be saved with a part hidden" ctrl+s
 [ "$(colour 5,5)" = "$red" ] || fail "beside what is hidden it is $(colour 5,5)"
 [ "$(colour 100,50)" != "$red" ] || fail "nothing is hidden"
+press Escape
+left "Escape to close it"
+
+# What is saved is one state of it, not the number of its steps: a line drawn in
+# place of a box that was saved and undone would be lost.
+editor
+press r 4 "move:560,339:$screen_size" down "move:600,380:$screen_size" "move:720,399:$screen_size" up
+does '^Saved as' "it to be saved with a box" ctrl+s
+before=$(files)
+press ctrl+z l "move:560,379:$screen_size" down "move:600,380:$screen_size" "move:720,349:$screen_size" up
+press Escape s
+left "S to save the line that was asked about"
+[ "$(files)" = $((before + 1)) ] || fail "it did not ask about the line"
+
+# A crop that is pulled again, and Escape in the middle of that: it is as it was
+# before the pull, and still a crop.
+editor
+press c "move:560,339:$screen_size" down "move:600,380:$screen_size" "move:660,399:$screen_size" up
+press "move:610,370:$screen_size" down "move:620,375:$screen_size" Escape up Return
+does '^Saved as' "it to be saved cropped" ctrl+s
+[ "$(size)" = 100x60 ] || fail "cropped, pulled and let go of, it is $(size)"
+press Escape
+left "Escape to close it"
+
+# Ctrl+S held down saves once. An arrow held down is one step to undo.
+editor
+before=$(files)
+does '^Saved as' "it to be saved once" long:ctrl+s:1200
+[ "$(files)" = $((before + 1)) ] || fail "a held key saved $(($(files) - before)) files"
+press r 4 "move:560,339:$screen_size" down "move:600,380:$screen_size" "move:640,379:$screen_size" up
+press v "move:560,360:$screen_size" click long:Right:1200
+does '^Saved as' "it to be saved with the box moved" ctrl+s
+[ "$(colour 20,30)" = "$red" ] || fail "the arrow did not move the box"
+press ctrl+z
+does '^Saved as' "it to be saved with the box back" ctrl+s
+[ "$(colour 20,30)" = "$mark" ] || fail "one undo did not take the box back"
 press Escape
 left "Escape to close it"
 

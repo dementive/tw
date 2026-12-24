@@ -23,10 +23,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <unistd.h>
 #include <wayland-client.h>
 
 #include "choose.h"
+#include "config.h"
 #include "edit.h"
 #include "hud.h"
 #include "image.h"
@@ -123,7 +125,7 @@ static int editor_open(int count, char *argv[]) {
 }
 
 static int file_open(const char *path) {
-	struct image *image = image_load(path);
+	struct image *image = image_load_within(path, scroll_pixels);
 	if (image == NULL) {
 		fprintf(stderr, "tw-shot: %s is no PNG that can be read\n", path);
 		return 1;
@@ -160,6 +162,7 @@ int main(int argc, char *argv[]) {
 	int first = argc > 1 && (strcmp(argv[1], "-d") == 0 || strcmp(argv[1], "-q") == 0) ? 2 : 1;
 	verbose = first == 2 && strcmp(argv[1], "-d") == 0;
 	const char *what = argc > first ? argv[first] : "";
+	prctl(PR_SET_NAME, "tw-shot-edit"); /* started as /proc/self/exe it is called "exe" */
 	signal(SIGPIPE, SIG_IGN); /* a program that stops reading what is pasted */
 	if (strcmp(what, "--picture") == 0) {
 		return editor_open(argc - first - 1, argv + first + 1);
