@@ -1575,6 +1575,7 @@ enum {
 	band_edge = 16,    /* this near the edge of what is shown, a band scrolls */
 	band_tick_ms = 30,
 	band_step_most = 60,
+	band_ticks_most = 10, /* made up for at once */
 };
 
 static void band_end(void) {
@@ -1604,17 +1605,27 @@ static int band_beyond(void) {
 	return at > length - band_edge ? at - (length - band_edge) : 0;
 }
 
-/* Scrolls on, and comes again while there is somewhere to go. */
+static long long band_ticked; /* when it last scrolled, or began to */
+
+static void band_begin(void) {
+	band_ticked = now_ms();
+	timer_set(TIMER_BAND, band_tick_ms);
+}
+
+/* Scrolls on, and comes again while there is somewhere to go. As far as the
+ * time since calls for: a busy machine draws less often, and is not slower. */
 static void band_tick(void) {
 	int beyond = dragging == DRAG_BAND ? band_beyond() : 0, before = view->scroll;
 	if (beyond == 0) {
 		return;
 	}
-	view_scroll_by(view, MAX(-band_step_most, MIN(beyond, band_step_most)), false);
+	long long since = MIN(now_ms() - band_ticked, band_ticks_most * band_tick_ms);
+	int step = MAX(-band_step_most, MIN(beyond, band_step_most));
+	view_scroll_by(view, (int)(step * MAX(since, band_tick_ms) / band_tick_ms), false);
 	if (view->scroll != before) {
 		band_update();
 		win_redraw();
-		timer_set(TIMER_BAND, band_tick_ms);
+		band_begin();
 	}
 }
 
@@ -1858,7 +1869,7 @@ static void motion(int x, int y, unsigned mods) {
 		 * the window. */
 		band_update();
 		if (due[TIMER_BAND] == 0 && band_beyond() != 0) {
-			timer_set(TIMER_BAND, band_tick_ms);
+			band_begin();
 		}
 		win_redraw();
 		return;
