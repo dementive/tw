@@ -41,7 +41,8 @@ struct veil;
 struct veil *veil_open(struct screen *screen, bool live,
 	void (*look)(struct veil *veil, struct veil_look *look));
 void veil_close(struct veil *veil);
-/* The mouse goes through to what is below, from now on: only the keyboard stays. */
+/* The mouse goes through to what is below, from now on, but for the last pixel
+ * at the bottom right: there it is over nothing. The keyboard stays. */
 void veil_through(struct veil *veil);
 struct screen *veil_screen(const struct veil *veil);
 struct wl_surface *veil_surface(const struct veil *veil);

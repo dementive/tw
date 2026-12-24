@@ -38,6 +38,7 @@ static struct sight seen, before;
 static volatile sig_atomic_t stopped;
 static bool failed;
 static char word[96];
+static double fine; /* a touchpad's way in place of a notch, in logical pixels; 0: the wheel */
 
 static void stop(void) {
 	stopped = 1;
@@ -89,17 +90,31 @@ static void mouse_put(int x, int y) {
 	zwlr_virtual_pointer_v1_frame(mouse);
 }
 
-/* Turns the wheel, down for more than 0. The mouse is put where it was first: a
- * hand on the real one may have moved it. */
+/* Out of the window: what lights up under it would be in every picture. */
+static void mouse_aside(void) {
+	mouse_put(veil_width(cover) - 1, veil_height(cover) - 1);
+}
+
+/* Turns the wheel, down for more than 0. */
 static void wheel(int notches) {
 	mouse_put(mouse_x, mouse_y);
 	int way = notches < 0 ? -1 : 1;
+	if (fine > 0) {
+		zwlr_virtual_pointer_v1_axis_source(mouse, WL_POINTER_AXIS_SOURCE_FINGER);
+		zwlr_virtual_pointer_v1_axis(mouse, (uint32_t)now_ms(), WL_POINTER_AXIS_VERTICAL_SCROLL,
+			wl_fixed_from_double(fine * notches));
+		zwlr_virtual_pointer_v1_frame(mouse);
+		/* And nothing of the fingers lifting: the page would glide on. */
+		mouse_aside();
+		return;
+	}
 	for (int i = 0; i != notches; i += way) {
 		zwlr_virtual_pointer_v1_axis_source(mouse, WL_POINTER_AXIS_SOURCE_WHEEL);
 		zwlr_virtual_pointer_v1_axis_discrete(mouse, (uint32_t)now_ms(),
 			WL_POINTER_AXIS_VERTICAL_SCROLL, wl_fixed_from_int(notch * way), way);
 		zwlr_virtual_pointer_v1_frame(mouse);
 	}
+	mouse_aside();
 }
 
 /* --- What is seen ------------------------------------------------------------- */
@@ -162,6 +177,14 @@ static bool still_there(uint32_t window) {
 		}
 	}
 	return window == 0;
+}
+
+/* Where a notch of the wheel is most of the window or more, a touchpad goes a
+ * part of that. By fours it is whole pixels at a scale of quarters too. */
+static void go_fine(void) {
+	int by = (int)(region.height * (double)veil_height(cover) / on->grab.height * 0.23) / 4 * 4;
+	fine = by > 4 ? by : 4;
+	say("in steps of %.0f", fine);
 }
 
 /* --- The way through ----------------------------------------------------------- */
@@ -234,6 +257,11 @@ static const char *go_through(struct stitch *stitch, uint32_t window) {
 		same = 0;
 		if (result == STITCH_MOVED) {
 			lost = back = 0;
+			if (fine == 0 && turned == 1 && moved * 2 > region.height) {
+				go_fine();
+				each = 0;
+				continue;
+			}
 			/* The last stretch of a page says nothing of the wheel. */
 			if (each == 0 || moved * 5 >= each * turned * 4) {
 				each = (double)moved / turned;
@@ -252,7 +280,7 @@ static const char *go_through(struct stitch *stitch, uint32_t window) {
 		if (++lost < 3) {
 			continue;
 		}
-		if (++back == 3 || turned == 1) {
+		if (++back == 3 || (turned == 1 && fine > 0)) {
 			break;
 		}
 		wheel(-turned);
@@ -261,6 +289,10 @@ static const char *go_through(struct stitch *stitch, uint32_t window) {
 		say("back %d: %d", turned, home);
 		if (home != STITCH_SAME && home != STITCH_MOVED) {
 			break;
+		}
+		if (turned == 1) {
+			go_fine();
+			each = 0;
 		}
 		turned = turned / 2 > 1 ? turned / 2 : 1;
 		lost = 0;
@@ -307,6 +339,13 @@ bool scroll_take(struct screen *screen, uint32_t window, struct pick_box box, in
 	while (!veil_shown(cover) && !veil_closed && now_ms() < limit) {
 		screens_wait(100);
 	}
+	mouse = zwlr_virtual_pointer_manager_v1_create_virtual_pointer(virtual_pointers, seat_get());
+	if (x < 0) {
+		/* tw looks for what is under the mouse when it moves: by nothing. */
+		zwlr_virtual_pointer_v1_motion(mouse, (uint32_t)now_ms(), 0, 0);
+		zwlr_virtual_pointer_v1_frame(mouse);
+	}
+	wl_display_roundtrip(display);
 	wl_display_roundtrip(display);
 	for (size_t i = 0; i < screen_count; i++) {
 		if (x < 0 && veils[i] != NULL &&
@@ -324,8 +363,7 @@ bool scroll_take(struct screen *screen, uint32_t window, struct pick_box box, in
 		had_x < inside.x + inside.width && had_y < inside.y + inside.height;
 	mouse_x = within ? had_x : inside.x + inside.width / 2;
 	mouse_y = within ? had_y : inside.y + inside.height / 2;
-	mouse = zwlr_virtual_pointer_manager_v1_create_virtual_pointer(virtual_pointers, seat_get());
-	mouse_put(mouse_x, mouse_y);
+	mouse_aside();
 
 	failed = false;
 	settle(start_ms); /* the shade, the pointer's coming, the keyboard's going */
@@ -336,6 +374,7 @@ bool scroll_take(struct screen *screen, uint32_t window, struct pick_box box, in
 	long rows = scroll_pixels / region.width;
 	bool taken = false;
 	for (int i = 0; i < tries; i++) {
+		fine = 0;
 		if (!from_here && !failed) {
 			rewind_all(window);
 		}

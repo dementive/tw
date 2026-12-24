@@ -26,7 +26,6 @@ enum {
 	strip = 8,          /* cells */
 	least_votes = 6,
 	least_overlap = 8,  /* rows of the page in both pictures */
-	still_most = 30,    /* thousandths that may change with the page at rest */
 	trust_most = 30,
 	near_rows = 6,      /* the edge of what stands still reaches this far past it */
 	second_heights = 4, /* of the window: how much of the page has a second sample */
@@ -287,16 +286,18 @@ static bool fits(struct fit fit) {
 }
 
 /* The distance the page went, or 0 if none accounts for the picture. `hard`:
- * enough changed for a page that repeats itself to be worth the search. */
+ * it did go somewhere, so that a page that repeats itself is worth the search. */
 static int distance(struct stitch *stitch, int expected, bool hard) {
 	const int most = stitch->height - least_overlap;
 	vote(stitch);
 	int best = 0, second = 0;
 	for (int i = 1; i < most; i++) {
-		if (best == 0 || stitch->votes[i] > stitch->votes[best]) {
-			second = best;
-			best = i;
-		} else if (second == 0 || stitch->votes[i] > stitch->votes[second]) {
+		best = best == 0 || stitch->votes[i] > stitch->votes[best] ? i : best;
+	}
+	/* The one beside it is no rival: at a scale like 1.25 a page can go half a
+	 * pixel, and each thing on it is then drawn at one or the other. */
+	for (int i = 1; i < most; i++) {
+		if (abs(i - best) > 1 && (second == 0 || stitch->votes[i] > stitch->votes[second])) {
 			second = i;
 		}
 	}
@@ -343,6 +344,7 @@ static void trust_learn(struct stitch *stitch, int moved) {
 	/* After next to no distance the middle of anything large is where it
 	 * would be. */
 	bool tells = moved * 8 >= stitch->height;
+	const int height = stitch->height;
 	for (size_t at = 0; at < count; at++) {
 		size_t from = at + far;
 		if (next[at] == last[from]) {
@@ -352,9 +354,15 @@ static void trust_learn(struct stitch *stitch, int moved) {
 		}
 		int here = stitch->trust[at], there = stitch->trust[from];
 		if (here == there) {
-			/* The one that changed is more likely to be the page's. */
+			/* The one that changed is more likely to be the page's, and then
+			 * the one further from the top and the foot of the window. */
 			here -= next[at] == last[at];
 			there -= next[from] == last[from];
+		}
+		if (here == there) {
+			int y = (int)(at / (size_t)stitch->cells), y_from = y + moved;
+			here = y < height - 1 - y ? y : height - 1 - y;
+			there = y_from < height - 1 - y_from ? y_from : height - 1 - y_from;
 		}
 		trust_add(stitch, at, here < there ? -2 : here == there ? -1 : 0);
 		trust_add(stitch, from, there < here ? -2 : here == there ? -1 : 0);
@@ -388,6 +396,25 @@ static void ranks_make(struct stitch *stitch) {
 			}
 		}
 	}
+}
+
+/* Of the cells with something in them, in places known to be the page's if any
+ * are, nearly all are as they were: the page did not move, though something in
+ * it did. What is blank says nothing. */
+static bool at_rest(const struct stitch *stitch) {
+	size_t count = (size_t)stitch->height * (size_t)stitch->cells;
+	size_t all[2] = {0}, same[2] = {0};
+	for (size_t at = 0; at < count; at++) {
+		uint32_t was = stitch->last.cells[at], now = stitch->next.cells[at];
+		if ((was & now & PLAIN) == 0) {
+			bool page = stitch->trust[at] > 0;
+			all[page]++;
+			same[page] += was == now;
+		}
+	}
+	bool known = all[1] > 50;
+	size_t of = known ? all[1] : all[0] + all[1], still = known ? same[1] : same[0] + same[1];
+	return still * 10 >= of * 9;
 }
 
 /* What moved near the right edge, but not with the page: a scrollbar. */
@@ -541,13 +568,13 @@ enum stitch_result stitch_add(struct stitch *stitch, const uint32_t *pixels, int
 		}
 		return laid_note(stitch, 0, 0) ? STITCH_MOVED : STITCH_LOST;
 	}
-	int changed = sight_changed(&stitch->last, &stitch->next, stitch->width, stitch->height);
-	if (changed == 0) {
+	if (sight_changed(&stitch->last, &stitch->next, stitch->width, stitch->height) == 0) {
 		return STITCH_SAME;
 	}
-	int went = distance(stitch, expected, changed > still_most);
+	bool rests = at_rest(stitch);
+	int went = distance(stitch, expected, !rests);
 	if (went == 0) {
-		return changed <= still_most ? STITCH_SAME : STITCH_LOST;
+		return rests ? STITCH_SAME : STITCH_LOST;
 	}
 	if (stitch->rows + went > stitch->rows_most ||
 			!laid_note(stitch, stitch->rows, stitch->offset + went)) {

@@ -440,6 +440,52 @@ static void test_stitch_video(void) {
 	part(&joined);
 }
 
+static uint32_t page_blank(int x, int y) {
+	return WHITE;
+}
+
+/* Tiles all alike but for what is written under them, 148 and a half pixels
+ * apart, as things are at a scale of 1.25: a page that goes on by a tile looks
+ * much as before, and each thing on it goes by one or the other. */
+static void test_stitch_halves(void) {
+	struct stitch *stitch = stitch_new(view_w, view_h, page_h);
+	int moved, all = view_h;
+	for (int i = 0; i < 12; i++) {
+		int top = i * 297; /* in halves */
+		view_show(page_blank, 0);
+		for (int row = 0; row < 16; row++) {
+			int tile = (row * 297 + 20 - top) / 2, words = (row * 297 + 241 - top) / 2;
+			for (int x = 30; x < 570; x++) {
+				bool in = x % 180 >= 30 && x % 180 < 150;
+				for (int y = 0; in && y < 100; y++) {
+					if (tile + y >= 0 && tile + y < view_h) {
+						view[(tile + y) * view_w + x] = 0xffc0c0b0;
+					}
+				}
+				for (int y = 0; in && y < 14; y++) {
+					if (words + y >= 0 && words + y < view_h &&
+							mixed((uint32_t)(x / 2 + row * 1000), (uint32_t)(y / 2)) % 3 == 0) {
+						view[(words + y) * view_w + x] = 0xff202020;
+					}
+				}
+			}
+		}
+		assert(stitch_add(stitch, view, 0, &moved) == STITCH_MOVED);
+		assert(i == 0 || moved == 148 || moved == 149);
+		all += moved;
+	}
+	assert(stitch_rows(stitch) == all);
+	struct joined joined = join(stitch);
+	/* Every tile is there, whole. */
+	int tiles = 0;
+	for (int y = 1; y < joined.height; y++) {
+		tiles += joined.pixels[y * view_w + 100] == 0xffc0c0b0 &&
+			joined.pixels[(y - 1) * view_w + 100] != 0xffc0c0b0;
+	}
+	assert(tiles == 14);
+	part(&joined);
+}
+
 static void test_stitch(void) {
 	view = malloc((size_t)view_w * view_h * 4);
 	assert(view != NULL);
@@ -451,6 +497,7 @@ static void test_stitch(void) {
 	test_stitch_sides();
 	test_stitch_button();
 	test_stitch_video();
+	test_stitch_halves();
 	free(view);
 }
 

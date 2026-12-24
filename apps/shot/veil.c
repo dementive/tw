@@ -357,9 +357,10 @@ struct veil *veil_open(struct screen *screen, bool live,
 }
 
 void veil_through(struct veil *veil) {
-	struct wl_region *none = wl_compositor_create_region(compositor);
-	wl_surface_set_input_region(veil->wl, none);
-	wl_region_destroy(none);
+	struct wl_region *corner = wl_compositor_create_region(compositor);
+	wl_region_add(corner, veil->width - 1, veil->height - 1, 1, 1);
+	wl_surface_set_input_region(veil->wl, corner);
+	wl_region_destroy(corner);
 	wl_surface_commit(veil->wl);
 }
 
