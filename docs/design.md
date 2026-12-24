@@ -383,7 +383,7 @@ mains and on battery; 0 turns it off). `workspace_slide()`, run by every
 arrange, compares where each column goes with where it was last placed
 (`tw_column.x`, `w`): a column that moved starts from where it was (`off_x`), and
 one that opened or grew is uncovered from its left edge (`cut`, clipped through
-the window's `cut_right`, the way the monitor's edge is). Both shrink to nothing
+the window's `cut_right`). Both shrink to nothing
 along `tw_slide_left()`, ease-out, measured from `slide_start_ms`, and
 `strip_animate()` steps them in the same frames as the scroll and stops
 asking for frames when both are done: an idle strip costs nothing. A change
@@ -400,13 +400,60 @@ top, the others move to their new heights. A window is clipped before it is
 moved (`window_place()`), or it would be told it had entered a monitor its
 cut-off part reaches. While a column is being uncovered the pointer is on
 it only over the part shown: a game that confines the pointer as it opens
-can lose it to a mouse moved past that part in those 75 ms. The overview's dim fades in and out over the same time
-(`overview_fade_step()`, a rectangle's alpha: nothing else is drawn); the
-overview's windows themselves still appear and go at once. A workspace that
-was not on screen, the overview, and a column that came from another
-workspace do not slide in: they are where they are, or
-open there. Closing has no picture of the window to fade (no texture is
+can lose it to a mouse moved past that part in those 75 ms. A column that came from another
+workspace does not slide in: it opens there. Closing has no picture of the window to fade (no texture is
 made): the columns after it close the gap.
+
+**Motion: a workspace switch and the overview.** A workspace slides in as
+the one before it slides out, following the numbers (from below going to a
+higher one, the scratchpad from below; `workspace_slide_ms`, 150 ms), and the
+overview's windows shrink from their places to their cards and grow back
+(`overview_slide_ms`, 170 ms), the dim, the shades and the frame fading along
+(as it closes the frame goes at once). 0 turns either off, and `-a <seconds>`
+sets how long both take, for the tests.
+
+The rule for input: *to the mouse and the keyboard a motion is over as soon as
+it begins*. A window is where it is going to be, and one on its way out of
+sight is nowhere. It holds by construction. `strip_arrange()` places every
+window at its final place, exactly as it does with the motions off, and the
+window keeps that as `tw_window.to`; what moves is only the drawing, `away`
+from there times `tw_desk.motion.left`, which goes from 1 to 0
+(`tw_slide_left()`, `tw_spot_at()`: pure, unit tested). The scene's own hit
+test goes by what is drawn, so while a desk is in motion `window_at()` asks it
+for everything but the windows on their way, and tests those by `to`
+(`window_covers()`); the pointer's focus, clicks, the wheel, drops and a held
+button all go through that or `surface_origin()`. `tw_window.seen` is whether
+a window is on screen in this sense. An earlier try moved the workspaces
+themselves, and clicks landed on the one going out.
+
+Nobody asks for a motion. `motion_look()`, run by every arrange, compares what
+the monitor is to show with what it showed at the last one, so a key, the
+wheel, `tw-control`, an urgent window, a column carried along and the
+scratchpad all get it. The windows set off from where they are drawn
+(`tw_window.drawn`), so a switch turned round or taken over half way carries on
+from there. The workspaces on the screen are one stack: going through several
+quickly puts each new one past those still sliding out (`tw_stack_join()`), and
+all of them move together. The windows of other workspaces come to their cards
+from above and below the monitor, where a switch would find them. What is
+already drawn and stays does not slide: a pinned window (its place is the same),
+a column carried along with Mod+Ctrl, drawn over the others.
+
+The windows going out keep drawing and are told that they are `suspended` once,
+when the motion ends; turned round before that, they are told nothing. What
+it costs is one step per frame of that output (`motion_step()`), a last
+arrange that puts away what is out of sight, and then no frames, no scaled
+buffers, no clip and nothing allocated. The screen going off, a lock and the
+monitor going away end it on the spot. A fullscreen window sliding beside another
+workspace is not alone on the screen: `output_fullscreen()` says none while the
+desk moves, so scanout, VRR and tearing are back with the frame after the last
+step.
+
+With more than one monitor a window on its way is clipped to its own
+(`tw_window.trim`, `tw_spot_trim()`), top and bottom included. `window_put()`
+takes it out of the scene, changes its size, clip and place, and puts it back:
+wlroots works out which monitors a window is on at every change, and one half
+done would have it told that it entered the neighbour. Menus are not drawn
+while their window is on its way.
 
 **What is on screen.** A window is on screen only if its column is in view,
 an output shows its workspace, the outputs are on (`!server->blanked`) and
@@ -437,8 +484,9 @@ tried and rejected: which workspace a window was on could not be told.
 zoom. It is one state for all monitors, as in niri: `server->overview_open`,
 not one per output. Clients are not resized or configured by the overview:
 they keep the size they have in the workspace. `window_scale()` moves each
-window's scene tree into its place and scales every node and buffer under it,
-and `window_unscale()` puts them back.
+window's scene tree into its place and scales every node and buffer under it.
+`window_uncard()` takes the card away as the overview closes, and the nodes and
+buffers are put back once the window has grown to its size again.
 
 The selected window, the focused one of the active workspace (where Return
 goes), is the one thing marked. A client's own sign that it is activated
@@ -450,8 +498,8 @@ on them. A selected workspace with no windows has its blank row framed, and
 while a window is carried it is the one framed, its column left unshaded. The
 frame is four flat rectangles in one tree above the cards, the shade one
 rectangle in each window's own tree (`window_overview_dim()`), so it goes
-where the window goes. Both exist only while the overview is open, and appear
-at once, as the cards do.
+where the window goes. The frame goes as the overview closes, the shades once they
+have faded.
 
 wlroots' scene has no per-node scale, but a buffer can be drawn at another
 destination size, so that is what a card is: for every buffer in a window's
@@ -465,7 +513,7 @@ there, so a card's buffers are given none; the client's next commit puts its
 own back. Behind the cards is one dim
 rectangle per output (`overview_backdrop_color`) in its own scene layer under all windows,
 so the wallpaper and bottom layers dim while top and overlay layers stay
-above. It is made when the overview opens and destroyed when it closes.
+above. It is made when the overview opens and destroyed when it has closed.
 
 The windows of the shown workspace of each desk stay live and keep drawing,
 all of them, since all are on screen; the other workspaces' windows stay

@@ -13,6 +13,7 @@
 #include <wlr/types/wlr_ext_image_copy_capture_v1.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_scene.h>
+#include <wlr/types/wlr_subcompositor.h>
 #include <wlr/types/wlr_xdg_activation_v1.h>
 #include <wlr/types/wlr_xdg_decoration_v1.h>
 #include <wlr/types/wlr_xdg_shell.h>
@@ -48,7 +49,7 @@ bool surface_visible(struct tw_server *server, struct wlr_surface *surface) {
 	struct wlr_xdg_toplevel *toplevel = wlr_xdg_toplevel_try_from_wlr_surface(root);
 	if (toplevel != NULL) {
 		struct tw_window *window = window_from_toplevel(toplevel);
-		return window != NULL && window->mapped && window->scene_tree->node.enabled;
+		return window != NULL && window->mapped && window->seen;
 	}
 	/* Layer surfaces stay in the scene behind the lock curtain and on a
 	 * screen that is off; nobody sees them there either. */
@@ -56,15 +57,9 @@ bool surface_visible(struct tw_server *server, struct wlr_surface *surface) {
 		screen_on(server);
 }
 
-struct tw_window *window_at(struct tw_server *server, double lx, double ly,
-		struct wlr_surface **surface, double *sx, double *sy) {
-	/* While locked, only the lock screen can be pointed at. */
-	struct wlr_scene_node *root = server->locked ?
-		&server->lock_tree->node : &server->scene->tree.node;
-	struct wlr_scene_node *node = wlr_scene_node_at(root, lx, ly, sx, sy);
-	if (node == NULL) {
-		return NULL;
-	}
+/* The window or surface of a node the scene has found under a point. */
+static struct tw_window *node_window(struct wlr_scene_node *node,
+		struct wlr_surface **surface) {
 	if (node->type == WLR_SCENE_NODE_BUFFER) {
 		struct wlr_scene_surface *scene_surface =
 			wlr_scene_surface_try_from_buffer(wlr_scene_buffer_from_node(node));
@@ -78,6 +73,122 @@ struct tw_window *window_at(struct tw_server *server, double lx, double ly,
 		}
 	}
 	return NULL;
+}
+
+/* Whether a window that is drawn somewhere else is at this point, and which of
+ * its surfaces: asked of its client's surfaces, not of the scene. Its menus
+ * are not drawn meanwhile, and not there. */
+static bool window_covers(struct tw_window *window, double lx, double ly,
+		struct wlr_surface **surface, double *sx, double *sy) {
+	struct wlr_box area, full, geometry = window_geometry(window);
+	if (!window->seen || !output_boxes(window->workspace->desk->output, &area, &full) ||
+			!wlr_box_contains_point(&full, lx, ly)) {
+		return false;
+	}
+	if (window->overviewed) {
+		/* A card is the overview's, not its client's: only that it is there
+		 * counts. */
+		if (!wlr_box_contains_point(&window->overview_box, lx, ly)) {
+			return false;
+		}
+		*surface = window->xdg_toplevel->base->surface;
+		*sx = *sy = 0;
+		return true;
+	}
+	double x = lx - window->to.x, y = ly - window->to.y;
+	if (!window->floating &&
+			(x < 0 || y < 0 || x >= window->width || y >= window->height)) {
+		return false;
+	}
+	*surface = wlr_surface_surface_at(window->xdg_toplevel->base->surface,
+		x + geometry.x, y + geometry.y, sx, sy);
+	return *surface != NULL;
+}
+
+struct tw_window *window_at(struct tw_server *server, double lx, double ly,
+		struct wlr_surface **surface, double *sx, double *sy) {
+	bool drifts = false;
+	struct tw_desk *desk;
+	wl_list_for_each(desk, &server->desks, link) {
+		drifts = drifts || desk->motion.left > 0;
+	}
+	struct wlr_scene_node *node;
+	if (server->locked || !drifts) {
+		/* While locked, only the lock screen can be pointed at. */
+		struct wlr_scene_node *root = server->locked ?
+			&server->lock_tree->node : &server->scene->tree.node;
+		node = wlr_scene_node_at(root, lx, ly, sx, sy);
+		return node != NULL ? node_window(node, surface) : NULL;
+	}
+	/* The scene knows where things are drawn. It is asked layer by layer, and
+	 * within those of the windows one by one, for all but those that are drawn
+	 * somewhere other than where they are. */
+	struct wlr_scene_node *layer, *child;
+	wl_list_for_each_reverse(layer, &server->scene->tree.children, link) {
+		if (layer != &server->window_tree->node && layer != &server->fullscreen_tree->node &&
+				layer != &server->float_tree->node) {
+			node = wlr_scene_node_at(layer, lx, ly, sx, sy);
+			if (node != NULL) {
+				return node_window(node, surface);
+			}
+			continue;
+		}
+		wl_list_for_each_reverse(child, &wlr_scene_tree_from_node(layer)->children, link) {
+			struct tw_window *window = child->data;
+			if (window != NULL && window->drifting) {
+				if (window_covers(window, lx, ly, surface, sx, sy)) {
+					return window;
+				}
+				continue;
+			}
+			node = wlr_scene_node_at(child, lx, ly, sx, sy);
+			if (node != NULL) {
+				return node_window(node, surface);
+			}
+		}
+	}
+	return NULL;
+}
+
+struct origin_look {
+	struct wlr_surface *surface;
+	bool found;
+	int x, y;
+};
+
+/* wlroots draws each surface as a buffer node inside a tree at the surface's
+ * origin, offset from it only by the clip (window_update_clip()). */
+static void origin_find(struct wlr_scene_buffer *buffer, int lx, int ly, void *data) {
+	struct origin_look *look = data;
+	struct wlr_scene_surface *scene_surface = wlr_scene_surface_try_from_buffer(buffer);
+	if (!look->found && scene_surface != NULL && scene_surface->surface == look->surface) {
+		look->found = true;
+		look->x = lx - buffer->node.x;
+		look->y = ly - buffer->node.y;
+	}
+}
+
+bool surface_origin(struct tw_server *server, struct wlr_surface *surface, int *x, int *y) {
+	struct wlr_surface *root = wlr_surface_get_root_surface(surface);
+	struct wlr_xdg_toplevel *toplevel = wlr_xdg_toplevel_try_from_wlr_surface(root);
+	struct tw_window *window = toplevel != NULL ? window_from_toplevel(toplevel) : NULL;
+	if (window != NULL && window->drifting) {
+		struct wlr_box geometry = window_geometry(window);
+		*x = (int)window->to.x - geometry.x;
+		*y = (int)window->to.y - geometry.y;
+		struct wlr_subsurface *sub;
+		while ((sub = wlr_subsurface_try_from_wlr_surface(surface)) != NULL) {
+			*x += sub->current.x;
+			*y += sub->current.y;
+			surface = sub->parent;
+		}
+		return window->seen;
+	}
+	struct origin_look look = {.surface = surface};
+	wlr_scene_node_for_each_buffer(&server->scene->tree.node, origin_find, &look);
+	*x = look.x;
+	*y = look.y;
+	return look.found;
 }
 
 /* --- What the window is told, and how it is drawn --------------------------- */
@@ -104,16 +215,21 @@ static void window_restack(struct tw_window *window) {
 	wlr_scene_node_reparent(&window->scene_tree->node, layer);
 }
 
-/* Moves the window, and its menus with it. */
-static void window_move(struct tw_window *window, int x, int y) {
+/* Draws the window, at x,y. */
+static void window_move(struct tw_window *window, int x, int y, double zoom) {
 	wlr_scene_node_set_position(&window->scene_tree->node, x, y);
-	wlr_scene_node_set_position(&window->popup_tree->node, x, y);
+	window->drawn = (struct tw_spot){x, y, zoom};
+	window->drawn_on = window->workspace->desk;
 }
 
-/* Draws the window and its menus, or leaves them out of the picture. */
-static void window_draw(struct tw_window *window, bool drawn) {
-	wlr_scene_node_set_enabled(&window->scene_tree->node, drawn);
-	wlr_scene_node_set_enabled(&window->popup_tree->node, drawn);
+/* Has the window and its menus in the picture, or leaves them out. Its menus
+ * stay out while it is a card or is on its way. */
+static void window_draw(struct tw_window *window) {
+	bool visible = window->trim.width != 0 && window->trim.height != 0;
+	wlr_scene_node_set_enabled(&window->scene_tree->node,
+		(window->seen || window->drifting) && visible);
+	wlr_scene_node_set_enabled(&window->popup_tree->node,
+		window->seen && !window->drifting && !window->overviewed);
 }
 
 void window_apply_fullscreen(struct tw_window *window) {
@@ -153,23 +269,35 @@ static bool clip_equal(const struct wlr_box *a, const struct wlr_box *b) {
 	return a->x == b->x && a->y == b->y && a->width == b->width && a->height == b->height;
 }
 
-static void window_update_clip(struct tw_window *window) {
-	struct wlr_box clip = NO_CLIP;
+static struct wlr_box window_clip_box(const struct tw_window *window) {
+	const struct wlr_box *trim = &window->trim;
+	if (window->floating && trim->width < 0) {
+		return NO_CLIP;
+	}
+	struct wlr_box clip = *trim;
 	if (!window->floating) {
-		struct wlr_box geometry = window_geometry(window);
-		int left = window->cut_left, right = window->cut_right;
 		clip = (struct wlr_box){
-			.x = geometry.x + left,
-			.y = geometry.y,
-			.width = at_least_zero(window->width - left - right),
+			.x = window->cut_left,
+			.width = at_least_zero(window->width - window->cut_left - window->cut_right),
 			.height = at_least_zero(window->height - window->cut_bottom),
 		};
+		if (trim->width >= 0 && !wlr_box_intersection(&clip, &clip, trim)) {
+			clip = (struct wlr_box){0};
+		}
 	}
+	struct wlr_box geometry = window_geometry(window);
+	clip.x += geometry.x;
+	clip.y += geometry.y;
+	return clip;
+}
+
+static void window_update_clip(struct tw_window *window) {
+	struct wlr_box clip = window_clip_box(window);
 	if (clip_equal(&clip, &window->clip)) {
 		return;
 	}
 	window->clip = clip;
-	if (window->floating) {
+	if (clip.width < 0) {
 		wlr_scene_node_set_enabled(&window->surface_tree->node, true);
 		wlr_scene_subsurface_tree_set_clip(&window->surface_tree->node, NULL);
 		return;
@@ -196,122 +324,6 @@ static void window_resize(struct tw_window *window, int width, int height, bool 
 	if (configure) {
 		wlr_xdg_toplevel_set_size(window->xdg_toplevel, width, height);
 	}
-}
-
-void window_fit(struct tw_window *window, int width, int height, bool configure) {
-	window_resize(window, width, height, configure);
-	window->cut_left = window->cut_right = window->cut_bottom = 0;
-	window_update_clip(window);
-}
-
-void window_place(struct tw_window *window, const struct wlr_box *box, bool configure,
-		int cut_left, int cut_right) {
-	/* Cut by the more of what it was and what it will be while it moves,
-	 * and loosened only once there. Otherwise it would be drawn for a
-	 * moment past the edge of its monitor, and be told it entered the one
-	 * beside it. */
-	window_resize(window, box->width, box->height, configure);
-	int left = at_least_zero(cut_left), right = at_least_zero(cut_right);
-	window->cut_left = left > window->cut_left ? left : window->cut_left;
-	window->cut_right = right > window->cut_right ? right : window->cut_right;
-	window_update_clip(window);
-	window_move(window, box->x, box->y);
-	window->cut_left = left;
-	window->cut_right = right;
-	window_update_clip(window);
-}
-
-/*
- * A dialog picks its own size, and may pick one the screen has no room for:
- * GTK's file dialog takes 1203x970 on a laptop whose screen is 864 high, with
- * its buttons past the edge. One that can be resized is asked, once for each
- * size, to be no larger than the room there is.
- */
-static void window_hold(struct tw_window *window, const struct wlr_box *area,
-		const struct wlr_box *geometry) {
-	const struct wlr_xdg_toplevel_state *state = &window->xdg_toplevel->current;
-	int room_x = area->width - 2 * gap, room_y = area->height - 2 * gap;
-	int width = geometry->width, height = geometry->height;
-	if (window->held_width > 0 && width > 0 && height > 0 && width <= room_x && height <= room_y &&
-			(width != window->held_width || height != window->held_height)) {
-		/* It has taken a size of its own that fits. The one it was asked for
-		 * would go out again with the next change of its state, and it would
-		 * grow back to that as the focus moves. */
-		window->held_width = window->held_height = 0;
-		wlr_xdg_toplevel_set_size(window->xdg_toplevel, width, height);
-		return;
-	}
-	if ((width <= room_x && height <= room_y) || (state->min_width > 0 &&
-			state->min_width == state->max_width && state->min_height == state->max_height)) {
-		return;
-	}
-	/* Never below what it says it needs. */
-	int least_x = state->min_width > room_x ? state->min_width : room_x;
-	int least_y = state->min_height > room_y ? state->min_height : room_y;
-	width = width < least_x ? width : least_x;
-	height = height < least_y ? height : least_y;
-	if (width <= 0 || height <= 0 ||
-			(width == geometry->width && height == geometry->height) ||
-			(width == window->held_width && height == window->held_height)) {
-		return;
-	}
-	window->held_width = width;
-	window->held_height = height;
-	wlr_xdg_toplevel_set_size(window->xdg_toplevel, width, height);
-}
-
-void window_place_floating(struct tw_window *window, const struct wlr_box *area) {
-	struct wlr_box geometry = window_geometry(window);
-	window_hold(window, area, &geometry);
-	int width = geometry.width > 0 ? geometry.width : 1;
-	int height = geometry.height > 0 ? geometry.height : 1;
-	int left = area->x + gap, right = area->x + area->width - gap - width;
-	int top = area->y + gap, bottom = area->y + area->height - gap - height;
-	int x = area->x + (area->width - width) / 2;
-	int y = area->y + (area->height - height) / 2;
-	switch (window->pin) {
-	case TW_PIN_NONE:
-		break;
-	case TW_PIN_TOP_LEFT:
-		x = left;
-		y = top;
-		break;
-	case TW_PIN_TOP_RIGHT:
-		x = right;
-		y = top;
-		break;
-	case TW_PIN_BOTTOM_LEFT:
-		x = left;
-		y = bottom;
-		break;
-	case TW_PIN_BOTTOM_RIGHT:
-		x = right;
-		y = bottom;
-		break;
-	}
-	struct wlr_box box = {x > area->x ? x : area->x, y > area->y ? y : area->y, width, height};
-	window_place(window, &box, false, 0, 0);
-}
-
-/* Tells the window whether it is `wanted` awake or may stop drawing. */
-static void window_suspend(struct tw_window *window, bool wanted) {
-	/* Being recorded, it is seen even off screen. */
-	wanted = wanted || window->captures > 0;
-	if (window->suspended != wanted) {
-		return;
-	}
-	window->suspended = !wanted;
-	/* An older client has no such state: wlroots leaves it out, but sends
-	 * a configure all the same, waking a hidden program for nothing. */
-	if (wl_resource_get_version(window->xdg_toplevel->resource) >=
-			XDG_TOPLEVEL_STATE_SUSPENDED_SINCE_VERSION) {
-		wlr_xdg_toplevel_set_suspended(window->xdg_toplevel, !wanted);
-	}
-}
-
-void window_show(struct tw_window *window, bool on_screen, bool wanted) {
-	window_draw(window, on_screen);
-	window_suspend(window, wanted);
 }
 
 /*
@@ -438,36 +450,20 @@ static void overview_mark_unseen(struct tw_window *window) {
 	}
 }
 
-void window_scale(struct tw_window *window, const struct wlr_box *box, double zoom) {
-	struct tw_server *server = window->server;
-	if (!window->overviewed) {
-		window->overviewed = true;
-		wl_list_insert(&server->overviewed, &window->overview_link);
-		window_restack(window);
+/* Draws the window's surfaces at `zoom` of their size. */
+static void window_zoom(struct tw_window *window, double zoom) {
+	if (!window->scaled) {
+		window->scaled = true;
+		wl_list_insert(&window->server->scaled, &window->overview_link);
 	}
-	window->overview_box = *box;
-	window->overview_zoom = zoom;
-	/* Made small before it is moved: at full size at its card's place it
-	 * could reach the monitor beside, and be told it entered it. */
 	overview_mark_unseen(window);
 	overview_walk(window, &window->surface_tree->node, zoom);
 	overview_prune(window);
-	wlr_scene_node_set_position(&window->scene_tree->node, box->x, box->y);
 }
 
-void window_scale_apply(struct tw_window *window) {
-	if (!window->overviewed || !window->scene_tree->node.enabled) {
-		/* A card off screen draws nothing and its client is suspended.
-		 * The card's next placement re-scales it anyway. */
-		return;
-	}
-	overview_mark_unseen(window);
-	overview_walk(window, &window->surface_tree->node, window->overview_zoom);
-	overview_prune(window);
-}
-
-void window_unscale(struct tw_window *window) {
-	if (!window->overviewed) {
+static void window_unscale(struct tw_window *window) {
+	window_overview_dim(window, false);
+	if (!window->scaled) {
 		return;
 	}
 	/* Only the nodes still in the tree are touched; one the client has
@@ -484,11 +480,321 @@ void window_unscale(struct tw_window *window) {
 		wl_list_remove(&entry->link);
 		free(entry);
 	}
-	window_overview_dim(window, false);
 	wl_list_remove(&window->overview_link);
-	window->overviewed = false;
-	window->overview_raised = false;
-	window_restack(window);
+	window->scaled = false;
+}
+
+/* The shade over the window as large as that is drawn, and as dark as the
+ * overview is open. */
+static void window_shade(struct tw_window *window) {
+	if (window->overview_dim == NULL) {
+		return;
+	}
+	struct wlr_box box = {0, 0, window->overview_box.width, window->overview_box.height};
+	if (window->drifting) {
+		double zoom = window->drawn.zoom;
+		box.width = (int)lround(window->width * zoom);
+		box.height = (int)lround(window->height * zoom);
+		if (window->trim.width >= 0) {
+			struct wlr_box trim = {(int)ceil(window->trim.x * zoom),
+				(int)ceil(window->trim.y * zoom), (int)floor(window->trim.width * zoom),
+				(int)floor(window->trim.height * zoom)};
+			wlr_box_intersection(&box, &box, &trim);
+		}
+	}
+	const float *dim = overview_dim_color;
+	float shade = (float)window->workspace->desk->motion.shade;
+	wlr_scene_node_set_position(&window->overview_dim->node, box.x, box.y);
+	wlr_scene_rect_set_size(window->overview_dim, box.width, box.height);
+	wlr_scene_rect_set_color(window->overview_dim,
+		(float[4]){dim[0] * shade, dim[1] * shade, dim[2] * shade, dim[3] * shade});
+}
+
+/*
+ * A window on its way.
+ *
+ * When a workspace slides in or the overview opens or closes (strip.c,
+ * "Motion"), every window is at once where it will be: `to`. What moves is the
+ * drawing: from where it was drawn, less and less far from its place, as
+ * tw_desk.motion.left goes to 0. One that was on its way already sets off from
+ * wherever it had got to.
+ */
+
+/* Whether it is drawn away from its place. A window that has come from the
+ * monitor of another desk is not: it is simply there. */
+static bool window_drifts(const struct tw_window *window) {
+	const struct tw_desk *desk = window->workspace != NULL ? window->workspace->desk : NULL;
+	return desk != NULL && desk->motion.left > 0 &&
+		(window->drawn_on == NULL || window->drawn_on == desk) &&
+		(window->away.x != 0 || window->away.y != 0 || window->away.zoom != 0);
+}
+
+void window_departs(struct tw_window *window, const struct tw_spot *start) {
+	window->departs = true;
+	window->start = start != NULL ? *start : window->drawn;
+}
+
+/* Its place, from now on. */
+static void window_goes(struct tw_window *window, struct tw_spot to) {
+	window->to = to;
+	if (window->drawn_on != NULL && window->drawn_on != window->workspace->desk) {
+		window->departs = false;
+		window->away = (struct tw_spot){0};
+	}
+	if (window->departs) {
+		window->departs = false;
+		window->away = tw_spot_away(window->start, to);
+	}
+}
+
+/* Draws the window as far on its way as it is. Out of the picture while it is
+ * changed: it is told of no monitor it would touch half way through, and what
+ * it covered and covers is worked out once. */
+static void window_put(struct tw_window *window) {
+	const struct tw_desk *desk = window->workspace->desk;
+	struct wlr_box area, full;
+	window->drifting = window_drifts(window);
+	struct tw_spot at = window->drifting ?
+		tw_spot_at(window->to, window->away, desk->motion.left) : window->to;
+	int x = (int)lround(at.x), y = (int)lround(at.y);
+
+	wlr_scene_node_set_enabled(&window->scene_tree->node, false);
+	if (window->scaled) {
+		window_zoom(window, 1.0); /* the clip is reckoned at its own size */
+	}
+	window->trim = NO_CLIP;
+	if (window->drifting && wl_list_length(&window->server->output_layout->outputs) > 1 &&
+			output_boxes(desk->output, &area, &full)) {
+		struct tw_box trim = tw_spot_trim((struct tw_box){full.x, full.y, full.width,
+			full.height}, x, y, at.zoom);
+		window->trim = (struct wlr_box){trim.x, trim.y, trim.width, trim.height};
+	}
+	window_update_clip(window);
+	if (window->overviewed || at.zoom != 1.0) {
+		window_zoom(window, at.zoom);
+	} else {
+		window_unscale(window);
+	}
+	window_move(window, x, y, at.zoom);
+	window_shade(window);
+	window_draw(window);
+}
+
+void window_step(struct tw_window *window) {
+	const struct tw_desk *desk = window->workspace->desk;
+	if (!window->drifting) {
+		return;
+	}
+	struct tw_spot at = tw_spot_at(window->to, window->away, desk->motion.left);
+	if (lround(at.x) != lround(window->drawn.x) || lround(at.y) != lround(window->drawn.y) ||
+			at.zoom != window->drawn.zoom) {
+		window_put(window);
+	}
+}
+
+/* It is not drawn, and on its way nowhere. */
+static void window_hide(struct tw_window *window) {
+	window->drifting = window->departs = false;
+	window->away = (struct tw_spot){0};
+	window->drawn_on = NULL;
+	window_draw(window);
+	if (!window->overviewed) {
+		window_unscale(window);
+	}
+	window->trim = NO_CLIP;
+}
+
+void window_leaves(struct tw_window *window, int x, int y) {
+	window_departs(window, NULL);
+	window_goes(window, (struct tw_spot){x, y, 1.0});
+	window->seen = false;
+	window_put(window);
+}
+
+void window_fit(struct tw_window *window, int width, int height, bool configure) {
+	window_resize(window, width, height, configure);
+	window->cut_left = window->cut_right = window->cut_bottom = 0;
+}
+
+void window_place(struct tw_window *window, const struct wlr_box *box, bool configure,
+		int hide, const struct wlr_box *monitor) {
+	int left = 0, right = hide;
+	if (monitor != NULL) {
+		int past = box->x + box->width - (monitor->x + monitor->width);
+		left = at_least_zero(monitor->x - box->x);
+		right = past > hide ? past : hide;
+	}
+	window_resize(window, box->width, box->height, configure);
+	window_goes(window, (struct tw_spot){box->x, box->y, 1.0});
+	wlr_scene_node_set_position(&window->popup_tree->node, box->x, box->y);
+	bool drifts = window_drifts(window);
+	if (drifts || window->drifting || window->scaled) {
+		/* On its way it is cut where it is drawn, not where it will be. */
+		window->cut_left = drifts ? 0 : left;
+		window->cut_right = drifts ? hide : right;
+		window_put(window);
+		return;
+	}
+	/* Cut by the more of what it was and what it will be while it moves,
+	 * and loosened only once there. Otherwise it would be drawn for a
+	 * moment past the edge of its monitor, and be told it entered the one
+	 * beside it. */
+	window->cut_left = left > window->cut_left ? left : window->cut_left;
+	window->cut_right = right > window->cut_right ? right : window->cut_right;
+	window_update_clip(window);
+	window_move(window, box->x, box->y, 1.0);
+	window->cut_left = left;
+	window->cut_right = right;
+	window_update_clip(window);
+}
+
+/*
+ * A dialog picks its own size, and may pick one the screen has no room for:
+ * GTK's file dialog takes 1203x970 on a laptop whose screen is 864 high, with
+ * its buttons past the edge. One that can be resized is asked, once for each
+ * size, to be no larger than the room there is.
+ */
+static void window_hold(struct tw_window *window, const struct wlr_box *area,
+		const struct wlr_box *geometry) {
+	const struct wlr_xdg_toplevel_state *state = &window->xdg_toplevel->current;
+	int room_x = area->width - 2 * gap, room_y = area->height - 2 * gap;
+	int width = geometry->width, height = geometry->height;
+	if (window->held_width > 0 && width > 0 && height > 0 && width <= room_x && height <= room_y &&
+			(width != window->held_width || height != window->held_height)) {
+		/* It has taken a size of its own that fits. The one it was asked for
+		 * would go out again with the next change of its state, and it would
+		 * grow back to that as the focus moves. */
+		window->held_width = window->held_height = 0;
+		wlr_xdg_toplevel_set_size(window->xdg_toplevel, width, height);
+		return;
+	}
+	if ((width <= room_x && height <= room_y) || (state->min_width > 0 &&
+			state->min_width == state->max_width && state->min_height == state->max_height)) {
+		return;
+	}
+	/* Never below what it says it needs. */
+	int least_x = state->min_width > room_x ? state->min_width : room_x;
+	int least_y = state->min_height > room_y ? state->min_height : room_y;
+	width = width < least_x ? width : least_x;
+	height = height < least_y ? height : least_y;
+	if (width <= 0 || height <= 0 ||
+			(width == geometry->width && height == geometry->height) ||
+			(width == window->held_width && height == window->held_height)) {
+		return;
+	}
+	window->held_width = width;
+	window->held_height = height;
+	wlr_xdg_toplevel_set_size(window->xdg_toplevel, width, height);
+}
+
+struct wlr_box window_floating_box(const struct tw_window *window, const struct wlr_box *area) {
+	struct wlr_box geometry = window_geometry(window);
+	int width = geometry.width > 0 ? geometry.width : 1;
+	int height = geometry.height > 0 ? geometry.height : 1;
+	int left = area->x + gap, right = area->x + area->width - gap - width;
+	int top = area->y + gap, bottom = area->y + area->height - gap - height;
+	int x = area->x + (area->width - width) / 2;
+	int y = area->y + (area->height - height) / 2;
+	switch (window->pin) {
+	case TW_PIN_NONE:
+		break;
+	case TW_PIN_TOP_LEFT:
+		x = left;
+		y = top;
+		break;
+	case TW_PIN_TOP_RIGHT:
+		x = right;
+		y = top;
+		break;
+	case TW_PIN_BOTTOM_LEFT:
+		x = left;
+		y = bottom;
+		break;
+	case TW_PIN_BOTTOM_RIGHT:
+		x = right;
+		y = bottom;
+		break;
+	}
+	return (struct wlr_box){x > area->x ? x : area->x, y > area->y ? y : area->y, width, height};
+}
+
+void window_place_floating(struct tw_window *window, const struct wlr_box *area) {
+	struct wlr_box geometry = window_geometry(window);
+	window_hold(window, area, &geometry);
+	struct wlr_box box = window_floating_box(window, area);
+	window_place(window, &box, false, 0, NULL);
+}
+
+/* Tells the window whether it is `wanted` awake or may stop drawing. */
+static void window_suspend(struct tw_window *window, bool wanted) {
+	/* Being recorded, it is seen even off screen. */
+	wanted = wanted || window->captures > 0;
+	if (window->suspended != wanted) {
+		return;
+	}
+	window->suspended = !wanted;
+	/* An older client has no such state: wlroots leaves it out, but sends
+	 * a configure all the same, waking a hidden program for nothing. */
+	if (wl_resource_get_version(window->xdg_toplevel->resource) >=
+			XDG_TOPLEVEL_STATE_SUSPENDED_SINCE_VERSION) {
+		wlr_xdg_toplevel_set_suspended(window->xdg_toplevel, !wanted);
+	}
+}
+
+void window_show(struct tw_window *window, bool on_screen, bool wanted) {
+	const struct tw_workspace *workspace = window->workspace;
+	window->seen = on_screen;
+	if (!on_screen && window_drifts(window) && (workspace->leaving ||
+			workspace == &workspace->desk->workspaces[workspace->desk->shown])) {
+		/* On its way out of sight: put away once it is there. One sent to
+		 * a workspace that is not on the screen at all is just gone. */
+		if (wanted) {
+			window_suspend(window, true);
+		}
+		return;
+	}
+	window_suspend(window, wanted);
+	if (on_screen) {
+		window_draw(window);
+	} else {
+		window_hide(window);
+	}
+}
+
+void window_scale(struct tw_window *window, const struct wlr_box *box, double zoom) {
+	if (!window->overviewed) {
+		window->overviewed = true;
+		window_restack(window);
+	}
+	window->overview_box = *box;
+	window->overview_zoom = zoom;
+	window_goes(window, (struct tw_spot){box->x, box->y, zoom});
+	struct wlr_box clip = window_clip_box(window);
+	if (window_drifts(window) || window->drifting || !clip_equal(&clip, &window->clip)) {
+		window_put(window);
+		return;
+	}
+	/* Made small before it is moved: at full size at its card's place it
+	 * could reach the monitor beside, and be told it entered it. */
+	window_zoom(window, zoom);
+	window_move(window, box->x, box->y, zoom);
+	window_shade(window);
+}
+
+void window_scale_apply(struct tw_window *window) {
+	if (!window->scaled || !window->scene_tree->node.enabled) {
+		/* A card off screen draws nothing and its client is suspended.
+		 * The card's next placement re-scales it anyway. */
+		return;
+	}
+	window_zoom(window, window->drawn.zoom);
+}
+
+void window_uncard(struct tw_window *window) {
+	if (window->overviewed) {
+		window->overviewed = window->overview_raised = false;
+		window_restack(window);
+	}
 }
 
 void window_overview_dim(struct tw_window *window, bool dimmed) {
@@ -502,15 +808,10 @@ void window_overview_dim(struct tw_window *window, bool dimmed) {
 	/* In the window's own tree, above its surfaces, so that it goes where
 	 * the window goes; the walk that scales them does not reach it. */
 	if (window->overview_dim == NULL) {
-		window->overview_dim = wlr_scene_rect_create(window->scene_tree,
-			window->overview_box.width, window->overview_box.height,
-			overview_dim_color);
-		if (window->overview_dim == NULL) {
-			return;
-		}
+		window->overview_dim = wlr_scene_rect_create(window->scene_tree, 0, 0,
+			(float[4]){0});
 	}
-	wlr_scene_rect_set_size(window->overview_dim, window->overview_box.width,
-		window->overview_box.height);
+	window_shade(window);
 }
 
 void window_overview_raise(struct tw_window *window, bool raised) {
@@ -525,9 +826,9 @@ void window_overview_raise(struct tw_window *window, bool raised) {
 }
 
 void window_show_overview(struct tw_window *window, bool on_screen, bool wanted) {
-	window_draw(window, on_screen);
-	/* A card shows the window, never its menus. */
-	wlr_scene_node_set_enabled(&window->popup_tree->node, false);
+	/* A card shows the window, never its menus (window_draw()). */
+	window->seen = on_screen;
+	window_draw(window);
 	window_suspend(window, wanted);
 }
 
@@ -727,8 +1028,9 @@ static void window_unmap(struct tw_window *window) {
 	struct tw_server *server = window->server;
 	window->mapped = false;
 	window->urgent = 0;
-	window_unscale(window);
-	window_draw(window, false);
+	window_uncard(window);
+	window->seen = false;
+	window_hide(window);
 	strip_remove(window);
 	x11_window_closed(server);
 	graphics_update(server);
@@ -856,7 +1158,11 @@ static void handle_commit(struct wl_listener *listener, void *data) {
 	struct wlr_box area, full;
 	if (!window->floating) {
 		/* Its geometry may have moved within its surface. */
-		window_update_clip(window);
+		if (window->drifting && window->scaled) {
+			window_put(window);
+		} else {
+			window_update_clip(window);
+		}
 	} else if (window->overviewed) {
 		/* Re-place it in its card; a dialog that resized must not go back
 		 * to its normal position for a frame. */
@@ -875,7 +1181,6 @@ static void handle_destroy(struct wl_listener *listener, void *data) {
 		window_unmap(window);
 	}
 	graphics_window_gone(window);
-	window_unscale(window);
 	/* The decoration object can outlive this handler; it must not call back
 	 * into listeners that live in the memory freed below. */
 	if (window->decoration != NULL) {
@@ -933,7 +1238,7 @@ static void handle_new_toplevel(struct wl_listener *listener, void *data) {
 	}
 	window->server = server;
 	window->id = ++server->window_ids;
-	window->clip = NO_CLIP;
+	window->clip = window->trim = NO_CLIP;
 	window->xdg_toplevel = toplevel;
 	wl_list_init(&window->overview_nodes);
 	wl_list_init(&window->overview_link);
@@ -952,7 +1257,7 @@ static void handle_new_toplevel(struct wl_listener *listener, void *data) {
 	}
 
 	/* Hidden until mapped and arranged. */
-	window_draw(window, false);
+	window_draw(window);
 	window->scene_tree->node.data = window;
 	window->popup_tree->node.data = window;
 	toplevel->base->data = window->popup_tree;
@@ -1052,11 +1357,11 @@ static void windows_send_place(struct wl_resource *resource, struct tw_window *w
 	const struct tw_output *output = window->workspace->desk->output;
 	struct wlr_box monitor;
 	wlr_output_layout_get_box(window->server->output_layout, output->wlr_output, &monitor);
-	if (!window->scene_tree->node.enabled || wlr_box_empty(&monitor)) {
+	if (!window->seen || wlr_box_empty(&monitor)) {
 		return;
 	}
-	int x, y, width = window->width, height = window->height;
-	wlr_scene_node_coords(&window->scene_tree->node, &x, &y);
+	int x = (int)window->to.x, y = (int)window->to.y;
+	int width = window->width, height = window->height;
 	if (window->overviewed) {
 		width = window->overview_box.width;
 		height = window->overview_box.height;

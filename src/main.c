@@ -314,7 +314,7 @@ static void handle_session_destroy(struct wl_listener *listener, void *data) {
 
 static void usage(FILE *out, const char *name, const struct tw_machine *machine) {
 	fprintf(out, "Usage: %s [-h] [-d] [-b seconds] [-l seconds] [-z seconds] [-x seconds]\n"
-		"          [-m seconds] [-c seconds] [-s startup-command]\n"
+		"          [-m seconds] [-c seconds] [-a seconds] [-s startup-command]\n"
 		"  -b  turn the screen off after this long without input (0: never;\n"
 		"      default %d)\n"
 		"  -l  lock the session after this long without input (0: never;\n"
@@ -327,6 +327,8 @@ static void usage(FILE *out, const char *name, const struct tw_machine *machine)
 		"      to the focused one (0: at once; default %d)\n"
 		"  -c  hide the pointer after this long without moving it (0: never;\n"
 		"      default %d)\n"
+		"  -a  how long a workspace takes to slide in and the overview to open\n"
+		"      (0: no time; for the tests)\n"
 		"  -d  log debug output\n"
 		"  -s  run a shell command once the compositor is up\n"
 		"  -h  show this help\n",
@@ -394,9 +396,10 @@ int main(int argc, char *argv[]) {
 	int x11_idle = x11_idle_seconds;
 	int monitor_wait = monitor_wait_seconds;
 	int hide_cursor = hide_cursor_after_seconds;
+	int motion = -1;
 
 	int c;
-	while ((c = getopt(argc, argv, "b:c:dl:m:s:x:z:h")) != -1) {
+	while ((c = getopt(argc, argv, "a:b:c:dl:m:s:x:z:h")) != -1) {
 		int *seconds = NULL;
 		switch (c) {
 		case 'b':
@@ -410,6 +413,9 @@ int main(int argc, char *argv[]) {
 			break;
 		case 'c':
 			seconds = &hide_cursor;
+			break;
+		case 'a':
+			seconds = &motion;
 			break;
 		case 'x':
 			seconds = &x11_idle;
@@ -450,6 +456,7 @@ int main(int argc, char *argv[]) {
 	server.x11_idle_ms = seconds_to_ms(x11_idle);
 	server.monitor_wait_ms = seconds_to_ms(monitor_wait);
 	server.hide_cursor_ms = seconds_to_ms(hide_cursor);
+	server.motion_ms = motion < 0 ? -1 : seconds_to_ms(motion);
 
 	/* A program that pastes may close its end before tw has written all
 	 * of a copy it keeps (clipboard.c), and writing to a closed pipe kills

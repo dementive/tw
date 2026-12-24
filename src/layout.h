@@ -139,6 +139,34 @@ bool tw_spring_settled(double pos, double vel, double target);
  */
 double tw_slide_left(int64_t elapsed_ms, int duration_ms);
 
+/* Where something is drawn, and how large: its top left corner, and 1 for its
+ * own size. */
+struct tw_spot {
+	double x, y, zoom;
+};
+
+/* How far `from` is from `to`. */
+struct tw_spot tw_spot_away(struct tw_spot from, struct tw_spot to);
+
+/* Where something is on its way to `to` that set off `away` from it, with
+ * `left` (tw_slide_left()) of the way still to go. */
+struct tw_spot tw_spot_at(struct tw_spot to, struct tw_spot away, double left);
+
+/*
+ * The part of something drawn at x,y at `zoom` that is on `monitor`, in its own
+ * pixels, from its own corner. Never more than is there: a pixel that is only
+ * partly on it is left out. Width or height 0 for nothing.
+ */
+struct tw_box tw_spot_trim(struct tw_box monitor, int x, int y, double zoom);
+
+/*
+ * Workspaces slide as one stack, each at an offset from where it is when it is
+ * shown. Where the one coming in joins it: `step` (the monitor's height, below;
+ * negative above) past the one it takes the place of, at `from`, and past any
+ * of the `count` others at `offsets` still sliding out there.
+ */
+int tw_stack_join(const int *offsets, size_t count, int from, int step);
+
 /*
  * How fast a touchpad swipe moves, in pixels per second. `speed` was the
  * estimate at the last event; the fingers have since moved `moved` pixels in

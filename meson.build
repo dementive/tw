@@ -1101,6 +1101,9 @@ headless_tests = {
 	'outputs': [tw, test_client, test_keys],
 	# the overview: Mod+O, its keys, cards, the hot corner, fullscreen, lock
 	'overview': [tw, test_client, test_keys, test_capture],
+	# a workspace sliding in and the overview's windows on their way: input
+	# while they are, and what goes wrong in the middle
+	'motion': [tw, test_client, test_keys, test_capture, tw_monitors],
 	# screens really unplugged, with a tw run inside the test's own
 	'hotplug': [tw, test_client, test_keys, tw_monitors],
 	# window rules, the scratchpad, back to the previous workspace and window

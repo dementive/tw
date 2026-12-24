@@ -104,6 +104,10 @@ struct tw_workspace {
 	bool placed;
 	bool sliding;
 	int64_t slide_start_ms;
+	/* On its way out of sight (tw_desk.motion): where to, as an offset down
+	 * from where it is when it is shown. */
+	bool leaving;
+	int out;
 };
 
 /*
@@ -127,6 +131,26 @@ struct tw_desk {
 	/* What it showed when the overview opened, for Escape to go back to. */
 	size_t overview_shown, overview_previous;
 	int overview_view_x;
+	/*
+	 * A workspace sliding in as another slides out, or the overview's windows
+	 * on their way to their cards or back (strip.c, "Motion"). It is only what
+	 * is drawn: everything is already where it is going to be. `left` is how
+	 * much of the way there still is, from 1 to 0, which is at rest; stepped
+	 * once per frame of the output. `travel`: how far the workspaces go.
+	 * `shade` is how much of the overview's dim is drawn, and `shade_away` how
+	 * far that was from where it is going.
+	 */
+	struct {
+		double left;
+		int64_t start_ms;
+		int ms;
+		int travel;
+		double shade, shade_away;
+	} motion;
+	/* What was on the screen when it was last arranged, for a motion to begin
+	 * from; nothing, unless `drawn`. */
+	bool drawn, drawn_overview;
+	size_t drawn_shown;
 	struct tw_workspace workspaces[TW_SLOTS]; /* the last is the scratchpad */
 };
 
@@ -138,12 +162,11 @@ struct tw_output {
 	/* Its monitor's workspaces, one of which it shows; NULL while out of use
 	 * (strip_output_enter(), strip_output_leave()). */
 	struct tw_desk *desk;
-	/* That workspace's view is gliding toward view_x. Stepped once per frame
-	 * of this output, which is also what stops it: no frame, no work. */
+	/* That workspace's view is gliding toward view_x, or its desk is in
+	 * motion. Stepped once per frame of this output, which is also what stops
+	 * it: no frame, no work. */
 	bool animating;
 	int64_t animation_last_ms;
-	/* The overview's dim is fading in or out (strip.c, overview_fade_step()). */
-	bool fading;
 	/* The lock curtain has been on this output's screen since the session
 	 * was locked: a frame committed after lock_seq has been presented. */
 	bool curtain_shown;
@@ -249,6 +272,21 @@ struct tw_window {
 	bool suspended;
 	bool fullscreen_applied;
 	struct wlr_box clip;
+	/*
+	 * Where it is and where it is drawn (window.c). `to` is its place: in the
+	 * strip, in the overview its card, and for one that is leaving, somewhere
+	 * out of sight. While its desk is in motion it is drawn `away` from there,
+	 * less and less (`drifting`), or, before it is placed for the first time
+	 * in a motion, sets off from `start` (`departs`). `seen`: it is on screen
+	 * where it is; one that is only drawn because it is leaving is not.
+	 */
+	bool seen, drifting, departs;
+	struct tw_spot to, away, start;
+	struct tw_spot drawn;     /* where it is drawn now, on: */
+	struct tw_desk *drawn_on; /* NULL while it is not drawn */
+	/* The part of it on its monitor while it drifts beside another one, in
+	 * its own pixels; -1 wide: all of it, no other monitor is near. */
+	struct wlr_box trim;
 	/* How much of the window's left and right side is cut off, because it
 	 * sticks out of its output toward a neighbouring one. */
 	int cut_left, cut_right;
@@ -259,17 +297,20 @@ struct tw_window {
 	bool slid;
 	int slide_y, slide_h, slide_off_y, slide_cut_y;
 
-	/* The overview (window.c): the scaled card it is drawn in, the zoom,
-	 * the nodes whose positions and buffers were scaled so they can be put
-	 * back, and its place in server->overviewed while it is scaled. */
+	/* The overview (window.c): the card it has while it is open, and the
+	 * zoom of that. `scaled`: it is drawn at another size than its own, which
+	 * it also is on the way back from its card; with the nodes whose positions
+	 * and buffers were scaled so they can be put back, and its place in
+	 * server->scaled. */
 	bool overviewed;
+	bool scaled;
 	/* Being carried between workspaces in the overview, it is drawn above
 	 * the other cards until it is let go. */
 	bool overview_raised;
 	struct wlr_box overview_box;
 	double overview_zoom;
 	struct wl_list overview_nodes; /* tw_overview_node.link */
-	struct wl_list overview_link;  /* tw_server.overviewed */
+	struct wl_list overview_link;  /* tw_server.scaled */
 	/* The shade over it while another window is selected; NULL if not. */
 	struct wlr_scene_rect *overview_dim;
 
@@ -416,16 +457,15 @@ struct tw_server {
 	struct tw_window *previous; /* the one before it, or NULL; for going back */
 
 	/* The overview is one state for every monitor: each shows its own
-	 * desk's workspaces, one row each. It opens and closes at once; the
-	 * rest is the pointer's business (below). */
+	 * desk's workspaces, one row each. It opens and closes at once, whatever
+	 * is still being drawn of that (tw_desk.motion); the rest is the
+	 * pointer's business (below). */
 	bool overview_open;
 	/* The monitor and window that had the focus when it opened, for Escape;
 	 * the window is NULL if there was none or it has since closed. */
 	struct tw_desk *overview_return_desk;
 	struct tw_window *overview_return_window;
-	/* When the overview's dim began to fade, and whether in (opening) or out. */
-	int64_t overview_fade_ms;
-	bool overview_fade_in;
+	int motion_ms; /* -a: how long every slide and zoom takes; -1: as config.h has it */
 	/* The pointer was in a hot corner on the last movement, so entering it
 	 * toggles once and not on every event. */
 	bool pointer_in_hot_corner;
@@ -445,8 +485,8 @@ struct tw_server {
 	uint32_t overview_scroll_ms;
 	double overview_scroll_sum[2];
 	bool overview_scroll_wheel; /* which of the two the sum is of */
-	/* Every window whose buffers are scaled for the overview (window.c). */
-	struct wl_list overviewed; /* tw_window.overview_link */
+	/* Every window drawn at another size than its own (window.c). */
+	struct wl_list scaled; /* tw_window.overview_link */
 	/* The frame around the selected window, or around the empty row that is
 	 * selected: top, bottom, left, right. NULL while the overview is closed
 	 * (strip.c, overview_mark()). */
@@ -815,6 +855,10 @@ void window_levels_changed(struct tw_server *server);
 /*
  * Window under the layout coordinates, or NULL. *surface is set whenever a
  * client surface is under the point, including layer surfaces and popups.
+ *
+ * A window drawn on its way somewhere is where it is going to be, and one on
+ * its way out of sight is nowhere: a workspace sliding in or an overview
+ * opening or closing is, to the mouse, already done.
  */
 struct tw_window *window_at(struct tw_server *server, double lx, double ly,
 	struct wlr_surface **surface, double *sx, double *sy);
@@ -831,23 +875,38 @@ void popup_attach(struct wlr_xdg_popup *popup, struct wlr_scene_tree *parent);
  *
  * window_place() puts the window's outer box at `box` (layout coordinates).
  * With `configure` the client is asked for that size; a dialog chose its
- * own. `cut_left` and `cut_right` are how much of it to hide on each side,
- * where it sticks out of its output toward a neighbouring one.
+ * own. `hide` is how much of its right side is not uncovered yet. What
+ * sticks out of `monitor` toward a neighbouring one is hidden; NULL: there is
+ * none.
+ *
+ * While its desk is in motion it is drawn on its way there instead, which
+ * window_step() takes one step further, by tw_desk.motion.left.
  */
 void window_place(struct tw_window *window, const struct wlr_box *box, bool configure,
-	int cut_left, int cut_right);
+	int hide, const struct wlr_box *monitor);
+void window_step(struct tw_window *window);
+/* The next place the window is given is one it goes to from `start`, or if
+ * NULL from where it is drawn now. */
+void window_departs(struct tw_window *window, const struct tw_spot *start);
+/* A window that is not shown any more goes to x,y at its own size, out of
+ * sight, from where it is drawn now. */
+void window_leaves(struct tw_window *window, int x, int y);
 /* The size of window_place() and none of its cuts, leaving the window where
  * it is: for the overview, where window_scale() then takes it to its card. */
 void window_fit(struct tw_window *window, int width, int height, bool configure);
 /* Puts a dialog where it goes in `area`, at whatever size its client chose:
  * in the middle, or a pinned one in its corner. */
 void window_place_floating(struct tw_window *window, const struct wlr_box *area);
+/* Where that is. */
+struct wlr_box window_floating_box(const struct tw_window *window, const struct wlr_box *area);
 /* The window geometry its client claims, held to a size no sum of a layout
  * can overflow on (a viewport lets a client claim 2 billion pixels). */
 struct wlr_box window_geometry(const struct tw_window *window);
 /*
  * `on_screen`: draw it. `wanted`: it is, or is about to be, on screen, so the
- * client should be drawing. The two differ while the strip is moving.
+ * client should be drawing. The two differ while the strip is moving. One that
+ * is on its way out of sight goes on being drawn, and its client goes on
+ * drawing, until the motion ends.
  *
  * The battery win of a scrolling layout: most windows are off-screen or on
  * another workspace. A disabled node gets no frame callbacks, and `suspended`
@@ -871,22 +930,28 @@ void windows_capture_stop(struct tw_server *server);
 /*
  * The overview (strip.c places, window.c draws):
  *
- * window_scale() moves the window into `box` (output coordinates) and scales
- * its surface tree's nodes and buffers by `zoom`, without configuring the
- * client. window_scale_apply() re-applies it, for a client commit that reset a
- * buffer's destination size. window_unscale() puts the nodes and buffers back.
+ * window_scale() moves the window into `box` (output coordinates), its card,
+ * and scales its surface tree's nodes and buffers by `zoom`, without
+ * configuring the client. window_scale_apply() re-applies it, for a client
+ * commit that reset a buffer's destination size. window_uncard() takes the
+ * card away: the next place it is given is an ordinary one, and once it is
+ * drawn there the nodes and buffers are put back.
  * window_show_overview() draws a window in the overview but leaves its menus
  * out, and keeps a frozen (suspended) workspace's last frame on screen.
  * window_overview_dim() shades a window over its box, or takes the shade away;
- * window_unscale() does that too.
+ * it goes too once a window without a card is back at its size.
  */
 void window_scale(struct tw_window *window, const struct wlr_box *box, double zoom);
 void window_scale_apply(struct tw_window *window);
-void window_unscale(struct tw_window *window);
+void window_uncard(struct tw_window *window);
 void window_show_overview(struct tw_window *window, bool on_screen, bool wanted);
 void window_overview_dim(struct tw_window *window, bool dimmed);
 /* Draws the window above the other overview cards while it is carried. */
 void window_overview_raise(struct tw_window *window, bool raised);
+/* Where the surface's own corner is in the layout, for a pointer kept on it:
+ * where its window is, not where it is drawn on the way there. False for one
+ * that is not on screen. */
+bool surface_origin(struct tw_server *server, struct wlr_surface *surface, int *x, int *y);
 
 /* strip.c */
 void strip_init(struct tw_server *server);
@@ -924,8 +989,8 @@ void window_focus(struct tw_server *server, struct tw_window *window);
 void focus_update(struct tw_server *server);
 /* Scrolls the focused column into view and places every window. */
 void strip_arrange(struct tw_server *server);
-/* Advances the scroll animation of the workspace on this output by one
- * frame; true if it needs another. */
+/* Advances what moves on this output by one frame: the scroll and the slides
+ * of its workspace, and the motion of its desk; true if it needs another. */
 bool strip_animate(struct tw_output *output);
 /* Calls visit for every window on the monitors that are here, in an order
  * that is the same each time: monitor by monitor, workspace by workspace

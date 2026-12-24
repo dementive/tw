@@ -106,6 +106,24 @@ static const int swipe_rubber = 120;
 static const int slide_ms = 75;
 
 /*
+ * How long, in milliseconds, a workspace takes to slide in as another slides
+ * out: from below going to a higher number, from above going to a lower one,
+ * the scratchpad from below. Ease-out, so most of the way is behind it in the
+ * first third. The switch itself is done at once: keys, clicks and the pointer
+ * go to the windows of the new workspace, where they come to rest, from the
+ * first moment. The windows left go on drawing until they are out of sight.
+ * 0 turns it off.
+ */
+static const int workspace_slide_ms = 150;
+
+/*
+ * The same for the overview: how long the windows take to shrink from their
+ * places to their cards as it opens, and to grow back as it closes, with the
+ * dim and the shades fading along. 0 has it open and close at once.
+ */
+static const int overview_slide_ms = 170;
+
+/*
  * Each monitor has nine workspaces of its own. A monitor that goes away (a
  * cable pulled, or one that disconnects itself while the screens are off) is
  * waited for this many seconds of the screens being on; its windows then go

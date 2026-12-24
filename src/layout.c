@@ -1,4 +1,5 @@
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "layout.h"
@@ -189,6 +190,34 @@ double tw_slide_left(int64_t elapsed_ms, int duration_ms) {
 	}
 	double rest = 1.0 - (double)elapsed_ms / duration_ms;
 	return rest * rest * rest;
+}
+
+struct tw_spot tw_spot_away(struct tw_spot from, struct tw_spot to) {
+	return (struct tw_spot){from.x - to.x, from.y - to.y, from.zoom - to.zoom};
+}
+
+struct tw_spot tw_spot_at(struct tw_spot to, struct tw_spot away, double left) {
+	return (struct tw_spot){to.x + left * away.x, to.y + left * away.y,
+		to.zoom + left * away.zoom};
+}
+
+struct tw_box tw_spot_trim(struct tw_box monitor, int x, int y, double zoom) {
+	int x0 = (int)ceil((monitor.x - x) / zoom);
+	int y0 = (int)ceil((monitor.y - y) / zoom);
+	int x1 = (int)floor((monitor.x + monitor.width - x) / zoom);
+	int y1 = (int)floor((monitor.y + monitor.height - y) / zoom);
+	return (struct tw_box){x0, y0, x1 > x0 ? x1 - x0 : 0, y1 > y0 ? y1 - y0 : 0};
+}
+
+int tw_stack_join(const int *offsets, size_t count, int from, int step) {
+	int at = from + step;
+	for (size_t i = 0; i < count; i++) {
+		if (step != 0 && abs(offsets[i] - at) < abs(step)) {
+			at += step;
+			i = (size_t)-1; /* anew: it may be on another now */
+		}
+	}
+	return at;
 }
 
 /* Libinput sends gesture events only while the fingers move. */

@@ -73,6 +73,8 @@ if grep -q '^configure 1000x720' "$run_dir/fixed.log"; then
 fi
 
 # --- Pinned: Firefox's Picture-in-Picture --------------------------------------------
+# Not under the pointer, which is to come onto it.
+pointer_to 100 100
 TW_TEST_APP_ID=firefox TW_TEST_TITLE=Picture-in-Picture start_client pip
 expect_state pip "configure 0x0 $visible $floats" "the pinned window to open in view without the focus"
 expect_state owner "$on" "the window it opened beside to keep the focus"

@@ -432,44 +432,6 @@ stop_tw
 # The tests above find cards where tw says they are. These look at the screen:
 # a fullscreen window covers its own card and nothing else, and the selected
 # window is framed while the others are shaded.
-# pixel <x> <y> <rrggbb> <what>: what the screen shows there, looked at again
-# until it does: a picture may be of the frame before. A blended colour may be
-# rounded either way.
-grab() { # <x> <y>: sets got
-	XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 "$capture_bin" screen HEADLESS-1 \
-		"$1" "$2" >"$run_dir/pixel.log" 2>&1 &
-	pixel_pid=$!
-	wait_until "a picture of the screen" grep -q '^frame ' "$run_dir/pixel.log"
-	got=$(sed -n 's/^frame [0-9x]* //p' "$run_dir/pixel.log" | head -n 1)
-	kill "$pixel_pid" 2>/dev/null || true
-	wait "$pixel_pid" 2>/dev/null || true
-}
-near() { # <rrggbb> <rrggbb>
-	# A frame that failed says no colour, which would count as black.
-	[ -n "$1" ] || return 1
-	for bits in 16 8 0; do
-		off=$(((0x$1 >> bits & 255) - (0x$2 >> bits & 255)))
-		[ "${off#-}" -le 2 ] || return 1
-	done
-}
-pixel() {
-	looks=0
-	grab "$1" "$2"
-	while ! near "$got" "$3"; do
-		looks=$((looks + 1))
-		[ "$looks" -le 200 ] || fail "$4: $got at $1,$2, not $3"
-		sleep 0.05
-		grab "$1" "$2"
-	done
-}
-coloured() { # <name> <rrggbb> [client mode]
-	TW_TEST_COLOR=$2
-	export TW_TEST_COLOR
-	name=$1
-	shift 2
-	start_client "$name" "$@"
-	unset TW_TEST_COLOR
-}
 start_tw
 coloured red ff0000
 coloured green 00ff00

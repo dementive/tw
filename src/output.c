@@ -235,9 +235,10 @@ bool output_set_power(struct tw_output *output, bool on) {
  * not scrolled away or hidden behind the lock. */
 static struct tw_window *output_fullscreen(const struct tw_output *output) {
 	struct tw_workspace *workspace = output_workspace(output);
-	if (workspace == NULL || output->server->overview_open) {
-		/* In the overview a fullscreen window is an ordinary card: no
-		 * direct scanout, VRR or tearing while it lasts. */
+	if (workspace == NULL || output->server->overview_open || output->desk->motion.left > 0) {
+		/* In the overview a fullscreen window is an ordinary card, and one
+		 * sliding in or out covers only a part: no direct scanout, VRR or
+		 * tearing while that lasts. */
 		return NULL;
 	}
 	return workspace_fullscreen(workspace);
@@ -400,11 +401,9 @@ static void handle_frame(struct wl_listener *listener, void *data) {
 	}
 	/* A client commit puts a surface buffer's destination size back; do not
 	 * let the overview's cards snap to full size for a frame. */
-	if (server->overview_open) {
-		struct tw_window *window;
-		wl_list_for_each(window, &server->overviewed, overview_link) {
-			window_scale_apply(window);
-		}
+	struct tw_window *window;
+	wl_list_for_each(window, &server->scaled, overview_link) {
+		window_scale_apply(window);
 	}
 
 	/* Too soon after the last frame while capped: held back until its turn,

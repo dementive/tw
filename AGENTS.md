@@ -46,8 +46,9 @@ window and an `output <name>` line per monitor. `-b <seconds>`,
 `-l <seconds>` and `-z <seconds>` override the screen-blanking, locking and sleep timeouts,
 `-x <seconds>` how long after the last X11 program the X
 server is stopped, `-m <seconds>` how long a monitor that went away is
-waited for before its windows move, and `-c <seconds>` how long the pointer
-is still before it is hidden.
+waited for before its windows move, `-c <seconds>` how long the pointer
+is still before it is hidden, and `-a <seconds>` how long a workspace takes
+to slide in and the overview to open (the tests hold one still with it).
 
 Never run `data/tw-session` from inside a desktop session to try it out: it
 publishes its `WAYLAND_DISPLAY` to the user's D-Bus and systemd environment.
@@ -66,7 +67,7 @@ what it would do and starts nothing.
 | `src/hdr.c` | HDR on a monitor (Mod+Shift+H, or a rule in `machines.h`), off by default: wlroots' Vulkan renderer in place of the GLES2 one while any monitor shows it, the windows' pictures taken over, the signal, and color-management-v1 for the programs |
 | `src/layer.c` | Layer shell: launchers, notifications, wallpapers, bars, and their menus |
 | `src/window.c` | One window: its xdg-shell client, scene nodes, size and state sent, menus (popups), title-bar mode, focus requests (xdg-activation), the window list, `tw_windows_v1` (the windows, where they are, the workspaces, and word of a volume or light key, for `tw-control` and `tw-shot`), recording a window, and its scaled card in the overview |
-| `src/strip.c` | Where windows go: each monitor's nine workspaces and scratchpad (its desk) and what happens to them when it goes away, columns, floating dialogs and pinned windows, fullscreen, focus, `strip_arrange()`, scroll animation and swipes, the overview, and the actions bound to keys |
+| `src/strip.c` | Where windows go: each monitor's nine workspaces and scratchpad (its desk) and what happens to them when it goes away, columns, floating dialogs and pinned windows, fullscreen, focus, `strip_arrange()`, scroll animation and swipes, what slides and zooms (only where it is drawn), the overview, and the actions bound to keys |
 | `src/input.c` | Keyboards and pointers (real and virtual), bindings of keys, programs holding the keyboard, the pointer hiding, mouse buttons and the wheel, a mouse button held as Mod, pointer lock and confinement, drag and drop, moving windows and holding the strip with Mod and the mouse, touchpad settings and gestures, the hot corner and the overview's keys and pointer, lid switch, seat |
 | `src/clipboard.c` | Keeps what was copied for when its program exits |
 | `src/idle.c` | Screen blanking, locking and sleep after inactivity (`tw-sleep`), idle inhibitors and a fullscreen window holding them off, keyboards and mice let sleep while the screen is off (`tw-power away`, `back`) |

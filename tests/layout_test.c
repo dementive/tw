@@ -314,6 +314,37 @@ int main(void) {
 		CHECK(tw_slide_left(ms, 75) <= slide_prev);
 		slide_prev = tw_slide_left(ms, 75);
 	}
+	/* On its way: where it set off with all of the way to go, at its place
+	 * with none, and taken over half way it carries on from where it was. */
+	struct tw_spot small = {200, 100, 0.25}, place = {0, 720, 1};
+	struct tw_spot away = tw_spot_away(place, small);
+	struct tw_spot spot = tw_spot_at(small, away, 1);
+	CHECK(spot.x == 0 && spot.y == 720 && spot.zoom == 1);
+	spot = tw_spot_at(small, away, 0);
+	CHECK(spot.x == 200 && spot.y == 100 && spot.zoom == 0.25);
+	struct tw_spot midway = tw_spot_at(small, away, 0.5);
+	CHECK(midway.x == 100 && midway.y == 410 && midway.zoom == 0.625);
+	spot = tw_spot_at(place, tw_spot_away(midway, place), 1);
+	CHECK(spot.x == midway.x && spot.y == midway.y && spot.zoom == midway.zoom);
+	/* What of it is on the monitor, in its own pixels: all, the part below
+	 * the top edge, at half size, never a pixel that reaches past, nothing. */
+	struct tw_box monitor = {1280, 0, 1280, 720};
+	struct tw_box part = tw_spot_trim(monitor, 1280, 0, 1);
+	CHECK(part.x == 0 && part.y == 0 && part.width == 1280 && part.height == 720);
+	part = tw_spot_trim(monitor, 1280, -300, 1);
+	CHECK(part.y == 300 && part.height == 720);
+	part = tw_spot_trim(monitor, 1180, -100, 0.5);
+	CHECK(part.x == 200 && part.y == 200 && part.width == 2560 && part.height == 1440);
+	part = tw_spot_trim(monitor, 1279, 0, 0.3);
+	CHECK(part.x == 4 && 1279 + (part.x + part.width) * 0.3 <= 2560);
+	/* The stack of sliding workspaces: the next one below or above, past one
+	 * that is still on its way out there, wherever the list has it. */
+	CHECK(tw_stack_join((int[]){0}, 1, 0, 720) == 720);
+	CHECK(tw_stack_join((int[]){100}, 1, 100, -720) == -620);
+	CHECK(tw_stack_join((int[]){300, -420}, 2, 300, 720) == 1020);
+	CHECK(tw_stack_join((int[]){300, 1020}, 2, 300, 720) == 1740);
+	CHECK(tw_stack_join((int[]){1740, 300, 1020}, 3, 300, 720) == 2460);
+	CHECK(tw_stack_join((int[]){0}, 1, 0, 0) == 0);
 	/* Swipe speed: events 10 ms apart moving 20 px each build up toward
 	 * 2000 px/s; a second half of one event (same time) changes nothing. */
 	double speed = 0;

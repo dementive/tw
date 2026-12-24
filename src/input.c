@@ -776,24 +776,6 @@ static void pointer_enter(struct tw_server *server, uint32_t time_msec,
 	pointer_constraint_update(server);
 }
 
-struct surface_origin {
-	struct wlr_surface *surface;
-	bool found;
-	int x, y;
-};
-
-/* wlroots draws each surface as a buffer node inside a tree at the surface's
- * origin, offset from it only by the clip (window_update_clip()). */
-static void surface_origin_find(struct wlr_scene_buffer *buffer, int lx, int ly, void *data) {
-	struct surface_origin *origin = data;
-	struct wlr_scene_surface *scene_surface = wlr_scene_surface_try_from_buffer(buffer);
-	if (!origin->found && scene_surface != NULL && scene_surface->surface == origin->surface) {
-		origin->found = true;
-		origin->x = lx - buffer->node.x;
-		origin->y = ly - buffer->node.y;
-	}
-}
-
 /*
  * A held button keeps the pointer on the surface the press went to, wherever
  * the pointer goes, as long as that surface is drawn: wlroots forgets the
@@ -811,12 +793,11 @@ static void pointer_hold(struct tw_server *server, struct wlr_surface **surface,
 			server->locked) {
 		return;
 	}
-	struct surface_origin origin = {.surface = held};
-	wlr_scene_node_for_each_buffer(&server->scene->tree.node, surface_origin_find, &origin);
-	if (origin.found) {
+	int x, y;
+	if (surface_origin(server, held, &x, &y)) {
 		*surface = held;
-		*sx = server->cursor->x - origin.x;
-		*sy = server->cursor->y - origin.y;
+		*sx = server->cursor->x - x;
+		*sy = server->cursor->y - y;
 	}
 }
 
