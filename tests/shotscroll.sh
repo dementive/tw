@@ -35,9 +35,9 @@ opened
 does '^Saved as' "it to be saved" ctrl+s
 "$look_bin" page "$(newest)" 2200 40 >"$run_dir/look.out" || fail "it is not the page: $(cat "$run_dir/look.out")"
 press Escape
-expect_keyboard page enter "Escape to close it"
+closes page "Escape to close it"
 # The mouse is where it was, over the page: 260 from its left edge.
-last_line_matches page 'pointer enter' ' 260 301$' || fail "the mouse was not put back"
+last_line_matches page pointer ' 260 301$' || fail "the mouse was not put back"
 press super+q
 expect_line page closed "the page to close"
 
@@ -56,7 +56,7 @@ rows=$(size)
 "$look_bin" page "$(newest)" "${rows#*x}" 40 >"$run_dir/look.out" || fail "stopped: $(cat "$run_dir/look.out")"
 [ "${rows#*x}" -gt 1000 ] || fail "stopped, it is $rows"
 press Escape
-expect_keyboard long enter "Escape to close it"
+closes long "Escape to close it"
 press super+q
 expect_line long closed "the long page to close"
 
@@ -74,11 +74,9 @@ wait_until "it to be given up" more '^scrolled through 640x720: The pictures did
 opened
 grep '^The pictures did not fit together' "$log" >/dev/null || fail "the editor does not say so"
 press Escape d
-expect_keyboard wild enter "the editor to close"
-rested=$(rests)
+closes wild "the editor to close"
 press super+q
 expect_line wild closed "that page to close"
-wait_until "the strip to come to rest without it" rests_above "$rested"
 # One that does not scroll.
 expect_keyboard under enter "the first window to have the keyboard"
 editors
@@ -86,7 +84,7 @@ run scroll &
 wait_until "it to be told apart" more '^scrolled through 640x720: This did not scroll' 0
 opened
 press Escape d
-expect_keyboard under enter "the editor to close"
+closes under "the editor to close"
 
 stop_tw
 echo "ok: all of a page under its header, the mouse put back; stopped by a key; given up; one that does not scroll"

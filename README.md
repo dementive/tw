@@ -68,8 +68,9 @@ keys do the same.
 | Mod+Alt+L | lock |
 | Mod+Shift+P | screen off until the next input |
 | Mod+Shift+H | HDR on or off on the focused monitor, where it has it |
-| Print / Ctrl+Print | screenshot of the screen / of the focused window, saved in the pictures folder and copied |
-| Shift+Print | the same of what you choose while the screen stands still: drag for a part, click for a window, Enter for the whole screen, Escape or a right click for none |
+| Print | screenshot: the screen stands still, drag for a part or click a window, pull it into shape, then Enter to edit it, Space to save and copy it, S to scroll through all of it |
+| Mod+Print / Ctrl+Print | the whole screen / the focused window at once, saved in the pictures folder and copied |
+| Shift+Print | the same of a part or a window as soon as you let go of the button, Enter for the whole screen, Escape or a right click for none |
 | Mod+Shift+E | quit |
 | Ctrl+Alt+F1 … F12 | text consoles |
 

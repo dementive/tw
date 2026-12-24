@@ -2458,28 +2458,113 @@ Bluetooth, the microphone): a wheel passes over rows it does not mean.
 
 ## Pictures of the screen: tw-shot
 
-Print runs `tw-shot screen`, Ctrl+Print `tw-shot window`, Shift+Print
-`tw-shot region` (`apps/shot/`). It runs for the moment that takes, links
-libpng and no font, and is tw's own because `grim` and `slurp` either saved a
-picture or copied it, and let the screen go on under the choice of a region.
+| Key | What it runs |
+| --- | --- |
+| Print | `tw-shot pick`: draw a part or click a window, change it, then edit it, save it or scroll through it |
+| Mod+Print, Ctrl+Print | `tw-shot screen`, `tw-shot window`: at once |
+| Shift+Print | `tw-shot region`: a part or a window, taken as the button is let go |
+
+It is tw's own (`apps/shot/`) because `grim` and `slurp` either saved a picture
+or copied it, and let the screen go on under the choice of a region. It is two
+programs. `tw-shot` takes the quick ones and links no font, which would add
+half a millisecond to its start; `tw-shot-edit` (`studio.c`) has whatever has
+words in it, and `tw-shot pick`, `scroll` and `edit <file.png>` become it. Where
+it was not built, Print does what Shift+Print does. Neither takes anything while
+the session is locked (`screens_capture()`).
 
 **Taking it** (`grab.c`). One frame of the screen through
 ext-image-copy-capture, in its own pixels and without the pointer, in
-whatever format the renderer reads fastest; `pick.c` turns each row into
-0xRRGGBB as the PNG is written, so there is never a second copy of a 4K
+whatever format the renderer reads fastest; `pick_row()` turns each row into
+0xRRGGBB as it is written or stitched, so there is never a second copy of a 4K
 picture. A window is cut out of the picture of its screen, where tw says it
 is (`place`), with whatever lies over it: capturing the window by itself
 gives it at scale 1, blurred on a scaled screen.
 
-**Choosing a part.** Every screen is taken first, and each picture is then
-shown on its own screen as an overlay layer surface: the buffer it was
-captured into, handed back. What is chosen is what was there when the key was
-pressed. The shade and the line around the choice are eight single-pixel
+**A screen in HDR** gives PQ and BT.2020 ([HDR](#hdr)). Where tw offers
+color-management-v1, which is while HDR is on, each screen is asked for its
+description (`screens.c`), and `pick_row()` takes what one in PQ gives to sRGB by
+the white it names: everything that is not HDR comes back as its program drew it,
+and what is brighter than white is white. The frozen picture is shown with that
+same description, so its pixels go back to the screen unchanged.
+
+**Choosing a part** (`choose.c`, `veil.c`). Every screen is taken first, and each
+picture is then shown on its own screen as an overlay layer surface: the buffer it
+was captured into, handed back. What is chosen is what was there when the key was
+pressed. The shade, the line around the choice and its handles are single-pixel
 buffers on subsurfaces that the compositor stretches, so a drag draws nothing
-and moves eight rectangles, once a frame at most; a mouse that rests wakes
+and moves rectangles, once a frame at most; a mouse that rests wakes
 nobody. A drag stays on the screen it began on. A click, which is a drag
 shorter than `drag_threshold`, takes the window there, a dialog before what is
 behind it. The same key ends it (`once.c`).
+
+After Print the choice is held: its edges, corners and middle can be pulled
+(`pick_grip()`, `pick_pull()`), the arrows move it and with Shift size it, Ctrl
+by ten, and its size in pixels stands beside it. The words and the bar of
+buttons (`hud.c`) come a frame after the picture, so that the font is not waited
+for. Return edits, Space saves and copies, S scrolls, Escape lets go of it and
+then ends.
+
+**For other programs**, `tw-shot choose` is the choice alone. It saves nothing,
+and says one line on stdout, `region <output> <x> <y> <width> <height>` or
+`window <id> <output> <x> <y> <width> <height>`, in the output's own pixels with
+the id of `tw_windows_v1`; it ends with something else than 0 if nothing was
+chosen.
+
+**Scrolling through a window** (`scroll.c`). The wheel is turned over the window
+with a virtual pointer, a picture is taken when it has come to rest, and
+`stitch.c` finds out how far the page went. First up to the top (Shift+S begins
+where the page is), then down in steps of just under half the window, so that
+each place is seen twice at different heights. Every third step is a notch
+shorter: two places that are always compared with each other do not tell which
+of them stands still. Between turns the mouse rests on the one pixel at the
+bottom right that the cover keeps for itself, or what lights up under it would
+be in every picture; at the end it is put back. A window that one notch takes by
+more than half its height is scrolled as by a touchpad. It ends when two turns
+move nothing, at a key (or the key that began it), after `scroll_seconds`, at
+`scroll_rows` rows or `scroll_pixels` pixels, or if the window moves, goes, or
+the session is locked; what there is by then is kept.
+
+*Stitching.* A picture is looked at in cells of 8 pixels by one row, each a hash.
+Rows that are there only once vote for how far the page went, in strips 64 pixels
+wide, so that a sidebar or a video spoils its own strips and no other; the vote is
+then checked against everything that changed. The pictures are put where their
+content says, never where the wheel should have taken them, and one that cannot
+be placed is refused: after waiting for it, and going back and taking a shorter
+step, the capture ends there and says so. What stands still over the page (a
+header, a button, the shadow of either) is known by its place in the window, not
+by one step, since a blank looks the same everywhere: each place gains trust when
+what was there turns up where the page took it, and loses it when not. Of each
+row two samples from different heights are kept for four windows' height, and in
+the end the one from the more trusted place is taken. A scrollbar is cut off.
+
+It cannot tell an advertisement that changes as it is passed from the page, and a
+page that loads more as it is scrolled is as long as it was when it got there. A
+page all alike (an empty table) is refused rather than guessed at.
+
+**The editor** (`edit.c`, `marks.c`). A window of `apps/common/win.c`, maximized by
+a rule in `config.h`. It is the same program started again with the picture's
+memory and nothing else, so that the other screens' pictures are gone. A mark is
+never changed but replaced, and the history shares them. They are drawn at
+whatever scale is shown, and once more, in strips, at the picture's own as it is
+saved.
+
+| Keys | |
+| --- | --- |
+| V A L R E P H T N B C | move, arrow, line, box, ellipse, pen, highlighter, text, numbers, hide, crop |
+| 1 to 6, [ and ] | colour, width |
+| Ctrl+Z, Ctrl+Shift+Z | undo, redo |
+| F | what it is saved as: PNG, JPEG, PDF |
+| Ctrl+C, Ctrl+S | copy, save |
+| Return | save, copy and close |
+| wheel, Ctrl+wheel, + - 0 | pan, zoom |
+| Escape | leave; asks only if something was not saved or copied |
+
+*Hiding* (B) does not blur. The squares are made of the two colours that most of
+what was there had, roughly, and of chance: two different texts come out as the
+very same picture, so there is nothing to recover from it.
+
+A PDF (`encode.c`) is one page with the picture in it, written by hand; a JPEG
+needs libjpeg-turbo, as `tw-view` does.
 
 **Saving it.** The PNG is made in memory, put on the clipboard and written to
 the pictures folder (`user-dirs.dirs`, else `~/Pictures`), whole or not at

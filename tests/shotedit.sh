@@ -27,11 +27,12 @@ draw_part() {
 # The editor has the keyboard. Its picture of 200x100 is at 540,319 there.
 editor() {
 	draw_part
-	does '^keyboard' "the editor" Return
-	wait_settled
+	editors
+	press Return
+	opened
 }
 # left <description>: the editor is gone, and the window has the keyboard.
-left() { expect_keyboard under enter "$1"; }
+left() { closes under "$1"; }
 
 start_tw -d
 TW_TEST_COLOR=$red start_client under

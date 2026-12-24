@@ -179,7 +179,7 @@ without the hardware it is about.
 | `tw-power` | power-saver profile on battery, balanced on mains; plugged-in keyboards and mice asleep while the screen is off | `tw-power` says which profile is set |
 | `tw-notify` | shows notifications, and runs only while one shows | `notify-send Hello there` |
 | `tw-lock` | the lock screen: every screen covered, a box for the password, checked through PAM | Mod+Alt+L, then type your password |
-| `tw-shot` | screenshots, saved in the pictures folder and copied; `grim` and `slurp` are not needed any more (`sudo pacman -Rns grim slurp` removes them) but for a program that asks the desktop portal for a screenshot | Shift+Print, click a window, paste it somewhere |
+| `tw-shot`, `tw-shot-edit` | screenshots, saved in the pictures folder and copied, with an editor and scrolling through a whole page; `grim` and `slurp` are not needed any more (`sudo pacman -Rns grim slurp` removes them) but for a program that asks the desktop portal for a screenshot | Print, click a window, Enter, draw an arrow, Enter; or Shift+Print, click a window, paste it somewhere |
 | `tw-light` | the brightness and keyboard-light keys; `brightnessctl` is not needed any more (`sudo pacman -Rns brightnessctl` removes it, if nothing else wants it) | `tw-light screen` says how bright a laptop's screen is |
 | Keyboard rule | lets a laptop's built-in USB keyboard sleep two seconds after the last key | nothing to do |
 | Power key | a short press does nothing; hold it for five seconds, or type `systemctl poweroff`, to power off | a short press leaves everything running |

@@ -33,7 +33,17 @@ paste image/png: $("$look_bin" "$(newest)" | tail -n 1)" ] || fail "the clipboar
 }
 # opened: the editor has come up by itself, one more than there had been.
 editors() { editors_before=$(count '^keyboard'); }
-opened() { wait_until "the editor" more '^keyboard' "$editors_before"; }
+opened() {
+	wait_until "the editor" more '^keyboard' "$editors_before"
+	wait_settled
+	settled=$(rests)
+}
+# closes <name> <description>: the editor is gone, that client has the keyboard,
+# and the strip is at rest again: what is taken next has no part of the way there.
+closes() {
+	expect_keyboard "$1" enter "$2"
+	wait_until "the strip to come to rest without the editor" rests_above "$settled"
+}
 run() {
 	XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 HOME="$home" XDG_CONFIG_HOME= \
 		"$shot_bin" -d "$@" >>"$log" 2>&1
