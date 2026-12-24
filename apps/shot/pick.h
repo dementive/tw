@@ -31,6 +31,24 @@ const struct pick_window *pick_at(const struct pick_window *windows, size_t coun
  * pointer's logical pixels to the picture's and back. */
 int pick_scale(int at, int from, int to);
 
+/*
+ * A box that has been drawn and is still to be changed, as the chooser has it
+ * and the editor's crop: taken by an edge, a corner or its middle.
+ */
+enum {
+	PICK_LEFT = 1,
+	PICK_RIGHT = 2,
+	PICK_TOP = 4,
+	PICK_BOTTOM = 8,
+	PICK_MOVE = 16,
+};
+/* What of the box is at a point, edges and corners as far as `reach` from them
+ * either way: 0 for nothing. */
+int pick_grip(struct pick_box box, int x, int y, int reach);
+/* The box after what `grip` names has gone dx,dy: never less than a pixel, nor
+ * past the picture's edges. */
+struct pick_box pick_pull(struct pick_box box, int grip, int dx, int dy, int width, int height);
+
 /* How a picture's pixels lie in memory. */
 enum pick_format {
 	PICK_XRGB8888, /* as a word, 0xXXRRGGBB: what everything here is turned into */

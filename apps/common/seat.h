@@ -22,6 +22,10 @@ enum seat_cursor {
 	SEAT_CURSOR_RESIZE_COLUMN, /* between two columns */
 	SEAT_CURSOR_CROSSHAIR,
 	SEAT_CURSOR_NONE,
+	SEAT_CURSOR_MOVE,
+	SEAT_CURSOR_RESIZE_ROW,     /* between two rows */
+	SEAT_CURSOR_RESIZE_FALLING, /* a corner: the upper left, the lower right */
+	SEAT_CURSOR_RESIZE_RISING,  /* the other two */
 };
 
 struct seat_app {

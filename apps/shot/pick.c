@@ -42,6 +42,53 @@ const struct pick_window *pick_at(const struct pick_window *windows, size_t coun
 	return found;
 }
 
+/* Which of two edges is at `at`, the nearer one where both are in reach. */
+static int edge_at(int at, int first, int last, int reach, int first_bit, int last_bit) {
+	int before = abs(at - first), after = abs(at - last);
+	if (before > reach && after > reach) {
+		return 0;
+	}
+	return before < after ? first_bit : last_bit;
+}
+
+int pick_grip(struct pick_box box, int x, int y, int reach) {
+	int right = box.x + box.width, bottom = box.y + box.height;
+	if (box.width <= 0 || x < box.x - reach || x > right + reach || y < box.y - reach ||
+			y > bottom + reach) {
+		return 0;
+	}
+	/* In a box too small to leave a middle, the middle third still is one. */
+	bool inside = x >= box.x && x < right && y >= box.y && y < bottom;
+	int reach_x = inside && box.width < reach * 3 ? box.width / 3 : reach;
+	int reach_y = inside && box.height < reach * 3 ? box.height / 3 : reach;
+	int grip = edge_at(x, box.x, right, reach_x, PICK_LEFT, PICK_RIGHT) |
+		edge_at(y, box.y, bottom, reach_y, PICK_TOP, PICK_BOTTOM);
+	return grip != 0 ? grip : PICK_MOVE;
+}
+
+struct pick_box pick_pull(struct pick_box box, int grip, int dx, int dy, int width, int height) {
+	int left = box.x, right = box.x + box.width, top = box.y, bottom = box.y + box.height;
+	if ((grip & PICK_MOVE) != 0) {
+		return (struct pick_box){within(left + dx, width - box.width),
+			within(top + dy, height - box.height), box.width, box.height};
+	}
+	if ((grip & PICK_LEFT) != 0) {
+		left = within(left + dx, right - 1);
+	}
+	if ((grip & PICK_RIGHT) != 0) {
+		right = within(right + dx, width);
+		right = right <= left ? left + 1 : right;
+	}
+	if ((grip & PICK_TOP) != 0) {
+		top = within(top + dy, bottom - 1);
+	}
+	if ((grip & PICK_BOTTOM) != 0) {
+		bottom = within(bottom + dy, height);
+		bottom = bottom <= top ? top + 1 : bottom;
+	}
+	return (struct pick_box){left, top, right - left, bottom - top};
+}
+
 int pick_scale(int at, int from, int to) {
 	return from > 0 ? (int)(((int64_t)at * to * 2 + from) / ((int64_t)from * 2)) : 0;
 }

@@ -71,14 +71,14 @@ static void frame_time(void *data, struct ext_image_copy_capture_frame_v1 *frame
 		uint32_t high, uint32_t low, uint32_t nanoseconds) {
 }
 
-/* One picture is all: the session ends, so that the screen is drawn as if
- * nobody were looking again. */
-static void grab_end(struct grab *grab, struct ext_image_copy_capture_frame_v1 *frame,
-		bool ready) {
-	if (frame != NULL) {
-		ext_image_copy_capture_frame_v1_destroy(frame);
+/* Unless more are to come, one picture is all: the session ends, so that the
+ * screen is drawn as if nobody were looking again. */
+static void grab_end(struct grab *grab, bool ready) {
+	if (grab->frame != NULL) {
+		ext_image_copy_capture_frame_v1_destroy(grab->frame);
+		grab->frame = NULL;
 	}
-	if (grab->session != NULL) {
+	if (grab->session != NULL && !(grab->going_on && ready)) {
 		ext_image_copy_capture_session_v1_destroy(grab->session);
 		ext_image_capture_source_v1_destroy(grab->source);
 		grab->session = NULL;
@@ -89,12 +89,12 @@ static void grab_end(struct grab *grab, struct ext_image_copy_capture_frame_v1 *
 }
 
 static void frame_ready(void *data, struct ext_image_copy_capture_frame_v1 *frame) {
-	grab_end(data, frame, true);
+	grab_end(data, true);
 }
 
 static void frame_failed(void *data, struct ext_image_copy_capture_frame_v1 *frame,
 		uint32_t reason) {
-	grab_end(data, frame, false);
+	grab_end(data, false);
 }
 
 static const struct ext_image_copy_capture_frame_v1_listener frame_listener = {
@@ -133,6 +133,18 @@ static void session_modifiers(void *data, struct ext_image_copy_capture_session_
 		uint32_t format, struct wl_array *modifiers) {
 }
 
+void grab_next(struct grab *grab) {
+	if (grab->session == NULL || grab->frame != NULL) {
+		return;
+	}
+	grab->ready = false;
+	grab->frame = ext_image_copy_capture_session_v1_create_frame(grab->session);
+	ext_image_copy_capture_frame_v1_add_listener(grab->frame, &frame_listener, grab);
+	ext_image_copy_capture_frame_v1_attach_buffer(grab->frame, grab->buffer);
+	ext_image_copy_capture_frame_v1_damage_buffer(grab->frame, 0, 0, grab->width, grab->height);
+	ext_image_copy_capture_frame_v1_capture(grab->frame);
+}
+
 /* What the picture is to be like is known: the memory for it, and the picture.
  * Said again if the screen's mode changes meanwhile, when the frame fails. */
 static void session_done(void *data, struct ext_image_copy_capture_session_v1 *session) {
@@ -150,7 +162,7 @@ static void session_done(void *data, struct ext_image_copy_capture_session_v1 *s
 		if (fd >= 0) {
 			close(fd);
 		}
-		grab_end(grab, NULL, false);
+		grab_end(grab, false);
 		return;
 	}
 	grab->pixels = map;
@@ -158,20 +170,15 @@ static void session_done(void *data, struct ext_image_copy_capture_session_v1 *s
 	grab->buffer = wl_shm_pool_create_buffer(pool, 0, grab->width, grab->height,
 		(int32_t)stride, grab->shm_format);
 	wl_shm_pool_destroy(pool);
-	close(fd);
-	struct ext_image_copy_capture_frame_v1 *frame =
-		ext_image_copy_capture_session_v1_create_frame(session);
-	ext_image_copy_capture_frame_v1_add_listener(frame, &frame_listener, grab);
-	ext_image_copy_capture_frame_v1_attach_buffer(frame, grab->buffer);
-	ext_image_copy_capture_frame_v1_damage_buffer(frame, 0, 0, grab->width, grab->height);
-	ext_image_copy_capture_frame_v1_capture(frame);
+	grab->fd = fd;
+	grab_next(grab);
 }
 
 /* The screen went away. A frame that was asked for fails by itself. */
 static void session_stopped(void *data, struct ext_image_copy_capture_session_v1 *session) {
 	struct grab *grab = data;
 	if (grab->buffer == NULL) {
-		grab_end(grab, NULL, false);
+		grab_end(grab, false);
 	}
 }
 
@@ -189,4 +196,16 @@ void grab_begin(struct grab *grab, struct wl_output *output, struct wl_shm *shm)
 	grab->source = ext_output_image_capture_source_manager_v1_create_source(sources, output);
 	grab->session = ext_image_copy_capture_manager_v1_create_session(copier, grab->source, 0);
 	ext_image_copy_capture_session_v1_add_listener(grab->session, &session_listener, grab);
+}
+
+void grab_drop(struct grab *grab) {
+	grab->going_on = false;
+	grab_end(grab, false);
+	if (grab->buffer != NULL) {
+		wl_buffer_destroy(grab->buffer);
+		munmap((void *)grab->pixels, (size_t)grab->width * (size_t)grab->height *
+			pick_format_bytes(grab->format));
+		close(grab->fd);
+	}
+	*grab = (struct grab){0};
 }

@@ -181,6 +181,35 @@ said 10 || fail "a picture that was not taken was announced"
 # What was copied before is still there.
 copied
 
+# --- Only said, for another program (tw-shot choose) -----------------------------------------
+# choose <what is pressed>...: what it says and how it ends, in $chose.
+choose() {
+	before=$(shown)
+	(
+		status=0
+		XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 "$shot_bin" -d choose \
+			2>>"$run_dir/shot.log" || status=$?
+		echo "ended $status"
+	) >"$run_dir/choice" &
+	chooser=$!
+	wait_until "the pictures of both screens to show" up "$before"
+	press "$@"
+	wait "$chooser"
+	chose=$(cat "$run_dir/choice")
+}
+choose "move:1380,100:$screen_size" down "move:1480,150:$screen_size" up
+[ "$chose" = "region HEADLESS-1 100 100 100 50
+ended 0" ] || fail "a part drawn is said to be '$chose'"
+choose "move:100,100:$screen_size" click
+case $chose in
+"window "[1-9]*" HEADLESS-2 0 0 "[0-9]*" 720
+ended 0") ;;
+*) fail "a window clicked is said to be '$chose'" ;;
+esac
+choose Escape
+[ "$chose" = "ended 1" ] || fail "nothing chosen is said to be '$chose'"
+[ "$(ls -A "$home/Pictures" | wc -l)" = 10 ] || fail "choosing alone saved a picture"
+
 # --- Where they go --------------------------------------------------------------------------
 mkdir "$home/.config"
 echo 'XDG_PICTURES_DIR="$HOME/My pictures"' >"$home/.config/user-dirs.dirs"
