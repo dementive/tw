@@ -63,4 +63,7 @@ TW_TEST_APP_ID=org.godotengine.Editor start_client editor
 expect_said "shared free " "the card to be free once the screens went off"
 press super+2
 expect_said "shared free shared " "the editor to share it again with somebody there"
+# The last word is waited for: it is written into the directory that goes next.
+stop_tw
+expect_said "shared free shared free " "the card to be free after tw"
 echo "ok: a game, a browser, an editor, a game over the editor, the end of tw, nobody there"
