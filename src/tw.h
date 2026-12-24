@@ -173,6 +173,9 @@ struct tw_output {
 	 * the fullscreen window coming or going; not asked again until that
 	 * changes (output_draw()). */
 	bool vrr_refused;
+	/* Asked to show HDR (hdr.c); whether it does is in
+	 * wlr_output->image_description. */
+	bool hdr;
 	/* The dim behind the overview's windows, made the first time it is
 	 * needed (strip.c) and freed when the overview closes; NULL until
 	 * then, and again after. */
@@ -313,7 +316,7 @@ struct tw_server {
 	 * Losing it takes every screen and keyboard with it, so tw exits. */
 	struct wlr_session *session;
 	struct wl_listener session_destroy;
-	struct wlr_renderer *renderer;   /* replaced when the GPU is reset */
+	struct wlr_renderer *renderer;   /* replaced when the GPU is reset, and for HDR */
 	struct wlr_allocator *allocator; /* likewise */
 	struct wlr_compositor *compositor;
 	struct wlr_linux_dmabuf_v1 *linux_dmabuf; /* NULL with the software renderer */
@@ -358,6 +361,13 @@ struct tw_server {
 	bool started; /* the socket is up: programs can be started */
 	/* Idle: a new renderer takes over after a GPU reset. */
 	struct wl_event_source *renderer_restart;
+
+	/* hdr.c: a monitor shows HDR, and the renderer is the Vulkan one for it;
+	 * the idle callback that sees to both; what programs name their colours
+	 * through, NULL until the first time and hidden from them while off. */
+	bool hdr;
+	struct wl_event_source *hdr_due;
+	struct wlr_color_manager_v1 *color_manager;
 
 	/* layer.c */
 	struct wlr_layer_shell_v1 *layer_shell;
@@ -684,6 +694,7 @@ struct tw_output_rule {
 	const char *name; /* connector name such as "eDP-1" */
 	float scale;
 	int x, y; /* position in the screen area, or TW_AUTO */
+	bool hdr; /* shows HDR as it appears, where it can (hdr.c) */
 };
 
 /* What depends on the machine (machines.h); main() picks one by its board. */
@@ -735,6 +746,9 @@ void output_init(struct tw_server *server);
 /* Frees what Mesa keeps of its shader compiler, once a new renderer has
  * built its shaders. Nothing for the software renderer. */
 void renderer_release_compiler(struct wlr_renderer *renderer);
+/* Has everything drawn by the Vulkan renderer, or again by the one tw starts
+ * with. False, with nothing changed, if there is none. */
+bool renderer_change(struct tw_server *server, bool vulkan);
 void output_finish(struct tw_server *server);
 /* The output with the focus (the one showing the active workspace), or NULL. */
 struct tw_output *output_focused(struct tw_server *server);
@@ -766,6 +780,18 @@ bool output_set_power(struct tw_output *output, bool on);
  * moves; output.c when an output comes or goes.
  */
 void outputs_lid(struct tw_server *server, bool closed);
+
+/* hdr.c */
+void hdr_init(struct tw_server *server);
+void hdr_finish(struct tw_server *server);
+/* Soon brings the monitors and the renderer to what each output's `hdr` asks.
+ * Call when that, or which outputs are on, has changed. */
+void hdr_schedule(struct tw_server *server);
+/* Gives every window's picture to another renderer, while the one that has
+ * them still works. False if one is lost: its client has to draw it again. */
+bool textures_carry(struct tw_server *server, struct wlr_renderer *renderer);
+/* HDR on or off on the focused monitor. */
+void action_hdr(struct tw_server *server, const union tw_arg *arg);
 
 /* layer.c */
 void layer_init(struct tw_server *server);

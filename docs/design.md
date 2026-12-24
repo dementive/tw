@@ -964,6 +964,94 @@ The helper has no chance to tidy up when stopped and leaves its own socket
 and lock file (`xwls-1`) in the runtime directory; the next helper takes the
 same name, so they do not pile up.
 
+## HDR
+
+HDR10: BT.2020 colours, the PQ curve, ten bits a colour. Per monitor, off by
+default, on by Mod+Shift+H (`action_hdr()`) or the `hdr` column of
+`src/machines.h`. All of it is in `src/hdr.c`, but for the change of renderer
+in `output.c`.
+
+**Two renderers, one at a time.** Only wlroots' Vulkan renderer can turn one
+curve and one set of colours into another; its GLES2 one cannot. So while any
+monitor shows HDR everything is drawn by Vulkan, and otherwise by GLES2 as
+ever. The change is made under the running session (`renderer_change()`)
+rather than decided as tw starts, so that a session without HDR pays nothing:
+libvulkan is not even linked, it is opened the first time (`load.c` in the
+patch). `hdr_update()` brings all monitors to what is asked for, Vulkan coming
+before the first and going after the last, and runs again from an idle
+callback as monitors come, go or are turned on and off.
+
+**What has to survive the change.** A GPU reset loses every picture and asks
+each program to draw again; here the old renderer still works, so
+`textures_carry()` takes the pictures over: a buffer in GPU memory is imported
+again, one that came through shared memory is copied (the program may be
+drawing in it by now). Programs are told the new renderer's buffer formats
+(NVIDIA's compressed ones are GLES2's alone, and a window drawn into one would
+be black); one that ignores being told freezes until it is started again.
+A recording of a window ends, as at a reset. The Vulkan driver stays loaded
+once it was: NVIDIA's (620.85.02) takes the process's EGL displays along as it
+unloads.
+
+**The monitor.** `output_switch()` commits the ten-bit format, the signal and
+a frame drawn for it together. A monitor that refuses goes back to how it was,
+and if it was the only one, so does the renderer; eight bits are not tried,
+since PQ shows bands in them. The metadata says the picture was made for what
+this monitor can show (its EDID, read again from `/sys`), so that it has
+nothing to dim. The pointer is converted by wlroots. A second monitor stays in
+eight bits and ordinary colours. A monitor that comes back on and refuses the
+mode with HDR is lit without (`output_set_power()`).
+
+**White.** Whatever is not HDR is shown with its white at `hdr_sdr_white`
+cd/m2, 203 unless changed; a PQ picture passes as it is. A fullscreen window
+that is itself in PQ and BT.2020 can be scanned out directly; an ordinary one
+cannot while HDR is on, and is drawn.
+
+**Programs** find color-management-v1 (version 2, parametric descriptions)
+only while HDR is on, since GLES2 would ignore what they say. Those that
+connect then see it; a program that was already running does not learn of it
+until it is started again. Left out, because wlroots aborts on them or lacks
+them: ICC profiles, custom primaries and luminances, scRGB (`windows_scrgb`).
+A program that asks for those anyway is disconnected, and nothing else happens.
+A window drawn in PQ is told when HDR goes off, and looks washed out until it
+draws again.
+
+| Program | HDR |
+| --- | --- |
+| mpv (`--vo=gpu-next`, Vulkan or OpenGL) | yes, headless on the RTX 4090 |
+| SDL 3.4 | the same: it reports HDR, white and headroom |
+| Vulkan programs through NVIDIA's own swapchain (620.85.02) | HDR10 surface formats offered while HDR is on |
+| Proton and Wine on Wayland | should, through that swapchain; not tried |
+| Godot | not tried |
+| gamescope inside tw | no: it wants a description wlroots does not take |
+| X11 programs, Proton's default among them | no: X11 passes no colours on |
+
+**What a capture gets** (`tw-shot`, a recorder, OBS). Of a monitor in HDR,
+through ext-image-copy-capture: `XBGR2101010` in shared memory (red in the low
+ten bits), the pixels as they go to the monitor: PQ code values, full range,
+BT.2020 primaries, white at `hdr_sdr_white`. Saved as if they were sRGB they
+look grey and flat (`336699` comes out as `556175`, in `grim`'s picture too).
+To make an ordinary picture: each channel through the PQ curve to cd/m2,
+divided by the white, BT.2020 to sRGB primaries, clipped to 0..1, and to the
+power 1/2.2, which gives `336699` back exactly. A program learns that it must
+from the monitor's description (`get_output`, `get_image_description`: PQ, and
+the white as the reference luminance). A video can keep the pixels and be
+tagged BT.2020 and PQ. A window recorded by itself is always drawn in ordinary
+colours and eight bits.
+
+**What it costs**, on the RTX 4090, headless with one `vkcube`:
+
+| | HDR off | on | off again |
+| --- | --- | --- | --- |
+| tw's graphics memory at 2560x1440 | 14 MiB | 42 MiB | 34 MiB |
+| at 3840x2160, later in the same session | 50 MiB | 100 MiB | 82 MiB |
+| tw's own memory (anonymous) | 15 MB | 25–33 MB | 24–32 MB |
+| wakeups in 3 s with nothing to draw | 0 | 13 | 0 |
+
+The wakeups are the threads NVIDIA's Vulkan driver starts (mostly `[vkps]
+Update`, four times a second); tw's own thread has none. Memory does not
+go all the way back, because the driver stays loaded; a new login starts from
+the first column.
+
 ## Recording a window
 
 A screen recorder (OBS's PipeWire source, a browser sharing a window) asks
@@ -2607,9 +2695,9 @@ and does nothing for a staged install.
 
 ## The patches to wlroots
 
-The pinned wlroots carries two patches of tw's, in
-`subprojects/packagefiles/wlroots/`, for four things any program could do
-that ended it, and with it the session. `popup-checks.patch`: a menu moved
+The pinned wlroots carries three patches of tw's, in
+`subprojects/packagefiles/wlroots/`. Two are for four things any program could
+do that ended it, and with it the session. `popup-checks.patch`: a menu moved
 before it is first shown or after it is hidden (an assertion), and a bar
 given a menu whose window has gone (a null pointer).
 `foreign-output-checks.patch`: a window made the parent of another
@@ -2618,6 +2706,8 @@ given a menu whose window has gone (a null pointer).
 or was never told of because it came while the screen was off, named to it
 as the current one (an assertion; a wild pointer in a release build). None
 can be guarded against from tw, since wlroots fails before telling it.
+The third, `hdr.patch`, is what [HDR](#hdr) needs and is listed at its top; it
+is the largest and the first to look at when the pin moves.
 `meson.build` refuses a copy of wlroots without them. Upstream had none of
 these fixes when this was written; moving the pin means looking again.
 

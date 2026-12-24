@@ -59,7 +59,8 @@ jobs:
             wayland wayland-protocols libxkbcommon libinput pixman libdrm \
             mesa libglvnd systemd-libs seatd hwdata freetype2 fontconfig \
             noto-fonts pam libpng libjpeg-turbo libwebp giflib libheif libraw \
-            mpv ffmpeg librsvg dbus python pipewire wireplumber
+            mpv ffmpeg librsvg dbus python pipewire wireplumber \
+            vulkan-headers vulkan-icd-loader glslang
           useradd -m build
           # systemd-analyze, which a test asks about a unit's condition,
           # reads nothing where this is missing, and no systemd runs here.
@@ -108,7 +109,8 @@ jobs:
             wayland wayland-protocols libxkbcommon libinput pixman libdrm \
             mesa libglvnd systemd-libs seatd hwdata freetype2 fontconfig \
             noto-fonts pam libpng libjpeg-turbo libwebp giflib libheif libraw \
-            mpv ffmpeg librsvg dbus python pipewire wireplumber
+            mpv ffmpeg librsvg dbus python pipewire wireplumber \
+            vulkan-headers vulkan-icd-loader glslang
           useradd -m build
       - name: Fetch
         run: |

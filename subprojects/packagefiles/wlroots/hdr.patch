@@ -1,0 +1,664 @@
+What HDR needs of wlroots that its 0.20 does not have (tw's src/hdr.c, and
+docs/design.md, "HDR"):
+
+- libvulkan is opened as the first Vulkan renderer is made, not linked, and
+  the driver stays loaded with it (load.c).
+- Crashes: a texture copied from another renderer drawn with a wait (pass.c),
+  and a scene that outlives its color manager by a listener (wlr_scene.c).
+- One renderer can take over from another of a different kind under the
+  programs (wlr_linux_dmabuf_v1.c), whose shared memory has the ten-bit
+  formats with GLES2 too (gles2/).
+- Programs hear what the screen can show and when it changes
+  (wlr_color_management_v1.c, surface.c), the white of SDR can be chosen
+  (color.c), and describing a picture does not leave memory behind.
+- Headless outputs take HDR, for the tests.
+
+diff --git a/backend/headless/output.c b/backend/headless/output.c
+index a4cdb17..71c5f3b 100644
+--- a/backend/headless/output.c
++++ b/backend/headless/output.c
+@@ -11,6 +11,7 @@ static const uint32_t SUPPORTED_OUTPUT_STATE =
+ 	WLR_OUTPUT_STATE_BACKEND_OPTIONAL |
+ 	WLR_OUTPUT_STATE_BUFFER |
+ 	WLR_OUTPUT_STATE_ENABLED |
++	WLR_OUTPUT_STATE_IMAGE_DESCRIPTION | // tw: for its tests of HDR
+ 	WLR_OUTPUT_STATE_MODE;
+ 
+ static size_t last_output_num = 0;
+@@ -137,6 +138,8 @@ struct wlr_output *wlr_headless_add_output(struct wlr_backend *wlr_backend,
+ 	wlr_output_state_finish(&state);
+ 
+ 	output_update_refresh(output, 0);
++	wlr_output->supported_primaries = WLR_COLOR_NAMED_PRIMARIES_BT2020;
++	wlr_output->supported_transfer_functions = WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ;
+ 
+ 	size_t output_num = ++last_output_num;
+ 
+diff --git a/include/render/gles2.h b/include/render/gles2.h
+index 6b852dc..7b885ee 100644
+--- a/include/render/gles2.h
++++ b/include/render/gles2.h
+@@ -56,6 +56,7 @@ struct wlr_gles2_renderer {
+ 		bool EXT_texture_norm16;
+ 		bool EXT_disjoint_timer_query;
+ 	} exts;
++	bool es3; // tw
+ 
+ 	struct {
+ 		PFNGLEGLIMAGETARGETTEXTURE2DOESPROC glEGLImageTargetTexture2DOES;
+diff --git a/include/render/vulkan.h b/include/render/vulkan.h
+index f96619f..6b85190 100644
+--- a/include/render/vulkan.h
++++ b/include/render/vulkan.h
+@@ -4,7 +4,7 @@
+ #include <stdint.h>
+ #include <string.h>
+ #include <stdbool.h>
+-#include <vulkan/vulkan.h>
++#include "render/vulkan_load.h"
+ #include <wlr/render/wlr_renderer.h>
+ #include <wlr/render/wlr_texture.h>
+ #include <wlr/render/color.h>
+diff --git a/include/render/vulkan_load.h b/include/render/vulkan_load.h
+new file mode 100644
+index 0000000..780a96f
+--- /dev/null
++++ b/include/render/vulkan_load.h
+@@ -0,0 +1,103 @@
++/*
++ * tw: the Vulkan loader, opened as the first Vulkan renderer is made, not
++ * linked: a session that never shows HDR loads nothing of Vulkan, and starts
++ * without it.
++ */
++#ifndef RENDER_VULKAN_LOAD_H
++#define RENDER_VULKAN_LOAD_H
++
++#include <stdbool.h>
++#include <vulkan/vulkan.h>
++
++#define VK_LOADED_FUNCTIONS(f) \
++	f(vkAllocateCommandBuffers) \
++	f(vkAllocateDescriptorSets) \
++	f(vkAllocateMemory) \
++	f(vkBeginCommandBuffer) \
++	f(vkBindBufferMemory) \
++	f(vkBindImageMemory) \
++	f(vkBindImageMemory2) \
++	f(vkCmdBeginRenderPass) \
++	f(vkCmdBindDescriptorSets) \
++	f(vkCmdBindPipeline) \
++	f(vkCmdBlitImage) \
++	f(vkCmdClearAttachments) \
++	f(vkCmdCopyBufferToImage) \
++	f(vkCmdCopyImage) \
++	f(vkCmdDraw) \
++	f(vkCmdEndRenderPass) \
++	f(vkCmdNextSubpass) \
++	f(vkCmdPipelineBarrier) \
++	f(vkCmdPushConstants) \
++	f(vkCmdSetScissor) \
++	f(vkCmdSetViewport) \
++	f(vkCreateBuffer) \
++	f(vkCreateCommandPool) \
++	f(vkCreateDescriptorPool) \
++	f(vkCreateDescriptorSetLayout) \
++	f(vkCreateDevice) \
++	f(vkCreateFramebuffer) \
++	f(vkCreateGraphicsPipelines) \
++	f(vkCreateImage) \
++	f(vkCreateImageView) \
++	f(vkCreateInstance) \
++	f(vkCreatePipelineLayout) \
++	f(vkCreateRenderPass) \
++	f(vkCreateSampler) \
++	f(vkCreateSamplerYcbcrConversion) \
++	f(vkCreateSemaphore) \
++	f(vkCreateShaderModule) \
++	f(vkDestroyBuffer) \
++	f(vkDestroyCommandPool) \
++	f(vkDestroyDescriptorPool) \
++	f(vkDestroyDescriptorSetLayout) \
++	f(vkDestroyDevice) \
++	f(vkDestroyFramebuffer) \
++	f(vkDestroyImage) \
++	f(vkDestroyImageView) \
++	f(vkDestroyInstance) \
++	f(vkDestroyPipeline) \
++	f(vkDestroyPipelineLayout) \
++	f(vkDestroyRenderPass) \
++	f(vkDestroySampler) \
++	f(vkDestroySamplerYcbcrConversion) \
++	f(vkDestroySemaphore) \
++	f(vkDestroyShaderModule) \
++	f(vkDeviceWaitIdle) \
++	f(vkEndCommandBuffer) \
++	f(vkEnumerateDeviceExtensionProperties) \
++	f(vkEnumerateInstanceExtensionProperties) \
++	f(vkEnumeratePhysicalDevices) \
++	f(vkFreeDescriptorSets) \
++	f(vkFreeMemory) \
++	f(vkGetBufferMemoryRequirements) \
++	f(vkGetDeviceProcAddr) \
++	f(vkGetDeviceQueue) \
++	f(vkGetImageMemoryRequirements) \
++	f(vkGetImageMemoryRequirements2) \
++	f(vkGetImageSubresourceLayout) \
++	f(vkGetInstanceProcAddr) \
++	f(vkGetPhysicalDeviceExternalSemaphoreProperties) \
++	f(vkGetPhysicalDeviceFeatures2) \
++	f(vkGetPhysicalDeviceFormatProperties) \
++	f(vkGetPhysicalDeviceFormatProperties2) \
++	f(vkGetPhysicalDeviceImageFormatProperties2) \
++	f(vkGetPhysicalDeviceMemoryProperties) \
++	f(vkGetPhysicalDeviceProperties) \
++	f(vkGetPhysicalDeviceProperties2) \
++	f(vkGetPhysicalDeviceQueueFamilyProperties) \
++	f(vkInvalidateMappedMemoryRanges) \
++	f(vkMapMemory) \
++	f(vkQueueSubmit) \
++	f(vkQueueWaitIdle) \
++	f(vkResetCommandBuffer) \
++	f(vkUnmapMemory) \
++	f(vkUpdateDescriptorSets)
++
++#define VK_DECLARE_LOADED(name) extern PFN_##name name;
++VK_LOADED_FUNCTIONS(VK_DECLARE_LOADED)
++#undef VK_DECLARE_LOADED
++
++bool vulkan_load(void);
++
++#endif
+diff --git a/include/wlr/render/color.h b/include/wlr/render/color.h
+index 31d2c85..9ab8775 100644
+--- a/include/wlr/render/color.h
++++ b/include/wlr/render/color.h
+@@ -104,6 +104,13 @@ struct wlr_color_luminances {
+ 	float min, max, reference;
+ };
+ 
++/**
++ * tw: how bright the white of SDR content is on an HDR screen, in cd/m²: what
++ * PQ is taken to have for its reference white, for the screen and for what
++ * clients draw in it alike, so that a PQ client's picture is shown as it is.
++ */
++extern float wlr_color_pq_reference;
++
+ /**
+  * A color transformation formula, which maps a linear color space with
+  * sRGB primaries to an output color space.
+diff --git a/include/wlr/types/wlr_color_management_v1.h b/include/wlr/types/wlr_color_management_v1.h
+index 2fc46d5..c6007b6 100644
+--- a/include/wlr/types/wlr_color_management_v1.h
++++ b/include/wlr/types/wlr_color_management_v1.h
+@@ -14,6 +14,7 @@
+ 
+ #include <wlr/render/color.h>
+ 
++struct wlr_output_image_description;
+ struct wlr_renderer;
+ struct wlr_surface;
+ 
+@@ -94,6 +95,12 @@ void wlr_color_manager_v1_set_surface_preferred_image_description(
+ 	struct wlr_color_manager_v1 *manager, struct wlr_surface *surface,
+ 	const struct wlr_image_description_v1_data *data);
+ 
++/**
++ * tw: fills in what an output's screen can show.
++ */
++void wlr_color_manager_v1_output_target(const struct wlr_output_image_description *image_desc,
++	struct wlr_image_description_v1_data *data);
++
+ /**
+  * Convert a protocol transfer function to enum wlr_color_transfer_function.
+  * Aborts if there is no matching wlroots entry.
+diff --git a/include/wlr/types/wlr_linux_dmabuf_v1.h b/include/wlr/types/wlr_linux_dmabuf_v1.h
+index 2193f91..8a98e35 100644
+--- a/include/wlr/types/wlr_linux_dmabuf_v1.h
++++ b/include/wlr/types/wlr_linux_dmabuf_v1.h
+@@ -86,6 +86,14 @@ struct wlr_linux_dmabuf_v1 *wlr_linux_dmabuf_v1_create(struct wl_display *displa
+ struct wlr_linux_dmabuf_v1 *wlr_linux_dmabuf_v1_create_with_renderer(struct wl_display *display,
+ 	uint32_t version, struct wlr_renderer *renderer);
+ 
++/**
++ * tw: another renderer draws from here on. New clients are told what it can
++ * read, and each surface that asked is told again, so that its client makes
++ * its next buffers to match.
++ */
++bool wlr_linux_dmabuf_v1_set_renderer(struct wlr_linux_dmabuf_v1 *linux_dmabuf,
++	struct wlr_renderer *renderer);
++
+ /**
+  * Set the dmabuf import check callback
+  *
+diff --git a/include/wlr/types/wlr_scene.h b/include/wlr/types/wlr_scene.h
+index 6c627b1..d072300 100644
+--- a/include/wlr/types/wlr_scene.h
++++ b/include/wlr/types/wlr_scene.h
+@@ -449,6 +449,13 @@ struct wlr_scene_surface *wlr_scene_surface_try_from_buffer(
+ void wlr_scene_surface_send_frame_done(struct wlr_scene_surface *scene_surface,
+ 	const struct timespec *when);
+ 
++/**
++ * tw: tells the client which colors the outputs its surface is on prefer.
++ * Done by itself as the surface moves to other outputs, but not when an
++ * output it stays on starts or stops showing HDR.
++ */
++void wlr_scene_surface_update_preferred_image_description(struct wlr_scene_surface *surface);
++
+ /**
+  * Add a node displaying a solid-colored rectangle to the scene-graph.
+  *
+diff --git a/render/color.c b/render/color.c
+index e89fab2..f73c701 100644
+--- a/render/color.c
++++ b/render/color.c
+@@ -21,6 +21,9 @@ static const struct wlr_color_primaries COLOR_PRIMARIES_BT2020 = { // code point
+ 	.white = { 0.3127, 0.3290 },
+ };
+ 
++// tw: BT.2408's, until the compositor chooses.
++float wlr_color_pq_reference = 203;
++
+ void wlr_color_transform_init(struct wlr_color_transform *tr, enum wlr_color_transform_type type) {
+ 	*tr = (struct wlr_color_transform){
+ 		.type = type,
+@@ -412,7 +415,7 @@ void wlr_color_transfer_function_get_default_luminance(enum wlr_color_transfer_f
+ 		*lum = (struct wlr_color_luminances){
+ 			.min = 0.005,
+ 			.max = 10000,
+-			.reference = 203,
++			.reference = wlr_color_pq_reference,
+ 		};
+ 		break;
+ 	case WLR_COLOR_TRANSFER_FUNCTION_BT1886:
+diff --git a/render/gles2/renderer.c b/render/gles2/renderer.c
+index e362dae..c521837 100644
+--- a/render/gles2/renderer.c
++++ b/render/gles2/renderer.c
+@@ -562,6 +562,14 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
+ 
+ 	renderer->exts.EXT_texture_type_2_10_10_10_REV =
+ 		check_gl_ext(exts_str, "GL_EXT_texture_type_2_10_10_10_REV");
++	// tw: OpenGL ES 3 has ten-bit textures of its own, and NVIDIA's driver
++	// does not name the extension beside them. Programs then have a wl_shm
++	// buffer to copy an HDR screen into, from whichever renderer draws it.
++	const char *version = (const char *)glGetString(GL_VERSION);
++	renderer->es3 = version != NULL && strncmp(version, "OpenGL ES 3", 11) == 0;
++	if (renderer->es3) {
++		renderer->exts.EXT_texture_type_2_10_10_10_REV = true;
++	}
+ 
+ 	renderer->exts.OES_texture_half_float_linear =
+ 		check_gl_ext(exts_str, "GL_OES_texture_half_float_linear");
+diff --git a/render/gles2/texture.c b/render/gles2/texture.c
+index 9a967eb..71b1053 100644
+--- a/render/gles2/texture.c
++++ b/render/gles2/texture.c
+@@ -331,6 +331,9 @@ static struct wlr_texture *gles2_texture_from_pixels(
+ 	if (!internal_format) {
+ 		internal_format = fmt->gl_format;
+ 	}
++	if (fmt->gl_type == GL_UNSIGNED_INT_2_10_10_10_REV_EXT && renderer->es3) {
++		internal_format = GL_RGB10_A2_EXT; // tw: the only name ES 3 has for it
++	}
+ 
+ 	struct wlr_egl_context prev_ctx;
+ 	wlr_egl_make_current(renderer->egl, &prev_ctx);
+diff --git a/render/vulkan/load.c b/render/vulkan/load.c
+new file mode 100644
+index 0000000..d2ef4f1
+--- /dev/null
++++ b/render/vulkan/load.c
+@@ -0,0 +1,45 @@
++#include <dlfcn.h>
++#include <stddef.h>
++#include <stdlib.h>
++#include <wlr/util/log.h>
++#include "render/vulkan_load.h"
++
++#define VK_DEFINE_LOADED(name) PFN_##name name;
++VK_LOADED_FUNCTIONS(VK_DEFINE_LOADED)
++
++static const struct {
++	const char *name;
++	void *function; // where its address goes
++} functions[] = {
++#define VK_NAME_LOADED(name) { #name, &name },
++	VK_LOADED_FUNCTIONS(VK_NAME_LOADED)
++};
++
++bool vulkan_load(void) {
++	static void *library;
++	if (library != NULL) {
++		return true;
++	}
++	// The driver stays loaded too. With the last instance the loader would
++	// unload it, and NVIDIA's takes the EGL displays of the process along as it
++	// goes, which GLES2 renderers draw with (seen with 620.85.02). The loader
++	// reads this as it is opened; what tw starts is not to find it.
++	setenv("VK_LOADER_DISABLE_DYNAMIC_LIBRARY_UNLOADING", "1", true);
++	library = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
++	unsetenv("VK_LOADER_DISABLE_DYNAMIC_LIBRARY_UNLOADING");
++	if (library == NULL) {
++		wlr_log(WLR_ERROR, "Failed to load Vulkan: %s", dlerror());
++		return false;
++	}
++	for (size_t i = 0; i < sizeof(functions) / sizeof(functions[0]); i++) {
++		void **function = functions[i].function;
++		*function = dlsym(library, functions[i].name);
++		if (*function == NULL) {
++			wlr_log(WLR_ERROR, "The Vulkan loader has no %s", functions[i].name);
++			dlclose(library);
++			library = NULL;
++			return false;
++		}
++	}
++	return true;
++}
+diff --git a/render/vulkan/meson.build b/render/vulkan/meson.build
+index 36a822f..3261235 100644
+--- a/render/vulkan/meson.build
++++ b/render/vulkan/meson.build
+@@ -37,6 +37,7 @@ glslang_version_info = run_command(glslang, '--version', check: true).stdout()
+ glslang_version = glslang_version_info.split('\n')[0].split(':')[-1]
+ 
+ wlr_files += files(
++	'load.c', # tw: opens the loader instead of linking it
+ 	'pass.c',
+ 	'renderer.c',
+ 	'texture.c',
+@@ -45,7 +46,8 @@ wlr_files += files(
+ 	'pixel_format.c',
+ )
+ 
+-wlr_deps += dep_vulkan
++wlr_deps += dep_vulkan.partial_dependency(compile_args: true, includes: true)
++add_project_arguments('-DVK_NO_PROTOTYPES', language: 'c')
+ features += { 'vulkan-renderer': true }
+ 
+ subdir('shaders')
+diff --git a/render/vulkan/pass.c b/render/vulkan/pass.c
+index 503e37c..12e06b5 100644
+--- a/render/vulkan/pass.c
++++ b/render/vulkan/pass.c
+@@ -958,7 +958,10 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
+ 
+ 	pixman_region32_fini(&clip);
+ 
+-	if (texture->dmabuf_imported || (options != NULL && options->wait_timeline != NULL)) {
++	// tw: only a client's own buffer has to be waited for. A window's picture
++	// copied from another renderer still comes with the wait of the buffer it
++	// was made from, and has no buffer to signal.
++	if (texture->dmabuf_imported) {
+ 		struct wlr_vk_render_pass_texture *pass_texture =
+ 			wl_array_add(&pass->textures, sizeof(*pass_texture));
+ 		if (pass_texture == NULL) {
+diff --git a/render/vulkan/pixel_format.c b/render/vulkan/pixel_format.c
+index 9b17d07..d9efd30 100644
+--- a/render/vulkan/pixel_format.c
++++ b/render/vulkan/pixel_format.c
+@@ -1,7 +1,7 @@
+ #include <drm_fourcc.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+-#include <vulkan/vulkan.h>
++#include "render/vulkan_load.h"
+ #include <wlr/util/log.h>
+ #include <xf86drm.h>
+ #include "render/pixel_format.h"
+diff --git a/render/vulkan/renderer.c b/render/vulkan/renderer.c
+index da17a47..3af0f72 100644
+--- a/render/vulkan/renderer.c
++++ b/render/vulkan/renderer.c
+@@ -7,7 +7,7 @@
+ #include <sys/types.h>
+ #include <unistd.h>
+ #include <drm_fourcc.h>
+-#include <vulkan/vulkan.h>
++#include "render/vulkan_load.h"
+ #include <wlr/render/color.h>
+ #include <wlr/render/interface.h>
+ #include <wlr/types/wlr_drm.h>
+diff --git a/render/vulkan/util.c b/render/vulkan/util.c
+index 73a1407..00e2339 100644
+--- a/render/vulkan/util.c
++++ b/render/vulkan/util.c
+@@ -1,4 +1,4 @@
+-#include <vulkan/vulkan.h>
++#include "render/vulkan_load.h"
+ #include <wlr/util/log.h>
+ #include "render/vulkan.h"
+ 
+diff --git a/render/vulkan/vulkan.c b/render/vulkan/vulkan.c
+index 0c0445d..ef5cda6 100644
+--- a/render/vulkan/vulkan.c
++++ b/render/vulkan/vulkan.c
+@@ -10,7 +10,7 @@
+ #include <sys/types.h>
+ #include <unistd.h>
+ #include <xf86drm.h>
+-#include <vulkan/vulkan.h>
++#include "render/vulkan_load.h"
+ #include <wlr/util/log.h>
+ #include <wlr/version.h>
+ #include <wlr/config.h>
+@@ -81,6 +81,9 @@ static VKAPI_ATTR VkBool32 debug_callback(VkDebugUtilsMessageSeverityFlagBitsEXT
+ }
+ 
+ struct wlr_vk_instance *vulkan_instance_create(bool debug) {
++	if (!vulkan_load()) {
++		return NULL;
++	}
+ 	// we require vulkan 1.1
+ 	PFN_vkEnumerateInstanceVersion pfEnumInstanceVersion =
+ 		(PFN_vkEnumerateInstanceVersion)
+diff --git a/types/scene/surface.c b/types/scene/surface.c
+index 89c54a9..7fc8af3 100644
+--- a/types/scene/surface.c
++++ b/types/scene/surface.c
+@@ -69,6 +69,7 @@ static void get_surface_preferred_image_description(struct wlr_surface *surface,
+ 		.primaries = WLR_COLOR_NAMED_PRIMARIES_SRGB,
+ 	};
+ 
++	const struct wlr_output_image_description *target = NULL; // tw
+ 	struct wlr_surface_output *surface_output;
+ 	wl_list_for_each(surface_output, &surface->current_outputs, link) {
+ 		const struct wlr_output_image_description *img_desc =
+@@ -78,6 +79,7 @@ static void get_surface_preferred_image_description(struct wlr_surface *surface,
+ 		}
+ 		if (get_tf_preference(preferred.transfer_function) < get_tf_preference(img_desc->transfer_function)) {
+ 			preferred.transfer_function = img_desc->transfer_function;
++			target = img_desc;
+ 		}
+ 		if (get_primaries_preference(preferred.primaries) < get_primaries_preference(img_desc->primaries)) {
+ 			preferred.primaries = img_desc->primaries;
+@@ -88,6 +90,19 @@ static void get_surface_preferred_image_description(struct wlr_surface *surface,
+ 		.tf_named = wlr_color_manager_v1_transfer_function_from_wlr(preferred.transfer_function),
+ 		.primaries_named = wlr_color_manager_v1_primaries_from_wlr(preferred.primaries),
+ 	};
++	if (target != NULL) {
++		wlr_color_manager_v1_output_target(target, out);
++	}
++}
++
++void wlr_scene_surface_update_preferred_image_description(struct wlr_scene_surface *surface) {
++	struct wlr_scene *scene = scene_node_get_root(&surface->buffer->node);
++	if (scene->color_manager_v1 != NULL) {
++		struct wlr_image_description_v1_data img_desc = {0};
++		get_surface_preferred_image_description(surface->surface, &img_desc);
++		wlr_color_manager_v1_set_surface_preferred_image_description(scene->color_manager_v1,
++			surface->surface, &img_desc);
++	}
+ }
+ 
+ static void handle_scene_buffer_outputs_update(
+@@ -147,12 +162,7 @@ static void handle_scene_buffer_outputs_update(
+ 	wlr_fractional_scale_v1_notify_scale(surface->surface, scale);
+ 	wlr_surface_set_preferred_buffer_scale(surface->surface, ceil(scale));
+ 
+-	if (scene->color_manager_v1 != NULL) {
+-		struct wlr_image_description_v1_data img_desc = {0};
+-		get_surface_preferred_image_description(surface->surface, &img_desc);
+-		wlr_color_manager_v1_set_surface_preferred_image_description(scene->color_manager_v1,
+-			surface->surface, &img_desc);
+-	}
++	wlr_scene_surface_update_preferred_image_description(surface);
+ }
+ 
+ static void handle_scene_buffer_output_sample(
+diff --git a/types/scene/wlr_scene.c b/types/scene/wlr_scene.c
+index 7bc8b76..20ac6c0 100644
+--- a/types/scene/wlr_scene.c
++++ b/types/scene/wlr_scene.c
+@@ -147,6 +147,7 @@ void wlr_scene_node_destroy(struct wlr_scene_node *node) {
+ 			wl_list_remove(&scene->linux_dmabuf_v1_destroy.link);
+ 			wl_list_remove(&scene->gamma_control_manager_v1_destroy.link);
+ 			wl_list_remove(&scene->gamma_control_manager_v1_set_gamma.link);
++			wl_list_remove(&scene->color_manager_v1_destroy.link); // tw
+ 		} else {
+ 			assert(node->parent);
+ 		}
+@@ -184,6 +185,7 @@ struct wlr_scene *wlr_scene_create(void) {
+ 	wl_list_init(&scene->linux_dmabuf_v1_destroy.link);
+ 	wl_list_init(&scene->gamma_control_manager_v1_destroy.link);
+ 	wl_list_init(&scene->gamma_control_manager_v1_set_gamma.link);
++	wl_list_init(&scene->color_manager_v1_destroy.link); // tw
+ 
+ 	scene->restack_xwayland_surfaces = true;
+ 
+diff --git a/types/wlr_color_management_v1.c b/types/wlr_color_management_v1.c
+index aa924e3..86270d2 100644
+--- a/types/wlr_color_management_v1.c
++++ b/types/wlr_color_management_v1.c
+@@ -159,8 +159,14 @@ static void image_desc_handle_get_information(struct wl_client *client,
+ 	wp_image_description_info_v1_send_luminances(resource,
+ 		round(luminances.min * 10000), round(luminances.max),
+ 		round(luminances.reference));
+-	// TODO: send mastering display primaries and luminances here when we add
+-	// support for features.set_mastering_display_primaries
++	// tw: an output's description says what its screen can show.
++	if (image_desc->data.has_mastering_display_primaries) {
++		primaries = image_desc->data.mastering_display_primaries;
++	}
++	if (image_desc->data.has_mastering_luminance) {
++		luminances.min = image_desc->data.mastering_luminance.min;
++		luminances.max = image_desc->data.mastering_luminance.max;
++	}
+ 	wp_image_description_info_v1_send_target_primaries(resource,
+ 		encode_cie1931_coord(primaries.red.x), encode_cie1931_coord(primaries.red.y),
+ 		encode_cie1931_coord(primaries.green.x), encode_cie1931_coord(primaries.green.y),
+@@ -168,7 +174,12 @@ static void image_desc_handle_get_information(struct wl_client *client,
+ 		encode_cie1931_coord(primaries.white.x), encode_cie1931_coord(primaries.white.y));
+ 	wp_image_description_info_v1_send_target_luminance(resource,
+ 		round(luminances.min * 10000), round(luminances.max));
+-	// TODO: send target_max_cll and target_max_fall
++	if (image_desc->data.max_cll != 0) {
++		wp_image_description_info_v1_send_target_max_cll(resource, image_desc->data.max_cll);
++	}
++	if (image_desc->data.max_fall != 0) {
++		wp_image_description_info_v1_send_target_max_fall(resource, image_desc->data.max_fall);
++	}
+ 	wp_image_description_info_v1_send_done(resource);
+ 	wl_resource_destroy(resource);
+ }
+@@ -251,6 +262,29 @@ static struct wlr_color_management_output_v1 *cm_output_from_resource(struct wl_
+ 	return wl_resource_get_user_data(resource);
+ }
+ 
++void wlr_color_manager_v1_output_target(const struct wlr_output_image_description *image_desc,
++		struct wlr_image_description_v1_data *data) {
++	const struct wlr_color_primaries *primaries = &image_desc->mastering_display_primaries;
++	if (primaries->white.y > 0) {
++		data->has_mastering_display_primaries = true;
++		data->mastering_display_primaries = *primaries;
++	}
++	if (image_desc->mastering_luminance.max > 0) {
++		data->has_mastering_luminance = true;
++		data->mastering_luminance.min = image_desc->mastering_luminance.min;
++		data->mastering_luminance.max = image_desc->mastering_luminance.max;
++	}
++	data->max_cll = image_desc->max_cll;
++	data->max_fall = image_desc->max_fall;
++}
++
++static void output_image_desc_to_data(const struct wlr_output_image_description *image_desc,
++		struct wlr_image_description_v1_data *data) {
++	data->tf_named = wlr_color_manager_v1_transfer_function_from_wlr(image_desc->transfer_function);
++	data->primaries_named = wlr_color_manager_v1_primaries_from_wlr(image_desc->primaries);
++	wlr_color_manager_v1_output_target(image_desc, data);
++}
++
+ static void cm_output_handle_get_image_description(struct wl_client *client,
+ 		struct wl_resource *cm_output_resource, uint32_t id) {
+ 	struct wlr_color_management_output_v1 *cm_output = cm_output_from_resource(cm_output_resource);
+@@ -267,8 +301,7 @@ static void cm_output_handle_get_image_description(struct wl_client *client,
+ 	};
+ 	const struct wlr_output_image_description *image_desc = cm_output->output->image_description;
+ 	if (image_desc != NULL) {
+-		data.tf_named = wlr_color_manager_v1_transfer_function_from_wlr(image_desc->transfer_function);
+-		data.primaries_named = wlr_color_manager_v1_primaries_from_wlr(image_desc->primaries);
++		output_image_desc_to_data(image_desc, &data);
+ 	}
+ 	image_desc_create_ready(cm_output->manager, cm_output_resource, id, &data, true);
+ }
+@@ -529,6 +562,9 @@ static void image_desc_creator_params_handle_create(struct wl_client *client,
+ 	// primary color volume
+ 
+ 	image_desc_create_ready(params->manager, params_resource, id, &params->data, false);
++	// tw: this request destroys the object; kept, each description a client
++	// made would leave one behind until it exits.
++	wl_resource_destroy(params_resource);
+ }
+ 
+ static void image_desc_creator_params_handle_set_tf_named(struct wl_client *client,
+@@ -833,6 +869,18 @@ static void manager_handle_get_surface_feedback(struct wl_client *client,
+ 		.primaries_named = WP_COLOR_MANAGER_V1_PRIMARIES_SRGB,
+ 	};
+ 
++	// tw: a surface that is shown already hears of its outputs only when they
++	// change, so what they prefer has to be known from the start.
++	struct wlr_surface_output *surface_output;
++	wl_list_for_each(surface_output, &surface->current_outputs, link) {
++		const struct wlr_output_image_description *image_desc =
++			surface_output->output->image_description;
++		if (image_desc != NULL) {
++			output_image_desc_to_data(image_desc, &surface_feedback->data);
++			break;
++		}
++	}
++
+ 	surface_feedback->surface_destroy.notify = surface_feedback_handle_surface_destroy;
+ 	wl_signal_add(&surface->events.destroy, &surface_feedback->surface_destroy);
+ 
+diff --git a/types/wlr_linux_dmabuf_v1.c b/types/wlr_linux_dmabuf_v1.c
+index 3165e88..3f270fe 100644
+--- a/types/wlr_linux_dmabuf_v1.c
++++ b/types/wlr_linux_dmabuf_v1.c
+@@ -991,6 +991,27 @@ error_linux_dmabuf:
+ 	return NULL;
+ }
+ 
++bool wlr_linux_dmabuf_v1_set_renderer(struct wlr_linux_dmabuf_v1 *linux_dmabuf,
++		struct wlr_renderer *renderer) {
++	const struct wlr_linux_dmabuf_feedback_v1_init_options options = {
++		.main_renderer = renderer,
++	};
++	struct wlr_linux_dmabuf_feedback_v1 feedback = {0};
++	if (!wlr_linux_dmabuf_feedback_v1_init_with_options(&feedback, &options)) {
++		return false;
++	}
++	bool ok = set_default_feedback(linux_dmabuf, &feedback);
++	wlr_linux_dmabuf_feedback_v1_finish(&feedback);
++	if (!ok) {
++		return false;
++	}
++	struct wlr_linux_dmabuf_v1_surface *surface;
++	wl_list_for_each(surface, &linux_dmabuf->surfaces, link) {
++		wlr_linux_dmabuf_v1_set_surface_feedback(linux_dmabuf, surface->surface, NULL);
++	}
++	return true;
++}
++
+ struct wlr_linux_dmabuf_v1 *wlr_linux_dmabuf_v1_create_with_renderer(struct wl_display *display,
+ 		uint32_t version, struct wlr_renderer *renderer) {
+ 	const struct wlr_linux_dmabuf_feedback_v1_init_options options = {

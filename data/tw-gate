@@ -33,9 +33,9 @@ self=$libexec/tw-gate
 work=
 
 # Not seen by asking what tw's programs link, and needed to build it again.
-build_packages='gcc glibc binutils meson ninja pkgconf python wayland wayland-protocols linux-api-headers'
+build_packages='gcc glibc binutils meson ninja pkgconf python wayland wayland-protocols linux-api-headers vulkan-headers glslang'
 # Loaded or read as tw runs, or by its tests.
-other_packages='mesa libglvnd libdrm egl-gbm egl-wayland egl-wayland2 nvidia-utils libinput xkeyboard-config hwdata fontconfig noto-fonts pam pambase dbus librsvg ffmpeg pipewire libpipewire wireplumber libwireplumber gawk'
+other_packages='mesa libglvnd libdrm egl-gbm egl-wayland egl-wayland2 nvidia-utils vulkan-icd-loader libinput xkeyboard-config hwdata fontconfig noto-fonts pam pambase dbus librsvg ffmpeg pipewire libpipewire wireplumber libwireplumber gawk'
 
 say() { echo "tw: $*"; }
 cleanup() { [ -z "$work" ] || rm -rf "$work"; }

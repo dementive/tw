@@ -1,4 +1,5 @@
 #include <EGL/egl.h>
+#include <drm_fourcc.h>
 #include <GLES2/gl2.h>
 #include <malloc.h>
 #include <stdlib.h>
@@ -8,11 +9,13 @@
 #include <wlr/render/allocator.h>
 #include <wlr/render/egl.h>
 #include <wlr/render/gles2.h>
+#include <wlr/render/vulkan.h>
 #include <wlr/render/wlr_renderer.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_content_type_v1.h>
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
+#include <wlr/types/wlr_linux_dmabuf_v1.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_output_management_v1.h>
@@ -83,7 +86,7 @@ static bool rule_for(const struct tw_output_rule *rule, const struct wlr_output 
 /* What machines.h says about this output: the machine's entry for it, else
  * the monitor's, else scale 1 at AUTO. */
 static const struct tw_output_rule *output_rule(struct tw_output *output) {
-	static const struct tw_output_rule other = {NULL, 1.0f, TW_AUTO, TW_AUTO};
+	static const struct tw_output_rule other = {NULL, 1.0f, TW_AUTO, TW_AUTO, false};
 	const struct tw_output_rule *rules = output->server->machine->outputs;
 	for (size_t i = 0; i < TW_MACHINE_OUTPUTS && rules[i].name != NULL; i++) {
 		if (rule_for(&rules[i], output->wlr_output)) {
@@ -168,6 +171,10 @@ static bool output_try(struct tw_output *output, bool on,
 	if (mode != NULL) {
 		wlr_output_state_set_mode(&state, mode);
 	}
+	if (on && !output->hdr && wlr_output->image_description != NULL) {
+		wlr_output_state_set_image_description(&state, NULL);
+		wlr_output_state_set_render_format(&state, DRM_FORMAT_XRGB8888);
+	}
 	bool done = test ? wlr_output_test_state(wlr_output, &state) :
 		wlr_output_commit_state(wlr_output, &state);
 	wlr_output_state_finish(&state);
@@ -206,6 +213,16 @@ bool output_set_power(struct tw_output *output, bool on) {
 				done = output_try(output, on, mode, false);
 			}
 		}
+	}
+	if (!done && on && wlr_output->image_description != NULL && output->hdr) {
+		/* HDR asks more of the cable: without it, then. */
+		output->hdr = false;
+		return output_set_power(output, on);
+	}
+	if (done && (output->hdr || output->server->hdr)) {
+		/* It may have been asked for HDR while off, or have been the last
+		 * that shows it. */
+		hdr_schedule(output->server);
 	}
 	if (done && !on) {
 		/* A screen that is off needs no curtain drawn on it. */
@@ -472,6 +489,9 @@ static void handle_destroy(struct wl_listener *listener, void *data) {
 	/* The output layout raises its change event next, which arranges. */
 	strip_output_leave(output);
 	output_free(output);
+	if (server->hdr) {
+		hdr_schedule(server); /* it may have been the last that needs Vulkan */
+	}
 	/* The last monitor of a docked laptop with its lid closed: the
 	 * laptop's own screen comes back. */
 	outputs_lid(server, server->lid.closed);
@@ -645,6 +665,7 @@ static void handle_new_output(struct wl_listener *listener, void *data) {
 	output->destroy.notify = handle_destroy;
 	wl_signal_add(&wlr_output->events.destroy, &output->destroy);
 	wl_list_insert(server->outputs.prev, &output->link);
+	output->hdr = output_rule(output)->hdr;
 
 	/* The laptop's own screen behind a closed lid waits for outputs_lid()
 	 * to say whether it is wanted; any other output may be what takes it
@@ -720,13 +741,6 @@ static void surfaces_redraw(struct wlr_scene_node *node, struct wlr_surface **la
 }
 
 /*
- * The GPU was reset (a driver hang, a bad wake-up), and the renderer and all
- * it made are gone. A new renderer takes over, or every screen would stay
- * black until tw was started again. The scene drops the textures of the old
- * one by itself; clients' buffers are imported again when they are next
- * committed, which surfaces_redraw() asks for.
- */
-/*
  * wlroots compiles its few shaders when it creates the renderer and never
  * again, but Mesa keeps its GLSL compiler's library of built-in functions
  * for as long as the process lives: 5.7 MB of tw's own memory. Releasing the
@@ -747,24 +761,25 @@ void renderer_release_compiler(struct wlr_renderer *renderer) {
 	malloc_trim(0);
 }
 
-static void renderer_replace(void *data) {
-	struct tw_server *server = data;
-	server->renderer_restart = NULL;
-	struct wlr_renderer *renderer = wlr_renderer_autocreate(server->backend);
-	struct wlr_allocator *allocator = renderer != NULL ?
-		wlr_allocator_autocreate(server->backend, renderer) : NULL;
-	if (allocator == NULL) {
-		wlr_log(WLR_ERROR, "could not start the renderer again; restart tw");
-		wlr_renderer_destroy(renderer);
-		return;
-	}
-	renderer_release_compiler(renderer);
+/* Puts the new pair in the place of the old one, everywhere. `alive`: the old
+ * one still works, and what it drew can be taken over from it. */
+static void renderer_install(struct tw_server *server, struct wlr_renderer *renderer,
+		struct wlr_allocator *allocator, bool alive) {
 	struct wlr_renderer *old_renderer = server->renderer;
 	struct wlr_allocator *old_allocator = server->allocator;
 	server->renderer = renderer;
 	server->allocator = allocator;
+	wl_list_remove(&server->renderer_lost.link);
 	wl_signal_add(&renderer->events.lost, &server->renderer_lost);
 	wlr_compositor_set_renderer(server->compositor, renderer);
+	bool carried = alive && textures_carry(server, renderer);
+	/* Another kind of renderer reads other formats: NVIDIA's compressed ones
+	 * are GLES2's alone. A program not told would go on drawing into buffers
+	 * this one cannot show. */
+	if (alive && server->linux_dmabuf != NULL &&
+			!wlr_linux_dmabuf_v1_set_renderer(server->linux_dmabuf, renderer)) {
+		wlr_log(WLR_ERROR, "programs were not told of the new renderer's formats");
+	}
 	/* Window capture draws with the renderer it was made with. */
 	windows_capture_stop(server);
 	bool all = true;
@@ -792,8 +807,79 @@ static void renderer_replace(void *data) {
 	 * uploads it again only when it changes or an output joins the layout:
 	 * joining them all anew puts it back. */
 	wlr_cursor_attach_output_layout(server->cursor, server->output_layout);
-	struct wlr_surface *last = NULL;
-	surfaces_redraw(&server->scene->tree.node, &last);
+	if (!carried) {
+		struct wlr_surface *last = NULL;
+		surfaces_redraw(&server->scene->tree.node, &last);
+	}
+}
+
+/* The renderer HDR needs, or the usual one, and an allocator for it. */
+static struct wlr_renderer *renderer_make(struct tw_server *server, bool vulkan,
+		struct wlr_allocator **allocator) {
+	struct wlr_renderer *renderer = NULL;
+	int drm_fd = wlr_renderer_get_drm_fd(server->renderer);
+	if (!vulkan) {
+		renderer = wlr_renderer_autocreate(server->backend);
+	} else if (drm_fd >= 0) { /* else it draws without a GPU */
+		renderer = wlr_vk_renderer_create_with_drm_fd(drm_fd);
+	}
+	*allocator = renderer != NULL ? wlr_allocator_autocreate(server->backend, renderer) : NULL;
+	if (*allocator == NULL) {
+		wlr_renderer_destroy(renderer);
+		return NULL;
+	}
+	renderer_release_compiler(renderer);
+	return renderer;
+}
+
+bool renderer_change(struct tw_server *server, bool vulkan) {
+	struct wlr_allocator *allocator;
+	struct wlr_renderer *renderer = renderer_make(server, vulkan, &allocator);
+	/* The outputs and clients hold sync points made for the old one: what
+	 * could wait for them must go on being able to. */
+	if (renderer != NULL && server->renderer->features.timeline &&
+			!renderer->features.timeline) {
+		wlr_allocator_destroy(allocator);
+		wlr_renderer_destroy(renderer);
+		renderer = NULL;
+	}
+	if (renderer == NULL) {
+		wlr_log(WLR_ERROR, "could not start the %s renderer", vulkan ? "Vulkan" : "usual");
+		return false;
+	}
+	renderer_install(server, renderer, allocator, true);
+	malloc_trim(0); /* the old one leaves megabytes of the heap free */
+	wlr_log(WLR_INFO, "drawing with %s", vulkan ? "Vulkan" : "the usual renderer again");
+	return true;
+}
+
+/*
+ * The GPU was reset (a driver hang, a bad wake-up), and the renderer and all
+ * it made are gone. A new renderer takes over, or every screen would stay
+ * black until tw was started again. The scene drops the textures of the old
+ * one by itself; clients' buffers are imported again when they are next
+ * committed, which surfaces_redraw() asks for.
+ */
+static void renderer_replace(void *data) {
+	struct tw_server *server = data;
+	server->renderer_restart = NULL;
+	struct wlr_allocator *allocator;
+	struct wlr_renderer *renderer = renderer_make(server, server->hdr, &allocator);
+	if (renderer == NULL && server->hdr) {
+		/* Better without HDR than without a picture. */
+		server->hdr = false;
+		struct tw_output *output;
+		wl_list_for_each(output, &server->outputs, link) {
+			output->hdr = false;
+		}
+		hdr_schedule(server);
+		renderer = renderer_make(server, false, &allocator);
+	}
+	if (renderer == NULL) {
+		wlr_log(WLR_ERROR, "could not start the renderer again; restart tw");
+		return;
+	}
+	renderer_install(server, renderer, allocator, false);
 }
 
 /*

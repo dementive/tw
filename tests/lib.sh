@@ -174,3 +174,32 @@ stop_tw() {
 		fail "sanitizer report"
 	fi
 }
+
+skip() {
+	echo "skipped: $*"
+	exit 77
+}
+
+# gpu_find: $node becomes a graphics card tw can draw with; without one the
+# test is skipped.
+gpu_find() {
+	node=
+	for candidate in /dev/dri/renderD*; do
+		[ -r "$candidate" ] && [ -w "$candidate" ] || continue
+		driver=$(basename "$(readlink -f "/sys/class/drm/${candidate##*/}/device/driver" 2>/dev/null)")
+		if [ "$driver" = nvidia ]; then
+			# Its libraries and its kernel module must be of one version, which
+			# they are not between an update and the reboot after it.
+			module=$(sed -n '1s/.*  *\([0-9][0-9]*\.[0-9][0-9.]*\) .*/\1/p' /proc/driver/nvidia/version 2>/dev/null)
+			set -- /usr/lib/libEGL_nvidia.so.*.*
+			[ -n "$module" ] && [ -e "/usr/lib/libEGL_nvidia.so.$module" ] || {
+				echo "the NVIDIA libraries (${1##*.so.}) are not of the module's version ($module)"
+				continue
+			}
+		fi
+		node=$candidate
+		break
+	done
+	[ -n "$node" ] || skip "no graphics card to draw with"
+	export WLR_RENDER_DRM_DEVICE="$node"
+}

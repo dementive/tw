@@ -67,6 +67,7 @@ keys do the same.
 | Mod+, / Mod+. | pull the window on the right into this column / put this window into a column of its own |
 | Mod+Alt+L | lock |
 | Mod+Shift+P | screen off until the next input |
+| Mod+Shift+H | HDR on or off on the focused monitor, where it has it |
 | Print / Ctrl+Print | screenshot of the screen / of the focused window, saved in the pictures folder and copied |
 | Shift+Print | the same of what you choose while the screen stands still: drag for a part, click for a window, Enter for the whole screen, Escape or a right click for none |
 | Mod+Shift+E | quit |

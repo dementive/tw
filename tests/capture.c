@@ -14,6 +14,9 @@
  *                            records the screen of that name: the same
  *                            lines, with the colour of the pixel at x,y
  *
+ * A screen in HDR has ten bits a colour: "frame <w>x<h> deep <r>,<g>,<b>",
+ * each of 1023.
+ *
  * Each runs until it is killed.
  */
 #define _GNU_SOURCE
@@ -78,6 +81,8 @@ static int format_bytes(uint32_t shm_format) {
 	case WL_SHM_FORMAT_ARGB8888:
 	case WL_SHM_FORMAT_XBGR8888:
 	case WL_SHM_FORMAT_ABGR8888:
+	case WL_SHM_FORMAT_XRGB2101010:
+	case WL_SHM_FORMAT_XBGR2101010:
 		return 4;
 	case WL_SHM_FORMAT_RGB888:
 	case WL_SHM_FORMAT_BGR888:
@@ -105,6 +110,16 @@ static void frame_ready(void *data, struct ext_image_copy_capture_frame_v1 *fram
 	int y = probe_y >= 0 && probe_y < height ? probe_y : height / 2;
 	const uint8_t *at = (const uint8_t *)pixels +
 		((size_t)y * (size_t)width + (size_t)x) * (size_t)bytes;
+	if (format == WL_SHM_FORMAT_XRGB2101010 || format == WL_SHM_FORMAT_XBGR2101010) {
+		uint32_t deep;
+		memcpy(&deep, at, sizeof(deep));
+		unsigned high = deep >> 20 & 1023, low = deep & 1023;
+		bool red_high = format == WL_SHM_FORMAT_XRGB2101010;
+		say("frame %dx%d deep %u,%u,%u", width, height, red_high ? high : low,
+			deep >> 10 & 1023, red_high ? low : high);
+		capture_frame();
+		return;
+	}
 	/* In memory: blue first for the RGB formats, red first for the BGR. */
 	bool red_first = format == WL_SHM_FORMAT_XBGR8888 || format == WL_SHM_FORMAT_ABGR8888 ||
 		format == WL_SHM_FORMAT_BGR888;

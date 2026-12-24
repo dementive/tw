@@ -551,6 +551,7 @@ int main(int argc, char *argv[]) {
 	wlr_ext_data_control_manager_v1_create(server.display, 1);
 
 	output_init(&server);
+	hdr_init(&server);
 	/* Logical output geometry, which screenshot tools and some toolkits use. */
 	wlr_xdg_output_manager_v1_create(server.display, server.output_layout);
 	layer_init(&server);
@@ -609,6 +610,7 @@ teardown:
 	window_finish(&server);
 	layer_finish(&server);
 	strip_finish(&server);
+	hdr_finish(&server);
 	output_finish(&server);
 	wlr_scene_node_destroy(&server.scene->tree.node);
 

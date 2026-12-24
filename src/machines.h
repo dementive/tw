@@ -13,7 +13,8 @@
  * Scales may be fractional. x and y are where the output's top left corner
  * goes in the combined screen area, in logical pixels; AUTO puts the output
  * to the right of the others, in the order they were plugged in. An output
- * neither here nor in `monitors` is at scale 1, at AUTO.
+ * neither here nor in `monitors` is at scale 1, at AUTO. hdr has it show HDR
+ * as it appears, if it can; Mod+Shift+H turns that on and off (src/hdr.c).
  *
  * sleep_after_seconds: with nobody at the machine for this long it is locked
  * and sleeps as soon as nothing holds that off (apps/sleep/). Only for a
@@ -26,8 +27,8 @@ static const struct tw_machine machines[] = {
 		 * an Intel GPU that drives it and an NVIDIA one behind HDMI. */
 		.board = "G533ZW",
 		.outputs = {
-			/* name     scale   x     y */
-			{"eDP-1",   1.25f,  AUTO, AUTO}, /* the laptop's own screen */
+			/* name     scale   x     y     hdr */
+			{"eDP-1",   1.25f,  AUTO, AUTO, false}, /* the laptop's own screen */
 		},
 	},
 	{
@@ -36,11 +37,11 @@ static const struct tw_machine machines[] = {
 		 * and a DisplayPort. See docs/g615lm.md. */
 		.board = "G615LM",
 		.outputs = {
-			/* name     scale   x     y */
-			{"eDP-1",   1.25f,  AUTO, AUTO}, /* the laptop's own screen */
+			/* name     scale   x     y     hdr */
+			{"eDP-1",   1.25f,  AUTO, AUTO, false}, /* the laptop's own screen */
 			/* The same panel, should the firmware's switch give it to the
 			 * NVIDIA GPU; not tried. */
-			{"eDP-2",   1.25f,  AUTO, AUTO},
+			{"eDP-2",   1.25f,  AUTO, AUTO, false},
 		},
 	},
 	{
@@ -64,6 +65,6 @@ static const struct tw_machine machines[] = {
  * first. The list ends with a NULL name.
  */
 static const struct tw_output_rule monitors[] = {
-	/* name                                  scale   x     y */
-	{NULL, 0, 0, 0},
+	/* name                                  scale   x     y     hdr */
+	{NULL, 0, 0, 0, false},
 };

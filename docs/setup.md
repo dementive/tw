@@ -24,11 +24,14 @@ To build:
 ```sh
 sudo pacman -S meson ninja gcc git pkgconf wayland wayland-protocols libxkbcommon \
     libinput pixman libdrm mesa libglvnd systemd-libs seatd hwdata \
+    vulkan-headers vulkan-icd-loader glslang \
     freetype2 fontconfig noto-fonts pam libpng \
     libjpeg-turbo libwebp giflib libheif libraw mpv
 ```
 
-The last two lines are for tw's own programs: `tw-launch` and `tw-notify`
+The Vulkan line is for [HDR](#hdr-on-a-monitor): headers and a shader
+compiler to build with, and the library, which tw opens only when a monitor
+first shows HDR. The last two lines are for tw's own programs: `tw-launch` and `tw-notify`
 draw through FreeType and fontconfig, `tw-files` reads and writes its
 pictures with libpng, `tw-lock` checks the password through PAM, and the
 last line is what `tw-view` reads pictures, video and sound with. Without
@@ -507,6 +510,29 @@ monitor cannot show fixes itself. What you keep is put back each time the
 same monitors are plugged in together (the laptop alone, at the desk), from
 `~/.config/tw-monitors`. `src/machines.h` still decides for monitors you
 have never set this way.
+
+### HDR on a monitor
+
+Mod+Shift+H turns HDR on for the monitor that has the focus, and off again; a
+notification says which, or that the screen has none. The screen may go black
+for a second or two as the monitor changes over. **If it stays black, press
+Mod+Shift+H again**: the keys work without a picture. If that does not bring
+it back, Mod+Shift+E ends the session, and Ctrl+Alt+F3 is a text console. HDR
+is never on at the next login unless a rule says so, so logging in again is
+always a way out.
+
+- The monitor's own menu may have to allow HDR on that input.
+- Start a program after turning HDR on: only then does it find that it can
+  draw in HDR. One already running goes on in ordinary colours.
+- Films: `mpv --vo=gpu-next --target-colorspace-hint=yes film.mkv`.
+- Windows games: Proton with its Wayland driver, `PROTON_ENABLE_WAYLAND=1
+  PROTON_ENABLE_HDR=1 %command%` (Proton-GE or CachyOS's; not tried yet). A
+  game that runs through X11 has no HDR.
+- White too bright or too dim: `hdr_sdr_white` in `src/config.h`, in cd/m2.
+- To have it from the login on, `true` in the `hdr` column of the monitor's
+  line in `src/machines.h`, once it is known to work by the keys.
+- Turn it off when it is not needed: the graphics card and memory do more
+  with it on ([design.md](design.md#hdr)).
 
 ### Sharing a window (OBS, browsers)
 

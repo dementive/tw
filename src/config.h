@@ -160,6 +160,15 @@ static const int overview_drag_threshold = 8;
  */
 static const bool fullscreen_vrr = true;
 
+/*
+ * How bright white is on a monitor that shows HDR, in cd/m2, for everything
+ * that is not HDR itself: the desktop, windows, ordinary video. In HDR the
+ * monitor's own brightness setting usually does nothing and this stands in
+ * for it. 203 is what the standards take white for (BT.2408); an OLED holds
+ * about 250 over the whole screen, and dims itself above that.
+ */
+static const float hdr_sdr_white = 203;
+
 /* --- Keyboard and touchpad --------------------------------------------------- */
 
 /* Keyboard layout comes from the XKB_DEFAULT_* environment variables. */
@@ -390,6 +399,11 @@ static const char screenshot[] = SHOT("screen");
 static const char screenshot_window[] = SHOT("window");
 static const char screenshot_region[] = SHOT("region");
 
+/* What HDR's key says. */
+static const char hdr_on_command[] = "true" SHOW("hdr", "HDR on");
+static const char hdr_off_command[] = "true" SHOW("hdr", "HDR off");
+static const char hdr_refused_command[] = "true" SHOW("hdr", "No HDR on this screen");
+
 /* tw-light is tw's own: it reads /sys and asks logind. */
 #define LEVEL(light) "$(tw-light " light ")"
 #define SPEAKERS "@DEFAULT_AUDIO_SINK@"
@@ -539,6 +553,9 @@ static const struct tw_binding bindings[] = {
 	/* Screen: lock, power off until the next input, screenshots. */
 	{MOD | ALT,     XKB_KEY_l,          action_lock,                        {0}},
 	{MOD | SHIFT,   XKB_KEY_p,          action_blank,                       {0}},
+	/* HDR on or off on the focused monitor. Should the screen stay black,
+	 * the same keys again bring it back. */
+	{MOD | SHIFT,   XKB_KEY_h,          action_hdr,                         {0}},
 	{0,             XKB_KEY_Print,      action_spawn,                       {.s = screenshot}},
 	{CTRL,          XKB_KEY_Print,      action_spawn,                       {.s = screenshot_window}},
 	{SHIFT,         XKB_KEY_Print,      action_spawn,                       {.s = screenshot_region}},

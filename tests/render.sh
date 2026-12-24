@@ -10,33 +10,10 @@ set -eu
 . "$(dirname "$0")/lib.sh"
 capture_bin=$(cd "$(dirname "$3")" && pwd)/$(basename "$3")
 
-skip() {
-	echo "skipped: $*"
-	exit 77
-}
-
-node=
-for candidate in /dev/dri/renderD*; do
-	[ -r "$candidate" ] && [ -w "$candidate" ] || continue
-	driver=$(basename "$(readlink -f "/sys/class/drm/${candidate##*/}/device/driver" 2>/dev/null)")
-	if [ "$driver" = nvidia ]; then
-		# Its libraries and its kernel module must be of one version, which
-		# they are not between an update and the reboot after it.
-		module=$(sed -n '1s/.*  *\([0-9][0-9]*\.[0-9][0-9.]*\) .*/\1/p' /proc/driver/nvidia/version 2>/dev/null)
-		set -- /usr/lib/libEGL_nvidia.so.*.*
-		[ -n "$module" ] && [ -e "/usr/lib/libEGL_nvidia.so.$module" ] || {
-			echo "the NVIDIA libraries (${1##*.so.}) are not of the module's version ($module)"
-			continue
-		}
-	fi
-	node=$candidate
-	break
-done
-[ -n "$node" ] || skip "no graphics card to draw with"
+gpu_find
 
 # The drivers keep what they like until the end: not tw's leaks to find.
 export ASAN_OPTIONS="${ASAN_OPTIONS:-}:detect_leaks=0"
-export WLR_RENDER_DRM_DEVICE="$node"
 tw_renderer=gles2
 start_tw -d
 

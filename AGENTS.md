@@ -62,7 +62,8 @@ what it would do and starts nothing.
 | `src/machines.h` | What depends on the machine: its outputs, and whether it is sent to sleep. An entry per machine; tw takes the one named after the board as it starts (`machine_pick()`), else the last. Then `monitors`: screens carried between machines, by make and model |
 | `src/tw.h` | The server struct and every function shared between files, grouped by file in the order `main()` starts them, as below |
 | `src/main.c` | Startup, options, teardown, `spawn()`, `program_find()`, `runner_run()` (a command per state, one at a time) |
-| `src/output.c` | Outputs, which workspace each shows, which mode each runs in, scene layers, the frame handler and its cap on battery, VRR and tearing for a fullscreen window, outputs set by a program (wlr-output-management), a new renderer after a GPU reset |
+| `src/output.c` | Outputs, which workspace each shows, which mode each runs in, scene layers, the frame handler and its cap on battery, VRR and tearing for a fullscreen window, outputs set by a program (wlr-output-management), a new renderer after a GPU reset or for HDR |
+| `src/hdr.c` | HDR on a monitor (Mod+Shift+H, or a rule in `machines.h`), off by default: wlroots' Vulkan renderer in place of the GLES2 one while any monitor shows it, the windows' pictures taken over, the signal, and color-management-v1 for the programs |
 | `src/layer.c` | Layer shell: launchers, notifications, wallpapers, bars, and their menus |
 | `src/window.c` | One window: its xdg-shell client, scene nodes, size and state sent, menus (popups), title-bar mode, focus requests (xdg-activation), the window list, `tw_windows_v1` (the windows, where they are, the workspaces, and word of a volume or light key, for `tw-control` and `tw-shot`), recording a window, and its scaled card in the overview |
 | `src/strip.c` | Where windows go: each monitor's nine workspaces and scratchpad (its desk) and what happens to them when it goes away, columns, floating dialogs and pinned windows, fullscreen, focus, `strip_arrange()`, scroll animation and swipes, the overview, and the actions bound to keys |
@@ -83,7 +84,7 @@ what it would do and starts nothing.
 | `data/tw-gpu`, `tw-power`, `tw-model`, `tw-bluetooth` | The four commands that need root. Each comes with a root helper (`*-root`), a system unit (`*@.service.in`) and a polkit rule (`*.rules`) |
 | `data/` (rest) | udev rules, the Bluetooth blacklist, timer and service drop-in, the accessibility drop-in, the logind drop-in for the power key, the sleep keys and the lid, the Thunderbolt rule, the login-screen entry, the portal configuration, the D-Bus entry that starts `tw-notify`, and `post-install.sh`, which `meson install` runs to have the system read all of it |
 | `protocols/` | Protocol XML that wayland-protocols does not ship: copied from the pinned wlroots, and `tw-windows-v1.xml`, tw's own |
-| `tests/` | `lib.sh` starts tw headless with a private runtime directory and PATH; `client.c`, `keys.c`, `clip.c` and `capture.c` are the test programs, `radios.c` stands in for iwd, BlueZ and logind, `fuzz/` has libFuzzer targets for what reads files and messages; one `.sh` per area. [docs/testing.md](docs/testing.md) lists them |
+| `tests/` | `lib.sh` starts tw headless with a private runtime directory and PATH; `client.c`, `keys.c`, `clip.c`, `capture.c` and `hdr.c` are the test programs, `radios.c` stands in for iwd, BlueZ and logind, `fuzz/` has libFuzzer targets for what reads files and messages; one `.sh` per area. [docs/testing.md](docs/testing.md) lists them |
 
 How it hangs together, in one paragraph; [docs/design.md](docs/design.md)
 has the rest. Each workspace is a strip of columns, each monitor has nine

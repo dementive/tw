@@ -75,6 +75,10 @@ wayland_scanner_dep = dependency('wayland-scanner', version: '>=1.24.0',
 dependency('libdrm', version: '>=2.4.129', allow_fallback: false)
 xkbcommon = dependency('xkbcommon', version: '>=1.8.0', allow_fallback: false)
 dependency('pixman-1', version: '>=0.43.0', allow_fallback: false)
+# For HDR (src/hdr.c). The headers only: the loader is opened when a monitor
+# first shows HDR, by a patch to wlroots, so tw starts and runs without it.
+vulkan_headers = dependency('vulkan', version: '>=1.2.182', allow_fallback: false,
+	).partial_dependency(compile_args: true, includes: true)
 
 # libdisplay-info, with which wlroots reads what a monitor says about itself,
 # is the one library under tw whose file name changes with its releases
@@ -96,7 +100,7 @@ wlroots = subproject(
 		'xwayland=disabled',
 		'xcb-errors=disabled',
 		'backends=drm,libinput',
-		'renderers=gles2',
+		'renderers=gles2,vulkan',
 		'allocators=gbm',
 		'session=enabled',
 		'color-management=disabled',
@@ -106,7 +110,11 @@ wlroots = subproject(
 # Meson patches what it fetches, not what an earlier tw had it fetch before
 # the patches were there. A copy without one of them is refused: any program
 # could end the session. A file of each patch says whether it is in.
-foreach patched : ['xdg_shell/wlr_xdg_popup.c', 'wlr_output_management_v1.c']
+foreach patched : [
+	'xdg_shell/wlr_xdg_popup.c',
+	'wlr_output_management_v1.c',
+	'wlr_color_management_v1.c',
+]
 	if run_command('grep', '-qF', '// tw: ',
 			meson.project_source_root() / 'subprojects/wlroots/types' / patched,
 			check: false).returncode() != 0
@@ -128,6 +136,8 @@ libudev = dependency('libudev')   # the power cable; wlroots uses it already
 egl = dependency('egl')
 glesv2 = dependency('glesv2')
 libm = cc.find_library('m')
+# How bright a monitor gets, for HDR (src/hdr.c); wlroots uses it already.
+display_info = dependency('libdisplay-info')
 
 # --- Protocols ---------------------------------------------------------------
 
@@ -153,6 +163,7 @@ protocols = {
 	'cursor-shape-v1': wl_protocol_dir / 'staging/cursor-shape/cursor-shape-v1.xml',
 	'tablet-v2': wl_protocol_dir / 'stable/tablet/tablet-v2.xml',
 	'xdg-foreign-unstable-v2': wl_protocol_dir / 'unstable/xdg-foreign/xdg-foreign-unstable-v2.xml',
+	'color-management-v1': wl_protocol_dir / 'staging/color-management/color-management-v1.xml',
 	'content-type-v1': wl_protocol_dir / 'staging/content-type/content-type-v1.xml',
 	'tearing-control-v1': wl_protocol_dir / 'staging/tearing-control/tearing-control-v1.xml',
 	'ext-data-control-v1': wl_protocol_dir / 'staging/ext-data-control/ext-data-control-v1.xml',
@@ -198,6 +209,7 @@ tw = executable(
 	'tw',
 	'src/main.c',
 	'src/output.c',
+	'src/hdr.c',
 	'src/layer.c',
 	'src/window.c',
 	'src/strip.c',
@@ -213,7 +225,10 @@ tw = executable(
 	server_header['wlr-layer-shell-unstable-v1'],
 	server_header['tw-windows-v1'],
 	protocol_code['tw-windows-v1'],
-	dependencies: [wlroots, wayland_server, xkbcommon, libinput, libudev, egl, glesv2, libm],
+	dependencies: [
+		wlroots, wayland_server, xkbcommon, libinput, libudev, egl, glesv2, libm,
+		display_info, vulkan_headers,
+	],
 	install: true,
 )
 
@@ -1018,6 +1033,16 @@ test_capture = executable(
 	protocol_code['ext-image-copy-capture-v1'],
 	dependencies: wayland_client,
 )
+# Names the colours of what it draws, as a game in HDR does.
+test_hdr = executable(
+	'tw-test-hdr',
+	'tests/hdr.c',
+	client_header['xdg-shell'],
+	protocol_code['xdg-shell'],
+	client_header['color-management-v1'],
+	protocol_code['color-management-v1'],
+	dependencies: wayland_client,
+)
 # Copies and pastes the way a clipboard tool does.
 # iwd, BlueZ and logind, as much of them as tw-control and tw-light ask, on a
 # test's own bus.
@@ -1091,6 +1116,8 @@ headless_tests = {
 	# drawing with the graphics card, where there is one: what an update of
 	# its drivers' libraries replaces
 	'render': [tw, test_client, test_capture],
+	# HDR on a monitor: refused without a graphics card, on and off with one
+	'hdr': [tw, test_client, test_keys, test_capture, test_hdr],
 	# what tw does on battery and on mains, against made-up power supplies,
 	# and the frame cap on battery (a test of its own: the two wait on timers)
 	'power': [tw, test_client, test_keys],
