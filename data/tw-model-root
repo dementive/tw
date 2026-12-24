@@ -1,9 +1,10 @@
 #!/bin/sh
 # Says what the graphics card is wanted for in /run/graphics-card, and has the
 # language model's service keep off it: stopped while a game runs and while
-# the machine sleeps, and started anew as an editor opens, which has it let go
-# of a model it had loaded. Run as root by tw-model@<word>.service, which tw-model
-# starts, and by tw-model-sleep.service; the only input is the word.
+# the machine sleeps, and started anew as a program opens that shares the card,
+# which has it let go of a model it had loaded. Run as root by
+# tw-model@<word>.service, which tw-model starts, and by
+# tw-model-sleep.service; the only input is the word.
 #
 # A service that did not run is left alone, and so it is not started after.
 set -u

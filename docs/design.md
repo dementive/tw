@@ -811,22 +811,26 @@ does not send the machine to sleep. If `tw-sleep` fails (no logind), tw does
 not start it again before the next input. Cost: none on a machine that may
 not sleep; else one process, waiting on the bus, while nobody is there.
 
-**The graphics card, wanted for a game** (`src/graphics.c`). A language model
-that runs on the desktop fills the graphics card, which a game wants whole.
-tw says how things stand as windows come and go: `free`, `shared` while an
-editor for games is open (`game_editors` in `config.h`) and the screens are
-on, or `taken` while a game runs. An editor left open overnight holds nothing
-back. A game is a window that is fullscreen and neither listed in
-`not_games` nor saying that it shows a video or a photo; it counts on every
-workspace, so that looking something up in between does not count as the
-end. `graphics_commands` go through the same runner as the power profile's.
+**The graphics card, wanted for a game** (`src/graphics.c`). A language
+model that runs on the desktop fills the graphics card, which a game wants
+whole. tw says how things stand as windows come and go: `free`, `shared`
+while a program that needs some of it is open (`graphics_sharers` in
+`config.h`: Blender) and the screens are on, or `taken` while a game runs.
+Blender left open overnight holds nothing back. A game is a window that is
+fullscreen and neither listed in `not_games` nor saying that it shows a
+video or a photo; it counts on every workspace, so that looking something up
+in between does not count as the end. A game somebody is making is one in a
+window too, while the screens are on: a program whose file lies in one of
+`own_games`, directories of the home directory (`~/dev`). It counts from its
+window's first commit, before it has drawn or loaded much.
+`graphics_commands` go through the same runner as the power profile's.
 
 `tw-model` acts on it. Its root helper writes the word to
 `/run/graphics-card`, where any program may read it, and stops the model's
 service (`local-llm`) while the word is `taken`: that frees the card at once,
 where waiting for the model to be idle takes minutes. After, it starts the
 service again, which takes nothing of the card before it is asked something.
-As the word becomes `shared` it starts the service anew: an editor finds the
+As the word becomes `shared` it starts the service anew: Blender finds the
 card empty, and the model comes back only when somebody asks it something.
 `tw-model on`, `off` and `auto`, and the Model row in `tw-control`, decide by
 hand until logout. `tw-model-sleep.service` stops the service before the

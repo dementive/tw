@@ -4,7 +4,7 @@
 # the computer do that without a password.
 [Unit]
 Description=tw-model %i
-# Started as games and their editor open and close: never refused for
+# Started as games and the programs beside them open and close: never refused for
 # starting too often.
 StartLimitIntervalSec=0
 

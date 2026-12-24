@@ -262,8 +262,8 @@ static const char sleep_command[] = "tw-sleep";
 /*
  * A game wants all of the graphics card, and a program in the background that
  * fills it, as a language model does, has to let go of it. tw says how things
- * stand as they change: nothing wants the card, an editor is open, or a game
- * runs. `tw-model` acts on it (data/tw-model).
+ * stand as they change: nothing wants the card, a program is open that shares
+ * it, or a game runs. `tw-model` acts on it (data/tw-model).
  */
 static const char *const graphics_commands[TW_GRAPHICS_STATES] = {
 	[TW_GRAPHICS_FREE] = "tw-model free",
@@ -274,16 +274,24 @@ static const char *const graphics_commands[TW_GRAPHICS_STATES] = {
 /*
  * A game is a window that is fullscreen, on whichever workspace, and says or
  * is listed as nothing else: not one of these programs, by app_id, nor a
- * window that says it shows a video or a picture. An editor is a program in
- * the second list; it is no game when it is fullscreen.
+ * window that says it shows a video or a picture.
  */
 static const char *const not_games[] = {
 	"firefox", "mpv", "vlc", "tw-view", "tw-files", "foot", "scratch", "Alacritty",
 	"com.obsproject.Studio", "claude-desktop", "Claude",
+	"wlroots", /* a tw in a window */
 };
-static const char *const game_editors[] = {
-	"org.godotengine.Editor", "org.godotengine.ProjectManager",
-	"Godot_Editor", "Godot_ProjectList", /* under X11 */
+/*
+ * A game somebody is making is one in a window too: any program whose file is
+ * in one of these directories of the home directory, but for the above. Not
+ * under X11, where tw does not learn whose a window is.
+ */
+static const char *const own_games[] = {"dev"};
+/* Programs, by app_id, that need room on the card but not all of it. They are
+ * no game when they are fullscreen. */
+static const char *const graphics_sharers[] = {
+	"blender",
+	"Blender", /* under X11 */
 };
 
 /* --- On battery -------------------------------------------------------------- */

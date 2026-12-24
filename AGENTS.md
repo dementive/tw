@@ -69,7 +69,7 @@ what it would do and starts nothing.
 | `src/input.c` | Keyboards and pointers (real and virtual), bindings of keys, programs holding the keyboard, the pointer hiding, mouse buttons and the wheel, a mouse button held as Mod, pointer lock and confinement, drag and drop, moving windows and holding the strip with Mod and the mouse, touchpad settings and gestures, the hot corner and the overview's keys and pointer, lid switch, seat |
 | `src/clipboard.c` | Keeps what was copied for when its program exits |
 | `src/idle.c` | Screen blanking, locking and sleep after inactivity (`tw-sleep`), idle inhibitors and a fullscreen window holding them off, keyboards and mice let sleep while the screen is off (`tw-power away`, `back`) |
-| `src/graphics.c` | What the open windows want of the graphics card (a game, an editor for games, nothing), and the command that says so |
+| `src/graphics.c` | What the open windows want of the graphics card (a game, a program that shares it, nothing), and the command that says so |
 | `src/lock.c` | Session lock (ext-session-lock-v1): the curtain, the lock surfaces and where they go; locking by itself (`lock_now()`) and starting the locker |
 | `src/power.c` | On battery: learns from udev when the power cable moves, slows the outputs, runs the power-profile command, warns on a low battery |
 | `src/x11.c` | X11 display sockets; starts xwayland-satellite on the first X11 client, stops it when none is left |

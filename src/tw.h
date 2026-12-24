@@ -56,7 +56,7 @@ struct wlr_xdg_toplevel_decoration_v1;
  * graphics_commands (config.h) says so. */
 enum tw_graphics {
 	TW_GRAPHICS_FREE,   /* nothing: other programs may fill it */
-	TW_GRAPHICS_SHARED, /* an editor is open: room beside it is fine */
+	TW_GRAPHICS_SHARED, /* a program that needs some is open: room beside it is fine */
 	TW_GRAPHICS_TAKEN,  /* a game runs: all of it */
 	TW_GRAPHICS_STATES,
 };
@@ -224,6 +224,7 @@ struct tw_window {
 	struct wlr_scene_tree *surface_tree;
 	struct wlr_scene_tree *popup_tree;
 
+	bool own_game; /* of a game somebody is making (graphics.c), from its first commit on */
 	bool mapped;
 	bool floating;   /* a dialog: centred, sized by the client, not in the strip */
 	bool fullscreen; /* covers the whole output; alone in its column */
@@ -566,6 +567,8 @@ struct tw_server {
 	/* graphics.c */
 	enum tw_graphics graphics; /* what the open windows want of the graphics card */
 	struct tw_runner graphics_commands;
+	char *home;     /* the home directory, with no links in it; NULL if there is none */
+	int own_games;  /* how many windows are of a game somebody is making */
 
 	/* lock.c */
 	struct wlr_session_lock_manager_v1 *lock_manager;
@@ -1099,6 +1102,9 @@ void graphics_finish(struct tw_server *server);
 /* A window opened or closed, went fullscreen or left it, or changed its
  * app_id: looks again at what the open windows want of the graphics card. */
 void graphics_update(struct tw_server *server);
+/* A window's first commit, before it has drawn anything, and its end. */
+void graphics_window_new(struct tw_window *window);
+void graphics_window_gone(struct tw_window *window);
 
 /* lock.c */
 void lock_init(struct tw_server *server);

@@ -9,7 +9,7 @@
 #   tw-model off          the model stays off the card, whatever is open
 #   tw-model free         what tw says as windows come and go
 #   tw-model shared       (graphics_commands in config.h): nothing wants the
-#   tw-model taken        card, an editor for games is open, a game runs
+#   tw-model taken        card, a program that shares it is open, a game runs
 #
 # While the card is taken the model's service is stopped, which frees the card
 # at once, and started again after; it then takes nothing of the card until

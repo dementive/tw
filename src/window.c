@@ -798,6 +798,7 @@ static void handle_unmap(struct wl_listener *listener, void *data) {
 static void initial_commit(struct tw_window *window) {
 	struct wlr_xdg_toplevel *toplevel = window->xdg_toplevel;
 	decoration_apply(window);
+	graphics_window_new(window);
 
 	window->rule = rule_find(toplevel);
 	window->floating = wants_float(toplevel) || (window->rule != NULL && window->rule->floating);
@@ -873,6 +874,7 @@ static void handle_destroy(struct wl_listener *listener, void *data) {
 	if (window->mapped) {
 		window_unmap(window);
 	}
+	graphics_window_gone(window);
 	window_unscale(window);
 	/* The decoration object can outlive this handler; it must not call back
 	 * into listeners that live in the memory freed below. */

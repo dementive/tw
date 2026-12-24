@@ -118,7 +118,7 @@ Everything is compile-time: edit, `meson compile -C build-release`, install.
 | The launcher: size, font, colours, the terminal for terminal programs | [apps/launch/config.h](apps/launch/config.h) |
 | The monitors box: size, font, colours, the scales offered, how long a change waits to be kept | [apps/monitors/config.h](apps/monitors/config.h) |
 | The control box (Mod+Escape): size, colours, the clock, the steps, the commands it runs | [apps/control/config.h](apps/control/config.h) |
-| Which programs are editors for games, and which fullscreen ones are no game | `game_editors` and `not_games` in [src/config.h](src/config.h) |
+| Which programs share the graphics card, which fullscreen ones are no game, and where the games you make are | `graphics_sharers`, `not_games` and `own_games` in [src/config.h](src/config.h) |
 | Notifications: font, size, colours, how long they stay | [apps/notify/config.h](apps/notify/config.h) |
 | Screenshots: the file's name, how hard it is compressed, the shade around what is chosen | [apps/shot/config.h](apps/shot/config.h) |
 | Whether Bluetooth is kept off, and the Thunderbolt rule | build options `-Dbluetooth`, `-Dthunderbolt` |
@@ -139,11 +139,11 @@ and `-x` override the screen-off, lock, sleep and X11 timeouts. `tw-session` han
   has nothing to do and no sound plays. Any key wakes it. Woken by the clock
   or over the network, it does what it was woken for with the screens dark and
   sleeps again. See [setup.md](docs/setup.md#3-sleep).
-- **Games and the language model.** While a game runs fullscreen the model's
-  service is stopped, which frees the graphics card, and started again after.
-  Godot's editor frees it as it opens, and while it is open the model works only
-  when asked. The Model row
-  in the control box (Mod+Escape) decides it by hand.
+- **Games and the language model.** While a game runs, fullscreen or built by
+  yourself under `~/dev`, the model's service is stopped, which frees the
+  graphics card, and started again after. Blender frees it as it opens, and
+  while it is open the model works only when asked. The Model row in the
+  control box (Mod+Escape) decides it by hand.
 - **Picture-in-Picture** from Firefox opens in the bottom right corner
   without taking the focus, and stays there on every workspace. A
   fullscreen window hides it.
