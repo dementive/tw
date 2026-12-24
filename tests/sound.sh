@@ -6,7 +6,8 @@
 # which looks for no sound card, so neither the machine's cards nor the session
 # the test is run from is touched. Skipped where they are not installed.
 #
-# $3 = tw-test-keys, $4 = tw-control.
+# $3 = tw-test-keys, $4 = tw-control; $5 = tw-clip and $6 = record-test, where
+# tw-clip is built.
 set -eu
 . "$(dirname "$0")/lib.sh"
 keys_bin=$3
@@ -130,6 +131,32 @@ expect_row "Microphone: on"
 wait_until "the microphone to be heard again" volume_is SOURCE 1.00
 press Escape
 
+# --- tw-clip ----------------------------------------------------------------------
+# What the speakers play is in a recording: a tone, played to them here.
+heard=
+if [ $# -ge 6 ] && command -v pw-record >/dev/null 2>&1 && command -v pw-play >/dev/null 2>&1; then
+	"$6" tone 440 2>/dev/null | pw-play --raw --format=s16 --rate=48000 --channels=2 - \
+		>"$run_dir/play.log" 2>&1 &
+	client_pids="$client_pids $!"
+	mkdir "$run_dir/no-sys"
+	env WAYLAND_DISPLAY=wayland-0 PATH="$bin_dir:$(dirname "$(command -v pw-record)")" \
+		TW_SYS="$run_dir/no-sys" "$5" -d screen >"$run_dir/video.txt" 2>"$run_dir/clip.log" &
+	clip=$!
+	client_pids="$client_pids $clip"
+	ready() { grep -q '^first picture$\|has no H.264' "$run_dir/clip.log"; }
+	wait_until "the recording to begin" ready
+	if grep -q '^first picture$' "$run_dir/clip.log"; then
+		sleep 3
+		kill "$clip"
+		wait "$clip" || fail "tw-clip exited with status $?"
+		"$6" look "$(cat "$run_dir/video.txt")" >"$run_dir/look.log" || fail "the video does not play"
+		hertz=$(sed -n 's/.* \([0-9]*\) hz$/\1/p' "$run_dir/look.log")
+		{ [ "${hertz:-0}" -gt 430 ] && [ "$hertz" -lt 450 ]; } ||
+			fail "the recording has ${hertz:-no} Hz, not the 440 that were played"
+		heard=", and what tw-clip hears,"
+	fi
+fi
+
 # linked <program>: the version of the library it says it is linked with.
 linked() { "$1" --version | sed -n 's/^Linked with lib[a-z]* //p'; }
-echo "ok: the volume keys and tw-control's sound rows with PipeWire $(linked pipewire) and WirePlumber $(linked wireplumber)"
+echo "ok: the volume keys and tw-control's sound rows$heard with PipeWire $(linked pipewire) and WirePlumber $(linked wireplumber)"

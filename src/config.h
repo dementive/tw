@@ -420,6 +420,10 @@ static const char screenshot[] = SHOT("pick");
 static const char screenshot_screen[] = SHOT("screen");
 static const char screenshot_window[] = SHOT("window");
 static const char screenshot_region[] = SHOT("region");
+/* A video of the same (apps/clip/config.h), which any of the keys ends. */
+static const char record[] = "tw-clip screen";
+static const char record_window[] = "tw-clip window";
+static const char record_region[] = "tw-clip region";
 
 /* What HDR's key says. */
 static const char hdr_on_command[] = "true" SHOW("hdr", "HDR on");
@@ -572,16 +576,20 @@ static const struct tw_binding bindings[] = {
 	 * window is one too), else started. */
 	{MOD,           XKB_KEY_b,          action_raise_or_spawn,              RAISE("firefox", "firefox")},
 
-	/* Screen: lock, power off until the next input, screenshots. */
+	/* Screen: lock, power off until the next input, screenshots; with Mod, a
+	 * recording, begun and ended. */
 	{MOD | ALT,     XKB_KEY_l,          action_lock,                        {0}},
 	{MOD | SHIFT,   XKB_KEY_p,          action_blank,                       {0}},
 	/* HDR on or off on the focused monitor. Should the screen stay black,
 	 * the same keys again bring it back. */
 	{MOD | SHIFT,   XKB_KEY_h,          action_hdr,                         {0}},
 	{0,             XKB_KEY_Print,      action_spawn,                       {.s = screenshot}},
-	{MOD,           XKB_KEY_Print,      action_spawn,                       {.s = screenshot_screen}},
+	{CTRL | SHIFT,  XKB_KEY_Print,      action_spawn,                       {.s = screenshot_screen}},
 	{CTRL,          XKB_KEY_Print,      action_spawn,                       {.s = screenshot_window}},
 	{SHIFT,         XKB_KEY_Print,      action_spawn,                       {.s = screenshot_region}},
+	{MOD,           XKB_KEY_Print,      action_spawn,                       {.s = record}},
+	{MOD | CTRL,    XKB_KEY_Print,      action_spawn,                       {.s = record_window}},
+	{MOD | SHIFT,   XKB_KEY_Print,      action_spawn,                       {.s = record_region}},
 
 	/* Directions: I up, J left, K down, L right, or the arrow keys. */
 	DIRECTION(XKB_KEY_j,     action_focus,        -1, action_move,        -1, WLR_DIRECTION_LEFT),

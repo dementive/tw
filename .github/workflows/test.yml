@@ -2,7 +2,7 @@
 # runs on: on every push to master, and daily, so that a system update that
 # breaks tw shows up before it reaches a laptop. On Arch three builds: the dev
 # one (ASan + UBSan), the optimized one the laptops install, and one with
-# every format of tw-view turned off; on CachyOS, with its packages, the
+# every format of tw-view and tw-clip turned off; on CachyOS, with its packages, the
 # optimized one. And on each, tw installed and real pacman changing packages
 # under it, through tw's hooks. tw's own code is built with warnings as
 # errors. No actions from elsewhere, no cache. The budget test is left out:
@@ -42,7 +42,7 @@ jobs:
             image: archlinux:latest
             options: >-
               -Djpeg=disabled -Dwebp=disabled -Dgif=disabled -Dheif=disabled
-              -Draw=disabled -Dmpv=disabled
+              -Draw=disabled -Dmpv=disabled -Dclip=disabled
     runs-on: ubuntu-latest
     # --init: something has to reap what tw leaves behind, as systemd does
     # on a real machine; the tests wait for its helpers to be gone.
@@ -59,7 +59,7 @@ jobs:
             wayland wayland-protocols libxkbcommon libinput pixman libdrm \
             mesa libglvnd systemd-libs seatd hwdata freetype2 fontconfig \
             noto-fonts pam libpng libjpeg-turbo libwebp giflib libheif libraw \
-            mpv ffmpeg librsvg dbus python pipewire wireplumber \
+            mpv ffmpeg librsvg dbus python pipewire pipewire-audio wireplumber \
             vulkan-headers vulkan-icd-loader glslang
           useradd -m build
           # systemd-analyze, which a test asks about a unit's condition,
@@ -109,7 +109,7 @@ jobs:
             wayland wayland-protocols libxkbcommon libinput pixman libdrm \
             mesa libglvnd systemd-libs seatd hwdata freetype2 fontconfig \
             noto-fonts pam libpng libjpeg-turbo libwebp giflib libheif libraw \
-            mpv ffmpeg librsvg dbus python pipewire wireplumber \
+            mpv ffmpeg librsvg dbus python pipewire pipewire-audio wireplumber \
             vulkan-headers vulkan-icd-loader glslang
           useradd -m build
       - name: Fetch
@@ -163,7 +163,7 @@ jobs:
             wayland wayland-protocols libxkbcommon libinput pixman libdrm \
             mesa libglvnd systemd-libs seatd hwdata freetype2 fontconfig \
             noto-fonts pam libpng libjpeg-turbo libwebp giflib libheif libraw \
-            mpv ffmpeg librsvg dbus python pipewire wireplumber patchelf \
+            mpv ffmpeg librsvg dbus python pipewire pipewire-audio wireplumber patchelf \
             vulkan-headers vulkan-icd-loader glslang
           useradd -m build
           mkdir -p /run/systemd

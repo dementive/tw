@@ -7,12 +7,15 @@
 # say they take HDR (a patch of tw's). What it cannot show: a real monitor
 # taking the signal.
 #
-# $4 = tw-test-capture, $5 = tw-test-hdr.
+# $4 = tw-test-capture, $5 = tw-test-hdr; $6 = tw-clip and $7 = record-test,
+# where tw-clip is built.
 set -eu
 . "$(dirname "$0")/lib.sh"
 keys_bin=$3
 capture_bin=$4
 hdr_bin=$5
+clip_bin=${6:-}
+look_bin=${7:-}
 
 hdr() { XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY="$wayland_display" "$hdr_bin" "$@"; }
 hdr_window() { # <name> <pq|sdr> <level>
@@ -102,6 +105,48 @@ grep -qx "abuse done" "$run_dir/abuse.log" || fail "not everything was asked for
 grep -qx "odd-but-right: fine" "$run_dir/abuse.log" || fail "what is allowed was refused"
 [ "$(grep -c ': fine$' "$run_dir/abuse.log")" = 1 ] || fail "what is not allowed was taken"
 
+# A video of the screen is an ordinary one with the windows' own colours, and
+# ends as the screen leaves HDR and as it enters it. Only the card can do that,
+# if it has the memory to spare; else it is refused, or ends early.
+video=
+record() { # <description>
+	began=$(grep -c '^first picture$' "$run_dir/clip.log" || true)
+	env -u XDG_CONFIG_HOME HOME="$run_dir/home" XDG_RUNTIME_DIR="$run_dir" \
+		WAYLAND_DISPLAY="$wayland_display" PATH="$bin_dir" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$run_dir/no-bus" \
+		ASAN_OPTIONS="${ASAN_OPTIONS:-}:protect_shadow_gap=0" \
+		"$clip_bin" -d screen >"$run_dir/video.txt" 2>>"$run_dir/clip.log" &
+	clip_pid=$!
+	client_pids="$client_pids $clip_pid"
+	wait_until "$1 to begin, or be refused" recording_or_not
+}
+recording_or_not() {
+	! kill -0 "$clip_pid" || [ "$(grep -c '^first picture$' "$run_dir/clip.log")" -gt "$began" ]
+}
+# recorded <HDR on|HDR off>: it ends by itself as tw says that.
+recorded() {
+	if ! kill -0 "$clip_pid" 2>/dev/null; then
+		grep -q 'HDR takes an NVIDIA card\|no H.264' "$run_dir/clip.log" || fail "nothing was recorded"
+		toggle "$1"
+		video=", a video of it refused"
+		return
+	fi
+	sleep 1
+	toggle "$1"
+	wait "$clip_pid" || fail "tw-clip exited with status $?"
+	grep -q "^ended: The screen's colours changed" "$run_dir/clip.log" || fail "the recording went on"
+	"$look_bin" look "$(cat "$run_dir/video.txt")" 500:100,100=336699 20000:100,100=336699 \
+		>"$run_dir/look.log" || fail "the video has other colours than the window"
+	video=${video:-, and in a video of it}
+}
+if [ -n "$look_bin" ]; then
+	mkdir "$run_dir/home"
+	: >"$run_dir/clip.log"
+	record "a recording in HDR"
+	recorded "HDR off"
+	record "a recording that HDR ends"
+	recorded "HDR on"
+fi
+
 # A picture in HDR reaches the screen as it is; white that is not HDR is at
 # 203 cd/m2.
 hdr_window game pq 700
@@ -153,4 +198,4 @@ XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY="$wayland_display" "$client_bin" --sc
 wait_until "the usual renderer" said_more "the usual renderer again" "$usual"
 shows HEADLESS-1 100 100 336699
 stop_tw
-echo "ok: HDR on and off with $node"
+echo "ok: HDR on and off with $node$video"

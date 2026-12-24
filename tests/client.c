@@ -157,6 +157,7 @@
  * Setting screens, then exiting:
  *   --refresh <mHz>    every screen, headless ones being 1280x720, to draw at
  *                      that rate, 1000 being once a second
+ *   --screen-size <w> <h>  every screen that large
  *   --release-mode     lets go of the mode of every screen while another
  *                      connection sets them, and exits: 0 if tw answers
  *   --screen-off <n>   turns off the screen announced in place n, from 0
@@ -1507,10 +1508,11 @@ static const struct wl_registry_listener manager_listener = {
 	.global_remove = manager_global_remove,
 };
 
-/* Sets every screen to 1280x720 at `millihertz`, or with `off` >= 0 turns off
+/* Sets every screen to 1280x720, or `screen_width` and `screen_height`, at `millihertz`, or with `off` >= 0 turns off
  * the one announced in that place and leaves the others as they are. */
 static bool placing;
 static int place_x, place_y;
+static int screen_width = 1280, screen_height = 720;
 static int screens_set(int off, int millihertz) {
 	struct wl_display *connection = wl_display_connect(NULL);
 	if (connection == NULL) {
@@ -1535,7 +1537,8 @@ static int screens_set(int off, int millihertz) {
 		struct zwlr_output_configuration_head_v1 *head =
 			zwlr_output_configuration_v1_enable_head(configuration, heads[i]);
 		if (off < 0) {
-			zwlr_output_configuration_head_v1_set_custom_mode(head, 1280, 720, millihertz);
+			zwlr_output_configuration_head_v1_set_custom_mode(head, screen_width, screen_height,
+				millihertz);
 		}
 		if (placing) {
 			zwlr_output_configuration_head_v1_set_position(head, place_x, place_y);
@@ -1804,6 +1807,11 @@ int main(int argc, char *argv[]) {
 		placing = true;
 		place_x = atoi(argv[2]);
 		place_y = atoi(argv[3]);
+		return screens_set(-1, 60000);
+	}
+	if (strcmp(mode, "--screen-size") == 0 && argc == 4) {
+		screen_width = atoi(argv[2]);
+		screen_height = atoi(argv[3]);
 		return screens_set(-1, 60000);
 	}
 	if (strcmp(mode, "--release-mode") == 0) {

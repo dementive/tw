@@ -260,6 +260,7 @@ static bool output_switch(struct tw_output *output, bool on) {
 	if (on) {
 		description = hdr_description(wlr_output);
 	}
+	windows_colors(output->server, wlr_output->name); /* a recording ends here */
 	bool done = false;
 	for (size_t i = 0; i < 2 && !done; i++) {
 		struct wlr_output_state state;

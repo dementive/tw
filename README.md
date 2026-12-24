@@ -69,8 +69,9 @@ keys do the same.
 | Mod+Shift+P | screen off until the next input |
 | Mod+Shift+H | HDR on or off on the focused monitor, where it has it |
 | Print | screenshot: the screen stands still, drag for a part or click a window, pull it into shape, then Enter to edit it, Space to save and copy it, S to scroll through all of it |
-| Mod+Print / Ctrl+Print | the whole screen / the focused window at once, saved in the pictures folder and copied |
+| Ctrl+Shift+Print / Ctrl+Print | the whole screen / the focused window at once, saved in the pictures folder and copied |
 | Shift+Print | the same of a part or a window as soon as you let go of the button, Enter for the whole screen, Escape or a right click for none |
+| Mod+Print / Mod+Ctrl+Print / Mod+Shift+Print | record a video of the screen / of the focused window / of what you choose, with what the speakers play; any of the three again ends it, and the file is in the videos folder and copied. A red dot says that it begins |
 | Mod+Shift+E | quit |
 | Ctrl+Alt+F1 … F12 | text consoles |
 
@@ -123,6 +124,7 @@ Everything is compile-time: edit, `meson compile -C build-release`, install.
 | Which programs share the graphics card, which fullscreen ones are no game, and where the games you make are | `graphics_sharers`, `not_games` and `own_games` in [src/config.h](src/config.h) |
 | Notifications: font, size, colours, how long they stay | [apps/notify/config.h](apps/notify/config.h) |
 | Screenshots: the file's name, how hard it is compressed, the shade around what is chosen | [apps/shot/config.h](apps/shot/config.h) |
+| Recordings: pictures a second, quality, whether the speakers and the microphone are in them, the dot, the keyboard's light | [apps/clip/config.h](apps/clip/config.h) |
 | Whether Bluetooth is kept off, and the Thunderbolt rule | build options `-Dbluetooth`, `-Dthunderbolt` |
 | Programs to start with the session, without a rebuild | `~/.config/tw/autostart`, an executable script |
 

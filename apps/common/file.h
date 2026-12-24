@@ -10,6 +10,10 @@
 /* Makes a folder and those above it that are missing, with `mode`. True if it
  * is there as a folder. */
 bool file_make_path(const char *path, mode_t mode);
+/* A new file in `folder`, made here and empty so that no other takes the name:
+ * the time as strftime() writes it by `pattern`, and "-2" and so on where that
+ * is taken, before `extension` (".mp4"). Its path in a new string, or NULL. */
+char *file_new_dated(const char *folder, const char *pattern, const char *extension);
 /* Removes a file, or a folder and all in it: links are not followed and other
  * drives not entered. True if nothing is left; errno says why not. */
 bool file_remove_tree(const char *path);

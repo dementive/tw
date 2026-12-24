@@ -852,6 +852,11 @@ void window_init(struct tw_server *server);
 void window_finish(struct tw_server *server);
 /* A key has set a level (action_set_level()): says so over tw_windows_v1. */
 void window_levels_changed(struct tw_server *server);
+/* The session has just been locked: tells who has bound tw_windows_v1, so that
+ * a recording of the screen (tw-clip) ends with it. */
+void windows_locked(struct tw_server *server);
+/* This monitor is about to go in or out of HDR. */
+void windows_colors(struct tw_server *server, const char *monitor);
 /*
  * Window under the layout coordinates, or NULL. *surface is set whenever a
  * client surface is under the point, including layer surfaces and popups.

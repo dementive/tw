@@ -226,6 +226,7 @@ static void lock_enter(struct tw_server *server) {
 	strip_overview_close(server);
 	server->locked = true;
 	/* A recording of a window would go on showing it behind the curtain. */
+	windows_locked(server); /* before a recording hears of its end */
 	windows_capture_stop(server);
 	/* Each output's next frame shows the curtain; lock_confirm() waits for
 	 * them to be on screen. */

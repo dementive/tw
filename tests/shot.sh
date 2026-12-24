@@ -87,7 +87,7 @@ open right "$green"
 expect_state right "$on" "the second window to have the focus"
 wait_settled
 pointer_to 900 100
-press super+Print
+press ctrl+shift+Print
 taken 1 "the picture of the screen"
 # The one with the focus, as large as it is, without the pointer in it.
 holds "1280x720 $red $green $green" 100,100 900,100 1279,719
@@ -104,9 +104,9 @@ holds "640x720 $green $green" 0,0 639,719
 copied
 
 # Two in the same second keep both.
-press super+Print
+press ctrl+shift+Print
 taken 3 "a third picture"
-press super+Print
+press ctrl+shift+Print
 taken 4 "a fourth, right after"
 [ "$(ls -A "$home/Pictures" | wc -l)" = 4 ] || fail "a picture took another's name"
 
@@ -132,9 +132,9 @@ holds "100x100 $red $red" 0,0 99,99
 
 # A click takes the window there, a dialog before what is behind it.
 open left "$red"
+wait_settled # before the dialog, which moves no column
 open dialog "$blue" --fixed
 expect_state dialog "$on" "the dialog to float in the middle"
-wait_settled
 region
 press "move:640,360:$screen_size" click
 taken 7 "the dialog that was clicked"
@@ -213,12 +213,12 @@ choose Escape
 # --- Where they go --------------------------------------------------------------------------
 mkdir "$home/.config"
 echo 'XDG_PICTURES_DIR="$HOME/My pictures"' >"$home/.config/user-dirs.dirs"
-press super+Print
+press ctrl+shift+Print
 taken 11 "a picture in the folder the user chose"
 [ "${shot%/*}" = "$home/My pictures" ] || fail "it went to $shot"
 # Nowhere to put it: nothing is said to be saved, and it is copied all the same.
 echo "XDG_PICTURES_DIR=\"$run_dir/shot.log/x\"" >"$home/.config/user-dirs.dirs"
-press super+Print
+press ctrl+shift+Print
 wait_until "it to say that it cannot be saved" grep -q 'cannot save it' "$run_dir/shot.log"
 rm "$home/.config/user-dirs.dirs"
 

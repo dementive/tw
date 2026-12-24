@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 bool file_make_path(const char *path, mode_t mode) {
@@ -101,6 +102,36 @@ static bool remove_in(int folder, const char *name, dev_t device) {
 		}
 	}
 	return unlinkat(folder, name, AT_REMOVEDIR) == 0;
+}
+
+char *file_new_dated(const char *folder, const char *pattern, const char *extension) {
+	char name[256];
+	time_t now = time(NULL);
+	struct tm local;
+	if (localtime_r(&now, &local) == NULL || strftime(name, sizeof(name), pattern, &local) == 0) {
+		return NULL;
+	}
+	for (int i = 1; i < 1000; i++) {
+		char suffix[16] = "", *path;
+		if (i > 1) {
+			snprintf(suffix, sizeof(suffix), "-%d", i);
+		}
+		if (asprintf(&path, "%s/%s%s%s", folder, name, suffix, extension) < 0) {
+			return NULL;
+		}
+		int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+		if (fd >= 0) {
+			close(fd);
+			return path;
+		}
+		int why = errno;
+		free(path);
+		errno = why;
+		if (why != EEXIST) {
+			return NULL;
+		}
+	}
+	return NULL;
 }
 
 bool file_remove_tree(const char *path) {

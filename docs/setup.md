@@ -26,7 +26,7 @@ sudo pacman -S meson ninja gcc git pkgconf wayland wayland-protocols libxkbcommo
     libinput pixman libdrm mesa libglvnd systemd-libs seatd hwdata \
     vulkan-headers vulkan-icd-loader glslang \
     freetype2 fontconfig noto-fonts pam libpng \
-    libjpeg-turbo libwebp giflib libheif libraw mpv
+    libjpeg-turbo libwebp giflib libheif libraw mpv ffmpeg
 ```
 
 The Vulkan line is for [HDR](#hdr-on-a-monitor): headers and a shader
@@ -34,12 +34,13 @@ compiler to build with, and the library, which tw opens only when a monitor
 first shows HDR. The last two lines are for tw's own programs: `tw-launch` and `tw-notify`
 draw through FreeType and fontconfig, `tw-files` reads and writes its
 pictures with libpng, `tw-lock` checks the password through PAM, and the
-last line is what `tw-view` reads pictures, video and sound with. Without
+last line is what `tw-view` reads pictures, video and sound with, and
+`tw-clip` makes videos with (ffmpeg, which mpv needs anyway). Without
 `freetype2` and `fontconfig` tw builds without its apps and does not lock
 either (`locker` in `src/config.h` then names a `tw-lock` that is not
 there); without `pam` the build stops at `tw-lock`. A format of `tw-view`
 can be left out: `-Draw=disabled`, and likewise `jpeg`, `webp`, `gif`,
-`heif` and `mpv`; otherwise a missing library stops the build and is named.
+`heif` and `mpv`, and `tw-clip` with `-Dclip=disabled`; otherwise a missing library stops the build and is named.
 
 `pacman -S --needed` leaves alone what is there; either way, mark the
 viewer's libraries as installed on purpose afterwards. Some are on a system
@@ -47,7 +48,7 @@ only because another program wanted them, and removing that program as an
 orphan would take them with it:
 
 ```sh
-sudo pacman -D --asexplicit libjpeg-turbo libwebp giflib libheif libraw mpv
+sudo pacman -D --asexplicit libjpeg-turbo libwebp giflib libheif libraw mpv ffmpeg
 ```
 
 Programs tw starts or works with. None is required to build, but each key
@@ -68,6 +69,8 @@ sudo pacman -D --asexplicit librsvg ffmpeg micro xdg-utils breeze-icons
 | wl-clipboard | `wl-copy` and `wl-paste`, the clipboard from a terminal |
 | wireplumber | volume keys |
 | librsvg | `rsvg-convert`, which `tw-files` runs to draw an icon's SVG the first time (Breeze's are all SVG; without it only PNG icons show), and `tw-view` to show an SVG |
+| pipewire-audio | `pw-record`, the sound in `tw-clip`'s recordings; without it they have none. On a system with sound it is there |
+| intel-media-driver | on a laptop whose Intel graphics drive the screen: `tw-clip` encodes with it. Without it, or on a card it is not for, the processor does, at a few cores |
 | ffmpeg | the pictures `tw-view` has no library for: JPEG XL, BMP, TIFF, ICO and the rest |
 | micro | the editor `tw-view` hands a file to (`editor_command` in `apps/view/config.h`) |
 | xdg-utils | `xdg-open`, for the links in a Markdown page |
@@ -180,6 +183,7 @@ without the hardware it is about.
 | `tw-notify` | shows notifications, and runs only while one shows | `notify-send Hello there` |
 | `tw-lock` | the lock screen: every screen covered, a box for the password, checked through PAM | Mod+Alt+L, then type your password |
 | `tw-shot`, `tw-shot-edit` | screenshots, saved in the pictures folder and copied, with an editor and scrolling through a whole page; `grim` and `slurp` are not needed any more (`sudo pacman -Rns grim slurp` removes them) but for a program that asks the desktop portal for a screenshot | Print, click a window, Enter, draw an arrow, Enter; or Shift+Print, click a window, paste it somewhere |
+| `tw-clip` | a video of the screen, a window or a part of it, saved in the videos folder and copied; the graphics card makes it | Mod+Print, wait, Mod+Print, and paste it into `tw-files`; `tw-clip -d screen` in a terminal says "by the card" |
 | `tw-light` | the brightness and keyboard-light keys; `brightnessctl` is not needed any more (`sudo pacman -Rns brightnessctl` removes it, if nothing else wants it) | `tw-light screen` says how bright a laptop's screen is |
 | Keyboard rule | lets a laptop's built-in USB keyboard sleep two seconds after the last key | nothing to do |
 | Power key | a short press does nothing; hold it for five seconds, or type `systemctl poweroff`, to power off | a short press leaves everything running |

@@ -60,3 +60,9 @@ option(
 	value: 'enabled',
 	description: 'tw-view: video and sound, with libmpv',
 )
+option(
+	'clip',
+	type: 'feature',
+	value: 'enabled',
+	description: 'Build tw-clip, the screen recorder, with ffmpeg\'s libraries',
+)

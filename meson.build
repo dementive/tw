@@ -176,13 +176,14 @@ protocols = {
 	'single-pixel-buffer-v1': wl_protocol_dir / 'staging/single-pixel-buffer/single-pixel-buffer-v1.xml',
 	'ext-foreign-toplevel-list-v1': wl_protocol_dir / 'staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml',
 	'ext-image-capture-source-v1': wl_protocol_dir / 'staging/ext-image-capture-source/ext-image-capture-source-v1.xml',
+	'linux-dmabuf-v1': wl_protocol_dir / 'stable/linux-dmabuf/linux-dmabuf-v1.xml',
 	'ext-image-copy-capture-v1': wl_protocol_dir / 'staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml',
 	'wlr-layer-shell-unstable-v1': 'protocols/wlr-layer-shell-unstable-v1.xml',
 	'virtual-keyboard-unstable-v1': 'protocols/virtual-keyboard-unstable-v1.xml',
 	'wlr-data-control-unstable-v1': 'protocols/wlr-data-control-unstable-v1.xml',
 	'wlr-virtual-pointer-unstable-v1': 'protocols/wlr-virtual-pointer-unstable-v1.xml',
 	'wlr-output-management-unstable-v1': 'protocols/wlr-output-management-unstable-v1.xml',
-	# tw's own: the windows and workspaces, for tw-control's list and tw-shot.
+	# tw's own: the windows and workspaces, for tw-control's list, tw-shot and tw-clip.
 	'tw-windows-v1': 'protocols/tw-windows-v1.xml',
 }
 server_header = {}
@@ -472,6 +473,67 @@ tw_shot = executable(
 	dependencies: [libm, wayland_client, xkbcommon, libpng],
 	install: true,
 )
+
+# tw-clip: a video of the screen, for Mod and the Print key. ffmpeg's libraries
+# make it, which tw-view's mpv has on the system anyway.
+clip_libraries = []
+foreach package : ['libavcodec', 'libavfilter', 'libavformat', 'libavutil', 'libswscale']
+	clip_libraries += dependency(package, required: get_option('clip'))
+endforeach
+build_clip = true
+foreach library : clip_libraries
+	build_clip = build_clip and library.found()
+endforeach
+tw_clip = disabler()
+if build_clip
+	tw_clip = executable(
+		'tw-clip',
+		'apps/clip/clip.c',
+		'apps/clip/bright.c',
+		'apps/clip/film.c',
+		'apps/clip/mark.c',
+		'apps/clip/plan.c',
+		'apps/clip/sound.c',
+		'apps/clip/take.c',
+		'apps/shot/copy.c',
+		'apps/light/set.c',
+		'apps/common/bus.c',
+		'apps/common/dbus.c',
+		'apps/common/file.c',
+		'apps/common/once.c',
+		'apps/common/path.c',
+		'apps/common/proc.c',
+		'apps/common/say.c',
+		'apps/common/seat.c',
+		'apps/common/trash.c',
+		client_header['tw-windows-v1'],
+		protocol_code['tw-windows-v1'],
+		client_header['wlr-layer-shell-unstable-v1'],
+		protocol_code['wlr-layer-shell-unstable-v1'],
+		protocol_code['xdg-shell'],
+		client_header['viewporter'],
+		protocol_code['viewporter'],
+		client_header['cursor-shape-v1'],
+		protocol_code['cursor-shape-v1'],
+		protocol_code['tablet-v2'],
+		client_header['ext-image-capture-source-v1'],
+		protocol_code['ext-image-capture-source-v1'],
+		client_header['ext-foreign-toplevel-list-v1'],
+		protocol_code['ext-foreign-toplevel-list-v1'],
+		client_header['ext-image-copy-capture-v1'],
+		protocol_code['ext-image-copy-capture-v1'],
+		client_header['ext-data-control-v1'],
+		protocol_code['ext-data-control-v1'],
+		client_header['color-management-v1'],
+		protocol_code['color-management-v1'],
+		client_header['linux-dmabuf-v1'],
+		protocol_code['linux-dmabuf-v1'],
+		include_directories: ['apps/common', 'apps/shot', 'apps/light'],
+		dependencies: [wayland_client, dependency('gbm'), dependency('libdrm'),
+			dependency('threads'), libm] + clip_libraries,
+		install: true,
+	)
+endif
 
 apps_draw = fontconfig.found() and freetype.found()
 build_notify = apps_draw and not get_option('notify').disabled()
@@ -864,6 +926,9 @@ if not apps_draw
 	]
 endif
 left_over += view_modules_left
+if not build_clip
+	left_over += prefix / bindir / 'tw-clip'
+endif
 if not build_notify
 	left_over += [
 		prefix / bindir / 'tw-notify',
@@ -908,6 +973,19 @@ test('files-fs', executable(
 	# Optimised in every build: what setjmp() clobbers (image.c) is only lost then.
 	override_options: ['optimization=2'],
 ))
+
+# tw-clip: what goes where and when; it also decodes a recording for record.sh.
+record_test = disabler()
+if build_clip
+	record_test = executable(
+		'record-test',
+		'tests/record_test.c',
+		'apps/clip/plan.c',
+		include_directories: 'apps/clip',
+		dependencies: [libm] + clip_libraries,
+	)
+	test('record-parts', record_test)
+endif
 
 # tw-view: highlighting, and the messages between it and tw-files.
 test('view-parts', executable(
@@ -1132,6 +1210,7 @@ test_keys = executable(
 # directory of its own, so they run side by side, but for x11: the X11
 # sockets are the machine's, and its takeover of the display a killed tw
 # left behind would race another test's tw for that display.
+clip_too = build_clip ? [tw_clip, record_test] : []
 headless_tests = {
 	# X11 sockets, starting and stopping the helper, with a stand-in helper.
 	# First, as it runs alone: Meson waits for every test before it to end.
@@ -1172,10 +1251,10 @@ headless_tests = {
 	# the window list and recording a window, as a screen recorder does
 	'capture': [tw, test_client, test_capture],
 	# drawing with the graphics card, where there is one: what an update of
-	# its drivers' libraries replaces
-	'render': [tw, test_client, test_capture],
+	# its drivers' libraries replaces; and a video made on it
+	'render': [tw, test_client, test_capture] + clip_too,
 	# HDR on a monitor: refused without a graphics card, on and off with one
-	'hdr': [tw, test_client, test_keys, test_capture, test_hdr],
+	'hdr': [tw, test_client, test_keys, test_capture, test_hdr] + clip_too,
 	# what tw does on battery and on mains, against made-up power supplies,
 	# and the frame cap on battery (a test of its own: the two wait on timers)
 	'power': [tw, test_client, test_keys],
@@ -1193,15 +1272,18 @@ headless_tests = {
 	# tw-shot-edit: the Print key's chooser and the editor; a page scrolled through
 	'shotedit': [tw, test_client, test_keys, tw_shot, shot_test, test_clip, tw_shot_edit],
 	'shotscroll': [tw, test_client, test_keys, tw_shot, shot_test, test_clip, tw_shot_edit],
+	# tw-clip: the same three as a video, and every way a recording ends;
+	# not there where it is not built
+	'record': [tw, test_client, test_keys, tw_clip, record_test, test_clip, test_radios, tw_shot],
 	'control': [tw, test_client, test_keys, tw_control, test_radios, tw_light],
 	# the machine sent to sleep: tw-sleep against a made-up logind, and tw
 	# starting it, ending it, and waking the screens or not
 	'sleep': [tw, test_client, test_keys, tw_sleep, test_radios],
 	# what the open windows want of the graphics card
 	'graphics': [tw, test_client, test_keys],
-	# the volume keys and tw-control's sound rows against the PipeWire and
+	# the volume keys, tw-control's sound rows and what tw-clip hears against the PipeWire and
 	# WirePlumber installed, with made-up devices; skipped where there are none
-	'sound': [tw, test_client, test_keys, tw_control],
+	'sound': [tw, test_client, test_keys, tw_control] + clip_too,
 	# tw-files: keys, the mouse and folders, against a made-up tree
 	'files': [tw, test_client, test_keys, tw_files, tw_view, test_clip],
 	# tw-view in a window of its own: files, arrows, search, information

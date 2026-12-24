@@ -97,3 +97,25 @@ char *path_user_dir(const char *line, const char *key, const char *home) {
 	}
 	return path;
 }
+
+char *path_user_folder(const char *key, const char *fallback) {
+	const char *home = getenv("HOME"), *config = getenv("XDG_CONFIG_HOME");
+	if (home == NULL || home[0] != '/') {
+		return NULL;
+	}
+	char *base = config != NULL && config[0] == '/' ? strdup(config) : path_join(home, ".config");
+	char *list = base != NULL ? path_join(base, "user-dirs.dirs") : NULL;
+	FILE *in = list != NULL ? fopen(list, "re") : NULL;
+	char *folder = NULL, *line = NULL;
+	size_t room = 0;
+	while (in != NULL && folder == NULL && getline(&line, &room, in) > 0) {
+		folder = path_user_dir(line, key, home);
+	}
+	if (in != NULL) {
+		fclose(in);
+	}
+	free(line);
+	free(list);
+	free(base);
+	return folder != NULL ? folder : path_join(home, fallback);
+}

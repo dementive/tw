@@ -44,6 +44,7 @@ bool only_one(const char *name) {
 
 void only_one_done(void) {
 	if (held >= 0) {
+		flock(held, LOCK_UN); /* also for a parent that has it open */
 		close(held);
 		held = -1;
 	}

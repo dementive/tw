@@ -1385,6 +1385,10 @@ static void windows_send_window(struct tw_window *window, void *data) {
 		(uint32_t)workspace_index(workspace) + 1, flags,
 		shortened(window->xdg_toplevel->app_id, &app_id),
 		shortened(window->xdg_toplevel->title, &title));
+	if (wl_resource_get_version(resource) >= TW_WINDOWS_V1_IDENTIFIER_SINCE_VERSION &&
+			window->handle != NULL) {
+		tw_windows_v1_send_identifier(resource, window->id, window->handle->identifier);
+	}
 	if (wl_resource_get_version(resource) >= TW_WINDOWS_V1_PLACE_SINCE_VERSION) {
 		windows_send_place(resource, window);
 	}
@@ -1485,6 +1489,24 @@ void window_levels_changed(struct tw_server *server) {
 	wl_resource_for_each(resource, &server->window_listers) {
 		if (wl_resource_get_version(resource) >= TW_WINDOWS_V1_LEVELS_CHANGED_SINCE_VERSION) {
 			tw_windows_v1_send_levels_changed(resource);
+		}
+	}
+}
+
+void windows_locked(struct tw_server *server) {
+	struct wl_resource *resource;
+	wl_resource_for_each(resource, &server->window_listers) {
+		if (wl_resource_get_version(resource) >= TW_WINDOWS_V1_LOCKED_SINCE_VERSION) {
+			tw_windows_v1_send_locked(resource);
+		}
+	}
+}
+
+void windows_colors(struct tw_server *server, const char *monitor) {
+	struct wl_resource *resource;
+	wl_resource_for_each(resource, &server->window_listers) {
+		if (wl_resource_get_version(resource) >= TW_WINDOWS_V1_COLORS_SINCE_VERSION) {
+			tw_windows_v1_send_colors(resource, monitor);
 		}
 	}
 }
@@ -1668,7 +1690,7 @@ void window_init(struct tw_server *server) {
 	wl_signal_add(&server->activation->events.new_token, &server->new_token);
 
 	wl_list_init(&server->window_listers);
-	server->windows = wl_global_create(server->display, &tw_windows_v1_interface, 3, server,
+	server->windows = wl_global_create(server->display, &tw_windows_v1_interface, 4, server,
 		windows_bind);
 	wl_list_init(&server->captured);
 	server->toplevel_list = wlr_ext_foreign_toplevel_list_v1_create(server->display, 1);

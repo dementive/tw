@@ -14,13 +14,14 @@
 static struct ext_data_control_manager_v1 *manager;
 static struct ext_data_control_source_v1 *source;
 static struct ext_data_control_device_v1 *device;
-static const unsigned char *offered;
-static size_t offered_size;
+static struct copy_type offered[4];
+static size_t offered_count, read_count; /* the compositor asks for one after the other */
 static bool replaced; /* another copy took its place */
 
 /* One reader at a time: the compositor is the first, as soon as the copy is
  * made. */
 static int reader = -1;
+static const struct copy_type *reads; /* what it wants */
 static size_t sent;
 
 bool copy_global(struct wl_registry *registry, uint32_t name, const char *interface,
@@ -35,10 +36,15 @@ bool copy_global(struct wl_registry *registry, uint32_t name, const char *interf
 static void source_send(void *data, struct ext_data_control_source_v1 *from,
 		const char *mime, int32_t fd) {
 	int flags = fcntl(fd, F_GETFL);
-	if (reader >= 0 || flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+	const struct copy_type *type = NULL;
+	for (size_t i = 0; i < offered_count && type == NULL; i++) {
+		type = strcmp(offered[i].mime, mime) == 0 ? &offered[i] : NULL;
+	}
+	if (reader >= 0 || type == NULL || flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
 		close(fd);
 		return;
 	}
+	reads = type;
 	reader = fd;
 	sent = 0;
 }
@@ -79,16 +85,23 @@ static const struct ext_data_control_device_v1_listener device_listener = {
 };
 
 bool copy_offer(struct wl_seat *seat, const char *mime, const void *bytes, size_t size) {
-	if (manager == NULL || seat == NULL) {
+	return copy_offer_types(seat, &(struct copy_type){mime, bytes, size}, 1);
+}
+
+bool copy_offer_types(struct wl_seat *seat, const struct copy_type *types, size_t count) {
+	if (manager == NULL || seat == NULL || count > sizeof(offered) / sizeof(offered[0])) {
 		return false;
 	}
-	offered = bytes;
-	offered_size = size;
+	memcpy(offered, types, count * sizeof(*types));
+	offered_count = count;
+	read_count = 0;
 	device = ext_data_control_manager_v1_get_data_device(manager, seat);
 	ext_data_control_device_v1_add_listener(device, &device_listener, NULL);
 	source = ext_data_control_manager_v1_create_data_source(manager);
 	ext_data_control_source_v1_add_listener(source, &source_listener, NULL);
-	ext_data_control_source_v1_offer(source, mime);
+	for (size_t i = 0; i < count; i++) {
+		ext_data_control_source_v1_offer(source, types[i].mime);
+	}
 	ext_data_control_device_v1_set_selection(device, source);
 	return true;
 }
@@ -105,8 +118,9 @@ static int64_t now_ms(void) {
  * is still being read has it dropped as cut short (src/clipboard.c).
  */
 static bool reader_feed(bool *gone) {
-	while (sent < offered_size) {
-		ssize_t wrote = write(reader, offered + sent, offered_size - sent);
+	while (sent < reads->size) {
+		ssize_t wrote = write(reader, (const unsigned char *)reads->bytes + sent,
+			reads->size - sent);
 		if (wrote < 0) {
 			*gone = errno != EAGAIN && errno != EINTR;
 			return false;
@@ -130,7 +144,7 @@ bool copy_leave(struct wl_display *display, int limit_ms) {
 			return false;
 		}
 		/* All written but not all read: nothing tells when it is. */
-		bool draining = reader >= 0 && sent == offered_size;
+		bool draining = reader >= 0 && sent == reads->size;
 		struct pollfd fds[2] = {
 			{.fd = wl_display_get_fd(display), .events = POLLIN},
 			{.fd = draining ? -1 : reader, .events = POLLOUT},
@@ -154,7 +168,7 @@ bool copy_leave(struct wl_display *display, int limit_ms) {
 			close(reader);
 			reader = -1;
 		}
-		if (read) {
+		if (read && ++read_count == offered_count) {
 			/* The end of the pipe is seen before the answer to this, and
 			 * so before the end of the connection. */
 			return wl_display_roundtrip(display) >= 0 &&

@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="tw_windows_v1">
   <!-- tw's own, not wlroots': what tw-control's list of windows and
-       workspaces, and tw-shot, need, which ext-foreign-toplevel-list does not say (where a
-       window is) and wlr-foreign-toplevel-management cannot be asked to
-       say. A snapshot on request: tw keeps nothing for a client between
+       workspaces, tw-shot and tw-clip need, which
+       ext-foreign-toplevel-list does not say (where a window is) and
+       wlr-foreign-toplevel-management cannot be asked to say. A snapshot on request: tw keeps nothing for a client between
        one request and the next. -->
-  <interface name="tw_windows_v1" version="3">
+  <interface name="tw_windows_v1" version="4">
     <description summary="the windows and workspaces, and going to one">
       A snapshot of every monitor, its workspaces and the windows on them,
       and requests to go to a window or a workspace. A request to go
@@ -94,6 +94,33 @@
     <event name="active" since="3">
       <description summary="the monitor that has the focus"/>
       <arg name="monitor" type="string"/>
+    </event>
+
+    <event name="identifier" since="4">
+      <description summary="what a window is called in the list recorders use">
+        Follows the window event of each window, before its place: the
+        identifier of its entry in ext-foreign-toplevel-list, by which a
+        program asks to record it.
+      </description>
+      <arg name="id" type="uint"/>
+      <arg name="identifier" type="string"/>
+    </event>
+
+    <event name="locked" since="4">
+      <description summary="the session has been locked">
+        Unasked, as the curtain comes down: what records the screen has
+        nothing more to record.
+      </description>
+    </event>
+
+    <event name="colors" since="4">
+      <description summary="a monitor goes in or out of HDR">
+        Unasked, before the first picture of the other kind: a recording of
+        it would go on in wrong colours. Whether a monitor is in HDR is
+        color-management-v1's to say, but tw shows that only while one is,
+        and to a program that runs already only the first time.
+      </description>
+      <arg name="monitor" type="string" summary="the connector, such as eDP-1"/>
     </event>
   </interface>
 </protocol>

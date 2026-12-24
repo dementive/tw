@@ -2374,7 +2374,10 @@ Mod+B uses, and nothing is kept for the client but its place in a list, for
 `levels_changed` (below): no listener per window, no event as a title
 changes. From version 3 a window on screen is followed by a `place`, where it
 is in its monitor's pixels, and the snapshot names the monitor with the focus
-(`active`): `tw-shot` needs both. The box asks as it opens and each time the page is
+(`active`): `tw-shot` needs both. From version 4 a window comes with its
+`identifier` in ext-foreign-toplevel-list, by which it is recorded, and
+`locked` is said, unasked, as the curtain comes down, and `colors` as a monitor
+goes in or out of HDR: `tw-clip` ends then. The box asks as it opens and each time the page is
 opened, so a window that opens while it is up shows the next time. `focus`
 and `show` are honoured only from the client that has the keyboard, and not
 while locked (`windows_may_go()`): the proof of a user's hand that
@@ -2461,7 +2464,7 @@ Bluetooth, the microphone): a wheel passes over rows it does not mean.
 | Key | What it runs |
 | --- | --- |
 | Print | `tw-shot pick`: draw a part or click a window, change it, then edit it, save it or scroll through it |
-| Mod+Print, Ctrl+Print | `tw-shot screen`, `tw-shot window`: at once |
+| Ctrl+Shift+Print, Ctrl+Print | `tw-shot screen`, `tw-shot window`: at once |
 | Shift+Print | `tw-shot region`: a part or a window, taken as the button is let go |
 
 It is tw's own (`apps/shot/`) because `grim` and `slurp` either saved a picture
@@ -2582,6 +2585,113 @@ read it: not only written to the pipe but taken out of it, since tw drops what
 it was still reading of a program that is gone. From then on tw keeps it
 ([the clipboard](#the-clipboard)). The exit status is 0 only for a picture
 that was saved, and the key's command shows the notification on that.
+
+## Videos of the screen: tw-clip
+
+Mod+Print runs `tw-clip screen`, Mod+Ctrl+Print `tw-clip window`,
+Mod+Shift+Print `tw-clip region` (`apps/clip/`); any of them again ends the
+recording (`once.c`). It is a program that runs while it records and no
+longer: no daemon, no instant replay, no window of its own.
+
+**The pictures stay on the card** (`take.c`). It captures through
+ext-image-copy-capture into buffers it made on the compositor's own device,
+and hands the same buffers to the encoder. tw is asked for the next picture
+when one is due, 60 times a second at most, and answers when the screen has
+changed: a still screen has nobody woken for pictures. The next is asked for
+a quarter of an interval early, or a screen as fast as the video would give
+every other one; when it is due is counted on from when the last one was
+(`plan_due()`), so a 144 Hz screen gives 60 and not 48. A picture the card
+has no room for is left out, not waited for. While a screen is recorded
+wlroots draws it whole for every frame, pointer included: a fullscreen game
+is not scanned out directly then. A window is recorded by itself, without the
+pointer and at scale 1, wherever it goes ([above](#recording-a-window)).
+
+**Who encodes** (`film.c`) follows the card that drives the screen, by its
+driver's name: `h264_vulkan` on NVIDIA's, `h264_vaapi` on any other, and
+`libx264` from shared memory where neither works. Vulkan is not so much as
+started for an Intel screen: looking for its devices would wake a laptop's
+NVIDIA card. ffmpeg's libraries are linked rather than its program run:
+an `ffmpeg` child takes pictures through a pipe only, which is every pixel
+through main memory twice. Measured on the RTX 4090, a headless screen of
+2560x1440 at 240 Hz with mpv's test pattern moving all over it, other work on
+the machine (which costs the slower ways more pictures):
+
+| | processor, of a core | pictures a second | own memory | on the card |
+| --- | --- | --- | --- | --- |
+| dmabuf, `h264_vulkan` (what it does) | 5–23% | 59; 49–52 loaded | 230–265 MB | 200–250 MB |
+| shared memory, `libx264` | 240–270%; 92–103% loaded | 55–57; 21–23 loaded | 135–150 MB | – |
+| shared memory, a pipe, an `ffmpeg` child with NVENC | 30–64%, only seen loaded | 41–58 fed to it | 740–790 MB | 610–770 MB |
+
+"Loaded" is a load average of 45 and more on 32 threads. Most of the memory is NVIDIA's Vulkan driver, and goes with the program.
+
+**Colours.** The screen's values are taken as they are and marked BT.709.
+libplacebo's filter turns the pictures into the encoder's on NVIDIA; the one
+in ffmpeg 9.1 swaps red and blue of a picture that has blue first, so
+`scale_vulkan` puts red first before it, and the `render` test looks at the
+colours. A screen in HDR is captured in ten bits, PQ and BT.2020, and
+made an ordinary video there, which every browser and chat plays: a shader of
+ours in the same filter goes through the curve to light, divides by the
+screen's white, turns BT.2020's colours into sRGB's, cuts off what is brighter
+and takes the power 1/2.2. Windows come out exactly as without HDR.
+libplacebo's own conversion takes white for 203 cd/m2, and its curves that
+keep highlights make a desktop grey. By VA-API or the processor such a screen
+is refused, with a word about why, rather than recorded in wrong colours.
+
+That a screen is in HDR is not to be read from ten bits, which an ordinary one
+may have too: `bright.c` asks through color-management as the recording begins.
+Later that says nothing: a program that runs already hears of it only the
+first time, and the formats a capture is offered are those of before. So tw
+says it (`colors` in `tw_windows_v1`, from `output_switch()`), before the first
+picture of the other kind, and the recording ends with its file finished;
+another screen doing so changes the renderer under it, and it goes on. A
+window recorded by itself ends with either, as its source does.
+
+**A file that is whole at any moment.** It is an MP4 in fragments of two
+seconds, each put on the disk as it is written, by a thread, as `fdatasync()`
+may take long; at the end it is made an ordinary MP4 with its index. Killed,
+or with the power gone, it plays up to the last fragment. The muxer puts what
+follows a fragment right behind it, so the last picture of each has to have
+its true length, or everything after a screen that stood still is too early:
+`film.c` keeps the last picture back until the next one is there, and ends the
+fragments itself, and `clip.c` gives the last picture again every two seconds
+while nothing new comes. That is a packet of 40 to 200 bytes, and all that a
+still screen costs besides its sound. The end is only begun with the room for
+it reserved: it overwrites what makes a file without one play. A recording
+ends by itself with 512 MB left on the drive.
+
+**A crash is survived** (`main()` in `clip.c`). Encoding on the card has its
+driver in the program: ffmpeg's Vulkan encoder does not check that it got its
+memory, and died of that on a card that a language model had filled. So a
+process that does nothing else waits for the one that records. If that dies
+before the first picture it is started again with the processor encoding;
+later, the file is cut back to its last whole fragment and the notification
+says so. A card without room usually says it, and the processor takes over
+without a second try.
+
+**Sound** is `pw-record`'s, a child that writes to a pipe: what the default
+output plays, or with `with_microphone` that too. Linking PipeWire would bring
+its threads and its loop for the same. What arrives is put where the clock
+says it belongs if it is more than 100 ms off, and follows what came before
+otherwise (`plan_sound()`); a stream that stops leaves silence, not a stop.
+
+**How it is said that a recording runs.** A red dot in the middle of the
+screen for the 0.4 s before the first picture, while the encoder gets ready;
+it is gone before that picture is asked for. After that nothing may be in the
+picture. Of a window or a part, a small dot stays in a corner of the screen
+that is not recorded; of a whole screen, on another screen if there is one.
+And the Scroll Lock light of the keyboard is on for as long as it records
+(set through logind, as `tw-light` does), which is the one sign there is with
+a single screen. At the end a notification says where the file is, how long
+it is, and why it ended if it was not the key.
+
+**It ends** with the key, SIGTERM, tw going, the window or the screen going,
+the lock (tw tells it before the curtain comes down, which is therefore not
+in the video), the drive filling up or the encoder failing; each time the
+file is finished, and what cannot be is cut back to the last whole fragment.
+A window or a screen that changes its size goes on, fitted into the size the
+video has; for a part of a screen, which is then not where it was, it ends.
+The name is given back before the file is finished, so that a press meanwhile
+begins the next recording.
 
 ## The screen's and the keyboard's light (tw-light)
 

@@ -22,5 +22,8 @@ char *path_clean(const char *path);
  * `key` (XDG_PICTURES_DIR="$HOME/Pictures"), in a new string; NULL if it is
  * not, or names none. */
 char *path_user_dir(const char *line, const char *key, const char *home);
+/* The user's folder of that kind ("XDG_VIDEOS_DIR"), in a new string: the one
+ * user-dirs.dirs names, else `fallback` in their home. NULL without a home. */
+char *path_user_folder(const char *key, const char *fallback);
 
 #endif
