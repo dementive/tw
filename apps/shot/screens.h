@@ -25,6 +25,8 @@ struct screen {
 	uint32_t global;
 	char name[64];
 	struct pick_box place; /* among the screens, logical; 0 wide if not said */
+	/* What its colours are, if the compositor says and it is in HDR; else NULL. */
+	struct wp_image_description_v1 *colors;
 	struct grab grab;
 	struct pick_window windows[windows_most]; /* in its pixels */
 	size_t window_count;
@@ -37,6 +39,7 @@ extern struct wl_shm *shm;
 extern struct wl_subcompositor *subcompositor;
 extern struct wp_viewporter *viewporter;
 extern struct wp_single_pixel_buffer_manager_v1 *pixels;
+extern struct wp_color_manager_v1 *color_manager;
 extern struct zwlr_layer_shell_v1 *layer_shell;
 extern struct zwlr_virtual_pointer_manager_v1 *virtual_pointers;
 

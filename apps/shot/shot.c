@@ -47,8 +47,9 @@
 
 static const struct seat_app no_input = {0}; /* the seat for its clipboard only */
 
-/* The editor beside this program, or where the PATH has it. */
-static int editor_run(char *argv[]) {
+/* The editor beside this program, or where the PATH has it. Comes back only if
+ * there is none. */
+static void editor_run(char *argv[]) {
 	char path[4096];
 	ssize_t length = readlink("/proc/self/exe", path, sizeof(path) - 16);
 	if (length > 0) {
@@ -58,7 +59,6 @@ static int editor_run(char *argv[]) {
 	}
 	execvp("tw-shot-edit", argv);
 	fprintf(stderr, "tw-shot: cannot start tw-shot-edit: %s\n", strerror(errno));
-	return 1;
 }
 
 int main(int argc, char *argv[]) {
@@ -66,7 +66,11 @@ int main(int argc, char *argv[]) {
 	verbose = first == 2;
 	const char *what = argc > first ? argv[first] : "";
 	if (strcmp(what, "pick") == 0 || strcmp(what, "scroll") == 0 || strcmp(what, "edit") == 0) {
-		return editor_run(argv);
+		editor_run(argv);
+		if (strcmp(what, "pick") != 0) {
+			return 1;
+		}
+		what = "region"; /* built without a font: the key takes a picture all the same */
 	}
 	bool region = strcmp(what, "region") == 0, window = strcmp(what, "window") == 0;
 	bool only_say = strcmp(what, "choose") == 0;

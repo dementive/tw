@@ -57,9 +57,18 @@ enum pick_format {
 	PICK_XBGR2101010,
 	PICK_RGB888, /* three bytes, blue first */
 	PICK_BGR888, /* three bytes, red first */
+	/* Of a screen in HDR: the PQ curve and BT.2020's colours. */
+	PICK_XRGB2101010_PQ,
+	PICK_XBGR2101010_PQ,
 };
 size_t pick_format_bytes(enum pick_format format);
-/* A row of `count` pixels as 0xffRRGGBB. */
+/* The same bits, on a screen in HDR. */
+enum pick_format pick_format_pq(enum pick_format format);
+/* How bright a screen in HDR shows the white of everything ordinary, in cd/m2:
+ * said before a row of one is asked for, and 203 (BT.2408) until then. */
+void pick_white(int white);
+/* A row of `count` pixels as 0xffRRGGBB. What is brighter than white in HDR, or
+ * of a colour that sRGB has not, is the nearest there is. */
 void pick_row(uint32_t *out, const void *in, enum pick_format format, int count);
 
 #endif

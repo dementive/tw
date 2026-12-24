@@ -24,6 +24,7 @@ struct grab {
 	enum pick_format format;
 	uint32_t shm_format;
 	bool ready, failed;
+	int white; /* set before grab_begin(): of a screen in HDR, for pick_white(); else 0 */
 	bool going_on; /* set before grab_begin(): more than one picture, with grab_next() */
 	int fd;        /* the picture's memory, valid while `buffer` is */
 

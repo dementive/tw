@@ -170,6 +170,7 @@ protocols = {
 	'xdg-foreign-unstable-v2': wl_protocol_dir / 'unstable/xdg-foreign/xdg-foreign-unstable-v2.xml',
 	'color-management-v1': wl_protocol_dir / 'staging/color-management/color-management-v1.xml',
 	'content-type-v1': wl_protocol_dir / 'staging/content-type/content-type-v1.xml',
+	'color-management-v1': wl_protocol_dir / 'staging/color-management/color-management-v1.xml',
 	'tearing-control-v1': wl_protocol_dir / 'staging/tearing-control/tearing-control-v1.xml',
 	'ext-data-control-v1': wl_protocol_dir / 'staging/ext-data-control/ext-data-control-v1.xml',
 	'xdg-output-unstable-v1': wl_protocol_dir / 'unstable/xdg-output/xdg-output-unstable-v1.xml',
@@ -437,6 +438,8 @@ shot_sources = files(
 	'apps/common/seat.c',
 )
 shot_protocols = [
+	client_header['color-management-v1'],
+	protocol_code['color-management-v1'],
 	client_header['tw-windows-v1'],
 	protocol_code['tw-windows-v1'],
 	client_header['single-pixel-buffer-v1'],
@@ -467,7 +470,7 @@ tw_shot = executable(
 	protocol_code['cursor-shape-v1'],
 	protocol_code['tablet-v2'],
 	include_directories: 'apps/common',
-	dependencies: [wayland_client, xkbcommon, libpng],
+	dependencies: [libm, wayland_client, xkbcommon, libpng],
 	install: true,
 )
 
@@ -954,7 +957,7 @@ shot_test = executable(
 	'apps/common/path.c',
 	include_directories: ['apps/common', 'apps/shot'],
 	c_args: shot_args,
-	dependencies: [libpng] + view_libraries.get('jpeg', []),
+	dependencies: [libpng, libm] + view_libraries.get('jpeg', []),
 )
 test('shot-parts', shot_test)
 

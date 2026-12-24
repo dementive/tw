@@ -2,6 +2,7 @@
 #include <string.h>
 #include <wayland-client.h>
 
+#include "color-management-v1-client-protocol.h"
 #include "config.h"
 #include "say.h"
 #include "single-pixel-buffer-v1-client-protocol.h"
@@ -46,6 +47,7 @@ struct veil {
 	struct wl_surface *wl;
 	struct zwlr_layer_surface_v1 *layer;
 	struct wp_viewport *viewport;
+	struct wp_color_management_surface_v1 *colors; /* of a picture that is not ordinary; else NULL */
 	int width, height; /* logical; 0: not configured yet */
 	int px_width, px_height;
 	struct piece pieces[pieces];
@@ -328,6 +330,12 @@ struct veil *veil_open(struct screen *screen, bool live,
 	veil->wl = wl_compositor_create_surface(compositor);
 	veil->viewport = wp_viewporter_get_viewport(viewporter, veil->wl);
 	struct wl_region *none = wl_compositor_create_region(compositor);
+	if (!live && screen->colors != NULL) {
+		/* The picture is as the screen had it, and goes back to it unchanged. */
+		veil->colors = wp_color_manager_v1_get_surface(color_manager, veil->wl);
+		wp_color_management_surface_v1_set_image_description(veil->colors, screen->colors,
+			WP_COLOR_MANAGER_V1_RENDER_INTENT_PERCEPTUAL);
+	}
 	if (!live) {
 		struct wl_region *all = wl_compositor_create_region(compositor);
 		wl_region_add(all, 0, 0, INT32_MAX, INT32_MAX);
@@ -392,6 +400,9 @@ void veil_close(struct veil *veil) {
 	}
 	words_close(&veil->word);
 	words_close(&veil->bar);
+	if (veil->colors != NULL) {
+		wp_color_management_surface_v1_destroy(veil->colors);
+	}
 	wp_viewport_destroy(veil->viewport);
 	wl_surface_destroy(veil->wl);
 	free(veil);

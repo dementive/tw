@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -97,7 +98,60 @@ size_t pick_format_bytes(enum pick_format format) {
 	return format == PICK_RGB888 || format == PICK_BGR888 ? 3 : 4;
 }
 
+enum pick_format pick_format_pq(enum pick_format format) {
+	return format == PICK_XRGB2101010 ? PICK_XRGB2101010_PQ :
+		format == PICK_XBGR2101010 ? PICK_XBGR2101010_PQ : format;
+}
+
+/* --- HDR --------------------------------------------------------------------- */
+
+enum { shades = 4096 };
+static int white_at = 203;  /* cd/m2 */
+static int tables_for;      /* the white the tables are of; 0: there are none yet */
+static float light[1024];   /* of a PQ value, in parts of the white */
+/* The value 0 to 255 of the light whose square root is i / (shades - 1): dark
+ * shades, which the eye tells apart best, are as fine as bright ones. */
+static uint8_t shade[shades];
+
+void pick_white(int white) {
+	white_at = white > 0 ? white : 203;
+}
+
+static void tables_make(void) {
+	/* SMPTE ST 2084 */
+	const double m1 = 2610 / 16384.0, m2 = 2523 / 4096.0 * 128;
+	const double c1 = 3424 / 4096.0, c2 = 2413 / 4096.0 * 32, c3 = 2392 / 4096.0 * 32;
+	for (int i = 0; i < 1024; i++) {
+		double power = pow(i / 1023.0, 1 / m2);
+		double left = power > c1 ? power - c1 : 0;
+		light[i] = (float)(10000 * pow(left / (c2 - c3 * power), 1 / m1) / white_at);
+	}
+	for (int i = 0; i < shades; i++) {
+		/* 2.2, which is how tw takes ordinary colours to light. */
+		shade[i] = (uint8_t)(255 * pow((double)i / (shades - 1), 2 / 2.2) + 0.5);
+	}
+	tables_for = white_at;
+}
+
+static uint32_t shade_of(float amount) {
+	return shade[amount <= 0 ? 0 : amount >= 1 ? shades - 1 :
+		(int)(sqrtf(amount) * (shades - 1) + 0.5f)];
+}
+
+/* Three ten-bit values of BT.2020 to sRGB. */
+static uint32_t from_pq(uint32_t red, uint32_t green, uint32_t blue) {
+	float r = light[red], g = light[green], b = light[blue];
+	return 0xff000000 |
+		shade_of(1.660491f * r - 0.587641f * g - 0.072850f * b) << 16 |
+		shade_of(-0.124550f * r + 1.132900f * g - 0.008349f * b) << 8 |
+		shade_of(-0.018151f * r - 0.100579f * g + 1.118730f * b);
+}
+
 void pick_row(uint32_t *out, const void *in, enum pick_format format, int count) {
+	bool pq = format == PICK_XRGB2101010_PQ || format == PICK_XBGR2101010_PQ;
+	if (pq && tables_for != white_at) {
+		tables_make();
+	}
 	const unsigned char *bytes = in;
 	size_t each = pick_format_bytes(format);
 	for (int i = 0; i < count; i++, bytes += each) {
@@ -124,6 +178,12 @@ void pick_row(uint32_t *out, const void *in, enum pick_format format, int count)
 			green = word >> 12 & 0xff;
 			blue = word >> 22 & 0xff;
 			break;
+		case PICK_XRGB2101010_PQ:
+			out[i] = from_pq(word >> 20 & 0x3ff, word >> 10 & 0x3ff, word & 0x3ff);
+			continue;
+		case PICK_XBGR2101010_PQ:
+			out[i] = from_pq(word & 0x3ff, word >> 10 & 0x3ff, word >> 20 & 0x3ff);
+			continue;
 		case PICK_RGB888:
 			blue = bytes[0];
 			green = bytes[1];

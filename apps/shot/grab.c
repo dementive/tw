@@ -120,7 +120,7 @@ static void session_format(void *data, struct ext_image_copy_capture_session_v1 
 	enum pick_format format;
 	if (grab->buffer == NULL && !grab->format_known && format_of(shm_format, &format)) {
 		grab->format_known = true;
-		grab->format = format;
+		grab->format = grab->white > 0 ? pick_format_pq(format) : format;
 		grab->shm_format = shm_format;
 	}
 }
@@ -207,5 +207,5 @@ void grab_drop(struct grab *grab) {
 			pick_format_bytes(grab->format));
 		close(grab->fd);
 	}
-	*grab = (struct grab){0};
+	*grab = (struct grab){.white = grab->white};
 }

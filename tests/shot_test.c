@@ -11,6 +11,7 @@
  */
 #undef NDEBUG
 #include <assert.h>
+#include <math.h>
 #include <png.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -87,6 +88,74 @@ static void test_formats(void) {
 	assert(out[0] == 0xff123456 && out[1] == 0xffff0000);
 	pick_row(out, bgr, PICK_BGR888, 2);
 	assert(out[0] == 0xff123456 && out[1] == 0xffff0000);
+}
+
+/* What a screen in HDR is sent for a colour of an ordinary window (docs/design.md),
+ * worked out here the other way round from pick.c: ten bits each of PQ, BT.2020. */
+static uint32_t sent_in_hdr(uint32_t color, double white) {
+	static const double to_2020[3][3] = {{0.627404, 0.329283, 0.043313},
+		{0.069097, 0.919540, 0.011362}, {0.016391, 0.088013, 0.895595}};
+	double in[3];
+	uint32_t word = 0;
+	for (int i = 0; i < 3; i++) {
+		in[i] = pow((color >> (16 - 8 * i) & 0xff) / 255.0, 2.2);
+	}
+	for (int i = 0; i < 3; i++) {
+		double amount = to_2020[i][0] * in[0] + to_2020[i][1] * in[1] + to_2020[i][2] * in[2];
+		double power = pow(amount * white / 10000, 0.1593017578125);
+		double value = pow((0.8359375 + 18.8515625 * power) / (1 + 18.6875 * power), 78.84375);
+		word |= (uint32_t)(value * 1023 + 0.5) << (10 * i);
+	}
+	return word;
+}
+
+static void test_hdr(void) {
+	/* 336699 is 556175 if the bits are taken for ordinary ones, as was seen. */
+	uint32_t word = sent_in_hdr(0x336699, 203), out;
+	pick_row(&out, &word, PICK_XBGR2101010, 1);
+	for (int shift = 0; shift < 24; shift += 8) {
+		assert(abs((int)(out >> shift & 0xff) - (int)(0x556175 >> shift & 0xff)) <= 1);
+	}
+	static const int whites[] = {203, 100, 400};
+	for (int i = 0; i < 3; i++) {
+		pick_white(whites[i]);
+		for (uint32_t red = 0; red < 256; red += 15) {
+			for (uint32_t green = 0; green < 256; green += 15) {
+				for (uint32_t blue = 0; blue < 256; blue += 15) {
+					uint32_t color = red << 16 | green << 8 | blue;
+					word = sent_in_hdr(color, whites[i]);
+					pick_row(&out, &word, PICK_XBGR2101010_PQ, 1);
+					/* Greys come back as they were. Of a strong colour ten bits
+					 * of PQ do not hold all of the part that is nearly nothing:
+					 * it is off by less than a hundredth of the white's light. */
+					for (int shift = 0; shift < 24; shift += 8) {
+						double is = (out >> shift & 0xff) / 255.0;
+						double was = (color >> shift & 0xff) / 255.0;
+						assert(fabs(pow(is, 2.2) - pow(was, 2.2)) < 0.01);
+					}
+					assert(red != green || green != blue || out == (0xff000000 | color));
+				}
+			}
+		}
+	}
+	pick_white(203);
+	word = sent_in_hdr(0x336699, 203);
+	pick_row(&out, &word, PICK_XBGR2101010_PQ, 1);
+	assert(out == 0xff336699);
+	/* The very values tw sent a screen for it (the HDR test). */
+	word = 343 | 389 << 10 | 471 << 20;
+	pick_row(&out, &word, PICK_XBGR2101010_PQ, 1);
+	assert(out == 0xff336699);
+	uint32_t turned = (word & 0x3ff) << 20 | (word & 0xffc00) | word >> 20;
+	pick_row(&out, &turned, PICK_XRGB2101010_PQ, 1);
+	assert(out == 0xff336699);
+	/* Brighter than white is white, and nothing is nothing. */
+	const uint32_t ends[] = {0x3fffffff, 0};
+	uint32_t both[2];
+	pick_row(both, ends, PICK_XBGR2101010_PQ, 2);
+	assert(both[0] == 0xffffffff && both[1] == 0xff000000);
+	assert(pick_format_pq(PICK_XBGR2101010) == PICK_XBGR2101010_PQ);
+	assert(pick_format_pq(PICK_XRGB8888) == PICK_XRGB8888);
 }
 
 static void test_user_dir(void) {
@@ -606,6 +675,7 @@ int main(int argc, char *argv[]) {
 	test_scale();
 	test_windows();
 	test_formats();
+	test_hdr();
 	test_user_dir();
 	test_png();
 	test_pdf();

@@ -39,6 +39,7 @@
 /* A picture in memory that can be handed on. */
 struct held {
 	int fd, stride, height; /* pixels of `format`, `stride` to a row */
+	int white;              /* of a screen in HDR (pick_white()) */
 	enum pick_format format;
 	struct pick_box part;
 	bool only_here;
@@ -48,6 +49,7 @@ struct held {
 /* This program again, with the picture and nothing else. */
 static _Noreturn void editor_start(const struct held *held) {
 	char fd[16], stride[16], height[16], format[16], x[16], y[16], width[16], rows[16];
+	char white[16];
 	snprintf(fd, sizeof(fd), "%d", held->fd);
 	snprintf(stride, sizeof(stride), "%d", held->stride);
 	snprintf(height, sizeof(height), "%d", held->height);
@@ -56,9 +58,10 @@ static _Noreturn void editor_start(const struct held *held) {
 	snprintf(y, sizeof(y), "%d", held->part.y);
 	snprintf(width, sizeof(width), "%d", held->part.width);
 	snprintf(rows, sizeof(rows), "%d", held->part.height);
+	snprintf(white, sizeof(white), "%d", held->white);
 	fcntl(held->fd, F_SETFD, 0);
 	const char *argv[] = {"tw-shot-edit", verbose ? "-d" : "-q", "--picture", fd, stride, height,
-		format, x, y, width, rows, held->only_here ? "only" : "again", held->said, NULL};
+		format, x, y, width, rows, white, held->only_here ? "only" : "again", held->said, NULL};
 	execv("/proc/self/exe", (char *const *)argv);
 	fprintf(stderr, "tw-shot: cannot start the editor: %s\n", strerror(errno));
 	exit(1);
@@ -66,16 +69,17 @@ static _Noreturn void editor_start(const struct held *held) {
 
 /* Opens what editor_start() handed over. */
 static int editor_open(int count, char *argv[]) {
-	if (count < 9) {
+	if (count < 10) {
 		return 1;
 	}
-	int numbers[8];
-	for (int i = 0; i < 8; i++) {
+	int numbers[9];
+	for (int i = 0; i < 9; i++) {
 		numbers[i] = (int)strtol(argv[i], NULL, 10);
 	}
 	int fd = numbers[0], stride = numbers[1], height = numbers[2];
 	enum pick_format from = (enum pick_format)numbers[3];
 	struct pick_box part = {numbers[4], numbers[5], numbers[6], numbers[7]};
+	pick_white(numbers[8]);
 	size_t each = pick_format_bytes(from), size = (size_t)stride * (size_t)height * each;
 	unsigned char *whole = mmap(NULL, size, PROT_READ, MAP_SHARED, fd, 0);
 	close(fd);
@@ -89,8 +93,8 @@ static int editor_open(int count, char *argv[]) {
 		.stride = stride,
 		.width = part.width,
 		.height = part.height,
-		.only_here = strcmp(argv[8], "only") == 0,
-		.said = count > 9 ? argv[9] : NULL,
+		.only_here = strcmp(argv[9], "only") == 0,
+		.said = count > 10 ? argv[10] : NULL,
 	};
 	uint32_t *copy = NULL;
 	/* A small part of a screen is not worth holding all of it for. */
@@ -199,5 +203,5 @@ int main(int argc, char *argv[]) {
 	wl_display_roundtrip(display);
 	const struct grab *grab = &choice.screen->grab;
 	editor_start(&(struct held){.fd = grab->fd, .stride = grab->width, .height = grab->height,
-		.format = grab->format, .part = choice.box});
+		.format = grab->format, .white = grab->white, .part = choice.box});
 }
