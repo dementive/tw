@@ -565,6 +565,9 @@ foreach format, parts : {
 	endif
 endforeach
 
+# tw-shot-edit saves a JPEG where tw-view reads one.
+shot_args = view_libraries.has_key('jpeg') ? ['-DHAVE_JPEG'] : []
+
 if apps_draw
 	tw_launch = executable(
 		'tw-launch',
@@ -921,9 +924,11 @@ shot_test = executable(
 	'tests/shot_test.c',
 	'apps/shot/pick.c',
 	'apps/shot/encode.c',
+	'apps/shot/stitch.c',
 	'apps/common/path.c',
 	include_directories: ['apps/common', 'apps/shot'],
-	dependencies: libpng,
+	c_args: shot_args,
+	dependencies: [libpng] + view_libraries.get('jpeg', []),
 )
 test('shot-parts', shot_test)
 

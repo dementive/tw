@@ -1,6 +1,7 @@
 /*
  * tw-shot's parts that need no Wayland: boxes on a screen, the window at a
- * point, pixel formats, the PNG, and the line of user-dirs.dirs.
+ * point, pixel formats, the PNG, the JPEG and the PDF, the line of
+ * user-dirs.dirs, and one tall picture out of many of a made-up page.
  *
  *   shot-test                      runs the tests
  *   shot-test <file.png> [x,y]...  says what is in a PNG, for shot.sh:
@@ -14,10 +15,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
 
 #include "encode.h"
 #include "path.h"
 #include "pick.h"
+#include "stitch.h"
 
 static bool same(struct pick_box box, int x, int y, int width, int height) {
 	return box.x == x && box.y == y && box.width == width && box.height == height;
@@ -141,6 +145,343 @@ static void test_png(void) {
 	free(bytes);
 }
 
+/* --- A page scrolled through ------------------------------------------------------- */
+
+enum {
+	view_w = 610, /* no whole number of cells */
+	view_h = 400,
+	page_h = 3000,
+};
+#define WHITE 0xffffffffu
+
+static uint32_t mixed(uint32_t a, uint32_t b) {
+	uint32_t hash = a * 0x9e3779b1u ^ b * 0x85ebca77u;
+	hash = (hash ^ hash >> 15) * 0x2c1b3c6du;
+	return hash ^ hash >> 13;
+}
+
+/* Lines of made-up text, 16 rows each with 6 blank, some shorter than others
+ * and some left out. */
+static uint32_t page_at(int x, int y) {
+	int line = y / 22, row = y % 22;
+	int length = 200 + (int)(mixed((uint32_t)line, 1) % 380);
+	if (row >= 16 || x < 20 || x > length || mixed((uint32_t)line, 2) % 9 == 0) {
+		return WHITE;
+	}
+	return mixed((uint32_t)(x / 2), (uint32_t)(y / 2)) % 3 == 0 ? 0xff202020 : WHITE;
+}
+
+/* The same line over and over. */
+static uint32_t page_repeats(int x, int y) {
+	return page_at(x, y % 22 + 22 * 4);
+}
+
+static uint32_t *view;
+
+static void view_show(uint32_t (*page)(int x, int y), int top) {
+	for (int y = 0; y < view_h; y++) {
+		for (int x = 0; x < view_w; x++) {
+			view[y * view_w + x] = page(x, top + y);
+		}
+	}
+}
+
+/* A bar of the window with something on it, over the page. */
+static void view_bar(int x0, int y0, int width, int height, uint32_t color) {
+	for (int y = y0; y < y0 + height; y++) {
+		for (int x = x0; x < x0 + width; x++) {
+			bool mark = x > x0 + 8 && x < x0 + width - 8 && y > y0 + 6 && y < y0 + height - 6 &&
+				mixed((uint32_t)(x / 3), (uint32_t)(y / 3) + color) % 4 == 0;
+			view[y * view_w + x] = mark ? 0xffe0e0e0 : color;
+		}
+	}
+}
+
+struct joined {
+	uint32_t *pixels;
+	int width, height, fd;
+};
+
+static struct joined join(struct stitch *stitch) {
+	struct joined joined;
+	joined.fd = stitch_finish(stitch, &joined.width, &joined.height);
+	assert(joined.fd >= 0);
+	size_t size = (size_t)view_w * (size_t)joined.height * 4;
+	assert(lseek(joined.fd, 0, SEEK_END) == (off_t)size);
+	joined.pixels = mmap(NULL, size, PROT_READ, MAP_SHARED, joined.fd, 0);
+	assert(joined.pixels != MAP_FAILED);
+	return joined;
+}
+
+static void part(struct joined *joined) {
+	munmap(joined->pixels, (size_t)view_w * (size_t)joined->height * 4);
+	close(joined->fd);
+}
+
+/* The rows from `first` to `end` of the columns to `width` are the page's. */
+static void is_page(const struct joined *joined, uint32_t (*page)(int x, int y), int x0,
+		int width, int first, int end) {
+	for (int y = first; y < end; y++) {
+		for (int x = x0; x < width; x++) {
+			if (joined->pixels[y * view_w + x] != page(x, y)) {
+				fprintf(stderr, "%d,%d is %08x\n", x, y, joined->pixels[y * view_w + x]);
+				abort();
+			}
+		}
+	}
+}
+
+/* Where the wheel takes it: a short way first, then as far as is asked for. */
+static const int stops[] = {0, 57, 230, 398, 570, 700, 871, 1040, 1200, 1377, 1500, 1660, 1830,
+	2000, 2160, 2333, 2500, 2600};
+enum { stop_count = sizeof(stops) / sizeof(stops[0]) };
+
+static void test_stitch_plain(void) {
+	struct stitch *stitch = stitch_new(view_w, view_h, page_h);
+	int moved;
+	for (int i = 0; i < stop_count; i++) {
+		view_show(page_at, stops[i]);
+		assert(stitch_add(stitch, view, 0, &moved) == STITCH_MOVED);
+		assert(moved == (i > 0 ? stops[i] - stops[i - 1] : 0));
+		/* The same again, and with a caret that blinks. */
+		assert(stitch_add(stitch, view, 0, &moved) == STITCH_SAME);
+		view_bar(300, 200, 2, 16, 0xff000000);
+		assert(stitch_add(stitch, view, 0, &moved) == STITCH_SAME && moved == 0);
+	}
+	assert(stitch_rows(stitch) == page_h);
+	view_show(page_at, 2700);
+	assert(stitch_add(stitch, view, 0, &moved) == STITCH_FULL);
+	struct joined joined = join(stitch);
+	assert(joined.width == view_w && joined.height == page_h);
+	is_page(&joined, page_at, 0, view_w, 0, page_h);
+	part(&joined);
+}
+
+/* Something else altogether, and nothing of it may reach the page. */
+static uint32_t page_other(int x, int y) {
+	return page_at(x + 7, y * 3 + 100000);
+}
+
+static void test_stitch_lost(void) {
+	struct stitch *stitch = stitch_new(view_w, view_h, page_h);
+	int moved;
+	view_show(page_at, 0);
+	assert(stitch_add(stitch, view, 0, &moved) == STITCH_MOVED);
+	view_show(page_other, 0);
+	assert(stitch_add(stitch, view, 0, &moved) == STITCH_LOST);
+	assert(stitch_add(stitch, view, 150, &moved) == STITCH_LOST && moved == 0);
+	/* Too far: nothing of the last picture is left in it. */
+	view_show(page_at, view_h + 50);
+	assert(stitch_add(stitch, view, 0, &moved) == STITCH_LOST);
+	/* Found again where it was, it goes on. */
+	view_show(page_at, 120);
+	assert(stitch_add(stitch, view, 0, &moved) == STITCH_MOVED && moved == 120);
+	struct joined joined = join(stitch);
+	assert(joined.height == view_h + 120);
+	is_page(&joined, page_at, 0, view_w, 0, view_h + 120);
+	part(&joined);
+}
+
+/* Lines all alike: which of them it is only the wheel knows. */
+static void test_stitch_repeats(void) {
+	struct stitch *stitch = stitch_new(view_w, view_h, page_h);
+	int moved;
+	view_show(page_repeats, 0);
+	assert(stitch_add(stitch, view, 0, &moved) == STITCH_MOVED);
+	view_show(page_repeats, 57);
+	assert(stitch_add(stitch, view, 0, &moved) == STITCH_LOST);
+	assert(stitch_add(stitch, view, 57, &moved) == STITCH_MOVED && moved == 57);
+	view_show(page_repeats, 57 + 171);
+	assert(stitch_add(stitch, view, 171, &moved) == STITCH_MOVED && moved == 171);
+	struct joined joined = join(stitch);
+	is_page(&joined, page_repeats, 0, view_w, 0, view_h + 228);
+	part(&joined);
+}
+
+/* A header and a footer that stand still, with a shadow under the one, and a
+ * button floating over the page. */
+static void test_stitch_header(void) {
+	struct stitch *stitch = stitch_new(view_w, view_h, page_h);
+	int moved;
+	for (int i = 0; i < stop_count; i++) {
+		view_show(page_at, stops[i]);
+		view_bar(0, 0, view_w, 50, 0xff303060);
+		for (int y = 50; y < 56; y++) {
+			for (int x = 0; x < view_w; x++) {
+				uint32_t *at = &view[y * view_w + x];
+				*at = 0xff000000 | (*at & 0xfefefe) >> 1;
+			}
+		}
+		view_bar(0, view_h - 30, view_w, 30, 0xff604030);
+		view_bar(500, 310, 41, 41, 0xff206020);
+		assert(stitch_add(stitch, view, 0, &moved) == STITCH_MOVED);
+	}
+	struct joined joined = join(stitch);
+	assert(joined.width == view_w && joined.height == page_h);
+	/* The header once, at the top; the footer once, at the end; and neither
+	 * anywhere between. */
+	assert(joined.pixels[2 * view_w + 2] == 0xff303060);
+	assert(joined.pixels[(page_h - 2) * view_w + 2] == 0xff604030);
+	is_page(&joined, page_at, 0, view_w, 56, page_h - 90);
+	is_page(&joined, page_at, 0, 490, 56, page_h - 30);
+	part(&joined);
+}
+
+/* A footer that lets the page through, so that it never looks the same. */
+static void test_stitch_glass(void) {
+	struct stitch *stitch = stitch_new(view_w, view_h, page_h);
+	int moved;
+	for (int i = 0; i < stop_count; i++) {
+		view_show(page_at, stops[i]);
+		for (int y = view_h - 40; y < view_h; y++) {
+			for (int x = 0; x < view_w; x++) {
+				uint32_t *at = &view[y * view_w + x];
+				*at = 0xff000000 | (((*at & 0xfcfcfc) >> 2) + 0x203040);
+			}
+		}
+		assert(stitch_add(stitch, view, 0, &moved) == STITCH_MOVED);
+	}
+	struct joined joined = join(stitch);
+	is_page(&joined, page_at, 0, view_w, 0, page_h - 40);
+	part(&joined);
+}
+
+/* A bar at the side is there once, and what is behind it from there on; the
+ * scrollbar at the right not at all. */
+static uint32_t page_beside(int x, int y) {
+	return x < 130 ? 0xfff0f0f4 : x >= 590 ? WHITE : page_at(x - 110, y);
+}
+
+static void test_stitch_sides(void) {
+	struct stitch *stitch = stitch_new(view_w, view_h, page_h);
+	int moved;
+	for (int i = 0; i < stop_count; i++) {
+		view_show(page_beside, stops[i]);
+		for (int line = 0; line < 9; line++) {
+			for (int y = 20 + line * 30; y < 32 + line * 30; y++) {
+				for (int x = 16; x < 16 + 60 + line * 5; x++) {
+					view[y * view_w + x] = mixed((uint32_t)x / 2, (uint32_t)y / 2) % 3 == 0 ?
+						0xff404040 : 0xfff0f0f4;
+				}
+			}
+		}
+		for (int y = 0; y < view_h; y++) {
+			for (int x = view_w - 12; x < view_w; x++) {
+				int thumb = stops[i] * view_h / page_h;
+				view[y * view_w + x] = y >= thumb && y < thumb + 53 && x > view_w - 10 ?
+					0xff909090 : 0xffe8e8e8;
+			}
+		}
+		assert(stitch_add(stitch, view, 0, &moved) == STITCH_MOVED);
+	}
+	struct joined joined = join(stitch);
+	assert(joined.height == page_h && joined.width <= view_w - 9 && joined.width >= view_w - 32);
+	is_page(&joined, page_beside, 130, joined.width < 590 ? joined.width : 590, 0, page_h);
+	is_page(&joined, page_beside, 0, 130, view_h, page_h);
+	/* The bar itself, all of it, where the first picture has it. */
+	for (int line = 0; line < 9; line++) {
+		for (int x = 16; x < 76; x++) {
+			bool dark = mixed((uint32_t)x / 2, (uint32_t)(25 + line * 30) / 2) % 3 == 0;
+			assert(joined.pixels[(25 + line * 30) * view_w + x] ==
+				(dark ? 0xff404040 : 0xfff0f0f4));
+		}
+	}
+	part(&joined);
+}
+
+/* The page is not left with holes by a picture that plays on it. */
+static void test_stitch_video(void) {
+	struct stitch *stitch = stitch_new(view_w, view_h, page_h);
+	int moved;
+	for (int i = 0; i < 8; i++) {
+		view_show(page_at, stops[i]);
+		for (int y = 0; y < view_h; y++) {
+			int on_page = stops[i] + y;
+			for (int x = 300; x < 560 && on_page >= 500 && on_page < 650; x++) {
+				view[y * view_w + x] = 0xff000000 | mixed((uint32_t)x, (uint32_t)(y + i * 977));
+			}
+		}
+		assert(stitch_add(stitch, view, 0, &moved) == STITCH_MOVED);
+	}
+	struct joined joined = join(stitch);
+	is_page(&joined, page_at, 0, 290, 0, joined.height);
+	is_page(&joined, page_at, 0, view_w, 660, joined.height);
+	part(&joined);
+}
+
+static void test_stitch(void) {
+	view = malloc((size_t)view_w * view_h * 4);
+	assert(view != NULL);
+	test_stitch_plain();
+	test_stitch_lost();
+	test_stitch_repeats();
+	test_stitch_header();
+	test_stitch_glass();
+	test_stitch_sides();
+	test_stitch_video();
+	free(view);
+}
+
+static void test_grips(void) {
+	const struct pick_box box = {100, 100, 200, 100};
+	assert(pick_grip(box, 100, 150, 8) == PICK_LEFT);
+	assert(pick_grip(box, 306, 150, 8) == PICK_RIGHT);
+	assert(pick_grip(box, 95, 95, 8) == (PICK_LEFT | PICK_TOP));
+	assert(pick_grip(box, 300, 200, 8) == (PICK_RIGHT | PICK_BOTTOM));
+	assert(pick_grip(box, 200, 150, 8) == PICK_MOVE);
+	assert(pick_grip(box, 200, 220, 8) == 0 && pick_grip((struct pick_box){0}, 0, 0, 8) == 0);
+	/* A small one can still be moved. */
+	assert(pick_grip((struct pick_box){10, 10, 12, 12}, 16, 16, 8) == PICK_MOVE);
+	assert(same(pick_pull(box, PICK_LEFT, -30, 99, 1000, 1000), 70, 100, 230, 100));
+	assert(same(pick_pull(box, PICK_LEFT, 500, 0, 1000, 1000), 299, 100, 1, 100));
+	assert(same(pick_pull(box, PICK_RIGHT | PICK_BOTTOM, 5000, -500, 1000, 1000),
+		100, 100, 900, 1));
+	assert(same(pick_pull(box, PICK_MOVE, 5000, -500, 1000, 1000), 800, 0, 200, 100));
+	assert(same(pick_pull(box, PICK_MOVE, 3, -4, 1000, 1000), 103, 96, 200, 100));
+}
+
+static void test_pdf(void) {
+	int width = 137;
+	size_t size = 0;
+	unsigned char *pdf = pdf_encode(made_up_row, &width, width, 61, 2, &size);
+	assert(pdf != NULL && size > 500 && memcmp(pdf, "%PDF-1.5\n", 9) == 0);
+	assert(memcmp(pdf + size - 6, "%%EOF\n", 6) == 0);
+	/* Every object is where the table says. */
+	char *text = malloc(size + 1);
+	assert(text != NULL);
+	memcpy(text, pdf, size);
+	text[size] = '\0';
+	const char *table = NULL;
+	for (size_t i = 0; i + 10 < size; i++) {
+		if (memcmp(text + i, "startxref\n", 10) == 0) {
+			long at = strtol(text + i + 10, NULL, 10);
+			assert(at > 0 && (size_t)at < size);
+			table = text + at;
+		}
+	}
+	assert(table != NULL && strncmp(table, "xref\n0 6\n", 9) == 0);
+	for (int i = 1; i < 6; i++) {
+		long at = strtol(table + 9 + i * 20, NULL, 10);
+		assert(at > 0 && (size_t)at < size && strtol(text + at, NULL, 10) == i);
+	}
+	free(text);
+	free(pdf);
+}
+
+static void test_jpeg(void) {
+	int width = 137;
+	size_t size = 0;
+	unsigned char *jpeg = jpeg_encode(made_up_row, &width, width, 61, 90, &size);
+	if (!jpeg_can()) {
+		assert(jpeg == NULL);
+		return;
+	}
+	assert(jpeg != NULL && size > 100 && jpeg[0] == 0xff && jpeg[1] == 0xd8 &&
+		jpeg[size - 2] == 0xff && jpeg[size - 1] == 0xd9);
+	free(jpeg);
+	assert(jpeg_encode(made_up_row, &width, width, 70000, 90, &size) == NULL);
+}
+
 static int describe(int argc, char *argv[]) {
 	png_image image = {.version = PNG_IMAGE_VERSION};
 	if (png_image_begin_read_from_file(&image, argv[1]) == 0) {
@@ -188,6 +529,10 @@ int main(int argc, char *argv[]) {
 	test_formats();
 	test_user_dir();
 	test_png();
+	test_pdf();
+	test_jpeg();
+	test_grips();
+	test_stitch();
 	puts("ok");
 	return 0;
 }
