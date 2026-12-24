@@ -142,7 +142,7 @@ static const struct tw_fraction overview_gap = {1, 48};
 static const int overview_card_spacing = 4;
 static const float overview_backdrop_color[4] = {0.0f, 0.0f, 0.0f, 0.55f};
 static const float overview_outline_color[4] = {0.5f, 0.75f, 1.0f, 1.0f};
-static const int overview_outline_width = 4;
+static const int overview_outline_width = 2;
 static const float overview_dim_color[4] = {0.0f, 0.0f, 0.0f, 0.45f};
 /* How far a press must move to carry a window instead of clicking it. */
 static const int overview_drag_threshold = 8;

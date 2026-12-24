@@ -482,15 +482,16 @@ expect_state red "$on" "back on workspace 1"
 press super+o
 expect_keyboard red leave "Mod+O to look at the cards"
 # red 214 to 777 and green 784 to 1066, 30 to 347 down; blue 214 to 496, 373
-# to 690 down. The first is selected: framed, 4 pixels wide, and the others
+# to 690 down. The first is selected: framed, 2 pixels wide, and the others
 # shaded.
 frame=80bfff
 pixel 400 200 ff0000 "the fullscreen window"
 pixel 900 200 008c00 "the column beside it, shaded"
 pixel 212 200 $frame "the frame left of the selected window"
-pixel 779 200 $frame "the frame right of it"
+pixel 777 200 $frame "the frame right of it"
+pixel 780 200 000000 "past the frame, which is thin"
 pixel 400 28 $frame "the frame above it"
-pixel 400 349 $frame "the frame below it"
+pixel 400 347 $frame "the frame below it"
 pixel 782 200 000000 "the gap between them"
 pixel 400 360 000000 "the gap between the rows"
 pixel 400 500 00008c "the other workspace's row, shaded"
@@ -509,7 +510,7 @@ pixel 600 500 000000 "beside the other workspace's row, the second time"
 press Right
 pixel 900 200 00ff00 "the column Right selected"
 pixel 400 200 8c0000 "the window it left, shaded"
-pixel 1068 200 $frame "the frame right of the second column"
+pixel 1066 200 $frame "the frame right of the second column"
 pixel 212 200 000000 "no frame left of the first"
 press Down
 pixel 400 500 0000ff "the window Down selected"
