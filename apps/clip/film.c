@@ -939,6 +939,10 @@ bool film_close(int64_t end) {
 	ok = ok && held_write(until > held->pts ? until : held->pts + clock_rate / frames_per_second);
 	bool cut = !ok; /* what a write that failed has left of a packet goes */
 	if (ok && end_fits()) {
+		/* From here on it is not to be cut: its index goes to its end. */
+		if (told != NULL) {
+			*told = -1;
+		}
 		int result = av_write_trailer(file);
 		result = file->pb->error < 0 ? file->pb->error : result;
 		ok = result >= 0 || fail("%s", av_err2str(result));

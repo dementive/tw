@@ -56,7 +56,8 @@ bool film_crowded(int least_mb);
  * to its last whole fragment. */
 bool film_close(int64_t end);
 const char *film_error(void);
-/* How much of the file is whole, however this program ends; kept there. */
+/* How much of the file is whole, however this program ends, is kept there; -1
+ * once its end is being written, after which it is not to be cut. */
 void film_tell(int64_t *whole);
 
 #endif

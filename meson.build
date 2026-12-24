@@ -528,6 +528,8 @@ if build_clip
 		protocol_code['color-management-v1'],
 		client_header['linux-dmabuf-v1'],
 		protocol_code['linux-dmabuf-v1'],
+		client_header['idle-inhibit-unstable-v1'],
+		protocol_code['idle-inhibit-unstable-v1'],
 		include_directories: ['apps/common', 'apps/shot', 'apps/light'],
 		dependencies: [wayland_client, dependency('gbm'), dependency('libdrm'),
 			dependency('threads'), libm] + clip_libraries,

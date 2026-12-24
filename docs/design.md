@@ -2601,7 +2601,8 @@ changed: a still screen has nobody woken for pictures. The next is asked for
 a quarter of an interval early, or a screen as fast as the video would give
 every other one; when it is due is counted on from when the last one was
 (`plan_due()`), so a 144 Hz screen gives 60 and not 48. A picture the card
-has no room for is left out, not waited for. While a screen is recorded
+has no room for is left out, not waited for; when that has gone on for five
+seconds there is no memory for them, and the recording ends and says so. While a screen is recorded
 wlroots draws it whole for every frame, pointer included: a fullscreen game
 is not scanned out directly then. A window is recorded by itself, without the
 pointer and at scale 1, wherever it goes ([above](#recording-a-window)).
@@ -2665,7 +2666,10 @@ memory, and died of that on a card that a language model had filled. So a
 process that does nothing else waits for the one that records. If that dies
 before the first picture it is started again with the processor encoding;
 later, the file is cut back to its last whole fragment and the notification
-says so. A card without room usually says it, and the processor takes over
+says so; in the first two seconds there is none, and the file is removed. A
+crash after the file is finished, as the driver is let go of, leaves it as it
+is. One that hangs instead is killed by the key, pressed again five seconds
+after it was told to end. A card without room usually says it, and the processor takes over
 without a second try.
 
 **Sound** is `pw-record`'s, a child that writes to a pipe: what the default
@@ -2681,12 +2685,20 @@ picture. Of a window or a part, a small dot stays in a corner of the screen
 that is not recorded; of a whole screen, on another screen if there is one.
 And the Scroll Lock light of the keyboard is on for as long as it records
 (set through logind, as `tw-light` does), which is the one sign there is with
-a single screen. At the end a notification says where the file is, how long
+a single screen. Caps Lock or Num Lock pressed meanwhile puts it out: the
+keyboard is then sent all three of its lights as xkb has them. At the end a notification says where the file is, how long
 it is, and why it ended if it was not the key.
+
+**The screen stays on** while it is recorded, and with it the session unlocked
+and the machine awake, and on battery nothing is held to two frames a second:
+what goes on by itself is what one records and leaves alone. It is an ordinary
+idle inhibitor (`mark_awake()`). That counts only while its surface is on a
+screen, so it has one of a single clear pixel, which can be on the screen that
+is recorded.
 
 **It ends** with the key, SIGTERM, tw going, the window or the screen going,
 the lock (tw tells it before the curtain comes down, which is therefore not
-in the video), the drive filling up or the encoder failing; each time the
+in the video, and tells a program that starts behind it at once), the drive filling up or the encoder failing; each time the
 file is finished, and what cannot be is cut back to the last whole fragment.
 A window or a screen that changes its size goes on, fitted into the size the
 video has; for a part of a screen, which is then not where it was, it ends.

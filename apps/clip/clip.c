@@ -55,6 +55,7 @@
 enum {
 	setup_seconds = 10, /* a compositor that has said nothing by then never will */
 	screens_most = 16,
+	hung_seconds = 5,
 	without_seconds = 5, /* a card that is behind catches up long before */
 	settle_us = 150000, /* a screen that shows nothing new for this long stands still */
 	check_us = 2000000, /* how often the room on the drive is looked at */
@@ -92,8 +93,9 @@ static bool windows_said;
 /* What the process that waits has to know of the one that records. */
 static struct shared {
 	char path[4096]; /* "": no file yet */
-	int64_t whole;   /* how much of it plays */
+	int64_t whole;   /* how much of it plays; -1: all, or as much as can be */
 	bool begun, lit;
+	bool finished, said; /* the file is whole; and that has been told */
 	bool processor;  /* the card is not to be tried again */
 } *shared;
 
@@ -107,6 +109,7 @@ static bool timer_runs;
 static const char *ended; /* why the recording is over; NULL: it goes on */
 static bool broken;       /* the encoder or the drive gave up */
 static int64_t due, came; /* the last picture */
+static int64_t given;     /* when the encoder last got one */
 static bool recording;    /* pictures are asked for */
 static int64_t over;      /* the end */
 static int64_t began = -1;
@@ -136,10 +139,14 @@ static _Noreturn void refuse(const char *why) {
 /* --- Signals --------------------------------------------------------------------------- */
 
 static void on_signal(int number) {
+	static int64_t first;
 	int saved = errno;
 	told_to_stop = 1;
 	if (recorder > 0) {
-		kill((pid_t)recorder, SIGTERM);
+		/* One that is still there long after it was told hangs, in the card's
+		 * driver say: it is not waited for. */
+		first = first == 0 ? now_us() : first;
+		kill((pid_t)recorder, now_us() - first > hung_seconds * 1000000L ? SIGKILL : SIGTERM);
 	} else {
 		ssize_t told = write(stop_pipe[1], "", 1);
 		(void)told;
@@ -405,6 +412,7 @@ static void timer_set(int64_t at) {
 static void film_picture_at(const struct film_picture *from, int64_t time, bool again) {
 	struct film_picture picture = *from;
 	picture.part = part_of(&picture);
+	given = now_us();
 	if (!film_picture(&picture, time, again)) {
 		broken = true;
 		end(film_error());
@@ -468,6 +476,12 @@ static void time_up(void) {
 		if (without == without_seconds * frames_per_second) {
 			end("There was no memory for more pictures");
 			return;
+		}
+		/* The file goes on being written all the same. */
+		const struct film_picture *last = without > 0 && now_us() - given > film_fragment_us ?
+			take_latest() : NULL;
+		if (last != NULL) {
+			film_picture_at(last, now_us(), true);
 		}
 		timer_set(take_waiting() && came > 0 ? came + settle_us :
 			now_us() + 1000000 / frames_per_second);
@@ -543,6 +557,7 @@ static void film_begin(const char *path, bool sound) {
 	take_known(&width, &height);
 	struct plan_box part = part_of(&(struct film_picture){.width = width, .height = height});
 	if (part.width == 0) {
+		unlink(path);
 		refuse("There is nothing of the screen in that part");
 	}
 	plan_size(part.width, part.height, &video_width, &video_height);
@@ -647,6 +662,9 @@ static int record(void) {
 		wl_display_roundtrip(display);
 		wl_display_roundtrip(display);
 	}
+	if (at != NULL) {
+		mark_awake(at->output);
+	}
 	int64_t shown = now_us();
 	char *folder = path_user_folder("XDG_VIDEOS_DIR", "Videos");
 	char *path = folder != NULL && file_make_path(folder, 0755) ?
@@ -685,23 +703,26 @@ static int record(void) {
 		}
 	}
 
+	/* The next one's light must not be put out by this one. */
+	mark_hide();
+	if (shared->lit) {
+		mark_light(false);
+		shared->lit = false;
+	}
 	only_one_done(); /* the key begins another while this one is finished */
 	if (began >= 0 && !broken) {
 		sound_take(over, true, sound_give, NULL);
 	}
 	sound_close();
 	bool finished = film_close(over);
+	shared->finished = finished;
+	say("the file is closed");
 	wl_display_roundtrip(display);
 	if (ended == window_gone && !take_closed()) {
 		ended = "The screen changed how it shows the window";
 	}
 	take_end();
-	mark_hide();
 	wl_display_flush(display);
-	if (scroll_lock_light) {
-		mark_light(false);
-		shared->lit = false;
-	}
 	if (began < 0) {
 		unlink(path);
 		if (ended[0] != '\0') {
@@ -709,6 +730,10 @@ static int record(void) {
 		}
 		say("nothing was recorded");
 		return 1;
+	}
+	if (!finished && shared->whole == 0) {
+		unlink(path); /* not two seconds of it, and they do not play */
+		refuse(film_error());
 	}
 	int64_t seconds = (over - began + 500000) / 1000000;
 	char text[512];
@@ -723,6 +748,7 @@ static int record(void) {
 	}
 	notify(finished ? here ? "Recording saved and copied" : "Recording saved" :
 		"Recording cut short", text, why[0] != '\0');
+	shared->said = true;
 	free(path);
 	free(folder);
 	wl_display_disconnect(display);
@@ -749,6 +775,19 @@ static bool mourn(int status) {
 		refuse("The recorder crashed");
 	}
 	only_one_done();
+	if (shared->finished) {
+		/* The card's driver, on the way out: the recording is as it should be. */
+		if (!shared->said) {
+			printf("%s\n", shared->path);
+			fflush(stdout);
+			notify("Recording saved", path_base(shared->path), false);
+		}
+		return false;
+	}
+	if (shared->whole == 0) {
+		unlink(shared->path); /* not two seconds of it, and they do not play */
+		refuse("The recorder crashed as it began");
+	}
 	if (shared->whole > 0 && truncate(shared->path, (off_t)shared->whole) != 0) {
 		say("the end could not be cut: %s", strerror(errno));
 	}
@@ -817,7 +856,7 @@ int main(int argc, char *argv[]) {
 			return WEXITSTATUS(status);
 		}
 		if (!mourn(status)) {
-			return 1;
+			return shared->finished ? 0 : 1;
 		}
 	}
 }

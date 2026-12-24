@@ -108,8 +108,8 @@
 
     <event name="locked" since="4">
       <description summary="the session has been locked">
-        Unasked, as the curtain comes down: what records the screen has
-        nothing more to record.
+        Unasked, as the curtain comes down, and to a program that comes
+        while it is down: what records the screen has nothing to record.
       </description>
     </event>
 

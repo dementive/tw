@@ -292,6 +292,8 @@ press super+Print
 wait_until "the recording to end" more '^ended' "$ended"
 press super+Print
 wait_until "another to begin while the first may be finishing" more '^first picture$' "$first"
+wait_until "the first to be saved" said $((videos_said + 1))
+[ -z "$bus" ] || lit 1 || fail "the first put out the light of the second"
 press super+Print
 wait_until "both to be saved" said $((videos_said + 2))
 videos_said=$((videos_said + 1))
@@ -308,6 +310,33 @@ found=$("$look_bin" look "$video" "1000:100,100=$red" "1000:900,100=$blue" 2>&1)
 set -- $found
 # The screen stood still, so it is the sound that says how much is left.
 [ "$7" -ge 1500 ] || fail "$video is '$found' after five seconds"
+
+# After the end, as a driver may on its way out: what is finished stays as it is.
+# With tw held still the recorder is there until it is killed.
+record super+Print
+sleep 0.5
+closed=$(count '^the file is closed$')
+read pid <"$run_dir/tw-clip.pid"
+kill -STOP "$tw_pid"
+kill -TERM "$pid"
+wait_until "the file to be finished" more '^the file is closed$' "$closed"
+kill -KILL "$(recorder)"
+kill -CONT "$tw_pid"
+saved "Recording saved: 20*" "what was finished to be said to be saved"
+plays 1280x720 100 20000 "100:100,100=$red"
+
+# Right after the beginning there is nothing yet that plays, and nothing is left.
+record super+Print
+before=$(ls "$videos" | wc -l)
+kill -KILL "$(recorder)"
+videos_said=$((videos_said + 1))
+wait_until "that to be said too" said "$videos_said"
+case $(tail -n 1 "$run_dir/notify.log") in
+"Not recorded: The recorder crashed as it began")
+	[ "$(ls "$videos" | wc -l)" = $((before - 1)) ] || fail "a file that does not play was left" ;;
+"Recording cut short: "*) ;; # a machine so slow that two seconds had gone by
+*) fail "it is said: $(tail -n 1 "$run_dir/notify.log")" ;;
+esac
 
 # Before the first picture, as a graphics driver may do to it: once more, by
 # the processor.
@@ -354,6 +383,14 @@ sleep 0.5
 start_client locker --lock
 saved "Recording saved and copied: The session was locked. *" "the lock to end the recording"
 plays 1280x720 100 20000 "20000:100,100=$red" "20000:900,100=$blue"
+# Nor is anything recorded that is begun behind it, which no key does.
+before=$(ls "$videos" | wc -l)
+XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 HOME="$home" XDG_CONFIG_HOME= TW_SYS="$lights" \
+	PATH="$bin_dir:$PATH" "$clip_bin" -d screen >"$run_dir/behind.log" 2>&1 &&
+	fail "the lock screen was recorded"
+grep -q 'The session was locked' "$run_dir/behind.log" || fail "refused for another reason"
+[ "$(ls "$videos" | wc -l)" = "$before" ] || fail "a file was made behind the lock"
+videos_said=$((videos_said + 1))
 press Return
 expect_line locker unlocked "the session to be unlocked"
 
@@ -363,6 +400,19 @@ sleep 0.5
 stop_tw
 saved "Recording saved: *" "the recording to be saved as tw goes"
 plays 1280x720 100 20000 "100:100,100=$red"
+
+# --- Nobody there ------------------------------------------------------------------------------------------------
+# The screen stays on for as long as it is recorded, and goes off after that.
+start_tw -d -b 2
+TW_TEST_COLOR=$red start_client left
+expect_state left "$on" "the window to be on the screen"
+record super+Print
+sleep 4
+last_line_matches left configure 'suspended=0' || fail "the screen went off while it was recorded"
+kill -TERM "$(cat "$run_dir/tw-clip.pid")"
+saved "Recording saved and copied: *" "the recording that nobody watched"
+expect_state left "suspended=1" "the screen to go off after it"
+stop_tw
 
 if grep -q 'Sanitizer\|runtime error' "$run_dir/clip.log"; then
 	fail "sanitizer report"

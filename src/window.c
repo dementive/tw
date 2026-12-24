@@ -1482,6 +1482,9 @@ static void windows_bind(struct wl_client *client, void *data, uint32_t version,
 	}
 	wl_resource_set_implementation(resource, &windows_impl, data, windows_gone);
 	wl_list_insert(&server->window_listers, wl_resource_get_link(resource));
+	if (server->locked && version >= TW_WINDOWS_V1_LOCKED_SINCE_VERSION) {
+		tw_windows_v1_send_locked(resource);
+	}
 }
 
 void window_levels_changed(struct tw_server *server) {
