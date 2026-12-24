@@ -31,6 +31,7 @@ case "\$*" in
 "--quiet is-active local-llm.service") [ -e "$tmp/runs" ] ;;
 "stop local-llm.service") rm -f "$tmp/runs" ;;
 "start --no-block local-llm.service") : >"$tmp/runs" ;;
+"try-restart local-llm.service") ;;
 *) echo "not expected: \$*" >&2; exit 1 ;;
 esac
 EOF
@@ -55,6 +56,17 @@ model shared
 expect "Model: auto (graphics card: shared)" runs "back in the editor"
 model free
 expect "Model: auto (graphics card: free)" runs "the editor closed"
+
+# An editor opens with the model loaded: the service lets go of it, and runs on.
+# After a game it was started just now.
+anew() { grep -c '^try-restart' "$log" || true; }
+[ "$(anew)" = 0 ] || fail "started anew though it was just started after the game"
+model shared
+expect "Model: auto (graphics card: shared)" runs "the editor opened"
+[ "$(anew)" = 1 ] || fail "the model kept the card as the editor opened"
+model shared
+[ "$(anew)" = 1 ] || fail "started anew though the editor was open already"
+model free
 
 # By hand: whatever tw says, until it is automatic again.
 model off

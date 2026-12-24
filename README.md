@@ -141,7 +141,8 @@ and `-x` override the screen-off, lock, sleep and X11 timeouts. `tw-session` han
   sleeps again. See [setup.md](docs/setup.md#3-sleep).
 - **Games and the language model.** While a game runs fullscreen the model's
   service is stopped, which frees the graphics card, and started again after.
-  While Godot's editor is open the model works only when asked. The Model row
+  Godot's editor frees it as it opens, and while it is open the model works only
+  when asked. The Model row
   in the control box (Mod+Escape) decides it by hand.
 - **Picture-in-Picture** from Firefox opens in the bottom right corner
   without taking the focus, and stays there on every workspace. A

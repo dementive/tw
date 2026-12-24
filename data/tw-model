@@ -13,8 +13,8 @@
 #
 # While the card is taken the model's service is stopped, which frees the card
 # at once, and started again after; it then takes nothing of the card until
-# somebody asks the model something. While it is shared the service runs, and
-# programs that use the model on their own account are to wait. They read
+# somebody asks the model something. As it becomes shared the service is
+# started anew, which frees the card too; it runs on, and programs that use the model on their own account are to wait. They read
 # which of the three words holds in /run/graphics-card; no file is "free".
 #
 # Stopping the service and writing that file take root, so that part is done

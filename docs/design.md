@@ -826,6 +826,8 @@ end. `graphics_commands` go through the same runner as the power profile's.
 service (`local-llm`) while the word is `taken`: that frees the card at once,
 where waiting for the model to be idle takes minutes. After, it starts the
 service again, which takes nothing of the card before it is asked something.
+As the word becomes `shared` it starts the service anew: an editor finds the
+card empty, and the model comes back only when somebody asks it something.
 `tw-model on`, `off` and `auto`, and the Model row in `tw-control`, decide by
 hand until logout. `tw-model-sleep.service` stops the service before the
 machine sleeps, on whichever way, and starts it after: loaded, it holds over
