@@ -163,7 +163,8 @@ jobs:
             wayland wayland-protocols libxkbcommon libinput pixman libdrm \
             mesa libglvnd systemd-libs seatd hwdata freetype2 fontconfig \
             noto-fonts pam libpng libjpeg-turbo libwebp giflib libheif libraw \
-            mpv ffmpeg librsvg dbus python pipewire wireplumber patchelf
+            mpv ffmpeg librsvg dbus python pipewire wireplumber patchelf \
+            vulkan-headers vulkan-icd-loader glslang
           useradd -m build
           mkdir -p /run/systemd
           # The copy of the system is an overlay, whose changes cannot be
