@@ -13,6 +13,7 @@ This file is what a change has to know and keep. The rest is in `docs/`:
 | [docs/setup.md](docs/setup.md) | a change needs a new program or a step done by hand: the owner's guide to installing tw on a machine |
 | [docs/system.md](docs/system.md) | the owner asks about slimming the system around tw: services, kernel settings, replacing KDE's parts. Not tw; optional |
 | [docs/g533zw.md](docs/g533zw.md) | the owner asks about memory, battery or sleep on their laptop: measurements, what was tried, what they decided |
+| [docs/desktop.md](docs/desktop.md) | the same for the owner's desktop: its hardware, and sleep |
 | [docs/g615lm.md](docs/g615lm.md) | the same for the second laptop the SSD boots (ROG Strix G16): its hardware, its GPUs and monitor ports, the G533ZW's settings checked there |
 
 ## Build, test, run
@@ -41,8 +42,8 @@ subprojects' own tests. `--skip-subprojects` keeps wlroots' headers and
 library out of `/usr/local`.
 
 `-d` turns on debug logging; tw logs a `map <app_id> <w>x<h>` line per
-window and an `output <name>` line per monitor. `-b <seconds>` and
-`-l <seconds>` override the screen-blanking and locking timeouts,
+window and an `output <name>` line per monitor. `-b <seconds>`,
+`-l <seconds>` and `-z <seconds>` override the screen-blanking, locking and sleep timeouts,
 `-x <seconds>` how long after the last X11 program the X
 server is stopped, `-m <seconds>` how long a monitor that went away is
 waited for before its windows move, and `-c <seconds>` how long the pointer
@@ -58,7 +59,7 @@ what it would do and starts nothing.
 | File | Role |
 | --- | --- |
 | `src/config.h` | All configuration, compile-time: layout, window rules, the overview, input, timeouts, programs, key and mouse bindings |
-| `src/machines.h` | What depends on the machine: its outputs. An entry per machine; tw takes the one named after the board as it starts (`machine_pick()`), else the last. Then `monitors`: screens carried between machines, by make and model |
+| `src/machines.h` | What depends on the machine: its outputs, and whether it is sent to sleep. An entry per machine; tw takes the one named after the board as it starts (`machine_pick()`), else the last. Then `monitors`: screens carried between machines, by make and model |
 | `src/tw.h` | The server struct and every function shared between files, grouped by file in the order `main()` starts them, as below |
 | `src/main.c` | Startup, options, teardown, `spawn()`, `program_find()`, `runner_run()` (a command per state, one at a time) |
 | `src/output.c` | Outputs, which workspace each shows, which mode each runs in, scene layers, the frame handler and its cap on battery, VRR and tearing for a fullscreen window, outputs set by a program (wlr-output-management), a new renderer after a GPU reset |
@@ -67,18 +68,19 @@ what it would do and starts nothing.
 | `src/strip.c` | Where windows go: each monitor's nine workspaces and scratchpad (its desk) and what happens to them when it goes away, columns, floating dialogs and pinned windows, fullscreen, focus, `strip_arrange()`, scroll animation and swipes, the overview, and the actions bound to keys |
 | `src/input.c` | Keyboards and pointers (real and virtual), bindings of keys, programs holding the keyboard, the pointer hiding, mouse buttons and the wheel, a mouse button held as Mod, pointer lock and confinement, drag and drop, moving windows and holding the strip with Mod and the mouse, touchpad settings and gestures, the hot corner and the overview's keys and pointer, lid switch, seat |
 | `src/clipboard.c` | Keeps what was copied for when its program exits |
-| `src/idle.c` | Screen blanking and locking after inactivity, idle inhibitors and a fullscreen window holding them off, keyboards and mice let sleep while the screen is off (`tw-power away`, `back`) |
+| `src/idle.c` | Screen blanking, locking and sleep after inactivity (`tw-sleep`), idle inhibitors and a fullscreen window holding them off, keyboards and mice let sleep while the screen is off (`tw-power away`, `back`) |
+| `src/graphics.c` | What the open windows want of the graphics card (a game, an editor for games, nothing), and the command that says so |
 | `src/lock.c` | Session lock (ext-session-lock-v1): the curtain, the lock surfaces and where they go; locking by itself (`lock_now()`) and starting the locker |
 | `src/power.c` | On battery: learns from udev when the power cable moves, slows the outputs, runs the power-profile command, warns on a low battery |
 | `src/x11.c` | X11 display sockets; starts xwayland-satellite on the first X11 client, stops it when none is left |
 | `src/layout.c` | Strip maths: column widths, stacking, scrolling, the spring; which refresh rate on battery; what the power supplies and the lid call for, and which screen is the laptop's own. Pure functions, no wlroots, unit tested |
-| `apps/` | tw's own programs, each running only while needed. `common/draw.c`: a picture in shared memory, text through fontconfig and FreeType; `common/proc.c`: finding programs, starting them, and running them beside the app with a time limit; `common/file.c`: files written whole, folders made, trees removed; `common/say.c`: what an app says with `-d`; `common/surface.c`: a surface and its picture at the screen's scale; `common/box.c`: the box in the middle of the screen; `common/once.c`: one of a program at a time; `common/keys.c`, `common/seat.c`: the keyboard (repeats, dead keys and compose) and the mouse and cursor, for every app; `common/bus.c`: D-Bus messages with no library (pure, unit tested), and `common/dbus.c`, a connection to the system or session bus (unit tested). `control/`: `tw-control` (Mod+Escape), the windows and workspaces, Wi-Fi through iwd, Bluetooth through BlueZ, sound, light, battery, power mode and the session in one box (`parse.c`: reading `wpctl`, pure, unit tested). `shot/`: `tw-shot`, pictures of the screen for the Print keys (`grab.c`: capturing; `shot.c`: choosing a part, saving; `copy.c`: leaving it on the clipboard; `encode.c`: the PNG; `pick.c`: boxes, windows and pixel formats, pure, unit tested). `light/`: `tw-light`, the screen's and keyboard's light for the keys, read from `/sys` and set through logind (`light.c` pure, unit tested; `set.c`: the call, which `tw-control` makes too). `launch/`: `tw-launch`, the launcher (Mod+D) and the screen-sharing chooser (`--dmenu`). `lock/`: `tw-lock`, the lock screen (Mod+Alt+L, the lid, idle), a client of ext-session-lock-v1 that checks the password through PAM. `monitors/`: `tw-monitors`, screens on and off, mode, scale, place, and `--apply`, which tw runs as screens come and go (`ids.c`: what a screen is called in the file it keeps, pure, unit tested). `notify/`: `tw-notify`, the list, its window and the session-bus conversation. Each has its `config.h` |
+| `apps/` | tw's own programs, each running only while needed. `common/draw.c`: a picture in shared memory, text through fontconfig and FreeType; `common/proc.c`: finding programs, starting them, and running them beside the app with a time limit; `common/file.c`: files written whole, folders made, trees removed; `common/say.c`: what an app says with `-d`; `common/surface.c`: a surface and its picture at the screen's scale; `common/box.c`: the box in the middle of the screen; `common/once.c`: one of a program at a time; `common/keys.c`, `common/seat.c`: the keyboard (repeats, dead keys and compose) and the mouse and cursor, for every app; `common/bus.c`: D-Bus messages with no library (pure, unit tested), and `common/dbus.c`, a connection to the system or session bus (unit tested). `control/`: `tw-control` (Mod+Escape), the windows and workspaces, Wi-Fi through iwd, Bluetooth through BlueZ, sound, light, battery, power mode and the session in one box (`parse.c`: reading `wpctl`, pure, unit tested). `shot/`: `tw-shot`, pictures of the screen for the Print keys (`grab.c`: capturing; `shot.c`: choosing a part, saving; `copy.c`: leaving it on the clipboard; `encode.c`: the PNG; `pick.c`: boxes, windows and pixel formats, pure, unit tested). `light/`: `tw-light`, the screen's and keyboard's light for the keys, read from `/sys` and set through logind (`light.c` pure, unit tested; `set.c`: the call, which `tw-control` makes too). `sleep/`: `tw-sleep`, which sends the machine to sleep while nobody is there, once nothing holds that off, and tells a person waking it from the clock or the network. `launch/`: `tw-launch`, the launcher (Mod+D) and the screen-sharing chooser (`--dmenu`). `lock/`: `tw-lock`, the lock screen (Mod+Alt+L, the lid, idle), a client of ext-session-lock-v1 that checks the password through PAM. `monitors/`: `tw-monitors`, screens on and off, mode, scale, place, and `--apply`, which tw runs as screens come and go (`ids.c`: what a screen is called in the file it keeps, pure, unit tested). `notify/`: `tw-notify`, the list, its window and the session-bus conversation. Each has its `config.h` |
 | `apps/files/` | `tw-files`, the file manager (`quick.c`: Quick Look, the viewer inside the window): Thunar's layout, behaviour and keys (`config.h`) with no daemon. `fs.c`: folders read and sorted, sizes, dates, paths; `jump.c`: the folders the location bar offers as it is typed in (with `common/fuzzy.c`); `bookmarks.c`: the pinned folders, the file GTK shares; `apps.c`: the programs for Open With, from desktop entries; `trash.c`: the freedesktop trash; `ops.c`: copying, moving, trashing, undo as jobs in a child (these and `jump.c`, `bookmarks.c`, `apps.c` pure, unit tested); `probe.c`: what a drive that does not answer would keep the window waiting for, asked beside it; `thumbs.c`, `icons.c`: the shared thumbnail cache and the icon theme (also pure, unit tested, with `apps/common/`'s `mime.c`, `image.c`, `path.c`, `format.c`; SVGs are drawn by `rsvg-convert`, run by `common/proc.c`); `ui.c`: rectangles, text, pictures and the text field; `popup.c`: menus and dialogs drawn over the window; `look.c`: what an entry looks like; `view.c`: icons, detailed and compact lists, selection, scrolling, history; `actions.c`: the clipboard, jobs, rename, the menus; `files.c`: the window and its tabs. Drawn through `apps/common/win.c`, an xdg-shell toplevel (`box.c`'s counterpart for a window). [docs/design.md](docs/design.md#the-file-manager-tw-files) |
 | `apps/view/` | `tw-view`, the viewer: a window of its own or, started by tw-files for Quick Look (Space), drawing into shared memory that tw-files copies over its view (`proto.h`: the messages; `main.c`: the two front ends; `core.c`: the files and the renderer; `text.c` and `highlight.c`: text with colours and a hex dump; `textfind.c`: search, and large files a slice at a time; `textedit.c` and `textmd.c`: an editor for the quick change (`e`; `text_parts.h`: what the four share; the text in `common/buffer.c`, a gap buffer with undo, pure, unit tested); `markdown.c`, `mdlive.c`, `mdview.c`: Markdown as a page, edited in place with the block the caret is in as its text (md4c; `markdown.c` and `mdlive.c` pure, unit tested); `pic.c`, `decode.c`, `exif.c`: pictures, decoded in a child and drawn from a pyramid; `video.c`: video and sound by libmpv's software renderer; `model.c`, `mesh.c`, `raster.c`: 3D meshes (STL, OBJ, PLY, glTF) read in a child and drawn by a software rasterizer (`mesh.c` and `raster.c` pure, unit tested); `drawing.c` and `dxf.c`: DXF drawings; `reader.c`: the child that reads a file and hands the result over in shared memory; `module.c`, `modules/`: WebP, GIF, HEIC and RAW decoders and `video.c`, each a module loaded when a file needs it, so that a renamed library costs one format (`videofiles.c`: which files are videos); `thumb.c`: `--thumbnail`; `highlight.c`, `proto.c`, `decode.c` and `exif.c` pure, unit tested). STEP is staged (needs OpenCASCADE). [docs/design.md](docs/design.md#the-viewer-tw-view) |
 | `data/tw-session` | Session start script: picks the GPUs, points programs at the keyring, keeps the accessibility bus off, runs `tw-check` |
 | `data/tw-gate`, `tw-gate-run`, `tw-gate*.hook.in` | pacman's hooks: each transaction that touches tw is tried first, on an overlay of the system, by building tw and running its tests; stops pacman on a regression, installs the rebuilt tw afterwards. [docs/design.md](docs/design.md#system-updates-tw-gate) |
 | `data/tw-check`, `tw.hook.in` | Names the programs and modules a system update left without a library; run at login and by a pacman hook |
-| `data/tw-gpu`, `tw-power`, `tw-bluetooth` | The three commands that need root. Each comes with a root helper (`*-root`), a system unit (`*@.service.in`) and a polkit rule (`*.rules`) |
+| `data/tw-gpu`, `tw-power`, `tw-model`, `tw-bluetooth` | The four commands that need root. Each comes with a root helper (`*-root`), a system unit (`*@.service.in`) and a polkit rule (`*.rules`) |
 | `data/` (rest) | udev rules, the Bluetooth blacklist, timer and service drop-in, the accessibility drop-in, the logind drop-in for the power key, the sleep keys and the lid, the Thunderbolt rule, the login-screen entry, the portal configuration, the D-Bus entry that starts `tw-notify`, and `post-install.sh`, which `meson install` runs to have the system read all of it |
 | `protocols/` | Protocol XML that wayland-protocols does not ship: copied from the pinned wlroots, and `tw-windows-v1.xml`, tw's own |
 | `tests/` | `lib.sh` starts tw headless with a private runtime directory and PATH; `client.c`, `keys.c`, `clip.c` and `capture.c` are the test programs, `radios.c` stands in for iwd, BlueZ and logind, `fuzz/` has libFuzzer targets for what reads files and messages; one `.sh` per area. [docs/testing.md](docs/testing.md) lists them |
@@ -144,11 +146,17 @@ it. Any new input path or binding mechanism must respect this, with a test.
 tw never locks by itself unless the locker is installed
 (`program_installed()`): a lock nobody can open is worse than none.
 
-**Nothing sends a machine to sleep.** tw never suspends, and its logind
-drop-in (`data/tw-logind.conf`) has the lid and the sleep keys do nothing.
-The owner took sleep away on every machine: it never woke dependably, and
-the machine has to stay on while Claude Code works unattended. Do not add
-it back unasked.
+**Only the desktop sleeps.** The owner took sleep away on every machine: it
+never woke dependably, and the machine has to stay on while Claude Code
+works unattended. The desktop, which does wake, got it back when they asked
+for it (`sleep_after_seconds` in `src/machines.h`, `apps/sleep/`): only while
+nobody is there and nothing holds an inhibitor. Do not give a laptop a time
+unasked, and leave the logind drop-in (`data/tw-logind.conf`) having the lid
+and the sleep keys do nothing.
+
+**tw knows of no program that listens.** It says that nobody is there, and
+what the graphics card is wanted for; who works and who uses the card is not
+in its code. A program that must not be cut off holds a systemd inhibitor.
 
 **Stay out of the pixel business.** tw draws nothing around windows: no
 borders, blur, shadows, rounded corners or text. They need custom shaders
@@ -228,8 +236,8 @@ machines. What they have decided, so that it is not put to them again:
 - System updates are plain `pacman -Syu`, guarded by `tw-gate`'s hooks.
   They declined snapshots, a rollback command, a fallback compositor and
   keeping an old tw: tw is to be reliable enough not to need them.
-- No sleep on any machine, ever: not when idle, not on lid close, not on
-  a low battery. A fullscreen window keeps the screen on. Huge pages stay on, and the list of
+- No sleep on the laptops, ever: not when idle, not on lid close, not on
+  a low battery. The desktop sleeps ([docs/desktop.md](docs/desktop.md)). A fullscreen window keeps the screen on. Huge pages stay on, and the list of
   kernel settings they took and declined is closed. See
   [docs/g533zw.md](docs/g533zw.md#decisions).
 

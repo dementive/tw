@@ -702,6 +702,7 @@ static void handle_set_app_id(struct wl_listener *listener, void *data) {
 		struct wlr_ext_foreign_toplevel_handle_v1_state names = window_names(window);
 		wlr_ext_foreign_toplevel_handle_v1_update_state(window->handle, &names);
 	}
+	graphics_update(window->server);
 }
 
 /* --- Toplevel lifecycle ----------------------------------------------------- */
@@ -730,6 +731,7 @@ static void window_unmap(struct tw_window *window) {
 	window_draw(window, false);
 	strip_remove(window);
 	x11_window_closed(server);
+	graphics_update(server);
 	window_capture_stop(window);
 	if (window->handle != NULL) {
 		wlr_ext_foreign_toplevel_handle_v1_destroy(window->handle);
@@ -769,6 +771,7 @@ static void handle_map(struct wl_listener *listener, void *data) {
 		app_id != NULL ? app_id : "(no app_id)", window->width, window->height,
 		workspace_index(window->workspace) + 1, window->decoration != NULL ? "server" : "client",
 		window->fullscreen ? " fullscreen" : "", window->floating ? " floating" : "");
+	graphics_update(server);
 }
 
 static void handle_unmap(struct wl_listener *listener, void *data) {

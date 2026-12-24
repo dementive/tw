@@ -113,6 +113,25 @@ struct tw_window *workspace_fullscreen(const struct tw_workspace *workspace) {
 	return NULL;
 }
 
+void windows_each(const struct tw_server *server,
+		void (*each)(const struct tw_window *window, void *data), void *data) {
+	struct tw_desk *desk;
+	wl_list_for_each(desk, &server->desks, link) {
+		for (size_t i = 0; i < LENGTH(desk->workspaces); i++) {
+			struct tw_column *column;
+			struct tw_window *window;
+			wl_list_for_each(column, &desk->workspaces[i].columns, link) {
+				wl_list_for_each(window, &column->windows, link) {
+					each(window, data);
+				}
+			}
+			wl_list_for_each(window, &desk->workspaces[i].floating, link) {
+				each(window, data);
+			}
+		}
+	}
+}
+
 bool workspace_holds_idle(const struct tw_workspace *workspace) {
 	struct tw_column *column;
 	struct tw_window *window;
@@ -1403,6 +1422,7 @@ void window_set_fullscreen(struct tw_window *window, bool fullscreen) {
 		window->float_after_fullscreen = false;
 		window_float(window);
 	}
+	graphics_update(window->server);
 }
 
 bool strip_add(struct tw_window *window) {

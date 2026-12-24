@@ -1,0 +1,73 @@
+#!/bin/sh
+# tw-model: has the language model that runs on this machine let go of the
+# graphics card while somebody plays or works on a game.
+#
+#   tw-model              say what the graphics card is wanted for, and
+#                         whether that was decided by hand
+#   tw-model auto         go by the open windows (as at first)
+#   tw-model on           the model may have the card, whatever is open
+#   tw-model off          the model stays off the card, whatever is open
+#   tw-model free         what tw says as windows come and go
+#   tw-model shared       (graphics_commands in config.h): nothing wants the
+#   tw-model taken        card, an editor for games is open, a game runs
+#
+# While the card is taken the model's service is stopped, which frees the card
+# at once, and started again after; it then takes nothing of the card until
+# somebody asks the model something. While it is shared the service runs, and
+# programs that use the model on their own account are to wait. They read
+# which of the three words holds in /run/graphics-card; no file is "free".
+#
+# Stopping the service and writing that file take root, so that part is done
+# by the system unit tw-model@.service, which a polkit rule lets you start. A
+# choice by hand lasts until you log out.
+set -u
+
+run=${TW_RUN:-/run} # the tests point this at a made-up machine
+runtime=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+choice_file=$runtime/tw-model.choice
+wants_file=$runtime/tw-model.wants
+
+usage() {
+	sed -n '2,/^set -u/p' "$0" | sed '$d; s/^# \{0,1\}//' >&2
+	exit 2
+}
+
+# The first line of a file, or the word given when there is none.
+word() {
+	if [ -r "$1" ] && read -r said <"$1"; then
+		echo "$said"
+	else
+		echo "$2"
+	fi
+}
+
+holds() { word "$run/graphics-card" free; }
+
+case ${1:-status} in
+status)
+	echo "Model: $(word "$choice_file" auto) (graphics card: $(holds))"
+	exit 0
+	;;
+auto | on | off | free | shared | taken) ;;
+*) usage ;;
+esac
+
+# tw's word and a choice by hand can come at the same moment: one at a time.
+exec 9>"$runtime/tw-model.lock"
+flock 9
+case $1 in
+auto) rm -f "$choice_file" ;;
+on | off) echo "$1" >"$choice_file" ;;
+*) echo "$1" >"$wants_file" ;;
+esac
+
+case $(word "$choice_file" auto) in
+on) state=free ;;
+off) state=taken ;;
+*) state=$(word "$wants_file" free) ;;
+esac
+[ "$state" != "$(holds)" ] || exit 0
+if ! systemctl start "tw-model@$state.service"; then
+	echo "tw-model: could not say that the graphics card is $state. Why: journalctl -b -u tw-model@$state.service" >&2
+	exit 1
+fi

@@ -248,4 +248,8 @@ fi
 if [ -e "$run/tw-power-away" ] && command -v tw-power >/dev/null 2>&1; then
 	tw-power back 2>/dev/null
 fi
+# Nor did one that ended while a game ran say that the graphics card is free.
+if [ -e "$run/graphics-card" ] && command -v tw-model >/dev/null 2>&1; then
+	tw-model free 2>/dev/null
+fi
 exit $status

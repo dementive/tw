@@ -189,7 +189,7 @@ void runner_run(struct tw_runner *runner) {
 	if (runner->exit != NULL) {
 		return; /* handle_runner_exit() runs the next one */
 	}
-	bool state = runner->state(runner->server);
+	int state = runner->state(runner->server);
 	const char *cmd = runner->commands[state];
 	if (cmd[0] == '\0') {
 		return;
@@ -312,13 +312,15 @@ static void handle_session_destroy(struct wl_listener *listener, void *data) {
 	wl_display_terminate(server->display);
 }
 
-static void usage(FILE *out, const char *name) {
-	fprintf(out, "Usage: %s [-h] [-d] [-b seconds] [-l seconds] [-x seconds] [-m seconds]\n"
-		"          [-c seconds] [-s startup-command]\n"
+static void usage(FILE *out, const char *name, const struct tw_machine *machine) {
+	fprintf(out, "Usage: %s [-h] [-d] [-b seconds] [-l seconds] [-z seconds] [-x seconds]\n"
+		"          [-m seconds] [-c seconds] [-s startup-command]\n"
 		"  -b  turn the screen off after this long without input (0: never;\n"
 		"      default %d)\n"
 		"  -l  lock the session after this long without input (0: never;\n"
 		"      default %d)\n"
+		"  -z  send the machine to sleep after this long without input, once\n"
+		"      nothing holds that off (0: never; default %d on this machine)\n"
 		"  -x  stop the X11 server when no X11 program has been connected for\n"
 		"      this long (0: never; default %d)\n"
 		"  -m  wait this long for a monitor that went away before its windows go\n"
@@ -328,8 +330,8 @@ static void usage(FILE *out, const char *name) {
 		"  -d  log debug output\n"
 		"  -s  run a shell command once the compositor is up\n"
 		"  -h  show this help\n",
-		name, blank_after_seconds, lock_after_seconds, x11_idle_seconds,
-		monitor_wait_seconds, hide_cursor_after_seconds);
+		name, blank_after_seconds, lock_after_seconds, machine->sleep_after_seconds,
+		x11_idle_seconds, monitor_wait_seconds, hide_cursor_after_seconds);
 }
 
 /*
@@ -388,12 +390,13 @@ int main(int argc, char *argv[]) {
 	const struct tw_machine *machine = machine_pick();
 	int blank_after = blank_after_seconds;
 	int lock_after = lock_after_seconds;
+	int sleep_after = machine->sleep_after_seconds;
 	int x11_idle = x11_idle_seconds;
 	int monitor_wait = monitor_wait_seconds;
 	int hide_cursor = hide_cursor_after_seconds;
 
 	int c;
-	while ((c = getopt(argc, argv, "b:c:dl:m:s:x:h")) != -1) {
+	while ((c = getopt(argc, argv, "b:c:dl:m:s:x:z:h")) != -1) {
 		int *seconds = NULL;
 		switch (c) {
 		case 'b':
@@ -401,6 +404,9 @@ int main(int argc, char *argv[]) {
 			break;
 		case 'l':
 			seconds = &lock_after;
+			break;
+		case 'z':
+			seconds = &sleep_after;
 			break;
 		case 'c':
 			seconds = &hide_cursor;
@@ -418,10 +424,10 @@ int main(int argc, char *argv[]) {
 			startup_cmd = optarg;
 			break;
 		case 'h':
-			usage(stdout, argv[0]);
+			usage(stdout, argv[0], machine);
 			return 0;
 		default:
-			usage(stderr, argv[0]);
+			usage(stderr, argv[0], machine);
 			return 1;
 		}
 		if (seconds != NULL && !parse_seconds(optarg, seconds)) {
@@ -430,7 +436,7 @@ int main(int argc, char *argv[]) {
 		}
 	}
 	if (optind < argc) {
-		usage(stderr, argv[0]);
+		usage(stderr, argv[0], machine);
 		return 1;
 	}
 	wlr_log_init(verbosity, NULL);
@@ -440,6 +446,7 @@ int main(int argc, char *argv[]) {
 	server.machine = machine;
 	server.blank_after_ms = seconds_to_ms(blank_after);
 	server.lock_after_ms = seconds_to_ms(lock_after);
+	server.sleep_after_ms = seconds_to_ms(sleep_after);
 	server.x11_idle_ms = seconds_to_ms(x11_idle);
 	server.monitor_wait_ms = seconds_to_ms(monitor_wait);
 	server.hide_cursor_ms = seconds_to_ms(hide_cursor);
@@ -552,6 +559,7 @@ int main(int argc, char *argv[]) {
 	input_init(&server);
 	clipboard_init(&server);
 	idle_init(&server);
+	graphics_init(&server);
 	lock_init(&server);
 	power_init(&server);
 
@@ -595,6 +603,7 @@ teardown:
 	power_finish(&server);
 	lock_finish(&server);
 	idle_finish(&server);
+	graphics_finish(&server);
 	clipboard_finish(&server);
 	input_finish(&server);
 	window_finish(&server);

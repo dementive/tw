@@ -1,0 +1,15 @@
+# Stops the language model's service before the machine sleeps and starts it
+# after, on whichever way it is sent there. Loaded, the model fills the
+# graphics card, whose memory loses power in sleep: the driver would copy some
+# 20 GB out and back, or fail to. Started again it holds nothing of the card.
+[Unit]
+Description=The language model lets go of the graphics card before sleep
+Before=sleep.target
+StopWhenUnneeded=yes
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutSec=30
+ExecStart=@libexecdir@/tw-model-root sleep
+ExecStop=@libexecdir@/tw-model-root wake

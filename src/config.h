@@ -240,8 +240,7 @@ static const char screen_on_command[] = "tw-power back";
  * screen is long off by then. What holds blanking off holds this off too. tw
  * locks at once and by itself, so nothing is visible or reachable before the
  * locker is up; the locker then draws the lock screen. `tw -l` overrides
- * this. tw never suspends the machine, and the logind drop-in
- * (data/tw-logind.conf) has the lid and the sleep keys do nothing.
+ * this. A machine that is sent to sleep by itself is locked before.
  *
  * Also lock when the laptop lid closes with no monitor plugged in (docked,
  * the laptop's own screen just goes off). None of this does anything unless
@@ -249,6 +248,43 @@ static const char screen_on_command[] = "tw-power back";
  */
 static const int lock_after_seconds = 900;
 static const bool lock_on_lid_close = true;
+
+/*
+ * Run when nobody has been at the machine for its sleep_after_seconds
+ * (machines.h), and ended as soon as somebody is. It sends the machine to
+ * sleep once nothing holds that off (apps/sleep/), and exits when a person
+ * woke it.
+ */
+static const char sleep_command[] = "tw-sleep";
+
+/* --- The graphics card ------------------------------------------------------- */
+
+/*
+ * A game wants all of the graphics card, and a program in the background that
+ * fills it, as a language model does, has to let go of it. tw says how things
+ * stand as they change: nothing wants the card, an editor is open, or a game
+ * runs. `tw-model` acts on it (data/tw-model).
+ */
+static const char *const graphics_commands[TW_GRAPHICS_STATES] = {
+	[TW_GRAPHICS_FREE] = "tw-model free",
+	[TW_GRAPHICS_SHARED] = "tw-model shared",
+	[TW_GRAPHICS_TAKEN] = "tw-model taken",
+};
+
+/*
+ * A game is a window that is fullscreen, on whichever workspace, and says or
+ * is listed as nothing else: not one of these programs, by app_id, nor a
+ * window that says it shows a video or a picture. An editor is a program in
+ * the second list; it is no game when it is fullscreen.
+ */
+static const char *const not_games[] = {
+	"firefox", "mpv", "vlc", "tw-view", "tw-files", "foot", "scratch", "Alacritty",
+	"com.obsproject.Studio", "claude-desktop", "Claude",
+};
+static const char *const game_editors[] = {
+	"org.godotengine.Editor", "org.godotengine.ProjectManager",
+	"Godot_Editor", "Godot_ProjectList", /* under X11 */
+};
 
 /* --- On battery -------------------------------------------------------------- */
 

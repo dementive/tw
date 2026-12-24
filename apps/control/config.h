@@ -11,7 +11,7 @@
 enum {
 	box_width = 520,
 	row_height = 28,
-	rows = 11,         /* below the clock; longer lists scroll */
+	rows = 12,         /* below the clock; longer lists scroll */
 	padding = 12,
 	border = 1,
 	font_size = 15,
@@ -50,7 +50,12 @@ static const char clock_format[] = "%A %e %B   %H:%M";
 static const char bluetooth_command[] = "tw-bluetooth";
 static const char profile_command[] = "tw-power";
 static const char *const profiles[] = {"saver", "balanced", "performance"};
-/* The session. tw never suspends the machine, and neither does this. */
+/* Whether the language model may have the graphics card: tw-model's words, and
+ * the service it is about. Without the service there is no such row. */
+static const char model_command[] = "tw-model";
+static const char model_service[] = "/etc/systemd/system/local-llm.service";
+static const char *const models[] = {"off", "auto", "on"};
+/* The session. */
 static const char lock_command[] = "tw-lock";
 static const char restart_command[] = "systemctl reboot";
 static const char power_off_command[] = "systemctl poweroff";

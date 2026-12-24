@@ -768,14 +768,70 @@ dark screen. The client under the pointer gets it back as the outputs come
 on. Input and an
 inhibitor letting go restart the clock the same way (`idle_clock_restart()`).
 
-**No sleep.** tw never suspends the machine, and its logind drop-in
-(`data/tw-logind.conf`) has the lid, the suspend and hibernate keys and
-being idle do nothing. Sleep did not come back dependably on either of the
-owner's laptops ([g533zw.md](g533zw.md#sleep), [g615lm.md](g615lm.md#sleep)),
-and work left running (a build, Claude Code) has to go on with nobody at the
-keys. The lock and the screen going off are what idleness does. tw-control
-has no Suspend either. `systemctl suspend` typed by hand still suspends;
-nothing in tw notices the wake-up, and the next input turns the screen on.
+**Sleep, on the desktop only.** Neither of the owner's laptops came back
+from sleep dependably ([g533zw.md](g533zw.md#sleep),
+[g615lm.md](g615lm.md#sleep)), so tw never sends those to sleep, and its
+logind drop-in (`data/tw-logind.conf`) has the lid, the suspend and
+hibernate keys and logind's own idea of idleness do nothing on any machine.
+The desktop does come back ([desktop.md](desktop.md)), and its entry in
+`src/machines.h` has a `sleep_after_seconds`.
+
+tw knows whether somebody is there, and `tw-sleep` (`apps/sleep/`) does the
+rest. After that long without input tw locks the session, turns the screens
+off and starts `tw-sleep`; the next input ends it (`sleeper_stop()`). It asks
+logind to suspend once nothing holds that off:
+
+- An inhibitor for `idle` or `sleep` does, whoever holds it. That is systemd's
+  own way for a program to say that it works, so neither tw nor `tw-sleep`
+  knows of any of them. logind tells of each that comes or goes; nothing is
+  polled. An `idle` one leaves `systemctl suspend` typed by hand alone.
+- A processor at work (a load of 0.9 over the last minute) and sound that
+  plays do too, for the build and the music that say nothing. Those are looked
+  at only when sleep is due, and then once a minute.
+
+It refuses on a system that runs from a USB drive: USB loses its power in
+sleep, and the system its disk.
+
+After the last inhibitor goes, and after every waking, the machine stays up
+for two minutes: work often comes in pieces.
+
+What woke it decides about the screens. The clock's alarm has just gone by
+(`/proc/driver/rtc`), or the interrupt that woke the machine is of a PCI port
+with a network card behind it (`/sys/power/pm_wakeup_irq`): then a program has
+something to do, the screens stay dark, and `tw-sleep` sends the machine back
+to sleep after. Whatever else woke it was a person: `tw-sleep` exits with 0
+and tw turns the screens on, because the key that wakes a machine is not
+always delivered as a key. A cause it cannot tell counts as a person: a
+screen lit for nothing is better than one that stays dark in front of
+somebody. Who sets the alarm and lets the network card wake the machine is
+not tw's business.
+
+While the user is on another VT tw cannot tell whether anybody is there, and
+does not send the machine to sleep. If `tw-sleep` fails (no logind), tw does
+not start it again before the next input. Cost: none on a machine that may
+not sleep; else one process, waiting on the bus, while nobody is there.
+
+**The graphics card, wanted for a game** (`src/graphics.c`). A language model
+that runs on the desktop fills the graphics card, which a game wants whole.
+tw says how things stand as windows come and go: `free`, `shared` while an
+editor for games is open (`game_editors` in `config.h`) and the screens are
+on, or `taken` while a game runs. An editor left open overnight holds nothing
+back. A game is a window that is fullscreen and neither listed in
+`not_games` nor saying that it shows a video or a photo; it counts on every
+workspace, so that looking something up in between does not count as the
+end. `graphics_commands` go through the same runner as the power profile's.
+
+`tw-model` acts on it. Its root helper writes the word to
+`/run/graphics-card`, where any program may read it, and stops the model's
+service (`local-llm`) while the word is `taken`: that frees the card at once,
+where waiting for the model to be idle takes minutes. After, it starts the
+service again, which takes nothing of the card before it is asked something.
+`tw-model on`, `off` and `auto`, and the Model row in `tw-control`, decide by
+hand until logout. `tw-model-sleep.service` stops the service before the
+machine sleeps, on whichever way, and starts it after: loaded, it holds over
+20 GB that the driver would have to copy out of the card and back. A service
+that somebody had stopped is left alone. `tw-session` says `free` after a tw
+that ended during a game.
 
 **Keyboards and mice asleep while the screen is off.** As the screen goes
 off tw runs `screen_off_command` (`tw-power away`), and as it comes back
@@ -1115,8 +1171,8 @@ announcement `handle_change()` reads the supplies (the fullest battery's
 `capacity` among them) and asks `tw_power_look()` in `layout.c` what is
 due: going on battery or off it, and on battery,
 `battery_warn_command` once at `battery_warn_percent`, again only after the
-cable has been in. tw does not suspend the machine on a low battery either
-([No sleep](#screen-off-and-lock)); the firmware turns it off when the
+cable has been in. tw does not suspend a laptop on a low battery either
+([Sleep](#screen-off-and-lock)); the firmware turns it off when the
 battery is empty. tw does not look at the
 charge as it starts, because a notification sent before `tw-session` has
 told D-Bus where the session is would start the notification service
@@ -2537,7 +2593,7 @@ five seconds a clean power-off. On a laptop whose firmware cuts the power
 after four seconds, that clean power-off never comes; `systemctl poweroff`
 always works. Because it is logind's setting, it holds at the text console
 too. The same file has the lid, the suspend and hibernate keys and being
-idle do nothing ([No sleep](#screen-off-and-lock)).
+idle do nothing ([Sleep](#screen-off-and-lock)).
 
 `data/post-install.sh` is what `meson install` runs last: it has systemd,
 polkit, udev, logind and the installing user's systemd read the new files,

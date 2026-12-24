@@ -550,7 +550,7 @@ in the same file:
 
 ## 3. Sleep
 
-There is none. tw never suspends the machine, not after a time without
+The laptops have none. tw never suspends them, not after a time without
 input and not on a low battery, and the logind drop-in tw installs
 (`tw.conf` in `/usr/local/lib/systemd/logind.conf.d`) has closing the lid,
 the suspend and hibernate keys and being idle do nothing. Sleep did not
@@ -561,18 +561,26 @@ locks after fifteen; closing the lid with no monitor plugged in locks it at
 once. On battery the laptop runs until it is empty: the warning at 10% is
 all there is, so plug in when it shows.
 
+The desktop sleeps after ten minutes with nobody there
+([desktop.md](desktop.md#sleep)): `sleep_after_seconds` in its entry in
+`src/machines.h`. A program that works holds that off with
+`systemd-inhibit --what=idle <command>`, and `systemd-inhibit --list` shows
+who does; a busy processor and sound that plays hold it off as well. For a
+download or another job that does little on the machine itself, use the
+command. Give a machine a time only after `systemctl suspend` typed by hand
+has been seen to wake.
+
 The drop-in takes effect at `meson install`, which has logind read it
 again. `systemctl suspend` typed by hand still suspends; to take that away
-too:
+too, on a laptop:
 
 ```sh
 sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
 ```
 
-The Claude Code hooks that held a sleep inhibitor while it worked
-(`UserPromptSubmit`, `Stop` and `SessionEnd` in `~/.claude/settings.json`,
-each with `claude-awake` in its command) have nothing left to hold off and
-can go.
+Claude Code holds nothing off by itself on Linux. On a machine that sleeps,
+hooks in `~/.claude/settings.json` hold an inhibitor for `idle` from a prompt
+to the end of the answer.
 
 ## 4. After a system update, and when something is wrong
 

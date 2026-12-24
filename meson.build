@@ -204,6 +204,7 @@ tw = executable(
 	'src/input.c',
 	'src/clipboard.c',
 	'src/idle.c',
+	'src/graphics.c',
 	'src/lock.c',
 	'src/power.c',
 	'src/x11.c',
@@ -282,21 +283,22 @@ install_data(
 )
 # What logind does with the power key (nothing at a short press, which a
 # desktop would otherwise have taken over), the sleep keys and the lid
-# (nothing: tw never suspends the machine).
+# (nothing: a machine that sleeps is sent there by tw, src/idle.c).
 install_data(
 	'data/tw-logind.conf',
 	rename: 'tw.conf',
 	install_dir: get_option('prefix') / 'lib/systemd/logind.conf.d',
 )
 
-# Three commands that need root for what they do, each built the same way:
+# Four commands that need root for what they do, each built the same way:
 # the command itself, a root helper, the system unit that runs the helper,
 # and the polkit rule that lets the user start that unit.
 #   tw-gpu        keeps a laptop's NVIDIA GPU off until a program wants it
 #   tw-power      sets the power profile when the power cable goes in or out
+#   tw-model      keeps the language model off the graphics card during games
 #   tw-bluetooth  keeps Bluetooth off until asked for
 # Each does nothing on a machine without the hardware it is about.
-root_commands = ['gpu', 'power']
+root_commands = ['gpu', 'power', 'model']
 if get_option('bluetooth')
 	root_commands += 'bluetooth'
 endif
@@ -316,6 +318,20 @@ foreach name : root_commands
 		install_dir: datadir / 'polkit-1/rules.d',
 	)
 endforeach
+
+# The language model also lets go of the graphics card before the machine sleeps.
+configure_file(
+	input: 'data/tw-model-sleep.service.in',
+	output: 'tw-model-sleep.service',
+	configuration: paths,
+	install: true,
+	install_dir: systemd_system_dir,
+)
+install_symlink(
+	'tw-model-sleep.service',
+	pointing_to: '../tw-model-sleep.service',
+	install_dir: systemd_system_dir / 'sleep.target.wants',
+)
 
 # Lets the NVIDIA GPU power down once its driver is gone, and a laptop's
 # built-in keyboard sleep between keys.
@@ -365,6 +381,18 @@ tw_light = executable(
 	'apps/common/dbus.c',
 	'apps/common/say.c',
 	include_directories: ['apps/common', 'apps/light'],
+	install: true,
+)
+
+# tw-sleep: sends the machine to sleep while nobody is there, for tw, on the
+# machines that may (src/machines.h).
+tw_sleep = executable(
+	'tw-sleep',
+	'apps/sleep/sleep.c',
+	'apps/common/bus.c',
+	'apps/common/dbus.c',
+	'apps/common/say.c',
+	include_directories: 'apps/common',
 	install: true,
 )
 
@@ -1078,6 +1106,11 @@ headless_tests = {
 	# tw-shot: the screen, a window, a part of the screen, saved and copied
 	'shot': [tw, test_client, test_keys, tw_shot, shot_test, test_clip, tw_monitors],
 	'control': [tw, test_client, test_keys, tw_control, test_radios, tw_light],
+	# the machine sent to sleep: tw-sleep against a made-up logind, and tw
+	# starting it, ending it, and waking the screens or not
+	'sleep': [tw, test_client, test_keys, tw_sleep, test_radios],
+	# what the open windows want of the graphics card
+	'graphics': [tw, test_client, test_keys],
 	# the volume keys and tw-control's sound rows against the PipeWire and
 	# WirePlumber installed, with made-up devices; skipped where there are none
 	'sound': [tw, test_client, test_keys, tw_control],
@@ -1113,6 +1146,7 @@ endforeach
 script_tests = {
 	'gpu': 'tw-gpu, its root helper, and tw-session',
 	'profile': 'tw-power and its root helper',
+	'model': 'tw-model and its root helper',
 	'bluetooth': 'tw-bluetooth and its root helper',
 	'thunderbolt': 'the Thunderbolt udev rule',
 	'keyboard': 'the built-in keyboard udev rule',

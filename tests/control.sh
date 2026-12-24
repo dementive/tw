@@ -246,16 +246,16 @@ sleep 0.2
 was_run "systemctl reboot" && fail "a Return held down restarted"
 # The question is about what was asked: the wheel turning Restart into Power off
 # asks anew, and so does a click back on the row after one elsewhere. (The rows
-# are 28 high; the box, 520x390, is in the middle of the screen.)
-pointer_to 640 500 # Session, the eleventh row
+# are 28 high; the box, 520x418, is in the middle of the screen.)
+pointer_to 640 486 # Session, the eleventh row
 press wheel:-1
 expect_row a "Session: Power off"
 press Return
 sleep 0.2
 was_run "systemctl poweroff" && fail "the wheel left the question to restart answered for power off"
-pointer_to 640 416 # the battery
+pointer_to 640 402 # the battery
 click
-pointer_to 640 500
+pointer_to 640 486
 click
 sleep 0.2
 was_run "systemctl poweroff" && fail "a click elsewhere left the question armed"
@@ -270,9 +270,9 @@ wait_until "the box to go" gone "$box"
 control w
 whole w
 expect_row w "Microphone: muted"
-pointer_to 640 276 # Bluetooth, the third row
+pointer_to 640 262 # Bluetooth, the third row
 press wheel:1 wheel:1
-pointer_to 640 360 # the microphone, the sixth
+pointer_to 640 346 # the microphone, the sixth
 press wheel:1
 sleep 0.3
 ! was_run "tw-bluetooth off" || fail "the wheel switched Bluetooth off"
@@ -299,6 +299,33 @@ wait_until "tw-monitors to be run" was_run "tw-monitors"
 # Gone before the next starts, or the next would take itself for the key
 # pressed again and close it.
 wait_until "the box to go" gone "$box"
+
+# The language model's row is there only with its service, and says what an
+# open game means for it. Left and Right go through off, automatic and on.
+echo auto >"$state/model"
+stand_in tw-model <<'EOF'
+read model <"$state/model"
+case ${1:-} in
+'') [ "$model" = off ] && card=taken || card=shared
+	echo "Model: $model (graphics card: $card)" ;;
+*) echo "$1" >"$state/model" ;;
+esac
+EOF
+: >"$run_dir/local-llm.service"
+TW_MODEL_SERVICE=$run_dir/local-llm.service
+export TW_MODEL_SERVICE
+control m
+whole m
+expect_row m "Model: automatic only when asked"
+for n in 1 2 3 4 5 6 7 8 9; do press Down; done
+press Left
+wait_until "tw-model to be run" was_run "tw-model off"
+expect_row m "Model: off"
+press Right Escape
+wait_until "tw-model to be run again" was_run "tw-model auto"
+wait_until "the box to go" gone "$box"
+unset TW_MODEL_SERVICE
+rm "$bin_dir/tw-model"
 
 # One box at a time: a second one closes the first.
 control d
@@ -341,7 +368,7 @@ expect_keyboard two enter "the window to have the keyboard once the box is gone"
 control scrolled
 expect_row scrolled "Windows: 2 open"
 press Return Up Up Up
-pointer_to 640 220 # the first row of the list
+pointer_to 640 206 # the first row of the list
 press wheel:1 wheel:1 wheel:1 Return
 wait_until "the box to go" gone "$box"
 expect_state two "$on" "the wheel to have gone down the list to the window on workspace 2"

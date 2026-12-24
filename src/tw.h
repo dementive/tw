@@ -52,21 +52,30 @@ struct wlr_xdg_popup;
 struct wlr_xdg_toplevel;
 struct wlr_xdg_toplevel_decoration_v1;
 
+/* What the open windows want of the graphics card (graphics.c), and which of
+ * graphics_commands (config.h) says so. */
+enum tw_graphics {
+	TW_GRAPHICS_FREE,   /* nothing: other programs may fill it */
+	TW_GRAPHICS_SHARED, /* an editor is open: room beside it is fine */
+	TW_GRAPHICS_TAKEN,  /* a game runs: all of it */
+	TW_GRAPHICS_STATES,
+};
+
 /*
- * Two commands for a state that comes and goes, such as the power cable or
- * the screen: commands[1] for when it holds, commands[0] for when it does
- * not (main.c). One runs at a time, as a child tw watches through a pidfd:
+ * A command for each state something can be in, such as the power cable or
+ * the screen: commands[1] for when it is in, say, and commands[0] for when it
+ * is not (main.c). One runs at a time, as a child tw watches through a pidfd:
  * two started at once would race, and the one that lost could be the one
  * for the state that holds. When one exits and the state has changed since,
  * the command for the state now runs.
  */
 struct tw_runner {
 	struct tw_server *server;
-	bool (*state)(const struct tw_server *server);
-	const char *commands[2];
+	int (*state)(const struct tw_server *server); /* which of the commands */
+	const char *commands[TW_GRAPHICS_STATES];
 	pid_t pid;
 	struct wl_event_source *exit; /* while a command runs */
-	bool ran;                     /* the state the running command is for */
+	int ran;                      /* the state the running command is for */
 };
 
 /* One scrolling strip, one of a monitor's nine (tw_desk). It is on screen
@@ -549,6 +558,14 @@ struct tw_server {
 	/* A visible surface asked to keep the screen on, or a visible window is
 	 * fullscreen. */
 	bool idle_inhibited;
+	int sleep_after_ms;  /* 0 never sends the machine to sleep */
+	pid_t sleeper;       /* sleep_command, while `sleeper_exit` is set */
+	struct wl_event_source *sleeper_exit;
+	bool sleep_failed;   /* it could not: not tried again before the next input */
+
+	/* graphics.c */
+	enum tw_graphics graphics; /* what the open windows want of the graphics card */
+	struct tw_runner graphics_commands;
 
 	/* lock.c */
 	struct wlr_session_lock_manager_v1 *lock_manager;
@@ -670,6 +687,7 @@ struct tw_output_rule {
 #define TW_MACHINE_OUTPUTS 4
 struct tw_machine {
 	const char *board; /* as the firmware names it; NULL for every other machine */
+	int sleep_after_seconds; /* without input; 0 never sends it to sleep */
 	struct tw_output_rule outputs[TW_MACHINE_OUTPUTS]; /* the unused have no name */
 };
 
@@ -889,6 +907,9 @@ void strip_each_window(struct tw_server *server,
 /* Shows a workspace (1 to 9, or 10 for the scratchpad) of the monitor with
  * this connector name, and moves the focus there; nothing for none. */
 void strip_show_workspace(struct tw_server *server, const char *monitor, unsigned number);
+/* Every open window, on whichever workspace, in no order of use. */
+void windows_each(const struct tw_server *server,
+	void (*each)(const struct tw_window *window, void *data), void *data);
 /* A fullscreen window of this workspace that is on screen, or NULL. */
 struct tw_window *workspace_fullscreen(const struct tw_workspace *workspace);
 /* Whether a window of this workspace that a rule has keep the screen on
@@ -1071,6 +1092,13 @@ void idle_update_inhibited(struct tw_server *server);
 void idle_wake(struct tw_server *server);
 /* Powers the outputs off until the next input. */
 void action_blank(struct tw_server *server, const union tw_arg *arg);
+
+/* graphics.c */
+void graphics_init(struct tw_server *server);
+void graphics_finish(struct tw_server *server);
+/* A window opened or closed, went fullscreen or left it, or changed its
+ * app_id: looks again at what the open windows want of the graphics card. */
+void graphics_update(struct tw_server *server);
 
 /* lock.c */
 void lock_init(struct tw_server *server);

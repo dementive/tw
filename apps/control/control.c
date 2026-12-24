@@ -487,6 +487,68 @@ static void profile_change(int by) {
 	}
 }
 
+/* --- The language model ------------------------------------------------------ */
+
+static char model[16]; /* "auto"; "" without tw-model or the service */
+static char card[16];  /* what the graphics card is wanted for: "taken" */
+static bool model_busy;
+
+/* tw-model says "Model: auto (graphics card: free)". */
+static void model_answer(enum proc_end end, const char *text, void *data) {
+	if (!model_busy) {
+		char said[2][16] = {"", ""};
+		if (end != PROC_OK ||
+				sscanf(text, "Model: %15s (graphics card: %15[a-z])", said[0], said[1]) != 2) {
+			said[0][0] = said[1][0] = '\0';
+		}
+		copy(model, sizeof(model), said[0]);
+		copy(card, sizeof(card), said[1]);
+	}
+	box_redraw();
+}
+
+/* The tests have a service of their own. */
+static const char *service_path(void) {
+	const char *path = getenv("TW_MODEL_SERVICE");
+	return path != NULL ? path : model_service;
+}
+
+static void model_read(void) {
+	static const char *const ask[] = {model_command, NULL};
+	if (model[0] != '\0') {
+		proc_run(ask, ask_limit_ms, 255, model_answer, NULL);
+	}
+}
+
+static void model_done(enum proc_end end, const char *output, void *data) {
+	model_busy = false;
+	model_read();
+	if (end != PROC_OK) {
+		tell("The model could not be switched.");
+	}
+	box_redraw();
+}
+
+static void model_change(int by) {
+	if (model_busy) {
+		return;
+	}
+	size_t at = LENGTH(models);
+	for (size_t i = 0; i < LENGTH(models); i++) {
+		at = strcmp(models[i], model) == 0 ? i : at;
+	}
+	long next = (long)at + by;
+	if (at == LENGTH(models) || next < 0 || next >= (long)LENGTH(models)) {
+		return;
+	}
+	const char *const argv[] = {model_command, models[next], NULL};
+	if (command_switch(model_done, argv)) {
+		model_busy = true;
+		copy(model, sizeof(model), models[next]);
+		card[0] = '\0'; /* not known until it has switched */
+	}
+}
+
 /* --- Which page, and lists that change while looked at ------------------------ */
 
 enum page { PAGE_MAIN, PAGE_WIFI, PAGE_BLUETOOTH, PAGE_WINDOWS };
@@ -1386,11 +1448,11 @@ static const char *app_name(const char *app_id) {
 
 enum item {
 	ITEM_WINDOWS, ITEM_WIFI, ITEM_BLUETOOTH, ITEM_VOLUME, ITEM_OUTPUT, ITEM_MIC, ITEM_BRIGHTNESS,
-	ITEM_BATTERY, ITEM_PROFILE, ITEM_MONITORS, ITEM_SESSION, ITEMS
+	ITEM_BATTERY, ITEM_PROFILE, ITEM_MODEL, ITEM_MONITORS, ITEM_SESSION, ITEMS
 };
 static const char *const item_names[ITEMS] = {
 	"Windows", "Wi-Fi", "Bluetooth", "Volume", "Output", "Microphone", "Brightness",
-	"Battery", "Power mode", "Monitors", "Session",
+	"Battery", "Power mode", "Model", "Monitors", "Session",
 };
 
 enum session { SESSION_LOCK, SESSION_LOG_OUT, SESSION_RESTART, SESSION_POWER_OFF };
@@ -1416,6 +1478,8 @@ static bool item_shown(enum item item) {
 		return battery[0] != '\0';
 	case ITEM_PROFILE:
 		return profile[0] != '\0';
+	case ITEM_MODEL:
+		return model[0] != '\0';
 	case ITEM_MONITORS:
 		return installed(monitors_command);
 	default:
@@ -1535,6 +1599,14 @@ static void item_line(enum item item, struct line *line) {
 	case ITEM_PROFILE:
 		line->changes = true;
 		copy(line->value, sizeof(line->value), profile);
+		break;
+	case ITEM_MODEL:
+		line->changes = true;
+		copy(line->value, sizeof(line->value), strcmp(model, "auto") == 0 ? "automatic" : model);
+		if (strcmp(model, "auto") == 0) {
+			copy(line->note, sizeof(line->note), strcmp(card, "taken") == 0 ? "off for a game" :
+				strcmp(card, "shared") == 0 ? "only when asked" : "");
+		}
 		break;
 	case ITEM_MONITORS:
 		copy(line->value, sizeof(line->value), "open");
@@ -1781,6 +1853,9 @@ static void item_change(enum item item, int by) {
 		break;
 	case ITEM_PROFILE:
 		profile_change(by);
+		break;
+	case ITEM_MODEL:
+		model_change(by);
 		break;
 	case ITEM_SESSION:
 		session = (enum session)(((int)session + (int)LENGTH(session_names) + (by > 0 ? 1 : -1)) %
@@ -2038,10 +2113,13 @@ int main(int argc, char *argv[]) {
 	proc_at_once(8); /* none of them is heavy, and one that hangs holds its place */
 	sound.speakers = sound.mic = installed("wpctl") ? ANSWER_PENDING : ANSWER_NONE;
 	copy(profile, sizeof(profile), installed(profile_command) ? "…" : "");
+	copy(model, sizeof(model),
+		installed(model_command) && access(service_path(), F_OK) == 0 ? "…" : "");
 	sound_read();
 	light_read();
 	battery_read();
 	profile_read();
+	model_read();
 	bt.driver = bluetooth_driver();
 	/* Answered as good as always in far less: the box then opens with all of
 	 * it there, and with what is slow its row says so until it comes. */

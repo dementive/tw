@@ -11,16 +11,19 @@
  *
  * As logind it takes SetBrightness, writes the level where the kernel would
  * and prints "light <subsystem> <name> <level>"; with a file `refuse` in the
- * made-up /sys it says no instead.
+ * made-up /sys it says no instead. It also tells tw-sleep who holds sleep off
+ * (what the file `inhibited` there says), and takes Suspend, which it prints
+ * and refuses with a file `refuse-sleep`.
  *
  * It prints "ready" once the name is its own, and "call <member> <path>" for
  * every call. Connecting to a psk network that is not known asks the caller's
  * agent for the password ("secret <typed>"), and is answered only when the
  * test says so, as is pairing a device. The test speaks to it with busctl, as test.Radios on "/":
  * Changed (the file has changed: signal it), Finish (answer the Connect or
- * Pair that waits).
+ * Pair that waits), and Woken (logind says that the machine has slept).
  */
 #include <poll.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -64,6 +67,46 @@ static void light_asked(const struct bus_message *call) {
 	fclose(stream);
 	printf("light %s %s %u\n", subsystem, name, (unsigned)level);
 	dbus_answer(call, NULL);
+	dbus_send(NULL, NULL);
+}
+
+#define LOGIND_PATH "/org/freedesktop/login1"
+
+static void sleep_said(bool begins) {
+	bus_write_u32(dbus_signal(NULL, LOGIND_PATH, "org.freedesktop.login1.Manager",
+		"PrepareForSleep", "b"), begins);
+	dbus_send(NULL, NULL);
+}
+
+static void suspend_asked(const struct bus_message *call) {
+	char path[1024];
+	snprintf(path, sizeof(path), "%s/refuse-sleep", file);
+	FILE *refuse = fopen(path, "r");
+	if (refuse != NULL) {
+		fclose(refuse);
+		printf("suspend refused\n");
+		dbus_answer_error(call, "org.freedesktop.DBus.Error.AccessDenied", "no");
+		return;
+	}
+	printf("suspend\n");
+	dbus_answer(call, NULL);
+	dbus_send(NULL, NULL);
+	sleep_said(true);
+}
+
+static void inhibited_asked(const struct bus_message *call) {
+	char path[1024], what[256] = "";
+	snprintf(path, sizeof(path), "%s/inhibited", file);
+	FILE *stream = fopen(path, "r");
+	if (stream != NULL) {
+		if (fgets(what, sizeof(what), stream) != NULL) {
+			what[strcspn(what, "\n")] = '\0';
+		}
+		fclose(stream);
+	}
+	struct bus_writer *writer = dbus_answer(call, "v");
+	bus_write_signature(writer, "s");
+	bus_write_string(writer, what);
 	dbus_send(NULL, NULL);
 }
 
@@ -248,10 +291,13 @@ static void incoming(const struct bus_message *message) {
 	}
 	if (strcmp(message->interface, "test.Radios") == 0) {
 		if (strcmp(message->member, "Changed") == 0) {
-			struct bus_writer *writer = dbus_signal(NULL, wifi ? IWD_DEVICE : ADAPTER,
+			struct bus_writer *writer = dbus_signal(NULL,
+				logind ? LOGIND_PATH : wifi ? IWD_DEVICE : ADAPTER,
 				"org.freedesktop.DBus.Properties", "PropertiesChanged", "s");
 			bus_write_string(writer, "changed");
 			dbus_send(NULL, NULL);
+		} else if (strcmp(message->member, "Woken") == 0) {
+			sleep_said(false);
 		} else if (strcmp(message->member, "Finish") == 0 && connecting.waiting) {
 			connecting.waiting = 0;
 			empty(connecting.serial, connecting.sender);
@@ -263,6 +309,10 @@ static void incoming(const struct bus_message *message) {
 	printf("call %s %s\n", message->member, message->path);
 	if (logind && strcmp(message->member, "SetBrightness") == 0) {
 		light_asked(message);
+	} else if (logind && strcmp(message->member, "Suspend") == 0) {
+		suspend_asked(message);
+	} else if (logind && strcmp(message->member, "Get") == 0) {
+		inhibited_asked(message);
 	} else if (strcmp(message->member, "GetManagedObjects") == 0) {
 		objects(message);
 	} else if (strcmp(message->member, "GetOrderedNetworks") == 0) {

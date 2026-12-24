@@ -114,17 +114,18 @@ Everything is compile-time: edit, `meson compile -C build-release`, install.
 | What | Where |
 | --- | --- |
 | Keys, gaps, column widths, timeouts, the terminal and other programs | [src/config.h](src/config.h) |
-| Screens (scale, position) | [src/machines.h](src/machines.h), an entry per machine; tw picks the one named after the machine's board as it starts |
+| Screens (scale, position), whether the machine sleeps | [src/machines.h](src/machines.h), an entry per machine; tw picks the one named after the machine's board as it starts |
 | The launcher: size, font, colours, the terminal for terminal programs | [apps/launch/config.h](apps/launch/config.h) |
 | The monitors box: size, font, colours, the scales offered, how long a change waits to be kept | [apps/monitors/config.h](apps/monitors/config.h) |
 | The control box (Mod+Escape): size, colours, the clock, the steps, the commands it runs | [apps/control/config.h](apps/control/config.h) |
+| Which programs are editors for games, and which fullscreen ones are no game | `game_editors` and `not_games` in [src/config.h](src/config.h) |
 | Notifications: font, size, colours, how long they stay | [apps/notify/config.h](apps/notify/config.h) |
 | Screenshots: the file's name, how hard it is compressed, the shade around what is chosen | [apps/shot/config.h](apps/shot/config.h) |
 | Whether Bluetooth is kept off, and the Thunderbolt rule | build options `-Dbluetooth`, `-Dthunderbolt` |
 | Programs to start with the session, without a rebuild | `~/.config/tw/autostart`, an executable script |
 
-`tw -h` lists its options: `-d` logs what it does, `-b`, `-l` and
-`-x` override the screen-off, lock and X11 timeouts.
+`tw -h` lists its options: `-d` logs what it does, `-b`, `-l`, `-z`
+and `-x` override the screen-off, lock, sleep and X11 timeouts.
 
 ## What tw does by itself
 
@@ -133,7 +134,15 @@ Everything is compile-time: edit, `meson compile -C build-release`, install.
   session locks after 15 minutes without input. Closing the lid with no
   monitor plugged in locks too. A window that inhibits idling (a playing
   video) holds the screen on while it is visible.
-- **Sleep.** Never; see [setup.md](docs/setup.md#3-sleep).
+- **Sleep.** The laptops never sleep. The desktop is locked and sleeps after
+  10 minutes without input, once no program holds that off, the processor
+  has nothing to do and no sound plays. Any key wakes it. Woken by the clock
+  or over the network, it does what it was woken for with the screens dark and
+  sleeps again. See [setup.md](docs/setup.md#3-sleep).
+- **Games and the language model.** While a game runs fullscreen the model's
+  service is stopped, which frees the graphics card, and started again after.
+  While Godot's editor is open the model works only when asked. The Model row
+  in the control box (Mod+Escape) decides it by hand.
 - **Picture-in-Picture** from Firefox opens in the bottom right corner
   without taking the focus, and stays there on every workspace. A
   fullscreen window hides it.
@@ -169,6 +178,7 @@ Commands that come with it:
 | --- | --- |
 | `tw-gpu run <program>` | runs a program on a laptop's NVIDIA GPU, which is otherwise off; `tw-gpu status`, `on`, `off` |
 | `tw-bluetooth on` | switches Bluetooth on, which is otherwise off; `tw-bluetooth off`, and alone to say which it is |
+| `tw-model on`, `off`, `auto` | whether the language model may have the graphics card, until logout; `auto` goes by the open windows, alone, says what holds |
 | `tw-power saver`, `balanced`, `performance` | sets the power profile until the power cable next moves or tw next starts; alone, says which is set |
 
 ## After a system update

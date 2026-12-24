@@ -98,7 +98,7 @@ static struct tw_supplies supplies_read(const char *dir) {
 	return now;
 }
 
-static bool on_battery(const struct tw_server *server) {
+static int on_battery(const struct tw_server *server) {
 	return server->on_battery;
 }
 

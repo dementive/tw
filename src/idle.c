@@ -1,7 +1,8 @@
 /*
- * Idle handling: power the outputs off after a period without input and lock
- * the session after a longer one, and let a video player or a fullscreen
- * window hold both off while it is on screen. tw never suspends the machine.
+ * Idle handling: power the outputs off after a period without input, lock
+ * the session after a longer one and, on a machine that may (machines.h),
+ * send it to sleep; and let a video player or a fullscreen window hold all of
+ * it off while it is on screen.
  *
  * This is built in rather than left to a helper such as swayidle: no extra
  * process, and it can do what a helper cannot, which is tell every client to
@@ -18,8 +19,18 @@
  * As the screen goes off and comes back on, a command runs
  * (screen_off_command, screen_on_command): tw-power lets the keyboards and
  * mice plugged in sleep meanwhile. One process each time.
+ *
+ * Sleep is tw-sleep's (apps/sleep/): tw says when nobody is there by starting
+ * it, and that somebody is by ending it. It waits for whoever still works,
+ * sends the machine to sleep, and again after each time something other than
+ * a person woke it; the screens stay dark all the while. When a person did,
+ * it exits, and tw turns them on. It waits on the bus and costs no wakeups.
  */
+#include <errno.h>
+#include <signal.h>
 #include <stdlib.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #include <wlr/backend/session.h>
 #include <wlr/types/wlr_idle_inhibit_v1.h>
 #include <wlr/types/wlr_idle_notify_v1.h>
@@ -50,7 +61,7 @@ static int64_t blank_clock(const struct tw_server *server) {
 		server->woken_ms : server->last_activity_ms;
 }
 
-/* Sets the timer for whatever is due next: blanking or locking.
+/* Sets the timer for whatever is due next: blanking, locking or sleep.
  * Call when one of those has just happened, the screen came back on, an
  * inhibitor let go or the user came back to tw's VT; never per input event
  * (see the top of this file). */
@@ -73,6 +84,12 @@ static void idle_timer_start(struct tw_server *server) {
 			next = due;
 		}
 	}
+	if (server->sleep_after_ms > 0 && server->sleeper_exit == NULL && !server->sleep_failed) {
+		int64_t due = server->last_activity_ms + server->sleep_after_ms;
+		if (next == 0 || due < next) {
+			next = due;
+		}
+	}
 	int64_t wait = next - now_ms();
 	wl_event_source_timer_update(server->idle_timer,
 		next == 0 ? 0 : (wait > 0 ? (int)wait : 1));
@@ -82,6 +99,58 @@ static void idle_timer_start(struct tw_server *server) {
  * held it off let go. */
 static void idle_clock_restart(struct tw_server *server) {
 	server->last_activity_ms = now_ms();
+	server->sleep_failed = false;
+}
+
+/* Somebody is there, or tw cannot tell. handle_sleeper_exit() reaps it. */
+static void sleeper_stop(struct tw_server *server) {
+	if (server->sleeper_exit != NULL) {
+		kill(server->sleeper, SIGTERM);
+	}
+}
+
+static int handle_sleeper_exit(int fd, uint32_t mask, void *data) {
+	struct tw_server *server = data;
+	int status = 0;
+	while (waitpid(server->sleeper, &status, 0) < 0 && errno == EINTR) {
+	}
+	wl_event_source_remove(server->sleeper_exit);
+	server->sleeper_exit = NULL;
+	if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+		wlr_log(WLR_DEBUG, "somebody woke the machine");
+		if (!away(server)) {
+			idle_activity(server);
+		}
+	} else if (WIFEXITED(status)) {
+		wlr_log(WLR_ERROR, "failed: %s", sleep_command);
+		server->sleep_failed = true;
+	}
+	/* Ended by tw: the clock has started over by then. */
+	idle_timer_start(server);
+	return 0;
+}
+
+/* Nobody has been here for long: tw-sleep sees to the rest. Locked first, so
+ * that whoever wakes the machine finds the lock screen. */
+static void sleeper_start(struct tw_server *server) {
+	if (server->lock_after_ms > 0 && !server->locked) {
+		lock_now(server);
+	}
+	wlr_log(WLR_DEBUG, "nobody here, %s", sleep_command);
+	pid_t pid = fork();
+	if (pid == 0) {
+		child_reset();
+		execl("/bin/sh", "sh", "-c", sleep_command, (char *)NULL);
+		_exit(127);
+	}
+	if (pid > 0) {
+		server->sleeper = pid;
+		server->sleeper_exit = child_watch(server, pid, handle_sleeper_exit, server);
+	}
+	if (server->sleeper_exit == NULL) {
+		wlr_log(WLR_ERROR, "could not start %s", sleep_command);
+		server->sleep_failed = true;
+	}
 }
 
 /*
@@ -106,7 +175,7 @@ static void outputs_power(struct tw_server *server, bool on) {
 	}
 }
 
-static bool screen_off(const struct tw_server *server) {
+static int screen_off(const struct tw_server *server) {
 	return server->blanked;
 }
 
@@ -121,6 +190,7 @@ static void set_blanked(struct tw_server *server, bool blanked) {
 	}
 	server->blanked = blanked;
 	outputs_power(server, !blanked);
+	graphics_update(server);
 	runner_run(&server->screen_commands);
 
 	/* Suspends every window while the screen is off, resumes them after. */
@@ -154,12 +224,18 @@ static int handle_idle_timer(void *data) {
 			now_ms() - blank_clock(server) >= server->blank_after_ms) {
 		set_blanked(server, true);
 	}
+	if (server->sleep_after_ms > 0 && server->sleeper_exit == NULL &&
+			!server->sleep_failed && idle_ms >= server->sleep_after_ms) {
+		set_blanked(server, true);
+		sleeper_start(server);
+	}
 	idle_timer_start(server);
 	return 0;
 }
 
 void idle_activity(struct tw_server *server) {
 	idle_clock_restart(server);
+	sleeper_stop(server);
 	/* What the frame cap on battery held back shows at once. */
 	outputs_release_frames(server);
 	wlr_idle_notifier_v1_notify_activity(server->idle_notifier, server->seat);
@@ -182,6 +258,8 @@ static void handle_session_active(struct wl_listener *listener, void *data) {
 		/* Coming back is activity: the outputs come on, if they were
 		 * off, and the idle clock starts over. */
 		idle_activity(server);
+	} else {
+		sleeper_stop(server);
 	}
 	idle_timer_start(server); /* stops it while away */
 }
@@ -308,11 +386,16 @@ void idle_init(struct tw_server *server) {
 		.state = screen_off,
 		.commands = {machine ? screen_on_command : "", machine ? screen_off_command : ""},
 	};
+	if (server->sleep_after_ms > 0 && (!machine || !program_installed(sleep_command))) {
+		wlr_log(WLR_INFO, "not sending the machine to sleep: %s", !machine ?
+			"another session runs it" : "tw-sleep is not installed");
+		server->sleep_after_ms = 0;
+	}
 	server->idle_timer = wl_event_loop_add_timer(server->loop, handle_idle_timer, server);
 	if (server->idle_timer == NULL) {
 		wlr_log(WLR_ERROR, "cannot time idleness: the screen will not blank, "
-			"nor the session lock, by itself");
-		server->blank_after_ms = 0;
+			"the session lock or the machine sleep by itself");
+		server->blank_after_ms = server->sleep_after_ms = 0;
 	}
 	idle_timer_start(server);
 	if (server->session != NULL) {
@@ -323,6 +406,11 @@ void idle_init(struct tw_server *server) {
 
 void idle_finish(struct tw_server *server) {
 	runner_finish(&server->screen_commands);
+	if (server->sleeper_exit != NULL) {
+		sleeper_stop(server); /* init reaps it */
+		wl_event_source_remove(server->sleeper_exit);
+		server->sleeper_exit = NULL;
+	}
 	wl_list_remove(&server->new_idle_inhibitor.link);
 	if (server->session != NULL) {
 		wl_list_remove(&server->session_active.link);

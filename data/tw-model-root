@@ -1,0 +1,56 @@
+#!/bin/sh
+# Says what the graphics card is wanted for in /run/graphics-card, and has the
+# language model's service keep off it: stopped while a game runs, and while
+# the machine sleeps. Run as root by tw-model@<word>.service, which tw-model
+# starts, and by tw-model-sleep.service; the only input is the word.
+#
+# A service that did not run is left alone, and so it is not started after.
+set -u
+
+run=${TW_RUN:-/run} # the tests point this at a made-up machine
+service=local-llm.service
+state=$run/graphics-card
+# There while the service is stopped for a game, and while it is for sleep.
+stopped=$run/tw-model-stopped
+slept=$run/tw-model-slept
+
+case ${1:-} in
+free | shared | taken | sleep | wake) ;;
+*)
+	echo "usage: tw-model-root free|shared|taken|sleep|wake" >&2
+	exit 2
+	;;
+esac
+
+exec 9>"$run/tw-model.lock"
+flock 9
+
+# stop <mark>: stops the service if it runs, and leaves the mark.
+stop() {
+	systemctl --quiet is-active "$service" || return 0
+	: >"$1"
+	systemctl stop "$service"
+}
+# start <mark>: starts it again if the mark is there.
+start() {
+	[ -e "$1" ] || return 0
+	rm -f "$1"
+	systemctl start --no-block "$service"
+}
+
+case $1 in
+sleep) stop "$slept" ;;
+wake) start "$slept" ;;
+*)
+	# Written whole: whoever reads it finds the old word or the new one. The
+	# word comes before the stop and after the start, so that a program that
+	# finds the service gone finds out why.
+	if [ "$1" = taken ]; then
+		echo taken >"$state.new" && mv "$state.new" "$state"
+		stop "$stopped"
+	else
+		start "$stopped"
+		echo "$1" >"$state.new" && mv "$state.new" "$state"
+	fi
+	;;
+esac
