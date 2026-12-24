@@ -163,3 +163,55 @@ bool copy_leave(struct wl_display *display, int limit_ms) {
 	}
 	return true;
 }
+
+static void alone_global(void *data, struct wl_registry *registry, uint32_t name,
+		const char *interface, uint32_t version) {
+	struct wl_seat **seat = data;
+	if (!copy_global(registry, name, interface, version) && *seat == NULL &&
+			strcmp(interface, wl_seat_interface.name) == 0) {
+		*seat = wl_registry_bind(registry, name, &wl_seat_interface, 1);
+	}
+}
+
+static void alone_remove(void *data, struct wl_registry *registry, uint32_t name) {
+}
+
+static const struct wl_registry_listener alone_listener = {
+	.global = alone_global,
+	.global_remove = alone_remove,
+};
+
+bool copy_alone(const char *mime, const void *bytes, size_t size) {
+	struct wl_display *display = wl_display_connect(NULL);
+	if (display == NULL) {
+		return false;
+	}
+	struct wl_seat *seat = NULL;
+	struct wl_registry *registry = wl_display_get_registry(display);
+	wl_registry_add_listener(registry, &alone_listener, &seat);
+	replaced = false;
+	wl_display_roundtrip(display);
+	bool left = copy_offer(seat, mime, bytes, size) && copy_leave(display, copy_ms);
+	if (reader >= 0) {
+		close(reader);
+		reader = -1;
+	}
+	if (source != NULL) {
+		ext_data_control_source_v1_destroy(source);
+		source = NULL;
+	}
+	if (device != NULL) {
+		ext_data_control_device_v1_destroy(device);
+		device = NULL;
+	}
+	if (manager != NULL) {
+		ext_data_control_manager_v1_destroy(manager);
+		manager = NULL;
+	}
+	if (seat != NULL) {
+		wl_seat_destroy(seat);
+	}
+	wl_registry_destroy(registry);
+	wl_display_disconnect(display);
+	return left;
+}

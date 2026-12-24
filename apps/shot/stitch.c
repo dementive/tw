@@ -13,9 +13,13 @@
  * with the page (a bar at the side, a video) spoils its own strips and no
  * other. That vote is then checked against all that changed.
  *
- * What stands still over the page is found cell by cell: it is where it was,
- * and is not what the page would have there. Such a cell is a stain, on the
- * page only until a picture shows what is under it.
+ * What stands still over the page (a header, a button, the shadow of either) is
+ * a matter of the place in the window, not of the page, and one step does not
+ * tell it for sure: a blank looks the same everywhere. So each place has trust,
+ * which it gains when what was there is where the page took it and loses when
+ * it is not. Of each row of the page two samples are kept for a while, from two
+ * places, and when some more steps have been seen the one from the better place
+ * is taken.
  */
 enum {
 	cell = 8,
@@ -23,16 +27,17 @@ enum {
 	least_votes = 6,
 	least_overlap = 8,  /* rows of the page in both pictures */
 	still_most = 30,    /* thousandths that may change with the page at rest */
-	near_rows = 24,     /* a stain's shadow reaches this far */
-	near_cells = 2,
+	trust_most = 30,
+	near_rows = 6,      /* the edge of what stands still reaches this far past it */
+	second_heights = 4, /* of the window: how much of the page has a second sample */
 	bar_cells = 5,      /* at the right edge, where a scrollbar is */
 };
 
-enum stain {
+/* How a place is thought of. */
+enum rank {
 	CLEAN,
-	NEAR,    /* close to one, and may have its shadow on it */
-	STAINED,
-	DOUBTED, /* only while a mask is made */
+	NEAR,    /* beside one that is not */
+	STANDS,  /* what is there stands still, or lets the page through */
 };
 
 static int cells_of(int width) {
@@ -97,18 +102,19 @@ struct stitch {
 	int width, height, cells;
 	int rows_most, rows;
 	int offset;          /* of the last picture on the page */
-	int own;             /* the first of its rows that the page has from it */
-	uint32_t *page;
+	uint32_t *page;      /* the first sample of each row, and in the end the best */
 	size_t mapped;
 	int fd;
-	uint8_t *stains;     /* a cell of the page */
-	uint8_t *mask;       /* a cell of the picture: what stands still in it */
-	int8_t *known;       /* a cell of the picture: > 0 has shown the page so far, < 0 not */
+	uint32_t *second;    /* the other sample of the last `second_rows` rows, in a ring */
+	int *second_at;      /* where in the window it was; -1: there is none */
+	int second_rows;
+	int settled;         /* the first row that is not yet decided on */
+	int8_t *trust;       /* a cell of the window */
+	uint8_t *ranks;      /* the same, from it */
 	struct sight last, next;
 	struct laid *laid;
 	size_t laid_count, laid_room;
 	int steps;
-	int *sides;          /* a column of cells: > 0 for one of a bar at the side */
 	int bar[bar_cells];  /* in how many steps something moved there by itself */
 	/* For the vote: rows of a strip by their hash. */
 	uint32_t *keys;
@@ -124,10 +130,10 @@ static void stitch_free(struct stitch *stitch) {
 	if (stitch->fd >= 0) {
 		close(stitch->fd);
 	}
-	free(stitch->stains);
-	free(stitch->mask);
-	free(stitch->known);
-	free(stitch->sides);
+	free(stitch->second);
+	free(stitch->second_at);
+	free(stitch->trust);
+	free(stitch->ranks);
 	sight_free(&stitch->last);
 	sight_free(&stitch->next);
 	free(stitch->laid);
@@ -157,16 +163,19 @@ struct stitch *stitch_new(int width, int height, int rows) {
 	while (stitch->table < (size_t)height * 2) {
 		stitch->table *= 2;
 	}
-	stitch->stains = calloc((size_t)stitch->rows_most, (size_t)stitch->cells);
-	stitch->mask = malloc((size_t)height * (size_t)stitch->cells);
-	stitch->known = calloc((size_t)height, (size_t)stitch->cells);
-	stitch->sides = calloc((size_t)stitch->cells, sizeof(*stitch->sides));
+	size_t cells = (size_t)height * (size_t)stitch->cells;
+	stitch->second_rows = height * second_heights;
+	stitch->second = malloc((size_t)stitch->second_rows * (size_t)width *
+		sizeof(*stitch->second));
+	stitch->second_at = malloc((size_t)stitch->second_rows * sizeof(*stitch->second_at));
+	stitch->trust = calloc(cells, 1);
+	stitch->ranks = malloc(cells);
 	stitch->keys = malloc(stitch->table * 2 * sizeof(*stitch->keys));
 	stitch->places = malloc(stitch->table * 2 * sizeof(*stitch->places));
 	stitch->votes = malloc((size_t)height * sizeof(*stitch->votes));
-	if (stitch->page == NULL || stitch->stains == NULL || stitch->mask == NULL ||
-			stitch->known == NULL || stitch->sides == NULL ||
-			stitch->keys == NULL || stitch->places == NULL || stitch->votes == NULL) {
+	if (stitch->page == NULL || stitch->second == NULL || stitch->second_at == NULL ||
+			stitch->trust == NULL || stitch->ranks == NULL || stitch->keys == NULL ||
+			stitch->places == NULL || stitch->votes == NULL) {
 		stitch_free(stitch);
 		return NULL;
 	}
@@ -319,111 +328,63 @@ static int distance(struct stitch *stitch, int expected, bool hard) {
 
 /* --- What stands still ------------------------------------------------------- */
 
-/* One is at this cell, or beside it: at its edge a cell is a part of each. */
-static bool stained_about(const uint8_t *mask, int cells, int y, int i) {
-	const uint8_t *row = mask + (size_t)y * (size_t)cells;
-	return row[i] >= STAINED || (i > 0 && row[i - 1] >= STAINED) ||
-		(i + 1 < cells && row[i + 1] >= STAINED);
+static void trust_add(struct stitch *stitch, size_t at, int by) {
+	int trust = stitch->trust[at] + by;
+	stitch->trust[at] = (int8_t)(trust > trust_most ? trust_most : trust < -trust_most ?
+		-trust_most : trust);
 }
 
-/* A row most of which stands still: of a bar across the window. */
-static bool across(const uint8_t *row, int cells) {
-	int still = 0;
-	for (int i = 0; i < cells; i++) {
-		still += row[i] == STAINED;
-	}
-	return still * 5 >= cells * 2;
-}
-
-/*
- * Finds the columns of a bar at the side: between what bars there are across
- * the window, most of what is in them stands still. A cell of such a bar can
- * look like the page by chance, or have the same blank behind it; the column as
- * a whole cannot.
- */
-static void sides_find(struct stitch *stitch) {
-	const int cells = stitch->cells, height = stitch->height;
-	int top = 0, bottom = height;
-	for (int y = 0; y < height / 2; y++) {
-		top = across(stitch->mask + (size_t)y * (size_t)cells, cells) ? y + 1 : top;
-	}
-	for (int y = height - 1; y > height / 2; y--) {
-		bottom = across(stitch->mask + (size_t)y * (size_t)cells, cells) ? y : bottom;
-	}
-	for (int i = 0; i < cells; i++) {
-		int still = 0, all = 0;
-		for (int y = top; y < bottom; y++) {
-			size_t at = (size_t)y * (size_t)cells + (size_t)i;
-			if ((stitch->next.cells[at] & PLAIN) == 0) {
-				all++;
-				still += stitch->mask[at] == STAINED;
-			}
-		}
-		if (all >= 4) {
-			stitch->sides[i] += still * 10 >= all * 7 ? 1 : -1;
-		}
-	}
-}
-
-static void mask_make(struct stitch *stitch, int moved) {
-	const int cells = stitch->cells, height = stitch->height;
+/* Compares each place with the one the page took what was there to. If it is not
+ * there, at least one of the two is not the page's: the one with less trust. */
+static void trust_learn(struct stitch *stitch, int moved) {
+	size_t far = (size_t)moved * (size_t)stitch->cells;
+	size_t count = (size_t)(stitch->height - moved) * (size_t)stitch->cells;
 	const uint32_t *last = stitch->last.cells, *next = stitch->next.cells;
-	uint8_t *mask = stitch->mask;
-	for (int y = 0; y < height; y++) {
-		for (int i = 0; i < cells; i++) {
-			size_t at = (size_t)y * (size_t)cells + (size_t)i;
-			size_t far = (size_t)moved * (size_t)cells;
-			bool below = y + moved < height, above = y >= moved;
-			bool as_page = (below && next[at] == last[at + far]) ||
-				(above && last[at] == next[at - far]);
-			mask[at] = next[at] != last[at] || as_page ? CLEAN : below || above ? STAINED : NEAR;
+	/* After next to no distance the middle of anything large is where it
+	 * would be. */
+	bool tells = moved * 8 >= stitch->height;
+	for (size_t at = 0; at < count; at++) {
+		size_t from = at + far;
+		if (next[at] == last[from]) {
+			trust_add(stitch, at, tells);
+			trust_add(stitch, from, tells);
+			continue;
 		}
-	}
-	sides_find(stitch);
-	/* A bit of the page that happens to look as the one before it did there
-	 * (a blank, most of all) is taken for one too, if a real one lies where the page would have shown what it is.
-	 * What the same place has been so far decides. */
-	for (int y = 0; y < height; y++) {
-		for (int i = 0; i < cells; i++) {
-			size_t at = (size_t)y * (size_t)cells + (size_t)i;
-			if (mask[at] == STAINED &&
-					(y + moved >= height || stained_about(mask, cells, y + moved, i)) &&
-					(y < moved || stained_about(mask, cells, y - moved, i))) {
-				mask[at] = DOUBTED;
-			}
+		int here = stitch->trust[at], there = stitch->trust[from];
+		if (here == there) {
+			/* The one that changed is more likely to be the page's. */
+			here -= next[at] == last[at];
+			there -= next[from] == last[from];
 		}
+		trust_add(stitch, at, here < there ? -2 : here == there ? -1 : 0);
+		trust_add(stitch, from, there < here ? -2 : here == there ? -1 : 0);
 	}
+}
+
+static void ranks_make(struct stitch *stitch) {
+	const int cells = stitch->cells, height = stitch->height;
+	uint8_t *ranks = stitch->ranks;
 	for (size_t at = 0; at < (size_t)height * (size_t)cells; at++) {
-		int8_t *known = &stitch->known[at];
-		if (mask[at] == DOUBTED) {
-			mask[at] = *known > 0 ? CLEAN : STAINED;
-		} else if (mask[at] == CLEAN) {
-			*known += *known < 3;
-		} else if (mask[at] == STAINED) {
-			/* Once is no proof of a place that has shown the page. */
-			mask[at] = *known > 0 ? NEAR : STAINED;
-			*known -= *known > -8;
-		}
+		ranks[at] = stitch->trust[at] < 0 ? STANDS : CLEAN;
 	}
-	/* Its shadow: up and down, then to the sides. */
+	/* The edge: up and down, then to the sides. */
 	for (int i = 0; i < cells; i++) {
 		for (int pass = 0; pass < 2; pass++) {
 			int since = near_rows + 1;
 			for (int step = 0; step < height; step++) {
-				uint8_t *at = &mask[(size_t)(pass == 0 ? step : height - 1 - step) *
+				uint8_t *at = &ranks[(size_t)(pass == 0 ? step : height - 1 - step) *
 					(size_t)cells + (size_t)i];
-				since = *at == STAINED ? 0 : since + 1;
+				since = *at == STANDS ? 0 : since + 1;
 				*at = *at == CLEAN && since <= near_rows ? NEAR : *at;
 			}
 		}
 	}
 	for (int y = 0; y < height; y++) {
-		uint8_t *row = mask + (size_t)y * (size_t)cells;
+		uint8_t *row = ranks + (size_t)y * (size_t)cells;
 		for (int i = 0; i < cells; i++) {
-			for (int j = i - near_cells; j <= i + near_cells && row[i] == CLEAN; j++) {
-				if (j >= 0 && j < cells && row[j] == STAINED) {
-					row[i] = NEAR;
-				}
+			if (row[i] == CLEAN && ((i > 0 && row[i - 1] == STANDS) ||
+					(i + 1 < cells && row[i + 1] == STANDS))) {
+				row[i] = NEAR;
 			}
 		}
 	}
@@ -460,12 +421,6 @@ static bool laid_note(struct stitch *stitch, int row, int offset) {
 	return true;
 }
 
-static void cell_lay(struct stitch *stitch, const uint32_t *pixels, int row, int y, int i) {
-	int count = stitch->width - i * cell < cell ? stitch->width - i * cell : cell;
-	memcpy(stitch->page + (size_t)row * (size_t)stitch->width + i * cell,
-		pixels + (size_t)y * (size_t)stitch->width + i * cell, (size_t)count * sizeof(*pixels));
-}
-
 /* Where the top of the picture is that a row of the page was first laid from. */
 static int offset_of(const struct stitch *stitch, int row) {
 	size_t first = 0, end = stitch->laid_count;
@@ -480,97 +435,11 @@ static int offset_of(const struct stitch *stitch, int row) {
 	return stitch->laid[first].offset;
 }
 
-static uint32_t page_cell(const struct stitch *stitch, int row, int i) {
-	int count = stitch->width - i * cell < cell ? stitch->width - i * cell : cell;
-	return cell_hash(stitch->page + (size_t)row * (size_t)stitch->width + i * cell, count);
-}
-
-static void lay(struct stitch *stitch, const uint32_t *pixels, int moved) {
-	const int cells = stitch->cells, height = stitch->height;
-	const uint8_t *mask = stitch->mask;
-	/* The rows the page has from the last picture were laid before it was
-	 * known what stands still in it. */
-	for (int y = stitch->own; y < height; y++) {
-		uint8_t *stains = stitch->stains + (size_t)(stitch->offset + y) * (size_t)cells;
-		memcpy(stains, mask + (size_t)y * (size_t)cells, (size_t)cells);
-	}
-	int offset = stitch->offset + moved;
-	for (int y = 0; y + moved < height; y++) {
-		int row = offset + y;
-		uint8_t *stains = stitch->stains + (size_t)row * (size_t)cells;
-		/* A bar that lets the page through is where it was, but does not
-		 * look as it did. One at the foot of the window is told by what is
-		 * further up being different: that is the page. */
-		int from = row - offset_of(stitch, row);
-		bool foot = from >= height * 3 / 4 && y >= height / 10 && y < height * 3 / 4;
-		for (int i = 0; i < cells; i++) {
-			size_t at = (size_t)y * (size_t)cells + (size_t)i;
-			if (stitch->sides[i] > 0) {
-				continue; /* there is nothing under it to be seen */
-			}
-			if (mask[at] < stains[i] || (foot && mask[at] == CLEAN &&
-					page_cell(stitch, row, i) != stitch->next.cells[at])) {
-				cell_lay(stitch, pixels, row, y, i);
-				stains[i] = mask[at];
-			}
-		}
-	}
-	int first = height - moved;
-	memcpy(stitch->page + (size_t)stitch->rows * (size_t)stitch->width,
-		pixels + (size_t)first * (size_t)stitch->width,
-		(size_t)moved * (size_t)stitch->width * sizeof(*pixels));
-	memcpy(stitch->stains + (size_t)stitch->rows * (size_t)cells,
-		mask + (size_t)first * (size_t)cells, (size_t)moved * (size_t)cells);
-	stitch->own = first;
-	stitch->offset = offset;
-	stitch->rows += moved;
-}
-
-enum stitch_result stitch_add(struct stitch *stitch, const uint32_t *pixels, int expected,
-		int *moved) {
-	*moved = 0;
-	bool first = stitch->rows == 0;
-	if (!sight_take(first ? &stitch->last : &stitch->next, pixels, stitch->width,
-			stitch->height)) {
-		return STITCH_LOST;
-	}
-	if (first) {
-		memcpy(stitch->page, pixels, (size_t)stitch->width * (size_t)stitch->height *
-			sizeof(*pixels));
-		stitch->rows = stitch->height;
-		return laid_note(stitch, 0, 0) ? STITCH_MOVED : STITCH_LOST;
-	}
-	int changed = sight_changed(&stitch->last, &stitch->next, stitch->width, stitch->height);
-	if (changed == 0) {
-		return STITCH_SAME;
-	}
-	int went = distance(stitch, expected, changed > still_most);
-	if (went == 0) {
-		return changed <= still_most ? STITCH_SAME : STITCH_LOST;
-	}
-	if (stitch->rows + went > stitch->rows_most ||
-			!laid_note(stitch, stitch->rows, stitch->offset + went)) {
-		return STITCH_FULL;
-	}
-	mask_make(stitch, went);
-	bar_look(stitch, went);
-	lay(stitch, pixels, went);
-	stitch->steps++;
-	struct sight kept = stitch->last;
-	stitch->last = stitch->next;
-	stitch->next = kept;
-	*moved = went;
-	return STITCH_MOVED;
-}
-
-/* --- The whole ----------------------------------------------------------------- */
-
-/* The colour that most of a strip one cell wide has where it is of one, by the
- * rows of the first picture: what a bar at the side has behind it. */
-static uint32_t behind(const struct stitch *stitch, int i) {
+/* The colour that most of a column of cells has where it is of one, in the first
+ * picture: what a bar at the side has behind it. */
+static uint32_t behind(const struct stitch *stitch, int i, int count) {
 	uint32_t found = 0xff000000;
 	int lead = 0;
-	int count = stitch->width - i * cell < cell ? stitch->width - i * cell : cell;
 	for (int y = 0; y < stitch->height; y++) {
 		const uint32_t *at = stitch->page + (size_t)y * (size_t)stitch->width + i * cell;
 		bool plain = true;
@@ -588,40 +457,123 @@ static uint32_t behind(const struct stitch *stitch, int i) {
 	return found;
 }
 
-/* What stood still and never let the page be seen under it is on the page once
- * for every picture. The first stays; the rest are what is behind it. */
-static void stains_clean(struct stitch *stitch) {
-	for (int i = 0; i < stitch->cells; i++) {
-		uint32_t color = behind(stitch, i);
-		bool side = stitch->sides[i] > 0;
-		int count = stitch->width - i * cell < cell ? stitch->width - i * cell : cell;
-		for (int row = stitch->height; row < stitch->rows; row++) {
-			bool stained = stitch->stains[(size_t)row * (size_t)stitch->cells + (size_t)i] ==
-				STAINED;
-			if (!stained && !side) {
-				continue;
-			}
-			/* The same in the same place of the first picture, still there
-			 * now that others have shown what else there was to see. */
-			uint32_t mine = page_cell(stitch, row, i);
-			if (mine != page_cell(stitch, row - offset_of(stitch, row), i) ||
-					(!stained && (mine & PLAIN) != 0)) {
-				continue;
-			}
-			uint32_t *at = stitch->page + (size_t)row * (size_t)stitch->width + i * cell;
-			for (int x = 0; x < count; x++) {
-				at[x] = color;
+/*
+ * Decides on the rows before `end`. What stands still is on the page once: in
+ * the first picture, but for what is at its foot, and in the last one, whose
+ * rows have no second sample.
+ */
+static void rows_settle(struct stitch *stitch, int end) {
+	const int cells = stitch->cells, height = stitch->height;
+	int row = stitch->settled;
+	if (row >= end) {
+		return;
+	}
+	ranks_make(stitch);
+	for (; row < end; row++) {
+		int other = stitch->second_at[row % stitch->second_rows];
+		int place = row - offset_of(stitch, row);
+		bool first = row < height;
+		if (other < 0 || (first && place < height * 3 / 4)) {
+			continue;
+		}
+		const uint8_t *mine = stitch->ranks + (size_t)place * (size_t)cells;
+		const uint8_t *others = stitch->ranks + (size_t)other * (size_t)cells;
+		uint32_t *out = stitch->page + (size_t)row * (size_t)stitch->width;
+		const uint32_t *in = stitch->second + (size_t)(row % stitch->second_rows) *
+			(size_t)stitch->width;
+		for (int i = 0; i < cells; i++) {
+			int count = stitch->width - i * cell < cell ? stitch->width - i * cell : cell;
+			if (others[i] < mine[i]) {
+				memcpy(out + i * cell, in + i * cell, (size_t)count * sizeof(*out));
+			} else if (mine[i] == STANDS && !first) {
+				/* Nothing was ever seen under it. */
+				uint32_t color = behind(stitch, i, count);
+				for (int x = 0; x < count; x++) {
+					out[i * cell + x] = color;
+				}
 			}
 		}
 	}
+	stitch->settled = end;
 }
 
+static void lay(struct stitch *stitch, const uint32_t *pixels, int moved) {
+	const int height = stitch->height;
+	const size_t width = (size_t)stitch->width, row_size = width * sizeof(*pixels);
+	int offset = stitch->offset + moved;
+	/* Those that make place for the new ones have to be decided on. */
+	rows_settle(stitch, stitch->rows + moved - stitch->second_rows);
+	for (int y = 0; y + moved < height; y++) {
+		int row = offset + y;
+		int *at = &stitch->second_at[row % stitch->second_rows];
+		int place = row - offset_of(stitch, row);
+		/* From a place well away from the first: a button is as high as the
+		 * page may have moved. */
+		if (*at < 0 || place - *at < height / 5) {
+			memcpy(stitch->second + (size_t)(row % stitch->second_rows) * width,
+				pixels + (size_t)y * width, row_size);
+			*at = y;
+		}
+	}
+	memcpy(stitch->page + (size_t)stitch->rows * width, pixels + (size_t)(height - moved) * width,
+		(size_t)moved * row_size);
+	for (int row = stitch->rows; row < stitch->rows + moved; row++) {
+		stitch->second_at[row % stitch->second_rows] = -1;
+	}
+	stitch->offset = offset;
+	stitch->rows += moved;
+}
+
+enum stitch_result stitch_add(struct stitch *stitch, const uint32_t *pixels, int expected,
+		int *moved) {
+	*moved = 0;
+	bool first = stitch->rows == 0;
+	if (!sight_take(first ? &stitch->last : &stitch->next, pixels, stitch->width,
+			stitch->height)) {
+		return STITCH_LOST;
+	}
+	if (first) {
+		memcpy(stitch->page, pixels, (size_t)stitch->width * (size_t)stitch->height *
+			sizeof(*pixels));
+		stitch->rows = stitch->height;
+		for (int row = 0; row < stitch->second_rows; row++) {
+			stitch->second_at[row] = -1;
+		}
+		return laid_note(stitch, 0, 0) ? STITCH_MOVED : STITCH_LOST;
+	}
+	int changed = sight_changed(&stitch->last, &stitch->next, stitch->width, stitch->height);
+	if (changed == 0) {
+		return STITCH_SAME;
+	}
+	int went = distance(stitch, expected, changed > still_most);
+	if (went == 0) {
+		return changed <= still_most ? STITCH_SAME : STITCH_LOST;
+	}
+	if (stitch->rows + went > stitch->rows_most ||
+			!laid_note(stitch, stitch->rows, stitch->offset + went)) {
+		return STITCH_FULL;
+	}
+	trust_learn(stitch, went);
+	bar_look(stitch, went);
+	lay(stitch, pixels, went);
+	stitch->steps++;
+	struct sight kept = stitch->last;
+	stitch->last = stitch->next;
+	stitch->next = kept;
+	*moved = went;
+	return STITCH_MOVED;
+}
+
+/* --- The whole ----------------------------------------------------------------- */
+
 int stitch_finish(struct stitch *stitch, int *width, int *height) {
-	stains_clean(stitch);
+	rows_settle(stitch, stitch->rows);
 	*width = stitch->width;
 	for (int i = 0; i < bar_cells && i < stitch->cells - 1; i++) {
 		if (stitch->steps > 0 && stitch->bar[i] * 2 > stitch->steps) {
 			*width = (stitch->cells - 1 - i) * cell;
+		} else if (i > 0) {
+			break; /* what moves further in is no scrollbar */
 		}
 	}
 	*height = stitch->rows;

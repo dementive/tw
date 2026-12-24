@@ -30,6 +30,12 @@ enum win_cursor {
 	WIN_CURSOR_POINTER, /* a hand */
 	WIN_CURSOR_TEXT,
 	WIN_CURSOR_RESIZE_COLUMN, /* between two columns */
+	WIN_CURSOR_CROSSHAIR,
+	WIN_CURSOR_NONE,
+	WIN_CURSOR_MOVE,
+	WIN_CURSOR_RESIZE_ROW,
+	WIN_CURSOR_RESIZE_FALLING, /* the upper left corner and the lower right */
+	WIN_CURSOR_RESIZE_RISING,
 };
 
 struct win_app {

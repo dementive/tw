@@ -328,9 +328,7 @@ struct veil *veil_open(struct screen *screen, bool live,
 	veil->wl = wl_compositor_create_surface(compositor);
 	veil->viewport = wp_viewporter_get_viewport(viewporter, veil->wl);
 	struct wl_region *none = wl_compositor_create_region(compositor);
-	if (live) {
-		wl_surface_set_input_region(veil->wl, none);
-	} else {
+	if (!live) {
 		struct wl_region *all = wl_compositor_create_region(compositor);
 		wl_region_add(all, 0, 0, INT32_MAX, INT32_MAX);
 		wl_surface_set_opaque_region(veil->wl, all);
@@ -356,6 +354,13 @@ struct veil *veil_open(struct screen *screen, bool live,
 	zwlr_layer_surface_v1_add_listener(veil->layer, &layer_listener, veil);
 	wl_surface_commit(veil->wl);
 	return veil;
+}
+
+void veil_through(struct veil *veil) {
+	struct wl_region *none = wl_compositor_create_region(compositor);
+	wl_surface_set_input_region(veil->wl, none);
+	wl_region_destroy(none);
+	wl_surface_commit(veil->wl);
 }
 
 static void words_close(struct words *words) {

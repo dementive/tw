@@ -52,6 +52,9 @@ _Noreturn void fail(const char *why);
 void screens_connect(const struct seat_app *seat, const struct keys_app *keys);
 /* Asks what windows there are, and where. */
 void screens_windows(void);
+/* As of the last screens_windows(): tw says nothing of its windows, nor which
+ * screen is in use, while the session is locked. */
+bool screens_locked(void);
 /* The screen in use. */
 struct screen *screens_active(void);
 /* The window with the focus, in the pixels of its screen; NULL if there is

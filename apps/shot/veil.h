@@ -36,12 +36,13 @@ struct veil_look {
 
 struct veil;
 
-/* Covers the screen with its picture; or, `live`, leaves it as it is and lets
- * the pointer through, taking the keyboard only. `look` is asked how it is to
+/* Covers the screen with its picture; or, `live`, leaves it as it is. `look` is asked how it is to
  * look now, at most once a frame. NULL if the compositor cannot. */
 struct veil *veil_open(struct screen *screen, bool live,
 	void (*look)(struct veil *veil, struct veil_look *look));
 void veil_close(struct veil *veil);
+/* The mouse goes through to what is below, from now on: only the keyboard stays. */
+void veil_through(struct veil *veil);
 struct screen *veil_screen(const struct veil *veil);
 struct wl_surface *veil_surface(const struct veil *veil);
 /* In logical pixels; 0 until it is shown. */

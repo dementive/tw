@@ -7,6 +7,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+enum { copy_ms = 5000 }; /* as long as the compositor may take to read a picture */
+
 struct wl_display;
 struct wl_registry;
 struct wl_seat;
@@ -20,5 +22,7 @@ bool copy_offer(struct wl_seat *seat, const char *mime, const void *bytes, size_
 /* Waits, `limit_ms` at most, until the compositor has read them, so that this
  * program can go. False if it did not, and they go with it. */
 bool copy_leave(struct wl_display *display, int limit_ms);
+/* Both, over a connection of its own: for the editor, whose window has another. */
+bool copy_alone(const char *mime, const void *bytes, size_t size);
 
 #endif

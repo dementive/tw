@@ -39,28 +39,13 @@
 #include <wayland-client.h>
 
 #include "choose.h"
-#include "config.h"
-#include "copy.h"
-#include "encode.h"
 #include "once.h"
-#include "save.h"
 #include "say.h"
 #include "screens.h"
 #include "seat.h"
-
-enum {
-	copy_ms = 5000,
-};
+#include "take.h"
 
 static const struct seat_app no_input = {0}; /* the seat for its clipboard only */
-
-static void part_row(uint32_t *out, int y, void *data) {
-	const struct choice *part = data;
-	const struct grab *grab = &part->screen->grab;
-	size_t each = pick_format_bytes(grab->format);
-	pick_row(out, grab->pixels + ((size_t)(part->box.y + y) * (size_t)grab->width +
-		(size_t)part->box.x) * each, grab->format, part->box.width);
-}
 
 /* The editor beside this program, or where the PATH has it. */
 static int editor_run(char *argv[]) {
@@ -136,27 +121,5 @@ int main(int argc, char *argv[]) {
 	}
 	wl_display_flush(display);
 
-	size_t size = 0;
-	unsigned char *png = png_encode(part_row, &part, part.box.width, part.box.height, compression,
-		&size);
-	if (png == NULL) {
-		fail("out of memory");
-	}
-	say("%dx%d at %d,%d of %s, %zu bytes", part.box.width, part.box.height, part.box.x, part.box.y,
-		part.screen->name, size);
-	/* On the clipboard first: writing to the disk may take longer. */
-	bool copied = copy_offer(seat_get(), "image/png", png, size);
-	wl_display_flush(display);
-	char *path = save_picture(png, size, ".png");
-	if (path != NULL) {
-		printf("%s\n", path);
-		fflush(stdout);
-	}
-	if (!copied || !copy_leave(display, copy_ms)) {
-		fprintf(stderr, "tw-shot: it could not be left on the clipboard\n");
-	}
-	free(png);
-	int status = path != NULL ? 0 : 1;
-	free(path);
-	return status;
+	return take(part.screen, part.box) ? 0 : 1;
 }

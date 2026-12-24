@@ -137,6 +137,10 @@ void screens_windows(void) {
 	}
 }
 
+bool screens_locked(void) {
+	return windows != NULL && active_name[0] == '\0';
+}
+
 struct screen *screens_active(void) {
 	struct screen *active = screen_named(active_name);
 	return active != NULL ? active : focused_screen != NULL ? focused_screen : screens[0];

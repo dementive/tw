@@ -288,7 +288,8 @@ _Static_assert(WIN_CTRL == (int)KEYS_CTRL && WIN_ALT == (int)KEYS_ALT &&
 	WIN_SHIFT == (int)KEYS_SHIFT, "what is held is handed on as it is");
 _Static_assert(WIN_CURSOR_DEFAULT == (int)SEAT_CURSOR_DEFAULT &&
 	WIN_CURSOR_POINTER == (int)SEAT_CURSOR_POINTER && WIN_CURSOR_TEXT == (int)SEAT_CURSOR_TEXT &&
-	WIN_CURSOR_RESIZE_COLUMN == (int)SEAT_CURSOR_RESIZE_COLUMN, "the cursors are the seat's");
+	WIN_CURSOR_RESIZE_COLUMN == (int)SEAT_CURSOR_RESIZE_COLUMN &&
+	WIN_CURSOR_RESIZE_RISING == (int)SEAT_CURSOR_RESIZE_RISING, "the cursors are the seat's");
 
 static void key(xkb_keysym_t sym, const char *text, unsigned mods) {
 	app->key(sym, text, mods);

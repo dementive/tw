@@ -428,6 +428,7 @@ shot_sources = files(
 	'apps/shot/pick.c',
 	'apps/shot/encode.c',
 	'apps/shot/save.c',
+	'apps/shot/take.c',
 	'apps/common/file.c',
 	'apps/common/keys.c',
 	'apps/common/once.c',
@@ -495,6 +496,7 @@ app_protocols = [
 
 # tw-launch starts programs (Mod+D), and with --dmenu picks a screen or a
 # window to share for xdg-desktop-portal-wlr.
+tw_shot_edit = disabler()
 tw_launch = disabler()
 tw_monitors = disabler()
 tw_control = disabler()
@@ -569,6 +571,30 @@ endforeach
 shot_args = view_libraries.has_key('jpeg') ? ['-DHAVE_JPEG'] : []
 
 if apps_draw
+	# tw-shot-edit: the rest of tw-shot, which has words in it: the chooser for
+	# the Print key, the scrolling capture and the editor.
+	tw_shot_edit = executable(
+		'tw-shot-edit',
+		'apps/shot/studio.c',
+		'apps/shot/hud.c',
+		'apps/shot/scroll.c',
+		'apps/shot/stitch.c',
+		'apps/shot/edit.c',
+		'apps/shot/marks.c',
+		'apps/common/draw.c',
+		'apps/common/image.c',
+		'apps/common/surface.c',
+		'apps/common/ui.c',
+		'apps/common/win.c',
+		shot_sources,
+		shot_protocols,
+		app_protocols,
+		include_directories: 'apps/common',
+		c_args: shot_args,
+		dependencies: [wayland_client, xkbcommon, fontconfig, freetype, libpng, libm] +
+			view_libraries.get('jpeg', []),
+		install: true,
+	)
 	tw_launch = executable(
 		'tw-launch',
 		'apps/common/file.c',

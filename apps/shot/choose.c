@@ -18,6 +18,7 @@ enum {
 	step_large = 10, /* of an arrow key with Ctrl */
 };
 
+void (*choose_pressed)(void);
 int (*choose_button)(int bar, int x, int y, enum choose_do *what);
 
 static struct veil *veils[screens_most];
@@ -116,6 +117,8 @@ static void look(struct veil *veil, struct veil_look *look) {
 	look->hover = look->bar != 0 ? hover : 0;
 }
 
+static bool from_here;
+
 static void finish(enum choose_end end, struct veil *veil, struct pick_box box, uint32_t window) {
 	const struct grab *grab = &veil_screen(veil)->grab;
 	box = pick_clip(box, grab->width, grab->height);
@@ -123,7 +126,7 @@ static void finish(enum choose_end end, struct veil *veil, struct pick_box box, 
 		return;
 	}
 	chosen = (struct choice){.end = end, .screen = veil_screen(veil), .box = box, .window = window,
-		.x = veil == over ? at_x : -1, .y = veil == over ? at_y : -1};
+		.x = veil == over ? at_x : -1, .y = veil == over ? at_y : -1, .from_here = from_here};
 	if (end == CHOOSE_NONE) {
 		chosen.screen = NULL;
 	}
@@ -349,6 +352,12 @@ static void nudge(int dx, int dy, unsigned mods) {
 }
 
 static void key(xkb_keysym_t sym, const char *text, unsigned mods) {
+	if (choose_pressed != NULL) {
+		if (!keys_repeated()) {
+			choose_pressed();
+		}
+		return;
+	}
 	if (done) {
 		return;
 	}
@@ -374,9 +383,11 @@ static void key(xkb_keysym_t sym, const char *text, unsigned mods) {
 		break;
 	case XKB_KEY_c:
 	case XKB_KEY_s:
+	case XKB_KEY_S:
 		if ((mods & KEYS_CTRL) != 0) {
 			act(DO_TAKE);
-		} else if (sym == XKB_KEY_s && holding) {
+		} else if (sym != XKB_KEY_c && holding) {
+			from_here = (mods & KEYS_SHIFT) != 0;
 			act(DO_SCROLL);
 		}
 		break;
@@ -393,6 +404,15 @@ static void key(xkb_keysym_t sym, const char *text, unsigned mods) {
 		nudge(0, 1, mods);
 		break;
 	}
+}
+
+bool choose_pointer(const struct wl_surface *surface, int *x, int *y) {
+	if (seat_surface() != surface) {
+		return false;
+	}
+	*x = at_x;
+	*y = at_y;
+	return true;
 }
 
 const struct keys_app choose_keys = {.key = key};

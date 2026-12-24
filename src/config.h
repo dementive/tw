@@ -62,6 +62,7 @@ static const struct tw_rule window_rules[] = {
 	{.app_id = "firefox", .title = "Picture-in-Picture",  .floating = true,
 	 .pin = TW_PIN_BOTTOM_RIGHT, .unfocused = true},
 	{.app_id = "org.pulseaudio.pavucontrol",              .floating = true},
+	{.app_id = "tw-shot",                                 .maximized = true}, /* its editor */
 	/* Not the app_id of any program: what tests/rules.sh opens to see each
 	 * of the fields above at work. */
 	{.app_id = "tw.test.maximized",                       .maximized = true},
@@ -411,9 +412,12 @@ static const char scratch_terminal[] = "footclient -E -N -a scratch || foot -a s
 #define VOLUME(device) "$(wpctl get-volume " device \
 	" | awk '{printf \"%d%%%s\", $2 * 100 + 0.5, $3 ? \", muted\" : \"\"}')"
 /* Pictures of the screen, saved in the pictures folder and copied: tw-shot is
- * tw's own (apps/shot), and ends well only when it has taken one. */
+ * tw's own (apps/shot), and ends well only when it has taken one. Print stops
+ * the screens for a part to be chosen, edited or scrolled through; the others
+ * take theirs at once. */
 #define SHOT(what) "tw-shot " what SHOW("screenshot", "Screenshot saved and copied")
-static const char screenshot[] = SHOT("screen");
+static const char screenshot[] = SHOT("pick");
+static const char screenshot_screen[] = SHOT("screen");
 static const char screenshot_window[] = SHOT("window");
 static const char screenshot_region[] = SHOT("region");
 
@@ -575,6 +579,7 @@ static const struct tw_binding bindings[] = {
 	 * the same keys again bring it back. */
 	{MOD | SHIFT,   XKB_KEY_h,          action_hdr,                         {0}},
 	{0,             XKB_KEY_Print,      action_spawn,                       {.s = screenshot}},
+	{MOD,           XKB_KEY_Print,      action_spawn,                       {.s = screenshot_screen}},
 	{CTRL,          XKB_KEY_Print,      action_spawn,                       {.s = screenshot_window}},
 	{SHIFT,         XKB_KEY_Print,      action_spawn,                       {.s = screenshot_region}},
 

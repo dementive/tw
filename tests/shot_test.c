@@ -389,6 +389,37 @@ static void test_stitch_sides(void) {
 	part(&joined);
 }
 
+/* A round button over the ends of the lines, with a shadow that they are seen
+ * through, in a window with a header that is scrolled by nearly half of it, and
+ * once by next to nothing. */
+static void test_stitch_button(void) {
+	static const int tops[] = {0, 60, 240, 420, 600, 624, 744, 924, 1104, 1224, 1404, 1584};
+	enum { count = sizeof(tops) / sizeof(tops[0]) };
+	struct stitch *stitch = stitch_new(view_w, view_h, page_h);
+	int moved;
+	for (int i = 0; i < count; i++) {
+		view_show(page_at, tops[i]);
+		view_bar(0, 0, view_w, 62, 0xff303060);
+		for (int y = 320; y < 392; y++) {
+			for (int x = 500; x < 572; x++) {
+				int far = (x - 536) * (x - 536) + (y - 356) * (y - 356);
+				uint32_t *at = &view[y * view_w + x];
+				uint32_t under = *at & 0xff;
+				under = under * (128 + (uint32_t)far * 127 / (36 * 36)) / 255;
+				if (far < 36 * 36) {
+					*at = far < 28 * 28 ? 0xff22aa77 :
+						0xff000000 | under << 16 | under << 8 | under;
+				}
+			}
+		}
+		assert(stitch_add(stitch, view, 0, &moved) == STITCH_MOVED);
+	}
+	struct joined joined = join(stitch);
+	assert(joined.width == view_w);
+	is_page(&joined, page_at, 0, view_w, 62, joined.height - 80);
+	part(&joined);
+}
+
 /* The page is not left with holes by a picture that plays on it. */
 static void test_stitch_video(void) {
 	struct stitch *stitch = stitch_new(view_w, view_h, page_h);
@@ -418,6 +449,7 @@ static void test_stitch(void) {
 	test_stitch_header();
 	test_stitch_glass();
 	test_stitch_sides();
+	test_stitch_button();
 	test_stitch_video();
 	free(view);
 }
