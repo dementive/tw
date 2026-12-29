@@ -167,6 +167,8 @@ def test_opened():
 	assert "another page: React form" in answer["changed"][0] and any("Full name" in line for line in answer["lines"]), answer
 	answer = act(["back"])
 	assert answer["title"] == "Opens things", answer
+	gone = app.do("act", view=other["view"], steps=[["key", "ctrl+w"]])
+	assert gone["done"] == 1 and "gone" in json.dumps(gone), gone
 	tabs = app.do("tabs")["tabs"]
 	assert all(t["mine"] for t in tabs if t["title"] == "Menus"), tabs
 
@@ -351,3 +353,21 @@ def test_widgets():
 	assert answer["rest"] == "dialog" and "picture" in answer, answer
 	assert "dialog of its own" in app.do("look", tab=tab)["note"]
 	assert act(["key", "Return"])["title"] == "Order form"
+
+
+def test_restarted():
+	"""Firefox ends and is started again, with an add-on that has changed meanwhile, its number being the same."""
+	process = os.readlink(run_dir + "/profile/lock").split("+")[1]
+	windows = lambda: [w["window"] for w in app.do("windows")["windows"] if w["list"]]
+	for window in windows():
+		app.do("arrange", window=window, what="close")
+	until("Firefox to end", lambda: not windows())
+	until("its process to end", lambda: not os.path.exists("/proc/" + process), 60)
+	file = extensions + "/tw-agent@tw.xpi"
+	with zipfile.ZipFile(file) as old:
+		parts = {name: old.read(name) for name in old.namelist()}
+	with zipfile.ZipFile(file, "w") as new:
+		for name, text in parts.items():
+			new.writestr(name, text.replace(b'"heading "', b'"headline "'))
+	lines = go("/form.html")["lines"]
+	assert any(line.startswith("headline") for line in lines), lines

@@ -1,0 +1,7 @@
+{
+	"name": "tw_agent",
+	"description": "tw-agent, for its add-on",
+	"path": "@bindir@/tw-agent",
+	"type": "stdio",
+	"allowed_extensions": ["tw-agent@tw"]
+}

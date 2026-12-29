@@ -19,6 +19,7 @@ let home = null;                  // the agent's own window
 const tabs = new Map();           // tab -> what is under way in it
 let opened = [], downloads = [];  // since the last look after a step
 const wait = ms => new Promise(done => setTimeout(done, ms));
+const linesMost = 300, addressMost = 4000; // some addresses are the whole page
 
 function connect() {
 	if (port) return;
@@ -108,21 +109,22 @@ const askAbout = (m, limit) => ask(m.tab, m.n === undefined ? m.frame || 0 : fra
 
 /* A line of the page may stand for a frame: its lines take that place. */
 async function frames(m, out, frame, sources, depth) {
-	const lines = [];
-	let links = out.links || [];
-	for (const line of out.lines || []) {
-		if (typeof line === "string") { lines.push(line); continue; }
-		if (depth > 3 || (line.clip && line.clip.right - line.clip.left < 40)) continue;
+	const links = [...out.links || []];
+	const parts = await Promise.all((out.lines || []).map(async line => {
+		if (typeof line === "string") return [line];
+		if (depth > 3 || (line.clip && line.clip.right - line.clip.left < 40)) return [];
 		try {
 			const inner = await ask(m.tab, line.frame, {...m, do: "look", part: null, clip: line.clip, show: "list"}, 1500);
 			const more = await frames(m, inner, line.frame, sources, depth + 1);
-			if (!more.lines.length) continue;
+			if (!more.lines.length) return [];
 			const host = new URL(inner.address, "http://x").host;
-			lines.push(`frame "${line.title || ""}"${host && host !== m.host ? " of " + host : ""}:`, ...more.lines);
-			links = links.concat(more.links);
+			links.push(...more.links);
 			sources.push({address: inner.address, text: more.lines.join("\n"), account: inner.account, stranger: inner.stranger});
-		} catch { /* an advertisement that is still loading, or is gone */ }
-	}
+			return [`frame "${line.title || ""}"${host && host !== m.host ? " of " + host : ""}:`, ...more.lines];
+		} catch { return []; /* an advertisement that is still loading, or is gone */ }
+	}));
+	const lines = parts.flat();
+	if (depth === 0 && lines.length > linesMost) lines.splice(linesMost, Infinity, `(${lines.length - linesMost} more lines: ask with find, or for a part)`);
 	return {lines, links};
 }
 
@@ -135,7 +137,7 @@ async function cookies(address) {
 	} catch { return false; }
 }
 
-const about = async id => { const t = await browser.tabs.get(id); return {tab: t.id, window: t.windowId, title: t.title, address: t.url, active: t.active, mine: mine.has(t.id)}; };
+const about = async id => { const t = await browser.tabs.get(id); return {tab: t.id, window: t.windowId, title: t.title.slice(0, 300), address: t.url.slice(0, addressMost), active: t.active, mine: mine.has(t.id)}; };
 
 /* Until the page has come to rest after what was done: no change that means anything
  * for `quiet` ms, no request under way that began since, no other page loading. */
@@ -247,7 +249,7 @@ const jobs = {
 			for (const n of m.had || []) { let f = -1; try { f = frameOf(m.tab, n); } catch { /* no longer known */ } at.set(f, [...at.get(f) || [], n]); }
 			for (const [f, numbers] of at) try { after.gone.push(...f < 0 ? numbers : await ask(m.tab, f, {do: "gone", numbers}, 1500)); } catch { after.gone.push(...numbers); }
 		}
-		return {...top, lines: m.show === "list" ? lines : undefined, links, sources, cookies: await cookies(top.address), ...after, ...await about(m.tab), address: top.address};
+		return {...top, lines: m.show === "list" ? lines : undefined, links, sources, cookies: await cookies(top.address), ...after, ...await about(m.tab), address: top.address.slice(0, addressMost)};
 	},
 
 	/* Where to click. In a frame, what lies over that frame counts too. */

@@ -9,7 +9,7 @@ this machine is touched: a runtime directory, home and network of its own (127.0
 else), drawing without the graphics card, and a copy of /usr/lib/firefox, as the add-on is
 installed among its files. The copy is kept in the build directory for the next time.
 """
-import ctypes, http.server, json, os, re, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time, urllib.parse, zlib
+import ctypes, http.server, json, os, re, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time, urllib.parse, zipfile, zlib
 
 here = os.path.dirname(os.path.abspath(__file__))
 source = os.path.dirname(os.path.dirname(here))
@@ -91,7 +91,7 @@ for name in os.listdir(extensions):
 	os.remove(f"{extensions}/{name}")
 subprocess.run([sys.executable, source + "/apps/agent/firefox/pack.py", extensions + "/tw-agent@tw.xpi"], check=True)
 manifest = json.load(open(build + "/tw_agent.json"))
-manifest["path"] = build + "/tw-agent-tested"
+manifest["path"] = build + "/tw-agent-tested"  # /usr/local/bin/tw-agent where it is installed
 for place in ("home/.mozilla", "config/mozilla"):
 	json.dump(manifest, open(f"{run_dir}/{place}/native-messaging-hosts/tw_agent.json", "w"))
 # None of this is about the add-on: made-up names for the server, and no page of Mozilla's at the start.

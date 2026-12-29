@@ -17,6 +17,12 @@ option(
 	description: 'Build tw-notify, the notification service (needs fontconfig and FreeType)',
 )
 option(
+	'firefox_dir',
+	type: 'string',
+	value: '/usr/lib/firefox',
+	description: 'Where Firefox is installed, for the add-on through which tw-agent reads pages; empty leaves it out',
+)
+option(
 	'fuzz',
 	type: 'boolean',
 	value: false,

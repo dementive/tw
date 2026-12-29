@@ -460,6 +460,27 @@ foreach name, args : {'tw-agent': [], 'tw-agent-tested': ['-DTW_AGENT_TESTING']}
 		install: args.length() == 0,
 	)}
 endforeach
+# The add-on lies among Firefox's own files, unsigned, where Arch's Firefox takes one from:
+# every profile has it at its next start, and an update of Firefox leaves it. Beside it,
+# what tells Firefox which program the add-on may talk to.
+firefox_dir = get_option('firefox_dir')
+firefox_hosts_dir = '/usr/lib/mozilla/native-messaging-hosts'
+agent_addon = custom_target(
+	'tw-agent-addon',
+	input: ['apps/agent/firefox/pack.py', 'apps/agent/firefox/manifest.json', 'apps/agent/firefox/back.js', 'apps/agent/firefox/page.js'],
+	output: 'tw-agent@tw.xpi',
+	command: [find_program('python3'), '@INPUT0@', '@OUTPUT@'],
+	build_by_default: true,
+	install: firefox_dir != '',
+	install_dir: firefox_dir / 'browser/extensions',
+)
+configure_file(
+	input: 'apps/agent/firefox/tw_agent.json.in',
+	output: 'tw_agent.json',
+	configuration: paths,
+	install: firefox_dir != '',
+	install_dir: firefox_hosts_dir,
+)
 
 # tw-shot: pictures of the screen, for the Print keys. Draws no text, so that
 # the quick ones wait for no font: what does is tw-shot-edit, below.
@@ -973,6 +994,9 @@ if not apps_draw
 	]
 endif
 left_over += view_modules_left
+if firefox_dir == ''
+	left_over += ['/usr/lib/firefox/browser/extensions/tw-agent@tw.xpi', firefox_hosts_dir / 'tw_agent.json']
+endif
 if not build_clip
 	left_over += prefix / bindir / 'tw-clip'
 endif
@@ -1436,7 +1460,7 @@ endforeach
 test(
 	'hardening',
 	find_program('tests/hardening.sh'),
-	args: [tw, tw_lock, tw_view],
+	args: [tw, tw_lock, tw_view, agent_programs['tw-agent']],
 	timeout: 30,
 )
 
