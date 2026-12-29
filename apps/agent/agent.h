@@ -132,6 +132,8 @@ bool page_here(void);
 /* Asks the add-on, waking it if need be: `line` is the members of an object without
  * its braces, and is taken over. False with `why`; the answer is freed by the caller. */
 bool page_ask(struct text *line, int limit, struct json *answer, char *why);
+/* Presses the add-on's key in a window of Firefox. */
+bool page_call(char *why);
 /* The window of tw that a window of Firefox is, or 0. */
 uint32_t page_window(double firefox_window);
 void page_forget_window(uint32_t id);

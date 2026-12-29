@@ -1140,6 +1140,21 @@ test('agent-rules', executable(
 	dependencies: libm,
 ))
 
+# tw-agent between a tw, an app and a Firefox that the test plays.
+test('agent-helper', executable(
+	'agent-helper-test',
+	'tests/agent_test.c',
+	'apps/agent/picture.c',
+	'apps/common/json.c',
+	'apps/shot/encode.c',
+	server_header['tw-agent-v1'],
+	protocol_code['tw-agent-v1'],
+	server_header['tw-windows-v1'],
+	protocol_code['tw-windows-v1'],
+	include_directories: ['apps/agent', 'apps/common'],
+	dependencies: [libm, wayland_server, xkbcommon, libpng],
+), args: [agent_programs['tw-agent-tested']], timeout: 120)
+
 test('light', executable(
 	'light-test',
 	'tests/light_test.c',

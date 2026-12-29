@@ -242,6 +242,10 @@ const jobs = {
 			after.downloads = [];
 			for (const id of downloads) for (const d of await browser.downloads.search({id})) after.downloads.push({file: d.filename, state: d.state});
 			opened = []; downloads = [];
+			after.gone = [];
+			const at = new Map();
+			for (const n of m.had || []) { let f = -1; try { f = frameOf(m.tab, n); } catch { /* no longer known */ } at.set(f, [...at.get(f) || [], n]); }
+			for (const [f, numbers] of at) try { after.gone.push(...f < 0 ? numbers : await ask(m.tab, f, {do: "gone", numbers}, 1500)); } catch { after.gone.push(...numbers); }
 		}
 		return {...top, lines: m.show === "list" ? lines : undefined, links, sources, cookies: await cookies(top.address), ...after, ...await about(m.tab), address: top.address};
 	},

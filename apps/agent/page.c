@@ -24,7 +24,7 @@
 #define SO_PEERPIDFD 77
 #endif
 
-enum { answer_line_most = 64 * 1024 * 1024 };
+enum { answer_line_most = 64 * 1024 * 1024, question_most = 1024 * 1024 - 64 /* Firefox's limit */ };
 
 static const char wake_key[] = "ctrl+alt+F12"; /* as in firefox/manifest.json */
 
@@ -211,6 +211,33 @@ void page_ready(bool readable, bool writable) {
 
 /* --- Asking -------------------------------------------------------------------------------------- */
 
+/* Presses the add-on's key in up to three windows of Firefox, until it is here. The
+ * window that the owner has in front comes last: a key lends it the focus. */
+bool page_call(char *why) {
+	struct window *windows;
+	size_t count, tried = 0;
+	bool pressed = false;
+	windows_now(&windows, &count);
+	snprintf(why, why_most, "Firefox is not running");
+	for (int focused = 0; focused < 2; focused++) {
+		for (size_t i = 0; i < count && !(pressed && here) && tried < 3; i++) {
+			if (windows[i].focused != (focused == 1) || !app_is(windows[i].app, firefox_apps, sizeof(firefox_apps) / sizeof(firefox_apps[0]))) {
+				continue;
+			}
+			tried++;
+			enum status status = hand_key(windows[i].id, wake_key);
+			pressed = status == DONE;
+			if (!pressed) {
+				snprintf(why, why_most, "%s", status_words(status));
+			} else if (!wait_for(&here, wake_limit)) {
+				snprintf(why, why_most, "the add-on in Firefox does not answer: it is not installed, or switched off");
+			}
+		}
+	}
+	windows_free(windows, count);
+	return pressed && here;
+}
+
 static bool wake(char *why) {
 	while (!here && waking) {
 		wait_for(NULL, 20);
@@ -218,35 +245,19 @@ static bool wake(char *why) {
 	if (here) {
 		return true;
 	}
-	struct window *windows;
-	size_t count, tried = 0;
 	waking = true;
-	windows_now(&windows, &count);
-	snprintf(why, why_most, "Firefox is not running");
-	/* The window that the owner has in front comes last: a key lends it the focus. */
-	for (int focused = 0; focused < 2 && !here; focused++) {
-		for (size_t i = 0; i < count && !here && tried < 3; i++) {
-			if (windows[i].focused != (focused == 1) || !app_is(windows[i].app, firefox_apps, sizeof(firefox_apps) / sizeof(firefox_apps[0]))) {
-				continue;
-			}
-			tried++;
-			enum status status = hand_key(windows[i].id, wake_key);
-			if (status != DONE) {
-				snprintf(why, why_most, "%s", status_words(status));
-				continue;
-			}
-			if (!wait_for(&here, wake_limit)) {
-				snprintf(why, why_most, "the add-on in Firefox does not answer: it is not installed, or switched off");
-			}
-		}
-	}
-	windows_free(windows, count);
+	page_call(why);
 	waking = false;
 	return here;
 }
 
 bool page_ask(struct text *line, int limit, struct json *answer, char *why) {
 	*answer = (struct json){0};
+	if (line->length > question_most) {
+		snprintf(why, why_most, "that is more text than Firefox takes at once");
+		text_clear(line);
+		return false;
+	}
 	if (!wake(why)) {
 		text_clear(line);
 		return false;

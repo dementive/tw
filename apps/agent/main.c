@@ -223,6 +223,9 @@ int main(int argc, char **argv) {
 		page_close();
 		hands_close();
 		channel_close(&app);
+		pthread_mutex_unlock(&lock);
+		prctl(PR_SET_DUMPABLE, 1);
+		exit(0);
 	}
 #endif
 	_exit(0);

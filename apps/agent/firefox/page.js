@@ -414,7 +414,8 @@ async function list({part, find, clip, frames}) {
 		for (const i of listed) if (i.kind) place(i);
 		await number(listed.filter(i => i.kind).map(i => i.e));
 		const put = group => { for (const i of group) {
-			if (i.frame !== undefined) lines.push({frame: i.frame, title: i.title, clip: {left: i.clip.left - i.box.left, top: i.clip.top - i.box.top, right: i.clip.right - i.box.left, bottom: i.clip.bottom - i.box.top}});
+			if (i.frame !== undefined && i.where) lines.push({frame: i.frame, title: i.title, clip: null});
+			else if (i.frame !== undefined) lines.push({frame: i.frame, title: i.title, clip: {left: i.clip.left - i.box.left, top: i.clip.top - i.box.top, right: i.clip.right - i.box.left, bottom: i.clip.bottom - i.box.top}});
 			else lines.push(describe(i));
 			if (i.kind === "link") links.push(i.e.href);
 		} };
@@ -793,6 +794,8 @@ const jobs = {
 	state: () => ({changes, ago: performance.now() - lastChange, heard, frozen: frozen(), loading: document.readyState === "loading"}),
 	reads: ({n, text}) => { const e = find(n), has = tidy(e.isContentEditable ? e.innerText : e.value ?? e.textContent); written.add(e); return has.replace(/ /g, "").includes(tidy(text).replace(/ /g, "")) || cut(has, 100); },
 	on: ({n}) => isOn(find(n)),
+	/* Which of these can no longer be seen by scrolling to them. */
+	gone: ({numbers}) => numbers.filter(n => { const e = known.get(n)?.deref(); return !e || !e.isConnected || !e.checkVisibility({visibilityProperty: true}); }),
 	has: ({text}) => { const t = tidy(text).toLowerCase(); return survey({left: -1e9, top: -1e9, right: 1e9, bottom: 1e9}).items.some(i => (i.text || (i.kind && valueOf(i.e, i.kind)) || "").toLowerCase().includes(t)); },
 	link: ({address}) => [...document.links].some(a => a.href === address),
 	focus: () => ({page: document.hasFocus(), element: deepActive() ? describeShort(deepActive()) : ""}),

@@ -1394,11 +1394,56 @@ enum verdict rules_write(struct rules *rules, const char *where, bool password, 
 		"If the job needs that, have the owner say so.", found.piece, found.coded ? " in a code" : "", where_read(&found), site);
 }
 
+/* Programs that take something elsewhere, whatever they are told it in: with an address
+ * among their words, or without one. */
+static bool reaches_out(const char *command) {
+	char word[64];
+	for (const char *at = command; next_word(&at, word, sizeof(word));) {
+		for (size_t i = 0; i < sizeof(going_out) / sizeof(going_out[0]); i++) {
+			if (strcasecmp(word, going_out[i]) == 0) {
+				return true;
+			}
+		}
+	}
+	return strstr(command, "://") != NULL || strstr(command, "/dev/tcp") != NULL;
+}
+
+/* What was read, sent off by a command: not in an address, but beside it. */
+static bool carried_off(struct rules *rules, const char *command, struct found *found) {
+	if (!reaches_out(command)) {
+		return false;
+	}
+	struct readings readings = {0};
+	readings_make(&readings, strdup(command));
+	bool carried = false, any = false;
+	for (const char *at = command; !carried;) {
+		char *text = inner_address(&at);
+		if (text == NULL) {
+			break;
+		}
+		struct address address = {0};
+		char site[host_most];
+		rules_site(text, site, sizeof(site));
+		any = true;
+		carried = !(address_read(text, &address) && welcome(rules, &address, site)) && any_carries(rules, &readings, site, found);
+		address_free(&address);
+		wipe(text);
+	}
+	carried = carried || (!any && any_carries(rules, &readings, "", found));
+	readings_free(&readings);
+	return carried;
+}
+
 enum verdict rules_command(struct rules *rules, const char *command, char *why, size_t size) {
 	if (inner(rules, command, why, size) != PASS) {
 		return REFUSE;
 	}
 	struct found found = {0};
+	if (carried_off(rules, command, &found)) {
+		return say_why(REFUSE, why, size, "not run: \"%s\"%s was read in %s, and the command could take it elsewhere. If the job needs "
+			"that, have the owner say so.", found.piece, found.coded ? " in a code" : "", where_read(&found));
+	}
+	found = (struct found){0};
 	if (!carries(rules, command, false, "", true, &found)) {
 		return PASS;
 	}

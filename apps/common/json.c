@@ -96,9 +96,11 @@ static char *string(struct parser *p) {
 	}
 	char *out = close < p->end ? malloc((size_t)(close - p->at) + 1) : NULL;
 	size_t used = 0;
+	bool good = true;
 	while (out != NULL && *p->at != '"') {
 		char c = *p->at++;
 		if ((unsigned char)c < ' ') {
+			good = false;
 			break;
 		}
 		if (c != '\\') {
@@ -109,6 +111,7 @@ static char *string(struct parser *p) {
 		if (c == 'u') {
 			long code = digits(p);
 			if (code < 0) {
+				good = false;
 				break;
 			}
 			if (code >= 0xd800 && code < 0xdc00 && p->end - p->at >= 6 && p->at[0] == '\\' && p->at[1] == 'u') {
@@ -129,11 +132,12 @@ static char *string(struct parser *p) {
 		}
 		const char *known = "\"\\/bfnrt", *found = c != '\0' ? strchr(known, c) : NULL;
 		if (found == NULL) {
+			good = false;
 			break;
 		}
 		out[used++] = "\"\\/\b\f\n\r\t"[found - known];
 	}
-	if (out == NULL || *p->at != '"' || p->at != close) {
+	if (out == NULL || !good || p->at != close) {
 		free(out);
 		p->failed = true;
 		return NULL;

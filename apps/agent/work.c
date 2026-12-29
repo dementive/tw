@@ -234,7 +234,17 @@ static bool line_among(const struct json *lines, const char *line, double number
 	return false;
 }
 
-/* "+" what is new, "~" what says something else now, "-" what is gone. */
+static bool number_among(const struct json *numbers, double number) {
+	for (size_t i = 0; i < json_count(numbers); i++) {
+		if (json_number(&numbers->children[i], -1) == number) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* "+" what is new, "~" what says something else now, "-" what is gone, and not only
+ * out of view. */
 static void changes_put(struct text *line, const struct json *before, const struct json *look) {
 	const struct json *after = json_get(look, "lines"), *fresh = json_get(look, "fresh");
 	size_t count = 0;
@@ -244,7 +254,7 @@ static void changes_put(struct text *line, const struct json *before, const stru
 		for (size_t i = 0; i < json_count(these); i++) {
 			const char *words = json_string(&these->children[i], "");
 			double number = number_of(words);
-			if (line_among(those, words, 0) || words[0] == '(' || (gone && (number == 0 || line_among(those, words, number)))) {
+			if (line_among(those, words, 0) || words[0] == '(' || (gone && !number_among(json_get(look, "gone"), number))) {
 				continue;
 			}
 			struct text one = {0};
@@ -328,6 +338,24 @@ static bool app_of(uint32_t window, char *where, size_t size, bool *terminal) {
 	windows_free(windows, count);
 	return there;
 }
+
+/* Something to be said beside the answer, once. */
+static void note(struct text *notes, const char *words) {
+	if (words != NULL && words[0] != '\0' && (notes->data == NULL || strstr(notes->data, words) == NULL)) {
+		text_put(notes, notes->length > 0 ? "; " : "");
+		text_put(notes, words);
+	}
+}
+
+static void notes_put(struct text *line, struct text *notes) {
+	if (notes->length > 0) {
+		line_string(line, "note", notes->data);
+	}
+	text_clear(notes);
+}
+
+/* What to do about a dialog that no add-on can see. */
+static const char dialog_words[] = "the page shows a dialog of its own (alert, confirm or prompt): Return says yes to it, Escape no";
 
 /* --- Looking ------------------------------------------------------------------------------------------ */
 
@@ -442,8 +470,10 @@ static int page_picture(struct view *view, const struct json *look, const double
 }
 
 /* Looks at a tab and puts what is there into `line`. `after`: how the page was before,
- * to say what changed instead of all of it. False with `why` if it cannot be read. */
-static bool look_at_tab(double tab, const struct json *json, struct show show, bool after, struct text *line, int *file, char *why) {
+ * to say what changed instead of all of it. `notes`: what else is to be said. False
+ * with `why` if it cannot be read. */
+static bool look_at_tab(double tab, const struct json *json, struct show show, bool after, struct text *line, struct text *notes,
+		int *file, char *why) {
 	double part[4];
 	const char *find = json_string(json_get(json, "find"), NULL);
 	bool partly = json_count(json_get(json, "part")) == 4;
@@ -458,6 +488,18 @@ static bool look_at_tab(double tab, const struct json *json, struct show show, b
 	}
 	if (find != NULL) {
 		line_string(&question, "find", find);
+	}
+	const struct page *before = page_of(tab);
+	if (after && before != NULL) {
+		size_t had = 0;
+		text_put(&question, ",\"had\":[");
+		for (size_t i = 0; i < json_count(&before->lines); i++) {
+			double line_number = number_of(json_string(&before->lines.children[i], ""));
+			if (line_number != 0) {
+				text_format(&question, "%s%.0f", had++ > 0 ? "," : "", line_number);
+			}
+		}
+		text_put(&question, "]");
 	}
 	struct json look;
 	if (!page_ask(&question, load_limit + answer_limit, &look, why)) {
@@ -485,7 +527,7 @@ static bool look_at_tab(double tab, const struct json *json, struct show show, b
 	line_string(line, "title", words_of(&look, "title"));
 	line_string(line, "address", words_of(&look, "address"));
 
-	struct page *before = page_of(tab);
+	before = page_of(tab);
 	if (show.text) {
 		line_string(line, "text", words_of(&look, "text"));
 		if (words_of(&look, "more")[0] != '\0') {
@@ -524,11 +566,14 @@ static bool look_at_tab(double tab, const struct json *json, struct show show, b
 		}
 		text_put(line, "]");
 	}
+	if (json_true(json_get(&look, "dialog"), false)) {
+		note(notes, dialog_words);
+	}
 	if (show.picture) {
 		view = view_find(number);
 		*file = view != NULL ? page_picture(view, &look, part, line, why) : -1;
 		if (*file < 0) {
-			line_string(line, "note", why);
+			note(notes, why);
 		}
 	}
 	/* The lines are kept for the next time; those of a part or a search are not the page. */
@@ -565,7 +610,7 @@ static void do_look(struct request *request) {
 	const struct json *json = &request->json;
 	char why[why_most] = "";
 	double tab = get(json, "tab", -1), window = get(json, "window", -1);
-	struct text line = {0};
+	struct text line = {0}, notes = {0};
 	int file = -1;
 	line_begin(&line, request, true);
 	bool ok;
@@ -579,7 +624,7 @@ static void do_look(struct request *request) {
 		}
 		struct show show = show_of(json, page);
 		if (page) {
-			ok = look_at_tab(tab, json, show, false, &line, &file, why);
+			ok = look_at_tab(tab, json, show, false, &line, &notes, &file, why);
 		}
 		/* A page that no add-on may read is a window like any other. */
 		if (!ok && window >= 0 && (!page || show.picture)) {
@@ -595,9 +640,11 @@ static void do_look(struct request *request) {
 		}
 	}
 	if (ok) {
+		notes_put(&line, &notes);
 		text_put(&line, "}");
 		app_say(&line, file);
 	} else {
+		text_clear(&notes);
 		text_clear(&line);
 		refuse(request, why);
 	}
@@ -619,13 +666,6 @@ struct row {
 	bool stuck;         /* the page shows a dialog of its own: nothing can be asked of it */
 	struct text notes;
 };
-
-static void note(struct row *row, const char *words) {
-	if (words != NULL && words[0] != '\0') {
-		text_put(&row->notes, row->notes.length > 0 ? "; " : "");
-		text_put(&row->notes, words);
-	}
-}
 
 /* One key of the owner's, as long as they take. */
 static bool ask_owner(const char *what) {
@@ -667,8 +707,6 @@ static bool press_allowed(const struct json *place, const char *address, char *w
 	return allowed(rules_press(rules, &press, words, sizeof(words)), words, why);
 }
 
-static const char dialog_words[] = "the page shows a dialog of its own (alert, confirm or prompt): Return says yes to it, Escape no";
-
 static bool good(enum status status, char *why) {
 	return status == DONE || fail(why, "%s", status_words(status));
 }
@@ -696,7 +734,7 @@ static bool settle(struct row *row, bool quick, bool clicked, char *why) {
 	bool right = true;
 	if (strcmp(row->rest, "dialog") == 0) {
 		row->stuck = true;
-		note(row, dialog_words);
+		note(&row->notes, dialog_words);
 	} else if (clicked && heard != NULL && heard->kind == JSON_STRING) {
 		right = fail(why, "the click landed on %s instead", heard->string);
 	} else if (clicked && (heard == NULL || heard->kind == JSON_NULL) && !moved && strcmp(row->rest, "unchanged") == 0) {
@@ -903,7 +941,7 @@ static bool write_step(struct row *row, struct target target, const char *text, 
 			return false;
 		}
 		bool editor = json_true(json_get(&answer, "editor"), false);
-		note(row, words_of(&answer, "note"));
+		note(&row->notes, words_of(&answer, "note"));
 		json_free(&answer);
 		if (!editor) {
 			return settle(row, true, false, why);
@@ -1087,7 +1125,7 @@ static bool scroll_step(struct row *row, const struct json *step, char *why) {
 	if (!ask(&answer, why, "\"do\":\"scroll\",\"tab\":%.0f,\"down\":%d,\"right\":0%s", row->tab, down, number)) {
 		return false;
 	}
-	note(row, words_of(&answer, "note"));
+	note(&row->notes, words_of(&answer, "note"));
 	json_free(&answer);
 	return settle(row, false, false, why);
 }
@@ -1352,9 +1390,9 @@ static void do_act(struct request *request) {
 	}
 	bool looked = false;
 	if (row.tab >= 0 && !row.stuck) {
-		looked = look_at_tab(row.tab, json, show_of(json, true), true, &line, &file, why);
+		looked = look_at_tab(row.tab, json, show_of(json, true), true, &line, &row.notes, &file, why);
 		if (!looked) {
-			note(&row, why);
+			note(&row.notes, why);
 		}
 	}
 	if (!looked) {
@@ -1380,7 +1418,7 @@ static void do_act(struct request *request) {
 		const char *show = json_string(json_get(json, "show"), "picture");
 		if (row.tab >= 0 || strcmp(show, "picture") == 0 || strcmp(show, "both") == 0) {
 			if (!look_at_window(row.window, row.tab, json, &line, &file, why)) {
-				note(&row, why);
+				note(&row.notes, why);
 			}
 		} else {
 			struct view *next = view_new(row.window, -1);
@@ -1390,10 +1428,7 @@ static void do_act(struct request *request) {
 			text_format(&line, ",\"view\":%u", number);
 		}
 	}
-	if (row.notes.length > 0) {
-		line_string(&line, "note", row.notes.data);
-	}
-	text_clear(&row.notes);
+	notes_put(&line, &row.notes);
 	text_put(&line, "}");
 	app_say(&line, file);
 }
@@ -1486,6 +1521,16 @@ static bool open_address(const struct json *json, const char *address, struct te
 		hand_settle(first, 500, 3000, load_limit, &rest, &took);
 	}
 	bool own = json_true(json_get(json, "new"), true);
+	struct json tabs;
+	if (own && !started && ask(&tabs, why, "\"do\":\"tabs\"")) {
+		/* A window that comes right after the agent's input is the agent's: tw lets it come
+		 * up without the focus. */
+		const struct json *home = json_get(&tabs, "home");
+		if (home == NULL || home->kind != JSON_NUMBER) {
+			page_call(why);
+		}
+		json_free(&tabs);
+	}
 	for (int tries = 0;; tries++) {
 		/* A Firefox that has just come may not have its add-ons yet. */
 		if (ask_with(&answer, why, "address", whole, "\"do\":\"open\",\"own\":%s,\"adopt\":%s", own ? "true" : "false",
@@ -1510,14 +1555,14 @@ static bool open_address(const struct json *json, const char *address, struct te
 	struct row row = {.tab = tab, .window = window, .rest = "quiet"};
 	char ignored[why_most];
 	settle(&row, false, false, ignored);
-	text_clear(&row.notes);
-	if (look_at_tab(tab, json, show_of(json, true), false, line, file, why)) {
+	if (look_at_tab(tab, json, show_of(json, true), false, line, &row.notes, file, why)) {
 		text_format(line, ",\"rest\":\"%s\"", row.rest);
-		return true;
+	} else {
+		/* It is open all the same, and that is said. */
+		text_format(line, ",\"tab\":%.0f,\"window\":%u", tab, window);
+		note(&row.notes, why);
 	}
-	/* It is open all the same, and that is said. */
-	text_format(line, ",\"tab\":%.0f,\"window\":%u", tab, window);
-	line_string(line, "note", why);
+	notes_put(line, &row.notes);
 	return true;
 }
 

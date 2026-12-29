@@ -2,7 +2,14 @@
 
 
 def test_opens():
-	"""Firefox is started by the agent and the owner's window keeps the focus."""
+	"""With Firefox running or not: a window of the agent's own, and the owner's keeps the focus."""
+	if "owner-first" in os.environ.get("TW_TEST_FIREFOX", ""):
+		start(["/bin/sh", run_dir + "/bin/firefox", site + "/react.html"], "started")
+		until("Firefox", lambda: any(w["list"] and "React" in w["title"] for w in app.do("windows")["windows"]), 40)
+		mine = next(w for w in app.do("windows")["windows"] if not w["list"])
+		app.do("arrange", window=mine["window"], what="focus")
+		time.sleep(1)
+		open(run_dir + "/owner.log", "w")
 	answer = go("/form.html")
 	assert answer["title"] == "Order form" and answer["window"], answer
 	assert "keyboard leave" not in log("owner"), log("owner")
@@ -321,3 +328,26 @@ def test_window():
 	answer = app.do("act", view=answer["view"], steps=[["click", [500, 500]], ["key", "a"], ["write", [500, 500], "hi"]])
 	assert answer["done"] == 3 and answer["view"], answer
 	until("the click", lambda: "button 272 pressed" in log("owner"))
+
+
+def test_widgets():
+	"""What pages build themselves: suggestions, lists with only the rows that are seen, an editor in a frame."""
+	lines = go("/widgets.html")["lines"]
+	n = lambda *words: number(lines, *words)
+	assert n('button "Settings"') and n('link "Our logo"') and n('button "Close window"') and any('table "Invoices" 41 rows' in line for line in lines), lines
+	answer = act(["pick", n("Town"), "Biel"])
+	assert any("chose Biel" in line for line in answer["changed"]) and any('= "Biel"' in line for line in answer["changed"]), answer
+	answer = act(["tick", n("Subscribe me"), True], ["fill", n("Letter body"), "Dear Ada"], ["write", n("Letter body"), "\nbye"])
+	assert any('"Subscribe me" ticked' in line for line in answer["changed"]) and any("Dear Ada bye" in line for line in answer["changed"]), answer
+	answer = act(["scroll", n("Row 2"), 30])
+	rows = [line for line in answer["changed"] if '+ ' in line and '"Row ' in line]
+	assert "10 %" in answer["note"] and any('- ' in line and '"Row 0"' in line for line in answer["changed"]), answer
+	answer = act(["click", int(rows[3].split()[1])])
+	assert any("row 103" in line for line in answer["changed"]), answer
+	assert n("1033 231 francs") == int(look(find="1033 pay")["lines"][0].split()[0])
+	answer = act(["click", n("Volume")], ["key", "Up"])
+	assert any('"Volume" = "6"' in line for line in answer["changed"]) and not any(line.startswith("- ") for line in answer["changed"]), answer
+	answer = act(["go", site + "/widgets.html#keep"], ["go", site + "/form.html"])
+	assert answer["rest"] == "dialog" and "picture" in answer, answer
+	assert "dialog of its own" in app.do("look", tab=tab)["note"]
+	assert act(["key", "Return"])["title"] == "Order form"

@@ -74,6 +74,13 @@ static const struct { const char *words, *place; } called[] = {
 	{"notes", "keep.google.com"}, {"notes", "*.notion.so"},
 };
 
+/* Commands that take something to another computer. */
+static const char *const going_out[] = {
+	"curl", "wget", "nc", "ncat", "netcat", "socat", "telnet", "ssh", "scp", "sftp", "ftp", "rsync", "rclone", "mail", "mailx",
+	"sendmail", "msmtp", "mutt", "dig", "nslookup", "host", "drill", "ping", "xh", "http", "https", "aria2c", "lynx", "w3m",
+	"xdg-open", "firefox", "chromium",
+};
+
 /* Where a short text cannot reach a stranger: he cannot read what is searched for
  * or looked up there. A place is a host and the beginning of a path; "*" stands
  * for anything within the host, "$" for the end of the path. */

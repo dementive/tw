@@ -1,0 +1,34 @@
+<!DOCTYPE html><meta charset=utf-8><title>Widgets</title>
+<style>#bar { position: sticky; top: 0; background: #ccd; height: 70px; z-index: 5 } #scroller { height: 150px; overflow: auto; border: 1px solid; position: relative }
+.sr { position: absolute; width: 1px; height: 1px; clip: rect(0 0 0 0); overflow: hidden; white-space: nowrap } .box { padding: 4px; border: 1px solid }
+#hits { position: absolute; background: white; border: 1px solid; z-index: 3 } [hidden] { display: none !important } iframe { width: 420px; height: 90px } .gap { height: 700px }</style>
+<div id=bar>A bar that stays <button>Bar button</button></div>
+<h1>Widgets</h1>
+<div><label for=town>Town</label> <input id=town role=combobox aria-autocomplete=list aria-expanded=false aria-controls=hits autocomplete=off></div><p id=chosen role=status></p>
+<label class=box><input type=checkbox class=sr id=sub><span>Subscribe me</span></label>
+<div id=scroller></div>
+<iframe id=mce title="Letter"></iframe>
+<p><button class=icon title="Settings"><svg width=16 height=16><path d="M0 0h16v16z"/></svg></button> <a href="/form.html"><img alt="Our logo" width=20 height=20 src="data:,"></a>
+<button aria-labelledby="x y">Ignored</button><span id=x class=sr>Close</span><span id=y class=sr>window</span></p>
+<table><caption>Invoices</caption><thead><tr><th>Number<th>Sum<th></thead><tbody id=rows></tbody></table>
+<div class=gap></div>
+<div class=box id=knob role=slider tabindex=0 aria-label=Volume aria-valuemin=0 aria-valuemax=10 aria-valuenow=5>o</div>
+<div id=pad style="width:300px;height:60px;background:#eee">drag here</div><p id=dragged></p>
+<button id=last>Last one</button>
+<div class=gap></div>
+<script>
+const towns = ["Aarau", "Basel", "Bern", "Biel", "Baden", "Luzern"];
+const list = document.createElement("ul"); list.id = "hits"; list.setAttribute("role", "listbox"); list.hidden = true; document.body.append(list);
+town.oninput = () => setTimeout(() => { const hits = towns.filter(t => t.toLowerCase().startsWith(town.value.toLowerCase())); list.innerHTML = hits.map(t => `<li role=option>${t}</li>`).join("");
+	const r = town.getBoundingClientRect(); list.style.left = r.left + scrollX + "px"; list.style.top = r.bottom + scrollY + "px"; list.hidden = !hits.length || !town.value; town.setAttribute("aria-expanded", !list.hidden); }, 150);
+town.onblur = () => { list.hidden = true; town.value = chosen.dataset.is || ""; };
+list.onmousedown = e => { e.preventDefault(); town.value = chosen.dataset.is = e.target.textContent; chosen.textContent = "chose " + town.value; list.hidden = true; };
+/* A list that has only the rows that can be seen. */
+const draw = () => { const first = Math.floor(scroller.scrollTop / 30); inner.innerHTML = Array.from({length: 7}, (_, i) => first + i < 1000 ? `<div style="position:absolute;top:${(first + i) * 30}px"><button data-n=${first + i}>Row ${first + i}</button></div>` : "").join(""); };
+const inner = document.createElement("div"); inner.style.height = "30000px"; scroller.append(inner); scroller.onscroll = draw; draw(); inner.onclick = e => { chosen.textContent = "row " + e.target.dataset.n; };
+mce.srcdoc = "<body contenteditable=true aria-label='Letter body'><p>Dear</p></body>";
+rows.innerHTML = Array.from({length: 40}, (_, i) => `<tr><td>${1000 + i}<td>${i * 7} francs<td><button>Pay</button>`).join("");
+let from = null; pad.onmousedown = e => { from = e.offsetX; }; pad.onmouseup = e => { dragged.textContent = `dragged ${Math.round(e.offsetX - from)}`; };
+knob.onkeydown = e => { if (e.key === "ArrowUp") knob.setAttribute("aria-valuenow", +knob.getAttribute("aria-valuenow") + 1); };
+addEventListener("beforeunload", e => { if (location.hash === "#keep") e.preventDefault(); });
+</script>
