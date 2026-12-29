@@ -41,6 +41,10 @@ void rules_said(struct rules *rules, const char *words, bool fresh);
 /* What the model was given to read, and where it stood: an address, or
  * "window:APP" for another program. */
 void rules_read(struct rules *rules, const char *where, enum privacy privacy, const char *text);
+/* The same for a text the model has from somebody other than tw-agent: `where` is
+ * "file:" and a path, "command" for what one said, or an address. `privacy` may be
+ * NULL: then an address is open and the others are not. False if it is none of these. */
+bool rules_given(struct rules *rules, const char *where, const enum privacy *privacy, const char *text);
 /* An address that is a link on a page that was seen. */
 void rules_link(struct rules *rules, const char *address);
 /* The job is about this address: the tab the owner pointed at, or the first one

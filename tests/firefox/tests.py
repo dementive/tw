@@ -173,6 +173,42 @@ def test_opened():
 	assert all(t["mine"] for t in tabs if t["title"] == "Menus"), tabs
 
 
+def test_close():
+	"""The agent's tabs one after the other, a page that wants to be asked, and not the owner's."""
+	global tab, view
+	go("/form.html")
+	first = tab
+	go("/react.html")
+	answer = app.do("act", view=view, steps=[["close"], ["key", "a"]])
+	assert answer["done"] == 1 and answer["rest"] == "gone" and "view" not in answer and "closed" in answer["stopped"], answer
+	tabs = {t["tab"]: t for t in app.do("tabs")["tabs"]}
+	assert tab not in tabs and first in tabs, tabs
+	try:
+		app.do("look", tab=tab)
+		raise AssertionError("a tab that is gone was looked at")
+	except Refused:
+		pass
+	lines = go("/widgets.html#keep")["lines"]
+	act(["click", number(lines, "Bar button")])  # a page that nobody has touched is not asked
+	answer = app.do("act", view=view, steps=[["close"]])
+	assert answer["done"] == 0 and "asks" in answer["stopped"] and answer["rest"] == "dialog" and "picture" in answer, answer
+	answer = app.do("act", view=answer["view"], steps=[["key", "Return"]])
+	assert tab not in [t["tab"] for t in app.do("tabs")["tabs"]], answer
+	# One that the owner opened: with the keyboard, in a window of their own.
+	window = app.do("look", tab=first)["window"]
+	app.do("arrange", window=window, what="focus")
+	keys("ctrl+n")
+	theirs = until("the owner's tab", lambda: next((t for t in app.do("tabs")["tabs"] if not t["mine"]), None))
+	other = app.do("look", window=theirs["window"], show="picture")
+	try:
+		answer = app.do("act", view=other["view"], steps=[["close"]])
+		assert answer["done"] == 0 and "owner's" in answer["stopped"], answer
+	finally:
+		app.do("arrange", window=theirs["window"], what="close")
+		app.do("arrange", window=next(w for w in app.do("windows")["windows"] if not w["list"])["window"], what="focus")
+	until("the owner's window to go", lambda: theirs["tab"] not in [t["tab"] for t in app.do("tabs")["tabs"]])
+
+
 def test_links():
 	began = time.monotonic()
 	answer = go("/links.html")

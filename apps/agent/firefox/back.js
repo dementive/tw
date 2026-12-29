@@ -227,6 +227,15 @@ const jobs = {
 	},
 	go: async m => { await begin(m.tab).catch(() => {}); const t = stateOf(m.tab), moved = t.moved; await browser.tabs.update(m.tab, {url: m.address}); for (let i = 0; i < 20 && t.moved === moved; i++) await wait(10); return {}; },
 	back: async m => { await begin(m.tab).catch(() => {}); const t = stateOf(m.tab), moved = t.moved, was = (await browser.tabs.get(m.tab)).url; await browser.tabs.goBack(m.tab); for (let i = 0; i < 40 && t.moved === moved && (await browser.tabs.get(m.tab)).url === was; i++) await wait(10); return {}; },
+	/* Only a tab of the agent's own. A page that asks whether it may be left stays. */
+	close: async m => {
+		await browser.tabs.get(m.tab);
+		if (!mine.has(m.tab)) throw new Error("this tab is the owner's: only a tab that you opened is closed");
+		const gone = browser.tabs.remove(m.tab).catch(() => {});
+		await Promise.race([gone, wait(1000)]);
+		for (let i = 0; i < 20; i++) { if (!await browser.tabs.get(m.tab).catch(() => null)) return {}; await wait(25); }
+		return {asks: true};
+	},
 	front: async m => { await browser.tabs.update(m.tab, {active: true}); return {}; },
 
 	look: async m => {

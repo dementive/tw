@@ -74,12 +74,55 @@ static const struct { const char *words, *place; } called[] = {
 	{"notes", "keep.google.com"}, {"notes", "*.notion.so"},
 };
 
-/* Commands that take something to another computer. */
-static const char *const going_out[] = {
-	"curl", "wget", "nc", "ncat", "netcat", "socat", "telnet", "ssh", "scp", "sftp", "ftp", "rsync", "rclone", "mail", "mailx",
-	"sendmail", "msmtp", "mutt", "dig", "nslookup", "host", "drill", "ping", "xh", "http", "https", "aria2c", "lynx", "w3m",
-	"xdg-open", "firefox", "chromium",
+/* Programs, by what a command with them does. Any other is one that does its work here,
+ * unless there is an address among its words. */
+static const char going_out[] = "curl wget nc ncat netcat socat telnet ssh scp sftp ftp rsync rclone mail mailx sendmail "
+	"msmtp mutt dig nslookup host drill ping xh http https aria2c lynx w3m";
+/* The same, when they are given an address and not a file. */
+static const char browsers[] = "xdg-open firefox chromium";
+/* Those of them that copy files, to the last place named when that is on another computer. */
+static const char copying_files[] = "scp rsync rclone sftp aws gsutil s3cmd";
+/* What puts things on GitHub and GitLab. */
+static const char forges[] = "gh glab";
+/* With an address in their words nothing is fetched. */
+static const char staying[] = "grep rg ag ack sed echo printf cat head tail less ls fd test [ sort uniq wc cut tr jq diff cmp "
+	"touch mkdir cp mv rm ln cd export";
+static const char staying_git[] = "commit add log grep diff show tag config status blame stash notes";
+/* They run what is written behind them, or what they are given. */
+static const char wrapping[] = "sudo doas env xargs timeout nohup nice ionice setsid stdbuf watch parallel find exec command "
+	"builtin strace flock time";
+static const char shells[] = "sh bash zsh fish dash ksh";
+static const char interpreters[] = "sh bash zsh fish dash ksh eval source python python3 perl ruby node deno bun php lua";
+/* What a program text says that goes to the network. */
+static const char *const code_going_out[] = {
+	"/dev/tcp", "urlopen", "requests.", "httpx", "aiohttp", "http.client", "socket", "smtplib", "fetch(", "net/http", "Net::HTTP",
+	"LWP", "IO::Socket", "XMLHttpRequest", "axios", "curl", "wget",
 };
+/* What a file is read with to hand it on. */
+static const char reading[] = "cat head tail tac nl base64 base32 xxd od hexdump strings sed grep rg awk cut tr jq sort zip tar gzip "
+	"xz zstd gpg openssl find ls env printenv history pass secret-tool wl-paste xclip sqlite3 journalctl gh";
+/* Commands that only somebody who was told to runs when a page says so. */
+static const char dangerous[] = "sudo doas su rm dd shred chmod chown crontab systemctl systemd-run at ssh-keygen ssh-copy-id "
+	"visudo usermod passwd mount";
+
+/* Files that open doors; "*" as above, and every path begins with "/" here. They go
+ * nowhere, nor does what stands in them, unless the owner names the file. */
+static const char *const door_files[] = {
+	"*/.ssh/*", "*/id_rsa*", "*/id_ed25519*", "*/id_ecdsa*", "*/.gnupg/*", "*.env", "*/.env.*", "*.kdbx", "*.pem", "*.key", "*.p12",
+	"*.pfx", "*.gpg", "*/.netrc", "*/.pgpass", "*/.aws/credentials", "*/.kube/config", "*/.docker/config.json", "*/.npmrc",
+	"*/.pypirc", "*/.git-credentials", "*/.config/gh/hosts.yml", "*/.cargo/credentials*", "*/cookies.sqlite", "*/logins.json",
+	"*/key4.db", "*/etc/shadow", "*/.password-store/*", "*password*",
+};
+static const char *const no_door_files[] = {
+	"*.pub", "*/known_hosts", "*.example", "*.sample", "*.template",
+};
+/* Program text and the like. The names in it are all over a project's web pages, so only
+ * longer pieces of it are held back. */
+static const char program_text[] = "c h cc cpp cxx hh hpp m mm rs go py pyi js mjs cjs jsx ts tsx vue svelte java kt scala swift cs "
+	"rb php pl lua sh bash zsh fish zig nim hs ml ex exs erl clj el vim sql html css scss glsl wgsl frag vert comp cu metal s asm "
+	"cmake build ninja mk gradle toml lock json xml yaml yml proto diff patch";
+static const char program_files[] = "makefile cmakelists.txt meson.build meson.options dockerfile package.json go.mod go.sum "
+	"requirements.txt pkgbuild";
 
 /* Where a short text cannot reach a stranger: he cannot read what is searched for
  * or looked up there. A place is a host and the beginning of a path; "*" stands
@@ -111,11 +154,22 @@ static const char *const known_places[] = {
 	"www.booking.com/searchresults", "www.airbnb.*/s", "www.tripadvisor.*/Search",
 };
 
+/* The same for pages that are only opened, not written into: what a program is made with,
+ * and where its text is kept. */
+static const char *const reference_places[] = {
+	"github.com/", "raw.githubusercontent.com/", "api.github.com/", "gitlab.com/", "codeberg.org/", "sourceforge.net/", "docs.rs/",
+	"crates.io/", "lib.rs/", "doc.rust-lang.org/", "docs.python.org/", "pypi.org/", "www.npmjs.com/", "registry.npmjs.org/",
+	"nodejs.org/", "pkg.go.dev/", "go.dev/", "en.cppreference.com/", "man7.org/", "man.archlinux.org/", "archlinux.org/",
+	"aur.archlinux.org/", "www.kernel.org/", "docs.kernel.org/", "stackoverflow.com/", "hackage.haskell.org/", "rubygems.org/",
+	"www.gnu.org/", "gcc.gnu.org/", "cmake.org/", "docs.gradle.org/", "learn.microsoft.com/", "huggingface.co/",
+};
+
 enum {
 	known_most = 200, /* letters that may go to a known place at once */
 	piece_private = 12, /* letters in a row, common words not counted, that make a piece of what was read */
 	piece_unsure = 24,
 	piece_command = 16,
+	piece_words = 3, /* and so many words in files and in what commands say: a name of many parts is on every page about it */
 	read_most = 16 * 1024 * 1024, /* bytes of what was read that are remembered; the oldest goes first */
 };
 

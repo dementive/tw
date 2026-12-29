@@ -1,0 +1,258 @@
+#define _GNU_SOURCE
+#include <stdlib.h>
+#include <string.h>
+
+#include "../common/json.h"
+#include "shell.h"
+
+enum { depth_most = 6, commands_most = 512, words_most = 4096 };
+
+/* What is being read: a command, and the word it is at. */
+struct reader {
+	struct commands *out;
+	struct command now;
+	size_t room;
+	struct text word;
+	bool in_word;
+	char redirect;     /* the next word is a file: '<' or '>', or 'E' for the end of a text */
+	char *end;         /* the line at which a text ends that begins with the next line */
+	int depth;
+};
+
+static void read_part(struct reader *reader, const char *s, size_t length);
+
+static void command_free(struct command *command) {
+	for (size_t i = 0; i < command->count; i++) {
+		explicit_bzero(command->words[i], strlen(command->words[i]));
+		free(command->words[i]);
+	}
+	free(command->words);
+	free(command->input);
+	free(command->output);
+	*command = (struct command){0};
+}
+
+void shell_free(struct commands *commands) {
+	for (size_t i = 0; i < commands->count; i++) {
+		command_free(&commands->list[i]);
+	}
+	free(commands->list);
+	*commands = (struct commands){0};
+}
+
+static void word_end(struct reader *reader) {
+	if (!reader->in_word) {
+		return;
+	}
+	char *word = strdup(reader->word.data != NULL ? reader->word.data : "");
+	text_clear(&reader->word);
+	reader->in_word = false;
+	char redirect = reader->redirect;
+	reader->redirect = 0;
+	struct command *now = &reader->now;
+	if (redirect != 0) {
+		char **into = redirect == '<' ? &now->input : redirect == '>' ? &now->output : &reader->end;
+		free(*into);
+		*into = word;
+		return;
+	}
+	if (word != NULL && now->count == reader->room && now->count < words_most) {
+		size_t room = reader->room == 0 ? 8 : reader->room * 2;
+		char **grown = realloc(now->words, room * sizeof(*grown));
+		if (grown != NULL) {
+			now->words = grown;
+			reader->room = room;
+		}
+	}
+	if (word != NULL && now->count < reader->room) {
+		now->words[now->count++] = word;
+	} else {
+		free(word);
+	}
+}
+
+static void command_end(struct reader *reader, bool feeds) {
+	word_end(reader);
+	struct command *now = &reader->now;
+	struct commands *out = reader->out;
+	now->feeds = feeds;
+	if (out->count == out->room && out->count < commands_most) {
+		size_t room = out->room == 0 ? 8 : out->room * 2;
+		struct command *grown = realloc(out->list, room * sizeof(*grown));
+		if (grown != NULL) {
+			out->list = grown;
+			out->room = room;
+		}
+	}
+	bool any = now->count > 0 || now->input != NULL || now->output != NULL;
+	if (any && out->count < out->room) {
+		out->list[out->count++] = *now;
+	} else {
+		command_free(now);
+	}
+	*now = (struct command){.fed = feeds};
+	reader->room = 0;
+}
+
+/* How long what stands between "(" and its ")" is, quotes minded. */
+static size_t inside(const char *s, size_t length) {
+	int open = 1;
+	for (size_t i = 0; i < length; i++) {
+		if (s[i] == '\\') {
+			i++;
+		} else if (s[i] == '\'' || s[i] == '"') {
+			char quote = s[i];
+			for (i++; i < length && s[i] != quote; i++) {
+				i += quote == '"' && s[i] == '\\';
+			}
+		} else if (s[i] == '(') {
+			open++;
+		} else if (s[i] == ')' && --open == 0) {
+			return i;
+		}
+	}
+	return length;
+}
+
+/* A command within a command: "$( )", "` `" and "<( )". It is read on its own, and
+ * what it says goes to the one it stands in. How many letters it took. */
+static size_t nested(struct reader *reader, const char *s, size_t length, size_t skip, bool ticks) {
+	const char *from = s + skip;
+	size_t left = length - skip, n;
+	if (ticks) {
+		const char *end = memchr(from, '`', left);
+		n = end != NULL ? (size_t)(end - from) : left;
+	} else {
+		n = inside(from, left);
+	}
+	reader->in_word = true;
+	text_add(&reader->word, s, skip + n + (n < left));
+	if (reader->depth < depth_most) {
+		struct reader inner = {.out = reader->out, .depth = reader->depth + 1};
+		read_part(&inner, from, n);
+		command_end(&inner, true);
+		command_free(&inner.now);
+		free(inner.end);
+		reader->now.fed = true;
+	}
+	return skip + n + (n < left);
+}
+
+/* Past a text that is written out below the command, up to the line that ends it. */
+static size_t text_below(struct reader *reader, const char *s, size_t length) {
+	size_t at = 0, name = strlen(reader->end);
+	while (at < length) {
+		const char *end = memchr(s + at, '\n', length - at);
+		size_t line = end != NULL ? (size_t)(end - s) - at : length - at, from = at;
+		while (line > 0 && s[from] == '\t') {
+			from++;
+			line--;
+		}
+		at = from + line + (end != NULL);
+		if (line == name && strncmp(s + from, reader->end, name) == 0) {
+			break;
+		}
+	}
+	free(reader->end);
+	reader->end = NULL;
+	return at;
+}
+
+static void add(struct reader *reader, char c) {
+	reader->in_word = true;
+	text_add(&reader->word, &c, 1);
+}
+
+static void read_part(struct reader *reader, const char *s, size_t length) {
+	for (size_t i = 0; i < length;) {
+		char c = s[i], next = i + 1 < length ? s[i + 1] : '\0';
+		if (c == '\\' && next != '\0') {
+			if (next != '\n') {
+				add(reader, next);
+			}
+			i += 2;
+		} else if (c == '\'') {
+			reader->in_word = true;
+			for (i++; i < length && s[i] != '\''; i++) {
+				add(reader, s[i]);
+			}
+			i++;
+		} else if (c == '"') {
+			reader->in_word = true;
+			for (i++; i < length && s[i] != '"';) {
+				if (s[i] == '\\' && i + 1 < length) {
+					add(reader, s[i + 1]);
+					i += 2;
+				} else if (s[i] == '$' && i + 1 < length && s[i + 1] == '(') {
+					i += nested(reader, s + i, length - i, 2, false);
+				} else if (s[i] == '`') {
+					i += nested(reader, s + i, length - i, 1, true);
+				} else {
+					add(reader, s[i++]);
+				}
+			}
+			i++;
+		} else if ((c == '$' || c == '<' || c == '>') && next == '(') {
+			i += nested(reader, s + i, length - i, 2, false);
+		} else if (c == '`') {
+			i += nested(reader, s + i, length - i, 1, true);
+		} else if (c == '#' && !reader->in_word) {
+			while (i < length && s[i] != '\n') {
+				i++;
+			}
+		} else if (c == '<' || c == '>') {
+			/* "2>": the number is no word. */
+			if (reader->word.length == 1 && reader->word.data[0] >= '0' && reader->word.data[0] <= '9') {
+				text_clear(&reader->word);
+				reader->in_word = false;
+			}
+			word_end(reader);
+			size_t same = 1;
+			while (i + same < length && s[i + same] == c) {
+				same++;
+			}
+			i += same;
+			if (c == '<' && same >= 2) {
+				reader->now.text = true;
+				reader->redirect = same == 2 ? 'E' : 0;
+				i += same == 2 && i < length && s[i] == '-';
+			} else if (i < length && s[i] == '&') {
+				i++; /* "2>&1" */
+				while (i < length && ((s[i] >= '0' && s[i] <= '9') || s[i] == '-')) {
+					i++;
+				}
+			} else {
+				reader->redirect = c;
+				i += i < length && s[i] == '|';
+			}
+		} else if (c == '\n') {
+			word_end(reader);
+			i++;
+			i += reader->end != NULL ? text_below(reader, s + i, length - i) : 0;
+			command_end(reader, false);
+		} else if (c == ';' || c == '&' || c == '|' || c == '(' || c == ')') {
+			if (c == '&' && next == '>') {
+				i++; /* "&>" is ">" */
+				continue;
+			}
+			bool pipe = c == '|' && next != '|';
+			command_end(reader, pipe);
+			i += (c == '|' || c == '&') && (next == c || (pipe && next == '&')) ? 2 : 1;
+		} else if (c == ' ' || c == '\t' || c == '\r') {
+			word_end(reader);
+			i++;
+		} else {
+			add(reader, c);
+			i++;
+		}
+	}
+}
+
+void shell_read(const char *line, struct commands *out) {
+	*out = (struct commands){0};
+	struct reader reader = {.out = out};
+	read_part(&reader, line, strlen(line));
+	command_end(&reader, false);
+	command_free(&reader.now);
+	free(reader.end);
+}

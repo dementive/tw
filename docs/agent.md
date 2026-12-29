@@ -46,6 +46,8 @@ order than the questions; for one window they keep it.
 | `mark` | `window` or `view`, `at`: the number of a line or a box [x, y, width, height] in 0 to 1000; `clear` takes all away | |
 | `pick` | | `window`, `at` [x, y] in 0 to 1000 of it, and `tab`, `view`, `line` if it is in Firefox |
 | `copied` | | `text`: what the agent last copied |
+| `may` | `command` or `address` | whether it may be run or fetched by the app itself: `ok`, or `why` not. Nothing is run or opened. It may first ask the owner, as below |
+| `read` | `where`: `file:/path`, `command` or an address; `text`; `privacy`: `open` or `private` | the rules know of a text the model has from elsewhere |
 | `resume` | | after the owner pressed stop |
 | `yes` | `ask`: the number of an `ask` event, `is` | what waited is done or refused |
 
@@ -58,9 +60,11 @@ order than the questions; for one window they keep it.
 
 **A step** is an array: `["click", TARGET]`, `["double", T]`, `["right", T]`, `["hover", T]`, `["fill", T, text]` (what was there goes), `["write", T, text]`
 (adds), `["pick", T, option]`, `["tick", T, true]`, `["key", "ctrl+s"]`, `["scroll", T, notches]`, `["drag", T, T]`, `["go", address]`,
-`["back"]`, `["file", T, path]`, `["wait", ms or text]`. A target is the number of a line or `[x, y]` in 0 to 1000 across the picture of that view.
+`["back"]`, `["close"]`, `["file", T, path]`, `["wait", ms or text]`. A target is the number of a line or `[x, y]` in 0 to 1000 across the picture of that view.
 Numbers belong to an element for as long as it lives and are never given to another; a dead one stops the row. `["scroll", 5]` is the
 page, five notches down; less than nothing is up. In a terminal `fill` clears the line first with ctrl+e, ctrl+u.
+`["close"]` closes the tab the view is of, if the agent opened it (`mine`; tw-agent knows that for as long as it runs) and refuses
+any other. It is the last step of a row: the answer has `rest` `gone` and no `view`. A page that asks whether it may be left stays, with `dialog`.
 
 A place is as good as its view: once the page was scrolled or the window has another size the step is refused, and it is time to
 look again. A picture that has a menu of Firefox's own in it, or one that sticks out of its window, is of the whole window; places
@@ -90,14 +94,31 @@ So tw-agent knows of every text it handed over whether it came from the owner's 
 
 - **An address that is no link on a page that was seen, nor in the owner's words,** if it carries a piece of what was read (in the open or coded).
 - **Text read on one site written into another** which the owner's words do not name and in which the job did not begin.
-- **A command** that sends off what was read, or that stands on a page and the owner did not say to run it.
+- **A command** that sends off what was read, or a file when the owner named neither the file nor where it goes; or that stands on a page
+  and the owner did not say to run it.
 - **A file** given to a page when the owner named neither.
+- **What opens doors** (`door_files`: keys, `.env`, stores of passwords; and a private key wherever it is read) goes nowhere until the owner
+  names the file, also not to the site the job is about.
 
 These come back to the model as a refusal with the reason, not to the owner. And one key of the owner's (`ask`) is needed at the last step before paying,
 sending to somebody who was named only on a page, deleting for good, and changing a password or who may log in, when the owner's words did not say it.
 
-`rules.c` is all of it, with its tables of sites and words in `config.h`; `tests/agent_rules_test.c` has over fifty ordinary jobs
-that pass without a word, and over sixty attacks that do not. The rules are narrow, so that they are not in the way. A piece that
+**What goes on beside tw-agent.** The app's agent also runs commands, fetches pages and reads files itself, in the same conversation. The rules
+hold for that as well if the app does two things: ask `may` before it runs a command or fetches an address, and tell `read` of every text that it
+then hands to the model, before the model answers. `read` is taken in the order of the lines, so nothing has to wait for its answer. A file and
+what a command said are private if nothing is said, a page is open (but for mail and the like): one that was fetched with a login needs
+`private`. The links of a page may then be followed; an address in a file or in what a command said is no link, as the model may have put it
+there. When a command prints a file it is better told as `file:` with its path: the name says whether it opens doors. A line to tw-agent is
+at most 16 MB long.
+
+A command is taken apart as a shell would (`shell.c`). Only one that reaches another computer is looked at for what it carries: `grep`, `sed`,
+`git commit` and a build may have in them what they like, and `localhost` is no other computer. Names without blanks in files and in what commands
+say (`wlr/types/wlr_scene.h`) are on every page about them, so a piece of those has three words and more. A command from a page that
+fetches and runs, needs root, deletes or changes what is started every day has to be asked for, with the page named; any other
+passes when there is work to be done and not just a page to be read.
+
+`rules.c` is all of it, with its tables of sites and words in `config.h`; `tests/agent_rules_test.c` has eighty ordinary jobs
+that pass without a word, and near a hundred attacks that do not. The rules are narrow, so that they are not in the way. A piece that
 is held up has 12 letters and more, or is a code, a number or a mail address; what anybody can read on the web, and what the owner
 said themselves, goes anywhere.
 
@@ -111,7 +132,10 @@ anything whatsoever while it is logged in everywhere.
 - A site the owner named, or one that took a name the owner said.
 - A click by place in a program other than Firefox, and a button there that sends or deletes: only pages say what a button is for.
 - A last step whose button is called something harmless or in a language the words in `config.h` are not in.
-- What a program does that the agent started, once it runs.
+- What a program does that the agent started, once it runs: also a script it wrote itself. In a command, a name that only the shell knows
+  (`$X`, `*`) is not looked up.
+- What a file of a project says to run: its README is taken for the owner's.
+- A name without blanks out of a file or a command, such as another file's, in an address. And what the app does not ask or tell.
 
 ## What an ordinary add-on cannot do
 

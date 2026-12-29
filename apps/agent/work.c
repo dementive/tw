@@ -670,6 +670,7 @@ struct row {
 	unsigned took;
 	bool moved;         /* another page came */
 	bool unheard;       /* nothing of the last click came to the page */
+	bool closed;        /* the tab is gone, as was asked */
 	bool stuck;         /* the page shows a dialog of its own: nothing can be asked of it */
 	struct text notes;
 };
@@ -700,7 +701,7 @@ static bool allowed(enum verdict verdict, const char *words, char *why) {
 		snprintf(what, sizeof(what), "%s", words);
 		return ask_owner(what) || fail(why, hands_stopped() ? "the owner pressed stop" : "the owner said no to: %s", what);
 	}
-	return verdict == PASS || (words == why ? false : fail(why, "%s", words));
+	return verdict == PASS || fail(why, "%s", words);
 }
 
 /* Whether a button may be pressed, by what the page says about it. */
@@ -926,7 +927,8 @@ static bool type_text(struct row *row, const char *text, char *why) {
 static bool write_allowed(struct row *row, const struct json *place, const char *text, char *why) {
 	if (row->tab < 0) {
 		/* In Firefox without a page to be asked it may be the address bar. */
-		return row->terminal ? rules_command(rules, text, why, why_most) == PASS :
+		char words[why_most];
+		return row->terminal ? allowed(rules_command(rules, text, words, sizeof(words)), words, why) :
 			rules_write(rules, row->where, false, text, why, why_most) == PASS && (!app_is(row->where + strlen("window:"), firefox_apps, LENGTH(firefox_apps)) ||
 			rules_go(rules, text, why, why_most) == PASS);
 	}
@@ -1227,6 +1229,29 @@ static bool back_step(struct row *row, char *why) {
 	return settle(row, false, false, why);
 }
 
+static bool close_step(struct row *row, char *why) {
+	struct json answer;
+	bool fine = ask(&answer, why, "\"do\":\"close\",\"tab\":%.0f", row->tab);
+	bool asks = fine && json_true(json_get(&answer, "asks"), false);
+	json_free(&answer);
+	/* With its last tab Firefox goes, and says nothing any more. */
+	if (!fine && page_here()) {
+		return false;
+	}
+	if (asks) {
+		row->rest = "dialog";
+		row->stuck = true;
+		return fail(why, "the page asks whether it may be left: Return says yes to it, Escape no");
+	}
+	struct page *page = page_of(row->tab);
+	if (page != NULL) {
+		page_drop(page);
+	}
+	row->closed = true;
+	row->rest = "gone";
+	return true;
+}
+
 static bool file_step(struct row *row, struct target target, const char *path, char *why) {
 	struct json answer;
 	if (!address_now(row, &answer, why)) {
@@ -1308,7 +1333,10 @@ static bool step_do(struct row *row, const struct json *step, char *why) {
 	struct target target = target_of(json_at(step, 1));
 	const char *text = json_string(json_at(step, 2), NULL);
 	static const char *const known_verbs[] = {"click", "double", "right", "hover", "fill", "write", "pick", "tick", "key", "scroll",
-		"drag", "go", "back", "file", "wait"};
+		"drag", "go", "back", "close", "file", "wait"};
+	if (row->closed) {
+		return fail(why, "the tab was closed by the step before");
+	}
 	if (!app_is(verb, known_verbs, LENGTH(known_verbs))) {
 		return fail(why, "there is no step \"%s\"", verb);
 	}
@@ -1321,13 +1349,13 @@ static bool step_do(struct row *row, const struct json *step, char *why) {
 	if (strcmp(verb, "wait") == 0) {
 		return wait_step(row, json_at(step, 1), why);
 	}
-	bool page = strcmp(verb, "go") == 0 || strcmp(verb, "back") == 0;
+	bool page = strcmp(verb, "go") == 0 || strcmp(verb, "back") == 0 || strcmp(verb, "close") == 0;
 	bool numbered = strcmp(verb, "pick") == 0 || strcmp(verb, "tick") == 0 || strcmp(verb, "file") == 0;
 	if ((page || numbered) && row->tab < 0) {
 		return fail(why, "\"%s\" is only for a page in Firefox", verb);
 	}
 	if (page) {
-		return verb[0] == 'b' ? back_step(row, why) : go_step(row, json_string(json_at(step, 1), ""), why);
+		return verb[0] == 'b' ? back_step(row, why) : verb[0] == 'c' ? close_step(row, why) : go_step(row, json_string(json_at(step, 1), ""), why);
 	}
 	bool writing = strcmp(verb, "fill") == 0 || strcmp(verb, "write") == 0;
 	if (!target.given || (numbered && !target.number)) {
@@ -1384,7 +1412,9 @@ static void do_act(struct request *request) {
 		fine = step_do(&row, &steps->children[done], why);
 		done += fine;
 	}
-	if (fine && row.tab >= 0 && !row.stuck && strcmp(row.rest, "quiet") != 0) {
+	if (row.closed) {
+		/* There is nothing to wait for or to look at. */
+	} else if (fine && row.tab >= 0 && !row.stuck && strcmp(row.rest, "quiet") != 0) {
 		settle(&row, false, false, why);
 	} else if (fine && row.tab >= 0 && !row.stuck) {
 		/* The last step waited only for a moment. */
@@ -1400,8 +1430,10 @@ static void do_act(struct request *request) {
 		line_string(&line, "stopped", stopped.data);
 		text_clear(&stopped);
 	}
-	bool looked = false;
-	if (row.tab >= 0 && !row.stuck) {
+	bool looked = row.closed;
+	if (row.closed) {
+		text_put(&line, ",\"changed\":[\"the tab is closed\"]");
+	} else if (row.tab >= 0 && !row.stuck) {
 		looked = look_at_tab(row.tab, json, show_of(json, true), true, &line, &row.notes, why);
 		if (!looked) {
 			note(&row.notes, why);
@@ -1582,7 +1614,8 @@ static bool open_address(const struct json *json, const char *address, struct te
 }
 
 static bool open_command(const struct json *json, const char *command, struct text *line, char *why) {
-	if (rules_command(rules, command, why, why_most) != PASS) {
+	char words[why_most];
+	if (!allowed(rules_command(rules, command, words, sizeof(words)), words, why)) {
 		return false;
 	}
 	uint32_t window = hand_start(command, (unsigned)get(json, "workspace", 0), load_limit);
@@ -1607,6 +1640,28 @@ static void do_open(struct request *request) {
 		app_say(&line);
 	} else {
 		text_clear(&line);
+		refuse(request, why);
+	}
+}
+
+/* Whether something would be let through that the app does without tw-agent. */
+static void do_may(struct request *request) {
+	const struct json *json = &request->json;
+	const char *address = json_string(json_get(json, "address"), NULL), *command = json_string(json_get(json, "command"), NULL);
+	char why[why_most] = "", words[why_most];
+	bool fine;
+	if (command != NULL) {
+		fine = allowed(rules_command(rules, command, words, sizeof(words)), words, why);
+	} else if (address != NULL) {
+		char *whole = address_whole(address, why);
+		fine = whole != NULL && address_allowed(whole, why);
+		free(whole);
+	} else {
+		fine = fail(why, "may what? An address or a command");
+	}
+	if (fine) {
+		accept(request);
+	} else {
 		refuse(request, why);
 	}
 }
@@ -1755,6 +1810,7 @@ static const struct {
 } verbs[] = {
 	{"windows", do_windows}, {"tabs", do_tabs}, {"open", do_open}, {"look", do_look}, {"act", do_act},
 	{"arrange", do_arrange}, {"mark", do_mark}, {"pick", do_pick}, {"copied", do_copied},
+	{"may", do_may},
 };
 
 /* What a request is about, so that those about one thing stay in order: a tab as it
@@ -1798,6 +1854,20 @@ static void request_run(void *data) {
 	free(request);
 }
 
+/* A text that the model has from somebody else. */
+static bool take_read(const struct json *json, char *why) {
+	const char *text = json_string(json_get(json, "text"), NULL), *privacy = json_string(json_get(json, "privacy"), NULL);
+	enum privacy is = privacy != NULL && strcmp(privacy, "open") == 0 ? OPEN : PRIVATE;
+	if (text == NULL) {
+		return fail(why, "read what? There is no text");
+	}
+	if (json_get(json, "privacy") != NULL && (privacy == NULL || (is == PRIVATE && strcmp(privacy, "private") != 0))) {
+		return fail(why, "privacy is \"open\" or \"private\"");
+	}
+	return rules_given(rules, words_of(json, "where"), privacy != NULL ? &is : NULL, text) ||
+		fail(why, "where is \"file:\" and a path, \"command\", or an address with https:// or http://");
+}
+
 void work_line(const char *text, size_t length) {
 	struct request *request = calloc(1, sizeof(*request));
 	if (request == NULL || !json_parse(text, length, &request->json) || request->json.kind != JSON_OBJECT) {
@@ -1811,8 +1881,11 @@ void work_line(const char *text, size_t length) {
 	const struct json *json = &request->json;
 	request->id = get(json, "id", 0);
 	request->verb = words_of(json, "do");
-	bool now = true;
-	if (strcmp(request->verb, "job") == 0) {
+	bool now = true, fine = true;
+	char why[why_most] = "";
+	if (strcmp(request->verb, "read") == 0) {
+		fine = take_read(json, why);
+	} else if (strcmp(request->verb, "job") == 0) {
 		rules_said(rules, words_of(json, "said"), json_true(json_get(json, "new"), false));
 	} else if (strcmp(request->verb, "resume") == 0) {
 		hands_resume();
@@ -1827,7 +1900,11 @@ void work_line(const char *text, size_t length) {
 		now = false;
 	}
 	if (now) {
-		accept(request);
+		if (fine) {
+			accept(request);
+		} else {
+			refuse(request, why);
+		}
 		json_free(&request->json);
 		free(request);
 		return;
