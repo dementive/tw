@@ -211,6 +211,9 @@ void agent_menus_close(struct tw_agent *agent, const struct wl_client *client);
 /* Does the next part of a request that sends something. 0 if it is answered,
  * else in how many ms to look again. */
 int agent_input(struct tw_agent_held *held, struct tw_agent_request *request);
+/* Before a key and a click of the user's that closed a menu of the agent's. */
+void agent_keyboard_again(struct tw_agent *agent, uint32_t keycode);
+void agent_pointer_again(struct tw_agent *agent);
 /* Lets go of everything: button, pointer and keyboard. */
 void agent_let_go(struct tw_agent *agent);
 /* Whom the agent's event with this serial was sent to; NULL: it was none. */

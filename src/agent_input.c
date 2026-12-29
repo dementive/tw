@@ -49,6 +49,8 @@
 #define STILL_MS 500
 /* What is waited for is looked at again this often, */
 #define LOOK_MS 20
+/* So long after a key of the user's a click counts as right behind it. */
+#define BEHIND_MS 30
 /* and given up on after this long. */
 #define BUSY_MS 5000
 /* A program that leaves this much of what it was sent unread is not sent
@@ -420,6 +422,41 @@ static void lend_end(struct tw_agent *agent, struct wlr_seat_client *client,
 	}
 }
 
+/*
+ * The keyboard comes anew to the window that has it, before the user's press
+ * of `keycode`. GTK 4 goes on for one more key as if the menu had it that has
+ * just been told to close, and that would be a letter of theirs.
+ */
+void agent_keyboard_again(struct tw_agent *agent, uint32_t keycode) {
+	struct wlr_seat_keyboard_state *state = &agent->server->seat->keyboard_state;
+	uint32_t keys[WLR_KEYBOARD_KEYS_CAP];
+	size_t held = keyboard_held(agent->server, keys, LENGTH(keys), NULL), count = 0;
+	if (state->focused_client == NULL || state->focused_surface == NULL) {
+		return;
+	}
+	for (size_t i = 0; i < held; i++) {
+		if (keys[i] != keycode) {
+			keys[count++] = keys[i];
+		}
+	}
+	send_keyboard_leave(agent, state->focused_client, state->focused_surface);
+	send_keyboard_enter(agent, state->focused_client, state->focused_surface, keys, count);
+	modifiers_return(agent, state->focused_client);
+}
+
+/* The same for the pointer and their click. */
+void agent_pointer_again(struct tw_agent *agent) {
+	const struct wlr_seat_pointer_state *state = &agent->server->seat->pointer_state;
+	if (state->focused_client == NULL || state->focused_surface == NULL ||
+			state->button_count > 0) {
+		return;
+	}
+	send_leave(agent, state->focused_client, state->focused_surface);
+	uint32_t serial = send_enter(agent, state->focused_client, state->focused_surface, state->sx,
+		state->sy);
+	agent->bursts[agent->burst].returned = serial;
+}
+
 /* --- Whose turn it is ------------------------------------------------------------- */
 
 /* The program whose menu has the seat, or NULL. */
@@ -477,17 +514,24 @@ static int user_busy(const struct tw_agent_held *held, const struct tw_agent_req
 			menu_client(server) == held->client) {
 		return LOOK_MS;
 	}
-	if (typing) {
+	bool lends = request->kind == TW_AGENT_KEY || request->kind == TW_AGENT_TEXT ||
+		request->modifiers != 0;
+	if (typing && lends) {
 		keyboard_held(held->agent->server, NULL, 0, &more);
 		if (more) {
 			return LOOK_MS;
 		}
 	}
 	int wait = held->typed_ms != 0 ? left_until(held->typed_ms + STILL_MS) : 0;
-	if (wait == 0 && held->program_typed_ms != 0 && needs_still(held, request)) {
-		wait = left_until(held->program_typed_ms + STILL_MS);
+	if (wait > 0 || held->program_typed_ms == 0) {
+		return wait;
 	}
-	return wait;
+	/* Any click may open a menu. While they type, one that is not known to
+	 * goes right behind a key of theirs: the menu is there, and closes, before
+	 * the next. */
+	wait = left_until(held->program_typed_ms + STILL_MS);
+	return wait > 0 && !needs_still(held, request) && (request->kind != TW_AGENT_CLICK ||
+		now_ms() - held->program_typed_ms < BEHIND_MS) ? 0 : wait;
 }
 
 /* Whether the program has read what it was sent before. */

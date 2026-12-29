@@ -681,7 +681,10 @@ bool agent_user_key(struct tw_server *server, struct wlr_keyboard *keyboard, uin
 		}
 	}
 	/* It would take the user's keys. */
-	agent_menus_close(agent, client);
+	if (agent_menus_open(agent, client)) {
+		agent_menus_close(agent, client);
+		agent_keyboard_again(agent, keycode);
+	}
 	agent_clip_return(agent, client);
 	return taken;
 }
@@ -699,8 +702,9 @@ void agent_user_button(struct tw_server *server) {
 			held->program_acted_ms = now_ms();
 		}
 	}
-	if (agent_menu_of(agent, under) == NULL) {
+	if (agent_menu_of(agent, under) == NULL && agent_menus_open(agent, client)) {
 		agent_menus_close(agent, client);
+		agent_pointer_again(agent);
 	}
 	agent_clip_return(agent, client);
 }
