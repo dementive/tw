@@ -410,7 +410,7 @@ static void site_of(const struct address *address, char *out, size_t size) {
 }
 
 void rules_site(const char *text, char *out, size_t size) {
-	struct address address;
+	struct address address = {0};
 	out[0] = '\0';
 	if (strncmp(text, "window:", 7) == 0) {
 		snprintf(out, size, "%s", text);
