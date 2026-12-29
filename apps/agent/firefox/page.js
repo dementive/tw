@@ -75,6 +75,9 @@ const inputs = {
 	range: "slider", number: "number", password: "password", color: "colour", date: "date", time: "time", month: "month",
 	week: "week", "datetime-local": "date and time", email: "textbox", search: "textbox", tel: "textbox", url: "textbox", text: "textbox",
 };
+const roleOf = e => (e.getAttribute("role") || "").trim().split(/\s+/)[0];
+/* A slider or a spin button that the page has made itself. */
+const isDial = e => !/^(input|textarea|select)$/.test(e.localName) && /^(slider|spinbutton)$/.test(roleOf(e));
 const isEditor = e => e.isContentEditable && !(e.parentElement && e.parentElement.isContentEditable);
 const isField = e => e.localName === "textarea" || (e.localName === "input" && !/^(checkbox|radio|submit|button|reset|image|file|hidden)$/.test(e.type));
 
@@ -88,9 +91,10 @@ function kindOf(e) {
 	}
 	if (tag === "textarea") return "textbox";
 	if (tag === "select") return "choice";
+	if (isDial(e)) return roles[roleOf(e)];
 	if (isEditor(e)) return "editor";
 	if (e.isContentEditable && tag !== "a" && tag !== "button") return "";
-	const role = roles[(e.getAttribute("role") || "").trim().split(/\s+/)[0]];
+	const role = roles[roleOf(e)];
 	if (role) return role;
 	if (tag === "a") return e.hasAttribute("href") ? "link" : e.hasAttribute("onclick") ? "button" : "";
 	if (tag === "button" || tag === "summary") return "button";
@@ -196,6 +200,23 @@ function placeOf(e, own) {
 		const words = tidy(wordsOf(at, 300).replace(own, " "));
 		if (words.length > 2) return words;
 	}
+	return "";
+}
+
+const lettersOf = s => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/* The words around something that was looked for, which are mostly what was wanted:
+ * from the smallest part of the page that says more than itself, else what comes next. */
+function besideOf(items, item, k) {
+	const own = item.kind ? item.name : item.text;
+	for (let at = item.kind ? parentOf(item.e) : item.e, up = 0; at && at !== document.body && up < 8; at = parentOf(at), up++) {
+		const words = wordsOf(at, own.length + 300);
+		if (words.length > own.length + 300) break;
+		if (lettersOf(words) === lettersOf(own)) continue;
+		const rest = tidy(words.replace(own, " "));
+		if (rest.length > 2) return rest;
+	}
+	for (const next of items.slice(k + 1, k + 6)) if (next.text && !next.e.contains(item.e) && !item.e.contains(next.e)) return next.text;
 	return "";
 }
 
@@ -334,7 +355,7 @@ function regionOf(part, clip) {
 }
 
 const alerts = "[role=alert],[role=status],[role=alertdialog],[aria-live=polite],[aria-live=assertive],output";
-const say = (item, more) => `${numbers.get(item.e)} ${item.kind} ${quote(item.name, nameMost)}${item.place ? " in " + quote(item.place, 60) : ""} ${stateOf(item.e, item.kind)}${item.hidden ? " (hidden; give it the file)" : ""}${more || ""}`.replace(/ +/g, " ").trim();
+const say = (item, more) => `${numbers.get(item.e)} ${item.kind} ${quote(item.name, nameMost)}${item.place ? " in " + quote(item.place, item.found ? 200 : 60) : ""} ${stateOf(item.e, item.kind)}${item.hidden ? " (hidden; give it the file)" : ""}${more || ""}`.replace(/ +/g, " ").trim();
 
 function howMany(items) {
 	const count = {};
@@ -384,17 +405,26 @@ async function list({part, find, clip, frames}) {
 	});
 
 	if (words) {
-		const hits = [];
-		for (const i of items) {
-			if (hits.length >= foundMost) break;
+		const hits = [], all = s => words.every(w => s.toLowerCase().includes(w));
+		const found = (i, k) => { i.found = true; i.place = besideOf(items, i, k); hits.push(i); };
+		let more = false;
+		for (const [k, i] of items.entries()) {
+			if (hits.length >= foundMost) { more = true; break; }
 			if (i.frame !== undefined) { hits.push(i); continue; }
-			let hay;
-			const all = s => words.every(w => s.toLowerCase().includes(w));
-			if (i.kind) { if (i.name === undefined) continue; i.place = placeOf(i.e, i.name); hay = i.kind + " " + i.name + " " + i.place + " " + valueOf(i.e, i.kind); }
-			/* Not the text around a link that has said it already. */
-			else if (i.text && !i.inner && (all(i.bare) || !hits.some(h => h.kind && i.e.contains(h.e)))) { hay = i.text; const at = hay.toLowerCase().indexOf(words[0]); i.line = "text " + quote((at > 120 ? "…" : "") + hay.slice(Math.max(0, at - 120), at + 200), 330); }
-			else continue;
-			if (all(hay)) hits.push(i);
+			if (i.kind) {
+				if (i.name !== undefined && all(`${i.kind} ${i.name} ${placeOf(i.e, i.name)} ${valueOf(i.e, i.kind)}`)) found(i, k);
+			} else if (i.text && !i.inner && all(i.text)) {
+				/* What can be pressed in it comes first, and may have said it all. */
+				const within = [];
+				for (let j = k - 1; j >= 0 && within.length < 4 && items[j].kind && i.e.contains(items[j].e); j--) if (items[j].name !== undefined) within.unshift(j);
+				for (const j of within) if (!items[j].found) found(items[j], j);
+				const letters = lettersOf(i.text);
+				if (within.some(j => { const said = lettersOf(`${items[j].name} ${items[j].place}`); return letters.split(" ").every(w => said.includes(w)); })) continue;
+				const at = i.text.toLowerCase().indexOf(words[0]);
+				i.line = "text " + quote((at > 120 ? "…" : "") + i.text.slice(Math.max(0, at - 120), at + 200), 330);
+				if (i.text.length < 100) { const beside = besideOf(items, i, k); if (beside) i.line += " in " + quote(beside, 200); }
+				hits.push(i);
+			}
 		}
 		await number(hits.filter(i => i.kind).map(i => i.e));
 		for (const i of hits) {
@@ -402,6 +432,7 @@ async function list({part, find, clip, frames}) {
 			else lines.push(describe(i) + (i.where > 0 ? " (further down)" : i.where < 0 ? " (further up)" : ""));
 			if (i.kind === "link") links.push(i.e.href);
 		}
+		if (more) lines.push("(and more: ask with more words)");
 	} else {
 		if (boss) lines.push(`dialog ${quote(byIds(boss, "aria-labelledby") || attribute(boss, "aria-label") || "", nameMost)}, in front of everything else:`);
 		const at = w => shown.filter(i => i.where === w);
@@ -433,7 +464,7 @@ async function list({part, find, clip, frames}) {
 			if (up.length) lines.push(`(further up: ${howMany(up) || "text"}${headings(up)})`);
 		}
 	}
-	return {lines, links};
+	return {lines, links, ...find ? {below: below(), grows: grows()} : {}};
 }
 
 /* The text of the page from where it is looked at. */
@@ -456,7 +487,7 @@ function text({part, find}) {
 		}
 		out += i.text + "\n";
 	}
-	return {text: out, more};
+	return {text: out, more, ...find ? {below: below(), grows: grows()} : {}};
 }
 
 /* Whether the page looks as if somebody is logged in, or could be. */
@@ -473,7 +504,8 @@ function who() {
 
 /* --- What changes ------------------------------------------------------------------------------ */
 
-let lastChange = 0, changes = 0;
+let lastChange = 0, changes = 0, everChanged = 0;
+let seen = 0;             // changes of any kind
 let touched = new Set();  // elements whose text is new since the page was last looked at
 let restless = new Map(); // node -> how often it changed since something was done
 let expected = null, heard = null;
@@ -489,6 +521,7 @@ function frozen() {
 
 new MutationObserver(records => {
 	let real = false;
+	seen += records.length;
 	const again = new Set();
 	for (const r of records) {
 		const e = r.type === "characterData" ? r.target.parentElement : r.target;
@@ -505,8 +538,32 @@ new MutationObserver(records => {
 		else if (r.type === "attributes" && /^(class|style|hidden|open|aria-hidden)$/.test(r.attributeName) && touched.size < 400) touched.add(e);
 	}
 	for (const node of again) restless.set(node, (restless.get(node) || 0) + 1);
-	if (real) { changes++; lastChange = performance.now(); }
+	if (real) { changes++; everChanged++; lastChange = performance.now(); }
 }).observe(document, {subtree: true, childList: true, attributes: true, characterData: true});
+
+const pageHeight = () => Math.max(document.documentElement?.scrollHeight || 0, document.body?.scrollHeight || 0);
+const below = () => pageHeight() - scrollY - innerHeight > 2;
+/* Whether more comes as one scrolls: it has before, or what stands at the end says so. */
+let scrolledAt = 0, grew = false;
+addEventListener("scroll", () => { const height = pageHeight(); if (scrolledAt && height > scrolledAt + innerHeight / 4) grew = true; scrolledAt = height; }, {capture: true, passive: true});
+function grows() {
+	if (grew || document.querySelector("[role=feed],[aria-busy=true]")) return true;
+	const last = survey(view()).items.filter(i => i.text && i.where > 0).slice(-4);
+	return last.some(i => /\b(loading|(load|show|see|view) more|more results)\b/i.test(i.text) && i.text.length < 60);
+}
+
+/* A number at the end of what is looked for is a whole one: "post 4" is not in "post 45". */
+function says(hay, wanted) {
+	hay = hay.toLowerCase();
+	for (let at = hay.indexOf(wanted); at >= 0; at = hay.indexOf(wanted, at + 1))
+		if (!(/\d$/.test(wanted) && /\d/.test(hay[at + wanted.length] || "")) && !(/^\d/.test(wanted) && /\d/.test(hay[at - 1] || ""))) return true;
+	return false;
+}
+function placeWith(text) {
+	const wanted = tidy(text).toLowerCase();
+	return survey({left: -1e9, top: -1e9, right: 1e9, bottom: 1e9}).items.find(i => says(i.text ||
+		(i.kind ? `${valueOf(i.e, i.kind)} ${attribute(i.e, "aria-label")} ${attribute(i.e, "placeholder")} ${i.kind === "button" && i.e.value || ""}` : ""), wanted));
+}
 
 /* The text that came since the last look, without what a line of the list says. */
 function fresh() {
@@ -630,7 +687,7 @@ const inWindow = (x, y) => ({x: (x + mozInnerScreenX) * devicePixelRatio, y: (y 
 	outerWidth: outerWidth * devicePixelRatio, outerHeight: outerHeight * devicePixelRatio});
 
 /* Brings it into view and says where it is, what it is, and what it would do. */
-async function where({n, x, y}) {
+async function where({n, x, y, aim}) {
 	let e, point;
 	if (n === undefined) {
 		e = elementAt(x, y);
@@ -652,12 +709,52 @@ async function where({n, x, y}) {
 		if (!e.isConnected) throw new Error(`${n} is gone`);
 		if (!point.box) throw new Error(point.hit ? `${label(n, e)} is covered by ${describeShort(point.hit)}` : `${label(n, e)} cannot be seen on the page`);
 	}
+	if (aim !== undefined) point = aimAt(n, e, aim);
 	const kind = kindOf(e) || "";
-	expected = n === undefined ? null : e;
+	expected = n === undefined || aim !== undefined ? null : e;
 	heard = null;
 	return {...inWindow(point.x, point.y), at: inWindow(point.box.left, point.box.top), width: (point.box.right - point.box.left) * devicePixelRatio, height: (point.box.bottom - point.box.top) * devicePixelRatio,
 		kind, link: kind === "link" ? e.href : "", editor: kind === "editor" || e.isContentEditable, field: isField(e), password: e.type === "password",
 		scroll: [scrollX, scrollY], address: location.href, ...pressOf(e, kind), words: describeShort(e)};
+}
+
+/* --- Sliders and spin buttons of the page's own making: work.c turns them, by keys and the mouse. */
+
+const dialNumber = (e, name) => { const v = parseFloat(attribute(e, name).replace(",", ".")); return isFinite(v) ? v : null; };
+const upright = e => attribute(e, "aria-orientation") === "vertical";
+
+function dial({n, focus}) {
+	const e = find(n);
+	if (focus) {
+		(e.tabIndex >= 0 ? e : e.querySelector("input,[tabindex]") || e).focus({preventScroll: true});
+		if (e.isContentEditable) getSelection().selectAllChildren(e);
+	}
+	const spin = roleOf(e) === "spinbutton";
+	return {now: dialNumber(e, "aria-valuenow") ?? parseFloat(tidy(attribute(e, "aria-valuetext") || e.textContent).replace(",", ".")), min: dialNumber(e, "aria-valuemin") ?? (spin ? null : 0),
+		max: dialNumber(e, "aria-valuemax") ?? (spin ? null : 100), spin, typed: e.isContentEditable, cursor: document.hasFocus() && holds(e, deepActive()), words: label(n, e)};
+}
+
+/* The place on the bar of a slider for a part of its range, or its handle for less than
+ * nothing. What has the role may be the bar, or the handle on it. */
+function aimAt(n, e, aim) {
+	const length = r => upright(e) ? r.height : r.width, across = r => upright(e) ? r.width : r.height;
+	const own = e.getBoundingClientRect();
+	let bar = own, handle = false;
+	if (length(own) < 3 * across(own)) for (let at = parentOf(e), up = 0; at && up < 5; at = parentOf(at), up++) {
+		const r = at.getBoundingClientRect();
+		if (length(r) >= 4 * length(own)) { bar = r; handle = true; break; }
+	}
+	const box = {left: own.left, top: own.top, right: own.right, bottom: own.bottom};
+	if (aim < 0 && handle) return {x: (own.left + own.right) / 2, y: (own.top + own.bottom) / 2, box};
+	if (aim < 0) { const d = dial({n}); aim = (d.now - d.min) / (d.max - d.min); }
+	aim = Math.min(1, Math.max(0, aim));
+	if (upright(e) || getComputedStyle(e).direction === "rtl") aim = 1 - aim;
+	/* Along the bar at the height of the handle: what is around it may be higher. */
+	const along = Math.min(length(bar) - 1, Math.max(1, aim * length(bar)));
+	const x = upright(e) ? (own.left + own.right) / 2 : bar.left + along, y = upright(e) ? bar.top + along : (own.top + own.bottom) / 2;
+	const at = elementAt(x, y);
+	if (!at) throw new Error(`${label(n, e)} is not all in view`);
+	return {x, y, box};
 }
 
 function tell(e, text) {
@@ -671,9 +768,20 @@ async function set({n, text, add}) {
 	const e = find(n), kind = kindOf(e);
 	if (isDisabled(e)) throw new Error(`${label(n, e)} is disabled`);
 	if (e.readOnly) throw new Error(`${label(n, e)} is read only`);
+	const range = e.localName === "input" && e.type === "range";
+	let to = NaN, step = 0;
+	if (range || isDial(e)) {
+		const said = /^\s*([-+]?\d+(?:[.,]\d+)?)\s*\D{0,12}$/.exec(text), d = range ? {min: +(e.min || 0), max: +(e.max || 100)} : dial({n});
+		if (!said) throw new Error(`${label(n, e)} takes a number, not ${quote(String(text), 40)}`);
+		to = parseFloat(said[1].replace(",", "."));
+		if ((d.min !== null && to < d.min) || (d.max !== null && to > d.max)) throw new Error(`${label(n, e)} goes from ${d.min ?? "anything"} to ${d.max ?? "anything"}`);
+		if (!range) return {dial: true, to};
+		text = String(to);
+		add = false;
+		step = parseFloat(e.step || "1") || 0;
+	}
 	if (kind === "editor" || e.isContentEditable) return {editor: true};
-	if (e.localName === "input" && e.type === "range") text = String(text);
-	else if (!isField(e)) throw new Error(`${label(n, e)} is no field to write in`);
+	if (!isField(e)) throw new Error(`${label(n, e)} is no field to write in`);
 	const value = add ? e.value + text : text;
 	if (e.maxLength > 0 && value.length > e.maxLength) throw new Error(`${label(n, e)} takes ${e.maxLength} letters at most, and this is ${value.length}`);
 	const type = e.localName === "textarea" ? HTMLTextAreaElement : HTMLInputElement;
@@ -687,6 +795,7 @@ async function set({n, text, add}) {
 	await soon();
 	if (!e.isConnected) return {};
 	if (e.type === "password") { if (e.value !== value) throw new Error(`${label(n, e)} did not keep what was written`); return {}; }
+	if (range && Math.abs(e.value - to) <= Math.max(step, 1e-9)) return +e.value === to ? {} : {note: `${n} now says ${e.value}: it goes in steps of ${step || "its own"}`};
 	/* The page may have put it into its own form: that is said, and only nothing kept is a failure. */
 	if (e.value === value) return {};
 	const bare = s => s.replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
@@ -741,7 +850,8 @@ async function tick({n, on}) {
 	return {};
 }
 
-function scroll({n, down, right}) {
+/* What scrolls when something in it is to move. */
+function scrollerOf(n, right, down) {
 	let e = n === undefined ? null : find(n);
 	const can = (e, dx, dy) => { const s = getComputedStyle(e); return (dy && e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(s.overflowY)) || (dx && e.scrollWidth > e.clientWidth + 1 && /auto|scroll/.test(s.overflowX)); };
 	while (e && !can(e, right, down)) e = parentOf(e);
@@ -751,10 +861,28 @@ function scroll({n, down, right}) {
 		if (page.scrollHeight > page.clientHeight + 1 || right) e = page;
 		else e = [...document.querySelectorAll("*")].filter(o => can(o, right, down)).sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0] || page;
 	}
+	return e;
+}
+
+function scroll({n, down, right}, e = scrollerOf(n, right, down)) {
 	const before = [e.scrollLeft, e.scrollTop], notch = Math.max(100, e.clientHeight / 8);
 	e.scrollBy({left: right * notch, top: down * notch, behavior: "instant"});
 	const moved = e.scrollLeft !== before[0] || e.scrollTop !== before[1], end = e.scrollHeight - e.clientHeight;
 	return {note: moved ? `scrolled to ${end > 0 ? Math.round(e.scrollTop * 100 / end) : 100} % of the way down` : "nothing moved: that is the end of it"};
+}
+
+/* One screen further towards a text, or to it if it is there. A list that has only the
+ * rows that are seen drops the one it was named by. */
+let seekIn = null, soughtAt = -1;
+function seek({n, text, first}) {
+	if (first) { seekIn = scrollerOf(n, 0, 1); soughtAt = -1; }
+	const at = seen !== soughtAt && placeWith(text);
+	soughtAt = seen;
+	if (at) { at.e.scrollIntoView({block: "center", inline: "nearest", behavior: "instant"}); return {has: true}; }
+	/* No more than is seen of it, so that nothing is passed over. */
+	const before = seekIn.scrollTop;
+	seekIn.scrollBy({top: Math.max(40, seekIn.clientHeight * .85), behavior: "instant"});
+	return {has: false, moved: seekIn.scrollTop !== before, height: seekIn.scrollHeight};
 }
 
 function giveFile({n, name, type, bytes}) {
@@ -786,7 +914,7 @@ const jobs = {
 		frozen();
 		return out;
 	},
-	where, set, choose, options, tick, scroll, file: giveFile, selected,
+	where, set, dial, seek, choose, options, tick, scroll, file: giveFile, selected,
 	enter: m => enter(m.modified),
 	/* Is the frame this is about what lies there, and not something over it? */
 	over: ({frame, screenX, screenY}) => { const e = elementAt(screenX - mozInnerScreenX, screenY - mozInnerScreenY); return !e ? "" : (e.localName === "iframe" || e.localName === "frame") && browser.runtime.getFrameId(e) === frame ? true : describeShort(e); },
@@ -796,7 +924,7 @@ const jobs = {
 	on: ({n}) => isOn(find(n)),
 	/* Which of these can no longer be seen by scrolling to them. */
 	gone: ({numbers}) => numbers.filter(n => { const e = known.get(n)?.deref(); return !e || !e.isConnected || !e.checkVisibility({visibilityProperty: true}); }),
-	has: ({text}) => { const t = tidy(text).toLowerCase(); return survey({left: -1e9, top: -1e9, right: 1e9, bottom: 1e9}).items.some(i => (i.text || (i.kind && valueOf(i.e, i.kind)) || "").toLowerCase().includes(t)); },
+	has: ({text}) => ({has: !!placeWith(text), changes: everChanged, below: below() || grows()}),
 	link: ({address}) => [...document.links].some(a => a.href === address),
 	focus: () => ({page: document.hasFocus(), element: deepActive() ? describeShort(deepActive()) : ""}),
 	number: async ({x, y}) => { let e = elementAt(x - mozInnerScreenX, y - mozInnerScreenY); for (let at = e; at; at = parentOf(at)) if (kindOf(at)) { e = at; break; } if (!e) return null; await number([e]); const kind = kindOf(e) || "text"; return `${numbers.get(e)} ${kind} ${quote(nameOf(e, kind), nameMost)}`; },

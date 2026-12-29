@@ -133,7 +133,7 @@ before `wait_until` starts, and passes or times out on that one reading.
 ## tw-agent in a real Firefox
 
 ```sh
-tests/firefox/run.py            # all of it, a minute
+tests/firefox/run.py            # all of it, a minute and a half
 tests/firefox/run.py form menus # some of it
 TW_TEST_FIREFOX=owner-first tests/firefox/run.py   # with a Firefox that the owner has open
 ```
@@ -145,7 +145,8 @@ a screen and Firefox with an empty profile, and does jobs on the pages in
 `tests/firefox/pages/`, served on 127.0.0.1 in a network of its own with nothing
 else in it: forms, a form that keeps its fields as React does (React itself is not
 used), editors with and without a model of their own, menus, frames, shadow roots,
-dialogs and alerts, lists without end, 1,500 links, a page that is made anew all the
+sliders and spin buttons that each hear something else, dialogs and alerts, lists
+without end and texts that come late or never, 1,500 links, a page that is made anew all the
 time, new windows, downloads, files, another zoom, a page with orders planted in it,
 tabs closed, Firefox closed and started again with a changed add-on, and the owner typing in
 another window all the while. No website and no login is tried.

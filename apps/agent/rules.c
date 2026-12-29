@@ -2333,8 +2333,11 @@ enum verdict rules_press(struct rules *rules, const struct press *press, char *w
 	}
 
 	bool send = has_phrase(name, "send|send now|send message|send email|send mail|send reply|send invite|send invitation|"
-		"post|publish|tweet|repost|post comment|add comment|submit comment|submit review|submit new issue|create issue") &&
-		!has_phrase(name, "code|link|again|feedback|settings|options|new post");
+		"publish|tweet|repost|post comment|add comment|submit comment|submit review|submit new issue|create issue") &&
+		!has_phrase(name, "code|link|again|feedback|settings|options");
+	/* "Post" is what one does, and what there is to read. */
+	send = send || (has_phrase(name, "post") && !has_phrase(name, "read|view|see|show|open|go to|next|previous|newer|older|latest|"
+		"original|this post|blog|new post|link|settings|options"));
 	send = send || (press->text && has_phrase(name, "comment|reply|share|submit|invite|forward")) ||
 		(to[0] != '\0' && has_phrase(name, "share|invite|forward|submit|done"));
 	if (brief && send) {

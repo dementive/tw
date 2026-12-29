@@ -285,8 +285,6 @@ def main():
 	environment["WAYLAND_DISPLAY"] = "wayland-0"
 	keys = lambda *names: subprocess.run([build + "/tw-test-keys", *names], env=environment, check=True)
 	globals().update(keys=keys, tw=tw)
-	# A keyboard that stays, or there is none between two presses.
-	start([build + "/tw-test-keys", "shift+F12", "pause:100000000"], "keyboard")
 	start([build + "/tw-test-client"], "owner")
 	until("the owner's window", lambda: "keyboard enter" in log("owner"))
 	keys("super+a")

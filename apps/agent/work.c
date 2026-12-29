@@ -941,6 +941,185 @@ static bool address_now(struct row *row, struct json *about, char *why) {
 	return ask(about, why, "\"do\":\"about\",\"tab\":%.0f", row->tab);
 }
 
+/* --- Sliders and spin buttons that a page has made itself */
+
+/* There is no telling which keys one listens to, how far a key takes it, or whether it is
+ * the bar or the handle that hears the mouse: tried, and what it says after decides. */
+struct dial {
+	double now, min, max;
+	double step; /* what one key does; 0: not known */
+	bool spin, typed, cursor, bounded;
+	char words[200];
+	long long until;
+};
+
+static bool dial_ask(struct row *row, struct target target, bool focus, struct dial *dial, char *why) {
+	struct json answer;
+	if (!ask(&answer, why, "\"do\":\"dial\",\"tab\":%.0f,\"n\":%.0f,\"focus\":%s", row->tab, target.n, focus ? "true" : "false")) {
+		return false;
+	}
+	dial->now = get(&answer, "now", NAN);
+	dial->min = get(&answer, "min", NAN);
+	dial->max = get(&answer, "max", NAN);
+	dial->bounded = dial->max > dial->min;
+	dial->spin = json_true(json_get(&answer, "spin"), false);
+	dial->typed = json_true(json_get(&answer, "typed"), false);
+	dial->cursor = json_true(json_get(&answer, "cursor"), false);
+	snprintf(dial->words, sizeof(dial->words), "%s", words_of(&answer, "words"));
+	json_free(&answer);
+	return true;
+}
+
+static bool dial_there(const struct dial *dial, double to) {
+	return fabs(dial->now - to) <= 1e-6 * fmax(1, fabs(to));
+}
+
+/* What it says once the page has had time to follow. */
+static bool dial_read(struct row *row, struct target target, struct dial *dial, char *why) {
+	double before = dial->now;
+	if (!settle(row, true, false, why) || !dial_ask(row, target, false, dial, why)) {
+		return false;
+	}
+	for (int round = 0; round < 3 && dial->now == before; round++) {
+		wait_for(NULL, 50);
+		if (!dial_ask(row, target, false, dial, why)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static bool dial_keys(struct row *row, struct target target, double to, struct dial *dial, bool far, char *why) {
+	static const char *const pairs[2][2] = {{"Right", "Left"}, {"Up", "Down"}};
+	for (int pair = dial->spin ? 1 : 0, tried = 0; tried < 2; tried++, pair = !pair) {
+		bool up = to > dial->now;
+		int times = 1;
+		for (int round = 0; round < 40 && !dial_there(dial, to) && now_ms() < dial->until && !hands_stopped(); round++) {
+			double before = dial->now;
+			for (int i = 0; i < times; i++) {
+				if (!good(hand_key(row->window, pairs[pair][up ? 0 : 1]), why)) {
+					return false;
+				}
+			}
+			if (!dial_read(row, target, dial, why)) {
+				return false;
+			}
+			double went = dial->now - before;
+			if (went == 0 || isnan(went)) {
+				break; /* it does not hear this key, or that is its end */
+			}
+			dial->step = fabs(went) / times;
+			/* On a page from right to left the keys may be the other way round. */
+			up = (to > dial->now) == ((went > 0) == up);
+			double left = fabs(dial->now - to) / dial->step;
+			if (left <= 0.5 || (left > 60 && far)) {
+				return true; /* no nearer by keys, or nearer by the mouse first */
+			}
+			times = (int)fmin(fmax(1, floor(left + 0.01)), 50);
+		}
+		if (dial->step != 0) {
+			return true;
+		}
+	}
+	return true;
+}
+
+static bool dial_place(struct row *row, struct target target, double aim, double *x, double *y, char *why) {
+	struct json place;
+	if (!ask(&place, why, "\"do\":\"where\",\"tab\":%.0f,\"n\":%.0f,\"aim\":%.9g", row->tab, target.n, aim)) {
+		return false;
+	}
+	struct held *held = hold(row->window);
+	bool fine = held != NULL && in_window(held, &place, x, y);
+	json_free(&place);
+	return fine || fail(why, "%s is not all in view", "its bar");
+}
+
+/* A click on the bar, and if that does nothing the handle dragged there; both again, each
+ * time by how far it was off. */
+static bool dial_mouse(struct row *row, struct target target, double to, struct dial *dial, char *why) {
+	double range = dial->max - dial->min, aim = (to - dial->min) / range, x, y, from_x, from_y;
+	bool drag = false;
+	for (int round = 0; round < 6 && !dial_there(dial, to) && now_ms() < dial->until && !hands_stopped(); round++) {
+		double before = dial->now;
+		if (!dial_place(row, target, aim, &x, &y, why) || (drag && !dial_place(row, target, -1, &from_x, &from_y, why)) ||
+				!good(drag ? hand_drag(row->window, from_x, from_y, x, y) : hand_click(row->window, x, y, left_button, 1, 0), why) ||
+				!dial_read(row, target, dial, why)) {
+			return false;
+		}
+		if (dial->now == before) {
+			if (drag) {
+				return true;
+			}
+			drag = true;
+			continue;
+		}
+		if (round > 0 && fabs(dial->now - to) >= fabs(before - to) && fabs(before - to) < range / 20) {
+			return true;
+		}
+		aim = fmin(1, fmax(0, aim + (to - dial->now) / range));
+	}
+	return true;
+}
+
+static bool dial_step(struct row *row, struct target target, double to, char *why) {
+	struct json place;
+	struct dial dial = {.until = now_ms() + dial_limit};
+	double x, y;
+	/* In front and in view, and not under something else. */
+	if (!page_place(row, target, &place, &x, &y, why)) {
+		return false;
+	}
+	json_free(&place);
+	if (!dial_ask(row, target, true, &dial, why)) {
+		return false;
+	}
+	if (isnan(dial.now)) {
+		return fail(why, "%s does not say what it is set to: use keys or drag it, and look at a picture", dial.words);
+	}
+	double began = dial.now;
+	if (!dial_there(&dial, to) && !dial.cursor && (dial.spin || !dial.bounded) &&
+			(!click(row, target, left_button, 1, true, why) || !dial_ask(row, target, true, &dial, why))) {
+		return false;
+	}
+	if (!dial_there(&dial, to) && dial.typed && dial.cursor) {
+		char number[40];
+		snprintf(number, sizeof(number), "%.10g", to);
+		if (!good(hand_text(row->window, number), why) || !dial_read(row, target, &dial, why)) {
+			return false;
+		}
+	}
+	bool bar = !dial.spin && dial.bounded;
+	if (dial.cursor && !dial_keys(row, target, to, &dial, bar, why)) {
+		return false;
+	}
+	bool near = dial.step > 0 && fabs(dial.now - to) <= dial.step / 2;
+	if (bar && !near && !dial_there(&dial, to)) {
+		/* The mouse is tried when it can be had: the keys may have done some of it. */
+		char no_mouse[why_most];
+		dial_mouse(row, target, to, &dial, no_mouse);
+		if (!dial_there(&dial, to) && (!dial_ask(row, target, true, &dial, why) ||
+				(dial.cursor && !dial_keys(row, target, to, &dial, false, why)))) {
+			return false;
+		}
+	}
+	if (hands_stopped()) {
+		return fail(why, "%s", status_words(STOPPED));
+	}
+	if (dial_there(&dial, to)) {
+		return true;
+	}
+	double off = fabs(dial.now - to);
+	if (off <= fmax(dial.step, bar ? (dial.max - dial.min) / 50 : 0)) {
+		char words[why_most];
+		snprintf(words, sizeof(words), "%.0f now says %.10g: it takes nothing nearer to %.10g", target.n, dial.now, to);
+		note(&row->notes, words);
+		return true;
+	}
+	return dial.now == began ? fail(why, "%s stays at %.10g: neither the arrow keys nor the mouse move it", dial.words, dial.now) :
+		fail(why, "%s got no nearer to %.10g than %.10g, by keys and by the mouse", dial.words, to, dial.now);
+}
+
 static bool write_step(struct row *row, struct target target, const char *text, bool add, char *why) {
 	struct json answer, about = {0};
 	if (row->tab >= 0 && target.number) {
@@ -955,9 +1134,13 @@ static bool write_step(struct row *row, struct target target, const char *text, 
 				target.n, add ? "true" : "false")) {
 			return false;
 		}
-		bool editor = json_true(json_get(&answer, "editor"), false);
+		bool editor = json_true(json_get(&answer, "editor"), false), dial = json_true(json_get(&answer, "dial"), false);
+		double to = get(&answer, "to", 0);
 		note(&row->notes, words_of(&answer, "note"));
 		json_free(&answer);
+		if (dial) {
+			return dial_step(row, target, to, why);
+		}
 		if (!editor) {
 			return settle(row, true, false, why);
 		}
@@ -1107,7 +1290,59 @@ static bool key_step(struct row *row, const char *key, char *why) {
 	return (status != FAILED || fail(why, "there is no key \"%s\"", key)) && good(status, why) && settle(row, false, false, why);
 }
 
+/* Down until a text is there: pages that grow as one scrolls have it only then. */
+static bool scroll_to(struct row *row, struct target target, const char *text, char *why) {
+	char number[40] = "";
+	if (row->tab < 0) {
+		return fail(why, "in this window only so many notches can be scrolled, not to a text");
+	}
+	if (text[0] == '\0') {
+		return fail(why, "\"scroll\" needs a text to go to, or how many notches");
+	}
+	if (target.given) {
+		if (!target.number) {
+			return fail(why, "to a text \"scroll\" goes in the page or in the number of a line, not at a place");
+		}
+		snprintf(number, sizeof(number), ",\"n\":%.0f", target.n);
+	}
+	double end = -1;
+	bool first = true;
+	for (long long until = now_ms() + grow_limit; now_ms() < until && !hands_stopped();) {
+		struct json answer;
+		if (!ask_with(&answer, why, "text", text, "\"do\":\"seek\",\"tab\":%.0f,\"first\":%s%s", row->tab, first ? "true" : "false", number)) {
+			return false;
+		}
+		first = false;
+		bool has = json_true(json_get(&answer, "has"), false), moved = json_true(json_get(&answer, "moved"), false);
+		double height = get(&answer, "height", 0);
+		json_free(&answer);
+		if (has) {
+			return settle(row, true, false, why);
+		}
+		/* At the end what the page asks for now is waited for. */
+		if (!settle(row, moved, false, why)) {
+			return false;
+		}
+		if (row->stuck) {
+			return fail(why, "%s", dialog_words);
+		}
+		if (!moved && height == end) {
+			return fail(why, "\"%s\" is not there: this is the end of it, and no more comes", text);
+		}
+		if (!moved) {
+			end = height;
+			wait_for(NULL, 300);
+		}
+	}
+	return hands_stopped() ? fail(why, "%s", status_words(STOPPED)) :
+		fail(why, "\"%s\" did not come in %d seconds of scrolling down, and there is still more: the same step goes on from here", text, grow_limit / 1000);
+}
+
 static bool scroll_step(struct row *row, const struct json *step, char *why) {
+	const struct json *last = json_at(step, json_count(step) - 1.0);
+	if (json_count(step) > 1 && last->kind == JSON_STRING) {
+		return scroll_to(row, json_count(step) > 2 ? target_of(json_at(step, 1)) : (struct target){0}, last->string, why);
+	}
 	struct target target = target_of(json_at(step, 1));
 	/* Down is more, as on a page. */
 	double notches = json_number(json_at(step, target.given || json_count(step) > 2 ? 2 : 1), 3);
@@ -1313,19 +1548,32 @@ static bool wait_step(struct row *row, const struct json *what, char *why) {
 	if (row->tab < 0) {
 		return fail(why, "in this window only a time can be waited for");
 	}
-	for (long long until = now_ms() + load_limit; now_ms() < until && !hands_stopped();) {
+	double changes = -1;
+	bool still = true, below = false;
+	long long began = now_ms(), now = began, busy = began - still_limit;
+	/* What it has asked for may come late: a page that waits for something is not still. */
+	for (; now - began < load_limit && !(still && now - began >= still_limit && now - busy > 500) && !hands_stopped(); now = now_ms()) {
 		struct json answer;
 		if (!ask_with(&answer, why, "text", text, "\"do\":\"has\",\"tab\":%.0f", row->tab)) {
 			return false;
 		}
 		bool has = json_true(json_get(&answer, "has"), false);
+		double changed = get(&answer, "changes", changes);
+		busy = json_true(json_get(&answer, "busy"), false) ? now_ms() : busy;
+		still = still && (changes < 0 || changed == changes);
+		changes = changed;
+		below = json_true(json_get(&answer, "below"), below);
 		json_free(&answer);
 		if (has) {
 			return true;
 		}
 		wait_for(NULL, 100);
 	}
-	return fail(why, "\"%s\" did not come in %d seconds", text, load_limit / 1000);
+	if (hands_stopped()) {
+		return fail(why, "%s", status_words(STOPPED));
+	}
+	return fail(why, "\"%s\" did not come in %d seconds%s%s", text, (int)((now - began) / 1000), still ? ", and nothing on the page changes" : "",
+		below ? ": it may be further down, where [\"scroll\", that text] goes" : "");
 }
 
 static bool step_do(struct row *row, const struct json *step, char *why) {

@@ -144,7 +144,44 @@ def test_endless():
 	assert len(lines) < 60, lines
 	answer = act(["scroll", 100])
 	assert any("Read post 21" in line or "Read post 3" in line for line in answer["changed"]) and "way down" in answer["note"], answer
-	return f"{len(answer['changed'])} lines changed"
+	go("/endless.html")
+	assert '["scroll", "Read post 45"]' in look(find="Read post 45")["lines"][0]
+	began = time.monotonic()
+	answer = act(["wait", "Read post 45"], whole=False)
+	waited = time.monotonic() - began
+	assert 5 <= waited < 7 and "further down" in answer["stopped"] and "nothing on the page changes" in answer["stopped"], (waited, answer)
+	began = time.monotonic()
+	answer = act(["scroll", "Read post 45"])
+	took = time.monotonic() - began
+	post = next(line for line in answer["changed"] if '"Read post 45"' in line)
+	assert act(["click", int(post.split()[1])])["address"].endswith("/post/45")
+	# One that ends, one in which a list of its own scrolls, and one that never ends.
+	go("/links.html")
+	began = time.monotonic()
+	answer = act(["scroll", "Item number 1500"], whole=False)
+	assert "end of it" in answer["stopped"], answer
+	ended = time.monotonic() - began
+	act(["scroll", "costs 321 francs"])
+	assert any("number 321 of" in line for line in look()["lines"])
+	lines = go("/widgets.html")["lines"]
+	answer = act(["scroll", number(lines, "Row 2"), "Row 60"])
+	assert any('"Row 60"' in line for line in answer["changed"]), answer
+	go("/endless.html")
+	answer = act(["scroll", "nowhere"], whole=False)
+	assert "there is still more" in answer["stopped"], answer
+	return f"to post 45 in {took:.1f} s, 90 screens to an end in {ended:.1f} s"
+
+
+def test_waits():
+	"""For what comes late, and not long for what does not."""
+	lines = go("/dialog.html")["lines"]
+	began = time.monotonic()
+	answer = act(["click", number(lines, "Slow")], ["wait", "came late"])
+	late = time.monotonic() - began
+	began = time.monotonic()
+	answer = act(["wait", "never said"], whole=False)
+	assert "did not come in 5 seconds" in answer["stopped"], answer
+	return f"late {late:.1f} s, never {time.monotonic() - began:.1f} s"
 
 
 def test_opened():
@@ -222,7 +259,10 @@ def test_links():
 	began = time.monotonic()
 	found = look(find="number 1234")["lines"]
 	find = time.monotonic() - began
-	assert len(found) == 1 and "further down" in found[0], found
+	assert len(found) == 1 and "further down" in found[0] and "costs 1234 francs" in found[0], found
+	assert look(find="321 francs")["lines"][0].split(" ", 1)[1].startswith('link "Item number 321 of the long list" in "costs 321 francs"')
+	assert look(find="no such words")["lines"] == ["(nothing on this page has these words)"]
+	assert look(find="no such words", show="text")["text"] == "(nothing on this page has these words)"
 	assert act(["click", number(found, "1234")])["address"].endswith("/item/1234")
 	return f"open {opened:.2f} s, look {took * 1000:.0f} ms and {len(json.dumps(lines))} bytes, find {find * 1000:.0f} ms"
 
@@ -400,10 +440,34 @@ def test_widgets():
 	assert n("1033 231 francs") == int(look(find="1033 pay")["lines"][0].split()[0])
 	answer = act(["click", n("Volume")], ["key", "Up"])
 	assert any('"Volume" = "6"' in line for line in answer["changed"]) and not any(line.startswith("- ") for line in answer["changed"]), answer
+	# It hears that one key and no other.
+	assert act(["key", "ArrowRight"])["rest"] == "unchanged"
+	assert any('"Volume" = "8"' in line for line in act(["fill", n("Volume"), 8])["changed"])
+	assert "stays at 8" in act(["fill", n("Volume"), "7"], whole=False)["stopped"]
 	answer = act(["go", site + "/widgets.html#keep"], ["go", site + "/form.html"])
 	assert answer["rest"] == "dialog" and "picture" in answer, answer
 	assert "dialog of its own" in app.do("look", tab=tab)["note"]
 	assert act(["key", "Return"])["title"] == "Order form"
+
+
+def test_sliders():
+	"""Set to a number, whatever each of them listens to."""
+	lines = go("/sliders.html")["lines"]
+	n = lambda *words: number(lines, *words)
+	times = []
+	for name, to, now in (("Colour", 0.5, "0.5"), ("Rooms", "4", "4"), ("Warmth", 80, "80"), ("Price", 7345, "7345"), ("Position", "150", "150"), ("Zoom", "3", None),
+			("Level", 9, "9"), ("Guests", 5, "5"), ("Hour", 17, "17")):
+		began = time.monotonic()
+		answer = act(["fill", n(f'"{name}"'), to])
+		times.append(f"{name} {time.monotonic() - began:.1f}")
+		line = next(line for line in answer["changed"] if f'"{name}" = ' in line)
+		is_now = line.split(' = "')[1].split('"')[0]
+		assert is_now == now if now else abs(float(is_now) - float(to)) < 0.05, (name, answer)
+		assert ("note" in answer) == (is_now != str(to)), answer
+	assert "80" in act(["fill", n("Warmth"), "81 %"])["note"] and "0.25" in act(["fill", n("Colour"), "0.3"])["note"]
+	for name, to, words in (("Dead", 7, "stays at 5"), ("Warmth", 120, "from 0 to 100"), ("Warmth", "hot", "takes a number"), ("Colour", "2", "from 0 to 1")):
+		assert words in act(["fill", n(f'"{name}"'), to], whole=False)["stopped"], (name, to)
+	return ", ".join(times) + " s"
 
 
 def test_restarted():

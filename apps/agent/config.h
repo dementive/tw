@@ -27,6 +27,9 @@ enum {
 	rest_first = 250,
 	rest_limit = 5000,
 	load_limit = 15000, /* for a page to load */
+	still_limit = 5000, /* for a text to come in a page in which nothing changes */
+	grow_limit = 20000, /* for a text to come by scrolling down to it */
+	dial_limit = 20000, /* for a slider to be turned to a number */
 	answer_limit = 10000, /* for the add-on or tw to answer at all */
 	wake_limit = 4000, /* for the add-on to come once it was called */
 	picture_most = 1605632, /* pixels: 2048 squares of 28 */

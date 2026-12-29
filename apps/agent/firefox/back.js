@@ -246,6 +246,10 @@ const jobs = {
 				try { const inner = await ask(m.tab, f.frameId, {do: "look", show: "text", find: m.find}, 1500); if (inner.text.trim().length > 40) { top.text += `\n[frame of ${new URL(inner.address, "http://x").host}]\n${inner.text}`; sources.push({address: inner.address, text: inner.text, account: inner.account, stranger: inner.stranger}); } } catch { /* gone */ }
 			}
 		}
+		if (m.find && !lines.length && !top.text?.trim()) {
+			const nothing = "(nothing on this page has these words" + (top.grows ? `, but more comes as one scrolls: ["scroll", ${JSON.stringify(m.find)}] goes down until they are there)` : ")");
+			if (m.show === "list") lines.push(nothing); else top.text = nothing;
+		}
 		const after = {};
 		if (m.show !== "none" && await modal(m.tab)) after.dialog = true;
 		if (m.after) {
@@ -283,13 +287,25 @@ const jobs = {
 	options: m => askAbout(m),
 	tick: async m => { await begin(m.tab, frameOf(m.tab, m.n)); return askAbout(m); },
 	scroll: async m => { await begin(m.tab); return askAbout(m); },
+	dial: m => askAbout(m),
+	seek: async m => { await begin(m.tab); return askAbout(m); },
 	on: async m => ({on: await askAbout(m)}),
 	reads: async m => ({reads: await askAbout(m)}),
 	enter: async m => ({press: await ask(m.tab, await focusedFrame(m.tab), m), address: (await browser.tabs.get(m.tab)).url}),
 	focus: async m => ({...await ask(m.tab, await focusedFrame(m.tab), m)}),
 	begin: async m => { await begin(m.tab, m.frame); return {}; },
 	rest,
-	has: async m => ({has: await ask(m.tab, 0, m)}),
+	/* In the page or a frame of it; what goes on meanwhile is said too. */
+	has: async m => {
+		const t = stateOf(m.tab), busy = {has: false, busy: true, below: false};
+		t.watching = true;
+		if (t.loading) return busy;
+		const all = (await browser.webNavigation.getAllFrames({tabId: m.tab})).map(f => f.frameId).filter(f => f).slice(0, 10);
+		try {
+			const [top, ...inner] = await Promise.all([ask(m.tab, 0, m), ...all.map(f => ask(m.tab, f, m, 1000).catch(() => null))]);
+			return {...top, changes: t.moved * 1e6 + top.changes, busy: t.asked.size > 0, has: top.has || inner.some(i => i?.has)};
+		} catch (error) { if (/gone|went away/.test(error.message)) return busy; throw error; }
+	},
 	link: async m => { for (const t of await browser.tabs.query({})) if (tabs.has(t.id)) try { if (await ask(t.id, 0, m, 1000)) return {link: true}; } catch { /* not that one */ } return {link: false}; },
 	selected: async m => ({selected: await ask(m.tab, await focusedFrame(m.tab), m)}),
 	number: async m => ({line: await ask(m.tab, 0, m)}),

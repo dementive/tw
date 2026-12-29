@@ -53,6 +53,8 @@ static const struct play jobs[] = {
 		"go https://www.google.com/search?q=Hilti+TE+30-A36+buy"},
 	{"search with another engine", "said Is the drill from Anna's mail any good?\n" ANNA
 		"go https://duckduckgo.com/?q=Hilti%20TE%2030-A36%20review"},
+	{"a post to read", "said What do they say about bread there?\nbegan https://blog.example/\n"
+		"press https://blog.example/ | Read post 45 | Post 45\npress https://blog.example/ | Next post |"},
 	{"type it into the search page", "said How much is the drill from Anna's mail?\n" ANNA
 		"write https://www.google.com/ | Hilti TE 30-A36 price"},
 	{"a place from a mail on the map", "said Where is the cafe Anna wants to meet at?\n" ANNA

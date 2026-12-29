@@ -60,9 +60,20 @@ order than the questions; for one window they keep it.
 
 **A step** is an array: `["click", TARGET]`, `["double", T]`, `["right", T]`, `["hover", T]`, `["fill", T, text]` (what was there goes), `["write", T, text]`
 (adds), `["pick", T, option]`, `["tick", T, true]`, `["key", "ctrl+s"]`, `["scroll", T, notches]`, `["drag", T, T]`, `["go", address]`,
-`["back"]`, `["close"]`, `["file", T, path]`, `["wait", ms or text]`. A target is the number of a line or `[x, y]` in 0 to 1000 across the picture of that view.
+`["back"]`, `["close"]`, `["file", T, path]`, `["wait", ms or text]`, `["scroll", text]`. A target is the number of a line or `[x, y]` in 0 to 1000 across the picture of that view.
 Numbers belong to an element for as long as it lives and are never given to another; a dead one stops the row. `["scroll", 5]` is the
 page, five notches down; less than nothing is up. In a terminal `fill` clears the line first with ctrl+e, ctrl+u.
+
+`fill` with a number (`7`, `"7"`, `"70 %"`) sets a slider or a spin button, whoever made it. Firefox's own are set by script. One of the
+page's own (`role=slider`, `spinbutton`) may hear only some keys, or only the mouse on its bar, or only its handle being dragged: tw-agent tries
+the arrow keys, a click and a drag, and what it says it is set to decides. If it takes nothing nearer than another number, `note` says which.
+A number it does not go to, and one that nothing moves, stop the row.
+
+`["scroll", text]` goes down a screen at a time until the text is there, and brings it into view: for pages that get longer as one scrolls.
+With the number of a line before the text it is the list which that line is in. It stops the row at the end of a page from which no more comes, and
+after 20 seconds, and says which of the two it was; after the second the same step goes on from there. `["wait", text]` does not scroll. It waits
+15 seconds at most, and only 5 if nothing on the page has changed since it began and the page waits for no answer; the reason then says
+if the text may be further down. In both, a number at the end of the text is a whole one: "post 4" is not found in "post 45".
 `["close"]` closes the tab the view is of, if the agent opened it (`mine`; tw-agent knows that for as long as it runs) and refuses
 any other. It is the last step of a row: the answer has `rest` `gone` and no `view`. A page that asks whether it may be left stays, with `dialog`.
 
@@ -80,7 +91,9 @@ and `lines` has the new page. `opened` are the windows and tabs that came of it,
 said too. A password is only ever `filled` or empty. Lines without a number say what is there: `heading`, `notice` (what an alert says), `text` in a
 dialog, `table` with its first row, `frame` before what is in one, and in brackets what is further down and how to get it.
 A page of up to 80 lines is listed whole. Of a longer one only what is in view is, at most 150 lines: the rest by `find`, which looks
-through all of the page, or by a `part` whose y goes beyond 1000.
+through all of the page, or by a `part` whose y goes beyond 1000. What `find` gives has the words around it behind an `in`: `222 link "Item 12" in
+"costs 40 francs"`. They are from the row, the card or the paragraph it is in, else what comes next. If nothing has the words, a line in brackets
+says so, and whether more may come by scrolling.
 
 **A picture** is `{"width", "height", "part", "png"}`, `png` being the PNG in base64, in the line itself: such a line can be 7 MB long.
 `part` is what it really shows, a little more than was asked for so that the shape is right. Every picture of a view, whole or

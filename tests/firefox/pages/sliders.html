@@ -1,0 +1,36 @@
+<!DOCTYPE html><meta charset=utf-8><title>Sliders</title>
+<style>.bar { width: 400px; height: 12px; margin: 30px; background: #ccc; position: relative } .handle { position: absolute; top: -4px; width: 20px; height: 20px; margin-left: -10px; background: #369 }
+.bar.up { width: 12px; height: 200px } .up .handle { left: 6px; margin: 0 0 -10px } #hour { display: inline-block; border: 1px solid; padding: 4px }</style>
+<h1>Sliders</h1>
+<p><label>Colour <input type=range id=native min=0 max=1 step=0.25 value=0></label> <label>Rooms <input type=number id=count min=1 max=9 value=2></label></p>
+<div class=bar><div class=handle id=keys></div></div>
+<div class=bar><div class=handle id=price></div></div>
+<div class=bar id=seek></div>
+<div class=bar><div class=handle id=pull></div></div>
+<div class="bar up"><div class=handle id=level></div></div>
+<div class=bar><div class=handle id=dead></div></div>
+<p><span id=guests>2</span> <span id=hour>10</span></p>
+<p id=how role=status></p>
+<script>
+/* Each hears something else, as sliders on the web do. */
+const make = (e, name, role, min, max, now) => { e.setAttribute("role", role); e.tabIndex = 0; e.setAttribute("aria-label", name); if (min !== null) { e.setAttribute("aria-valuemin", min); e.setAttribute("aria-valuemax", max); } set(e, now); };
+const now = e => +e.getAttribute("aria-valuenow");
+const set = (e, to) => { const min = +e.getAttribute("aria-valuemin"), max = +(e.getAttribute("aria-valuemax") || 1e9); to = Math.min(max, Math.max(min, to)); e.setAttribute("aria-valuenow", +to.toFixed(3));
+	if (e.className === "handle") e.style[e.parentElement.classList.contains("up") ? "bottom" : "left"] = (to - min) * 100 / (max - min) + "%"; };
+const part = (bar, event) => { const r = bar.getBoundingClientRect(); return (event.clientX - r.left) / r.width; };
+/* The arrows alone, in steps of 5. */
+make(keys, "Warmth", "slider", 0, 100, 50); keys.onkeydown = e => { const by = {ArrowRight: 5, ArrowLeft: -5}[e.key]; if (by) set(keys, now(keys) + by); };
+/* Ten thousand steps of a key, or a click on its bar. */
+make(price, "Price", "slider", 0, 10000, 0); price.onkeydown = e => { const by = {ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1}[e.key]; if (by) { set(price, now(price) + by); e.preventDefault(); } };
+price.parentElement.onmousedown = e => { if (e.target === price.parentElement) set(price, Math.round(part(price.parentElement, e) * 10000)); };
+/* Only a click on the bar, which is the slider itself; it answers late. */
+make(seek, "Position", "slider", 0, 200, 20); seek.onclick = e => { const to = Math.round(part(seek, e) * 200); setTimeout(() => set(seek, to), 60); };
+/* Only its handle, pulled. */
+make(pull, "Zoom", "slider", 1, 5, 1); let held = false; pull.onmousedown = e => { held = true; e.preventDefault(); }; addEventListener("mousemove", e => { if (held) set(pull, 1 + 4 * part(pull.parentElement, e)); }); addEventListener("mouseup", () => { held = false; });
+/* Upright, by keys that a page from right to left has the other way round. */
+make(level, "Level", "slider", 0, 10, 5); level.setAttribute("aria-orientation", "vertical"); level.onkeydown = e => { const by = {ArrowRight: -1, ArrowLeft: 1}[e.key]; if (by) set(level, now(level) + by); };
+make(dead, "Dead", "slider", 0, 10, 5);
+make(guests, "Guests", "spinbutton", null, null, 2); guests.onkeydown = e => { const by = {ArrowUp: 1, ArrowDown: -1}[e.key]; if (by) { set(guests, now(guests) + by); guests.textContent = now(guests); e.preventDefault(); } };
+/* One that is typed into and hears no arrows. */
+make(hour, "Hour", "spinbutton", 0, 23, 10); hour.contentEditable = true; let digits = ""; hour.onfocus = () => { digits = ""; }; hour.onkeydown = e => { e.preventDefault(); if (/^\d$/.test(e.key)) { digits += e.key; set(hour, +digits); hour.textContent = now(hour); } };
+</script>
