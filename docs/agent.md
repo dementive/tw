@@ -20,9 +20,11 @@ app** has the model and talks to the owner. It is in another repository; tw know
 `tw_agent_v1` and may use `tw_windows_v1` to go somewhere without the keyboard. If the program runs already the key only sends
 summoned; one that runs without a tw-agent, because somebody else started it, is only gone to. When the program goes, tw-agent goes, and with it all it held. `action_agent_stop` (Mod+Shift+A) cuts the agent's input at once.
 
-Firefox starts the add-on's helper (`tw-agent --firefox`, native messaging), which finds tw-agent by a socket in
-`$XDG_RUNTIME_DIR/tw-agent`. tw-agent takes a connection there only from a program whose file is its own (`/proc/PID/exe`, by
-SO_PEERPIDFD) and whose parent is Firefox.
+The add-on does not run while nobody asks for it. tw-agent wakes it with a key that only it listens to (ctrl+alt+F12, through
+`tw_agent_v1` to a window of Firefox). It then has Firefox start its helper (native messaging), which is tw-agent itself and knows
+that by its two arguments, the manifest and the add-on's name: a manifest can give no `--firefox`. The helper finds tw-agent by a
+socket in `$XDG_RUNTIME_DIR/tw-agent`. tw-agent takes a connection there only from a program whose file is its own
+(`/proc/PID/exe`, by SO_PEERPIDFD) and whose parent is Firefox.
 
 tw-agent writes nothing to a disk, a log or its arguments of what it reads: what was on the screen stays in its memory.
 
@@ -37,13 +39,13 @@ order than the questions; for one window they keep it.
 | `job` | `said`: the owner's own words for this job; `new`: true for another job | the rules about where text may go start from these words |
 | `windows` | | `windows`: each `window`, `app`, `title`, `monitor`, `workspace`, `focused`, `seen`, `list` (true if it can be read as a list) |
 | `tabs` | | the tabs of Firefox: `tab`, `window`, `title`, `address`, `mine` (the agent opened it) |
-| `open` | `address`, or `command`; `workspace` | `window`, `tab` and a look at it. Without `new` false an address opens in the agent's own Firefox window |
-| `look` | `window` or `tab`; `show`: `list`, `text`, `picture` or `both`; `part`: [x, y, width, height] in 0 to 1000; `find` | `view` (a number), `lines`, `text`, `picture` |
-| `act` | `view`; `steps`; `show` | `view` (a new one), `done`, `of`, `stopped`, `changed`, `rest`, `took`, `opened` |
-| `arrange` | `window`, `what`, `value` | |
-| `mark` | `window` or `view`, `at`: a number or a box, `clear` | |
-| `pick` | | `window`, and `tab`, `line` if it is in Firefox, `at` |
-| `copied` | | what the agent last copied |
+| `open` | `address` (http or https; `example.org` alone will do), or `command`; `workspace` | `window`, `tab` and a look at it. Without `new` false an address opens in the agent's own Firefox window |
+| `look` | `window` or `tab`; `show`: `list`, `text`, `picture` or `both`; `part`: [x, y, width, height] in 0 to 1000; `find` | `view` (a number), `lines`, `text`, `picture`; of a page also `tab`, `window`, `title`, `address` |
+| `act` | `view`; `steps`; `show` | `view` (a new one), `done`, `of`, `stopped`, `changed`, `rest`, `took`, `opened`, `downloads`, `note`, and what a look has |
+| `arrange` | `window`; `what`: `focus`, `workspace`, `width`, `fullscreen`, `close` or `order`; `value` as in the protocol | |
+| `mark` | `window` or `view`, `at`: the number of a line or a box [x, y, width, height] in 0 to 1000; `clear` takes all away | |
+| `pick` | | `window`, `at` [x, y] in 0 to 1000 of it, and `tab`, `view`, `line` if it is in Firefox |
+| `copied` | | `text`: what the agent last copied |
 | `resume` | | after the owner pressed stop |
 | `yes` | `ask`: the number of an `ask` event, `is` | what waited is done or refused |
 
@@ -57,12 +59,27 @@ order than the questions; for one window they keep it.
 **A step** is an array: `["click", TARGET]`, `["double", T]`, `["right", T]`, `["hover", T]`, `["fill", T, text]` (what was there goes), `["write", T, text]`
 (adds), `["pick", T, option]`, `["tick", T, true]`, `["key", "ctrl+s"]`, `["scroll", T, notches]`, `["drag", T, T]`, `["go", address]`,
 `["back"]`, `["file", T, path]`, `["wait", ms or text]`. A target is the number of a line or `[x, y]` in 0 to 1000 across the picture of that view.
-Numbers belong to an element for as long as it lives and are never given to another; a dead one stops the row.
+Numbers belong to an element for as long as it lives and are never given to another; a dead one stops the row. `["scroll", 5]` is the
+page, five notches down; less than nothing is up. In a terminal `fill` clears the line first with ctrl+e, ctrl+u.
 
-**A line** is `NUMBER KIND "NAME" = VALUE`, with words behind it such as `ticked`, `off`, `required`. What is ticked is said and what is not is
-said too. A password is only ever `filled` or empty.
+A place is as good as its view: once the page was scrolled or the window has another size the step is refused, and it is time to
+look again. A picture that has a menu of Firefox's own in it, or one that sticks out of its window, is of the whole window; places
+in it are found all the same.
 
-**A picture** is `{"width", "height", "fd"}` sent with the line as a file descriptor (SCM_RIGHTS): a PNG in memory. Every picture of a view, whole or
+**What came of a row.** `stopped` is `step N: ` and why; what was done before it stays done. `rest` is `quiet`, `unchanged` (nothing
+happened), `restless` (still changing when the time was up), `gone`, or `dialog`: the page shows an alert, a confirm or a prompt,
+which only a picture shows and only the keys Return and Escape answer. `changed` is a list of lines: `+ ` one that is new, `~ ` one that
+says something else, `- ` one whose element is gone; what only went out of view is not in it. On another page it is one line that says so,
+and `lines` has the new page. `opened` are the windows and tabs that came of it, `downloads` the files. `note` is what else has to be known.
+
+**`lines`** is a list of strings. **A line** is `NUMBER KIND "NAME" = VALUE`, with words behind it such as `ticked`, `off`, `required`. What is ticked is said and what is not is
+said too. A password is only ever `filled` or empty. Lines without a number say what is there: `heading`, `notice` (what an alert says), `text` in a
+dialog, `table` with its first row, `frame` before what is in one, and in brackets what is further down and how to get it.
+A page of up to 80 lines is listed whole. Of a longer one only what is in view is, at most 150 lines: the rest by `find`, which looks
+through all of the page, or by a `part` whose y goes beyond 1000.
+
+**A picture** is `{"width", "height", "fd", "part"}`, sent with the line as a file descriptor (SCM_RIGHTS; `fd` is its place among those of
+the line, always 0): a PNG in memory. `part` is what it really shows, a little more than was asked for so that the shape is right. Every picture of a view, whole or
 a part, has the same shape: its model misplaces what it sees when a second picture has another shape than the first. At most 1,605,632 pixels, sides
 in multiples of 28.
 
