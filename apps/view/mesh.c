@@ -12,6 +12,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "../common/json.h"
 #include "../common/path.h"
 #include "mesh.h"
 
@@ -700,194 +701,6 @@ out:
 
 /* --- glTF ---------------------------------------------------------------------------------------------- */
 
-/* A JSON value, in an arena that goes when the file is done with. */
-enum json_kind { J_NULL, J_BOOL, J_NUMBER, J_STRING, J_ARRAY, J_OBJECT };
-
-struct json {
-	enum json_kind kind;
-	double number;
-	char *string;           /* a string's text, or an object member's key in `key` */
-	char *key;
-	struct json *children;  /* array elements or object members, in a row */
-	size_t count;
-};
-
-struct json_parser {
-	const char *at, *end;
-	int depth;
-	bool failed;
-};
-
-static void json_free(struct json *node) {
-	for (size_t i = 0; i < node->count; i++) {
-		json_free(&node->children[i]);
-	}
-	free(node->children);
-	free(node->string);
-	free(node->key);
-}
-
-static void json_space(struct json_parser *p) {
-	while (p->at < p->end && (*p->at == ' ' || *p->at == '\t' || *p->at == '\n' || *p->at == '\r')) {
-		p->at++;
-	}
-}
-
-static char *json_string(struct json_parser *p) {
-	if (p->at >= p->end || *p->at != '"') {
-		p->failed = true;
-		return NULL;
-	}
-	p->at++;
-	size_t room = 32, used = 0;
-	char *out = malloc(room);
-	while (out != NULL && p->at < p->end && *p->at != '"') {
-		char c = *p->at++;
-		if (c == '\\' && p->at < p->end) {
-			c = *p->at++;
-			c = c == 'n' ? '\n' : c == 't' ? '\t' : c == 'r' ? '\r' : c == 'b' ? '\b' : c == 'f' ? '\f' : c;
-			if (c == 'u') {
-				/* A \uXXXX is kept as the ASCII it is, or a question mark. */
-				unsigned code = 0;
-				for (int k = 0; k < 4 && p->at < p->end; k++) {
-					code = code * 16 + (unsigned)(isdigit((unsigned char)*p->at) ? *p->at - '0' : (tolower((unsigned char)*p->at) - 'a' + 10) & 15);
-					p->at++;
-				}
-				c = code < 128 ? (char)code : '?';
-			}
-		}
-		if (used + 2 > room) {
-			room *= 2;
-			char *grown = realloc(out, room);
-			if (grown == NULL) {
-				free(out);
-				out = NULL;
-				break;
-			}
-			out = grown;
-		}
-		out[used++] = c;
-	}
-	if (out == NULL || p->at >= p->end) {
-		free(out);
-		p->failed = true;
-		return NULL;
-	}
-	p->at++;
-	out[used] = '\0';
-	return out;
-}
-
-static void json_value(struct json_parser *p, struct json *out) {
-	*out = (struct json){0};
-	json_space(p);
-	if (p->at >= p->end || p->depth > 64) {
-		p->failed = true;
-		return;
-	}
-	char c = *p->at;
-	if (c == '{' || c == '[') {
-		out->kind = c == '{' ? J_OBJECT : J_ARRAY;
-		char close = c == '{' ? '}' : ']';
-		p->at++;
-		p->depth++;
-		size_t room = 0;
-		json_space(p);
-		if (p->at < p->end && *p->at == close) {
-			p->at++;
-			p->depth--;
-			return;
-		}
-		while (!p->failed) {
-			if (out->count == room) {
-				room = room == 0 ? 8 : room * 2;
-				struct json *grown = realloc(out->children, room * sizeof(*grown));
-				if (grown == NULL) {
-					p->failed = true;
-					break;
-				}
-				out->children = grown;
-			}
-			struct json *child = &out->children[out->count];
-			*child = (struct json){0};
-			out->count++;
-			json_space(p);
-			if (c == '{') {
-				child->key = json_string(p);
-				json_space(p);
-				if (p->at >= p->end || *p->at != ':') {
-					p->failed = true;
-					break;
-				}
-				p->at++;
-			}
-			struct json value;
-			json_value(p, &value);
-			char *key = child->key;
-			*child = value;
-			child->key = key;
-			json_space(p);
-			if (p->at < p->end && *p->at == ',') {
-				p->at++;
-			} else if (p->at < p->end && *p->at == close) {
-				p->at++;
-				break;
-			} else {
-				p->failed = true;
-			}
-		}
-		p->depth--;
-	} else if (c == '"') {
-		out->kind = J_STRING;
-		out->string = json_string(p);
-	} else if (strncmp(p->at, "true", MIN(4, (size_t)(p->end - p->at))) == 0 && p->end - p->at >= 4) {
-		out->kind = J_BOOL;
-		out->number = 1;
-		p->at += 4;
-	} else if (p->end - p->at >= 5 && strncmp(p->at, "false", 5) == 0) {
-		out->kind = J_BOOL;
-		p->at += 5;
-	} else if (p->end - p->at >= 4 && strncmp(p->at, "null", 4) == 0) {
-		p->at += 4;
-	} else {
-		char buffer[40];
-		size_t n = 0;
-		while (p->at < p->end && n < sizeof(buffer) - 1 && (isdigit((unsigned char)*p->at) || strchr("+-.eE", *p->at) != NULL)) {
-			buffer[n++] = *p->at++;
-		}
-		buffer[n] = '\0';
-		if (n == 0) {
-			p->failed = true;
-			return;
-		}
-		out->kind = J_NUMBER;
-		out->number = strtod(buffer, NULL);
-	}
-}
-
-static const struct json *json_get(const struct json *object, const char *key) {
-	if (object == NULL || object->kind != J_OBJECT) {
-		return NULL;
-	}
-	for (size_t i = 0; i < object->count; i++) {
-		if (object->children[i].key != NULL && strcmp(object->children[i].key, key) == 0) {
-			return &object->children[i];
-		}
-	}
-	return NULL;
-}
-
-static const struct json *json_at(const struct json *array, double index) {
-	if (array == NULL || array->kind != J_ARRAY || !(index >= 0 && index < (double)array->count)) {
-		return NULL;
-	}
-	return &array->children[(size_t)index];
-}
-
-static double json_number(const struct json *node, double fallback) {
-	return node != NULL && node->kind == J_NUMBER ? node->number : fallback;
-}
-
 static int base64_value(char c) {
 	if (c >= 'A' && c <= 'Z') {
 		return c - 'A';
@@ -1069,7 +882,7 @@ static void matrix_multiply(const float a[16], const float b[16], float out[16])
 
 static void node_matrix(const struct json *node, float m[16]) {
 	const struct json *matrix = json_get(node, "matrix");
-	if (matrix != NULL && matrix->kind == J_ARRAY && matrix->count == 16) {
+	if (matrix != NULL && matrix->kind == JSON_ARRAY && matrix->count == 16) {
 		for (int i = 0; i < 16; i++) {
 			m[i] = (float)json_number(&matrix->children[i], i % 5 == 0);
 		}
@@ -1136,7 +949,7 @@ static void gltf_primitive(const struct gltf *g, const struct json *primitive, c
 	uint32_t base = 0;
 	const struct json *material = json_at(json_get(g->root, "materials"), json_number(json_get(primitive, "material"), -1));
 	const struct json *factor = json_get(json_get(material, "pbrMetallicRoughness"), "baseColorFactor");
-	if (factor != NULL && factor->kind == J_ARRAY && factor->count >= 3) {
+	if (factor != NULL && factor->kind == JSON_ARRAY && factor->count >= 3) {
 		base = pack((float)json_number(&factor->children[0], 1), (float)json_number(&factor->children[1], 1),
 			(float)json_number(&factor->children[2], 1));
 	}
@@ -1190,11 +1003,11 @@ static void gltf_node(const struct gltf *g, double index, const float parent[16]
 	matrix_multiply(parent, local, world);
 	const struct json *mesh = json_at(json_get(g->root, "meshes"), json_number(json_get(node, "mesh"), -1));
 	const struct json *primitives = json_get(mesh, "primitives");
-	for (size_t i = 0; primitives != NULL && primitives->kind == J_ARRAY && i < primitives->count; i++) {
+	for (size_t i = 0; primitives != NULL && primitives->kind == JSON_ARRAY && i < primitives->count; i++) {
 		gltf_primitive(g, &primitives->children[i], world);
 	}
 	const struct json *children = json_get(node, "children");
-	for (size_t i = 0; children != NULL && children->kind == J_ARRAY && i < children->count; i++) {
+	for (size_t i = 0; children != NULL && children->kind == JSON_ARRAY && i < children->count; i++) {
 		gltf_node(g, json_number(&children->children[i], -1), world, depth + 1);
 	}
 }
@@ -1235,17 +1048,20 @@ static bool gltf_load(const char *path, struct soup *soup, char *error, size_t e
 			return false;
 		}
 	}
+	/* Some writers fill a chunk up with zeros instead of spaces. */
+	while (json_size > 0 && json_start[json_size - 1] == '\0') {
+		json_size--;
+	}
 	struct json root;
-	struct json_parser parser = {.at = json_start, .end = json_start + json_size};
-	json_value(&parser, &root);
+	bool read = json_parse(json_start, json_size, &root);
 	bool ok = false;
 	struct gltf g = {.root = &root, .soup = soup};
-	if (parser.failed || root.kind != J_OBJECT) {
+	if (!read || root.kind != JSON_OBJECT) {
 		fail(error, error_length, "Not a glTF it can read");
 		goto out;
 	}
 	const struct json *buffers = json_get(&root, "buffers");
-	g.buffer_count = buffers != NULL && buffers->kind == J_ARRAY ? buffers->count : 0;
+	g.buffer_count = buffers != NULL && buffers->kind == JSON_ARRAY ? buffers->count : 0;
 	g.buffers = calloc(g.buffer_count + 1, sizeof(*g.buffers));
 	char *folder = path_parent(path);
 	for (size_t i = 0; g.buffers != NULL && i < g.buffer_count; i++) {
@@ -1259,14 +1075,14 @@ static bool gltf_load(const char *path, struct soup *soup, char *error, size_t e
 	free(folder);
 	/* The default scene's nodes, or the first scene's, or every node without a parent. */
 	const struct json *nodes = json_get(&root, "nodes");
-	size_t node_count = nodes != NULL && nodes->kind == J_ARRAY ? nodes->count : 0;
+	size_t node_count = nodes != NULL && nodes->kind == JSON_ARRAY ? nodes->count : 0;
 	g.shown = calloc(node_count + 1, sizeof(*g.shown));
 	float identity[16];
 	matrix_identity(identity);
 	const struct json *scenes = json_get(&root, "scenes");
 	const struct json *scene = json_at(scenes, json_number(json_get(&root, "scene"), 0));
 	const struct json *roots = json_get(scene, "nodes");
-	if (roots != NULL && roots->kind == J_ARRAY) {
+	if (roots != NULL && roots->kind == JSON_ARRAY) {
 		for (size_t i = 0; i < roots->count; i++) {
 			gltf_node(&g, json_number(&roots->children[i], -1), identity, 0);
 		}
@@ -1274,7 +1090,7 @@ static bool gltf_load(const char *path, struct soup *soup, char *error, size_t e
 		bool *child = calloc(node_count + 1, sizeof(*child));
 		for (size_t i = 0; child != NULL && i < node_count; i++) {
 			const struct json *children = json_get(&nodes->children[i], "children");
-			for (size_t k = 0; children != NULL && children->kind == J_ARRAY && k < children->count; k++) {
+			for (size_t k = 0; children != NULL && children->kind == JSON_ARRAY && k < children->count; k++) {
 				const struct json *named = json_at(nodes, json_number(&children->children[k], -1));
 				if (named != NULL) {
 					child[named - nodes->children] = true;

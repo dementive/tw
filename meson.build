@@ -799,6 +799,7 @@ if apps_draw
 		'apps/view/dxf.c',
 		'apps/view/reader.c',
 		'apps/view/mesh.c',
+		'apps/common/json.c',
 		'apps/view/raster.c',
 		'apps/view/decode.c',
 		'apps/view/exif.c',
@@ -1001,6 +1002,7 @@ test('view-parts', executable(
 	'apps/view/decode.c',
 	'apps/view/exif.c',
 	'apps/view/mesh.c',
+	'apps/common/json.c',
 	'apps/view/raster.c',
 	'apps/view/dxf.c',
 	'apps/view/markdown.c',
@@ -1097,7 +1099,8 @@ test('light', executable(
 if get_option('fuzz')
 	fuzzed = {
 		'exif': ['apps/view/exif.c'],
-		'mesh': ['apps/view/mesh.c', 'apps/common/path.c'],
+		'json': ['apps/common/json.c'],
+		'mesh': ['apps/view/mesh.c', 'apps/common/json.c', 'apps/common/path.c'],
 		'dxf': ['apps/view/dxf.c', 'apps/common/path.c'],
 		'markdown': ['apps/view/markdown.c', 'apps/view/mdlive.c', 'apps/view/highlight.c'],
 		'bus': ['apps/common/bus.c'],
