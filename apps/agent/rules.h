@@ -1,0 +1,84 @@
+/*
+ * Where text may go: what the owner said, what was read where, and from that
+ * whether an address may be opened, a text written into a site, a command run, a
+ * file handed over or a button pressed. Pure: no Wayland, no Firefox, no clock.
+ * tests/rules_test.c has the ordinary jobs that must pass and the attacks that
+ * must not; docs/agent.md says what the rules do not stop. The tables of sites
+ * and words are in config.h.
+ *
+ * A "site" is what one owner of web pages has: example.org for all its hosts, but
+ * the whole host where strangers or different services share a domain
+ * (someone.github.io, mail.google.com), and docs.google.com/forms, where anybody
+ * can put up a form.
+ */
+#ifndef TW_AGENT_RULES_H
+#define TW_AGENT_RULES_H
+
+#include <stdbool.h>
+#include <stddef.h>
+
+struct rules;
+
+/* How private what was read is. */
+enum privacy {
+	OPEN,    /* anybody can read it there: it may go anywhere */
+	UNSURE,  /* a site that may know who the owner is: held back only in longer pieces */
+	PRIVATE, /* mail, a page behind a login, the owner's other windows */
+};
+
+enum verdict {
+	PASS,
+	REFUSE, /* `why` is for the model */
+	ASK,    /* `why` is the question for the owner */
+};
+
+struct rules *rules_new(void);
+void rules_free(struct rules *rules);
+
+/* The owner's own words. `fresh`: they begin another job, else they are added. What
+ * was read stays known: the model may still remember it. */
+void rules_said(struct rules *rules, const char *words, bool fresh);
+/* What the model was given to read, and where it stood: an address, or
+ * "window:APP" for another program. */
+void rules_read(struct rules *rules, const char *where, enum privacy privacy, const char *text);
+/* An address that is a link on a page that was seen. */
+void rules_link(struct rules *rules, const char *address);
+/* The job is about this address: the tab the owner pointed at, or the first one
+ * looked at. Only the first of a job counts. */
+void rules_began(struct rules *rules, const char *address);
+
+/* How private a page is: `account` when it shows that somebody is logged in,
+ * `stranger` when it offers to log in, `cookies` when the site keeps some that
+ * could be a login. */
+enum privacy rules_privacy(const char *address, bool account, bool stranger, bool cookies);
+
+/* An address the model made up. A link that was seen passes. */
+enum verdict rules_go(struct rules *rules, const char *address, char *why, size_t size);
+/* Text for a field or an editor of the page at `where`; `password`: into a field
+ * for one. */
+enum verdict rules_write(struct rules *rules, const char *where, bool password, const char *text,
+	char *why, size_t size);
+/* A command, or text typed into a terminal. */
+enum verdict rules_command(struct rules *rules, const char *command, char *why, size_t size);
+/* A file handed to the page at `where`. */
+enum verdict rules_file(struct rules *rules, const char *where, const char *path, char *why, size_t size);
+
+/* What a page says about a button, or about what the key Return would press.
+ * Any of them may be NULL. */
+struct press {
+	const char *where;     /* the page's address */
+	const char *name;      /* what the button is called */
+	const char *near;      /* the words of the dialog or form it is in */
+	const char *to;        /* who a message in the form is for, one a line */
+	bool wrote_to;         /* the agent wrote that itself */
+	bool text;             /* there is a message in the form */
+	bool password;         /* there is a field for a new password, filled */
+};
+/* PASS, or ASK for the last step before paying, sending, deleting for good and
+ * changing who may log in, when the owner's words did not say it. */
+enum verdict rules_press(struct rules *rules, const struct press *press, char *why, size_t size);
+
+/* The site of an address, as above, or "" for none; for messages and tests. */
+void rules_site(const char *address, char *out, size_t size);
+
+#endif
