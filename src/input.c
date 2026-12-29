@@ -459,7 +459,9 @@ static void handle_key(struct wl_listener *listener, void *data) {
 			handled = true;
 		} else {
 			/* libinput keycode -> xkbcommon keycode */
-			handled = run_bindings(keyboard, event->keycode + 8, repeat);
+			handled = run_bindings(keyboard, event->keycode + 8, repeat) ||
+				(!keyboard->server->locked && agent_user_key(keyboard->server,
+					keyboard->wlr_keyboard, event->keycode));
 		}
 		/* One entry per physical press, not one per repeat: its release
 		 * removes it, and a held binding must not fill the slots. */
@@ -538,6 +540,49 @@ static struct xkb_keymap *keymap_compile(void) {
 	return NULL;
 }
 
+/* All keyboards share one keymap. The seat sends the keymap to every client
+ * whenever the keyboard in use has a different one, and a laptop has several
+ * keyboards: the hotkeys and the power button are keyboards too. Compiled with
+ * the first: a tw without a keyboard (headless) has no use for one. */
+struct xkb_keymap *keymap_default(struct tw_server *server) {
+	if (server->keymap == NULL) {
+		server->keymap = keymap_compile();
+	}
+	return server->keymap;
+}
+
+static bool is_modifier(struct xkb_keymap *keymap, uint32_t keycode) {
+	const xkb_keysym_t *syms;
+	return keymap != NULL &&
+		xkb_keymap_key_get_syms_by_level(keymap, keycode + 8, 0, 0, &syms) == 1 &&
+		((syms[0] >= XKB_KEY_Shift_L && syms[0] <= XKB_KEY_Hyper_R) ||
+		(syms[0] >= XKB_KEY_ISO_Lock && syms[0] <= XKB_KEY_ISO_Level5_Lock));
+}
+
+size_t keyboard_held(struct tw_server *server, uint32_t keys[], size_t most, bool *typing) {
+	struct wlr_keyboard *wlr_keyboard = wlr_seat_get_keyboard(server->seat);
+	struct wl_listener *listener = wlr_keyboard != NULL ?
+		wl_signal_get(&wlr_keyboard->events.key, handle_key) : NULL;
+	size_t count = 0;
+	if (listener == NULL) {
+		return 0;
+	}
+	struct tw_keyboard *keyboard = wl_container_of(listener, keyboard, key);
+	for (size_t i = 0; i < wlr_keyboard->num_keycodes; i++) {
+		uint32_t keycode = wlr_keyboard->keycodes[i];
+		if (consumed_contains(keyboard, keycode)) {
+			continue;
+		}
+		if (count < most) {
+			keys[count++] = keycode;
+		}
+		if (typing != NULL && !is_modifier(wlr_keyboard->keymap, keycode)) {
+			*typing = true;
+		}
+	}
+	return count;
+}
+
 /*
  * `is_virtual` keyboards come from the virtual-keyboard protocol (wtype, the
  * tests): their client supplies the keymap, so ours must not replace it.
@@ -553,15 +598,7 @@ static void new_keyboard(struct tw_server *server, struct wlr_keyboard *wlr_keyb
 	keyboard->wlr_keyboard = wlr_keyboard;
 
 	if (!is_virtual) {
-		/* All of them share one keymap. The seat sends the keymap to every
-		 * client whenever the keyboard in use has a different one, and a
-		 * laptop has several keyboards: the hotkeys and the power button
-		 * are keyboards too. Compiled with the first: a tw without a
-		 * keyboard (headless) has no use for one. */
-		if (server->keymap == NULL) {
-			server->keymap = keymap_compile();
-		}
-		if (server->keymap != NULL) {
+		if (keymap_default(server) != NULL) {
 			wlr_keyboard_set_keymap(wlr_keyboard, server->keymap);
 		}
 		wlr_keyboard_set_repeat_info(wlr_keyboard, repeat_rate, repeat_delay);
@@ -736,11 +773,13 @@ static struct wlr_surface *overview_layer_focus(struct wlr_surface *surface) {
 static void pointer_enter(struct tw_server *server, uint32_t time_msec,
 		struct wlr_surface *surface, double sx, double sy) {
 	/* While a window is moved with the mouse the pointer is over nothing,
-	 * and keeps the grabbing hand (move_begin()). A lock takes it back. */
-	if (server->moving && !server->locked) {
+	 * and keeps the grabbing hand (move_begin()); so while the agent has asked
+	 * the user to point at something. A lock takes it back. */
+	if ((server->moving || agent_picking(server)) && !server->locked) {
 		return;
 	}
 	struct wlr_seat *seat = server->seat;
+	agent_pointer_yield(server, surface);
 	if (seat->drag != NULL) {
 		wlr_scene_node_set_position(&server->drag_icon_tree->node,
 			(int)server->cursor->x, (int)server->cursor->y);
@@ -821,7 +860,7 @@ static void focus_follow(struct tw_server *server, struct tw_window *under,
 		 * focused by pointer_update(). */
 		return;
 	}
-	if (!focus_follows_mouse || server->locked || server->moving ||
+	if (!focus_follows_mouse || server->locked || server->moving || agent_picking(server) ||
 			seat->pointer_state.button_count > 0 ||
 			seat->pointer_state.grab != seat->pointer_state.default_grab) {
 		return;
@@ -1402,8 +1441,15 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
 		}
 		return;
 	}
+	if (event->state == WL_POINTER_BUTTON_STATE_PRESSED && agent_picks(server, event->button)) {
+		server->buttons_taken |= button_bit(event->button);
+		return;
+	}
 	if (button_take(server, event)) {
 		return;
+	}
+	if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
+		agent_user_button(server);
 	}
 	if (server->overview_open && !server->locked) {
 		struct wlr_seat *seat = server->seat;
@@ -1652,7 +1698,8 @@ static void handle_request_set_cursor(struct wl_listener *listener, void *data) 
 	struct tw_server *server = wl_container_of(listener, server, request_set_cursor);
 	struct wlr_seat_pointer_request_set_cursor_event *event = data;
 	/* Any client may ask; only the one under the pointer gets its way. */
-	if (server->seat->pointer_state.focused_client == event->seat_client) {
+	if (server->seat->pointer_state.focused_client == event->seat_client &&
+			!agent_cursor(server, event->serial)) {
 		cursor_set_surface(server, event->surface, event->hotspot_x, event->hotspot_y);
 	}
 }
@@ -1670,6 +1717,9 @@ static void handle_pointer_focus_change(struct wl_listener *listener, void *data
 static void handle_request_set_selection(struct wl_listener *listener, void *data) {
 	struct tw_server *server = wl_container_of(listener, server, request_set_selection);
 	struct wlr_seat_request_set_selection_event *event = data;
+	if (agent_set_selection(server, event->source, event->serial)) {
+		return;
+	}
 	if (event->source == NULL) {
 		clipboard_cleared(server);
 	}
@@ -1685,7 +1735,7 @@ static void handle_request_set_selection(struct wl_listener *listener, void *dat
 static void handle_request_start_drag(struct wl_listener *listener, void *data) {
 	struct tw_server *server = wl_container_of(listener, server, request_start_drag);
 	struct wlr_seat_request_start_drag_event *event = data;
-	if (!server->locked &&
+	if (!server->locked && !agent_drag_refused(server, event->serial) &&
 			wlr_seat_validate_pointer_grab_serial(server->seat, event->origin, event->serial)) {
 		wlr_seat_start_pointer_drag(server->seat, event->drag, event->serial);
 		return;
@@ -1727,6 +1777,9 @@ static void handle_request_set_primary_selection(struct wl_listener *listener, v
 	struct tw_server *server =
 		wl_container_of(listener, server, request_set_primary_selection);
 	struct wlr_seat_request_set_primary_selection_event *event = data;
+	if (agent_set_primary_selection(server, event->source, event->serial)) {
+		return;
+	}
 	wlr_seat_set_primary_selection(server->seat, event->source, event->serial);
 }
 
@@ -1736,7 +1789,8 @@ static void handle_request_set_shape(struct wl_listener *listener, void *data) {
 	struct tw_server *server = wl_container_of(listener, server, request_set_shape);
 	struct wlr_cursor_shape_manager_v1_request_set_shape_event *event = data;
 	if (event->device_type == WLR_CURSOR_SHAPE_MANAGER_V1_DEVICE_TYPE_POINTER &&
-			server->seat->pointer_state.focused_client == event->seat_client) {
+			server->seat->pointer_state.focused_client == event->seat_client &&
+			!agent_cursor(server, event->serial)) {
 		cursor_set_name(server, wlr_cursor_shape_v1_name(event->shape));
 	}
 }
@@ -1803,7 +1857,8 @@ void input_init(struct tw_server *server) {
 	server->drag_destroy.notify = handle_drag_destroy;
 	wl_list_init(&server->drag_destroy.link);
 
-	wlr_primary_selection_v1_device_manager_create(server->display);
+	server->primary_selection_manager =
+		wlr_primary_selection_v1_device_manager_create(server->display);
 	server->request_set_primary_selection.notify = handle_request_set_primary_selection;
 	wl_signal_add(&server->seat->events.request_set_primary_selection,
 		&server->request_set_primary_selection);

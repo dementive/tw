@@ -39,7 +39,7 @@ struct tw_popup {
 	struct wl_listener tree_destroy; /* linked while tree != NULL */
 };
 
-static struct tw_window *window_from_toplevel(struct wlr_xdg_toplevel *toplevel) {
+struct tw_window *window_from_toplevel(struct wlr_xdg_toplevel *toplevel) {
 	struct wlr_scene_tree *tree = toplevel->base->data;
 	return tree != NULL ? tree->node.data : NULL;
 }
@@ -230,6 +230,7 @@ static void window_draw(struct tw_window *window) {
 		(window->seen || window->drifting) && visible);
 	wlr_scene_node_set_enabled(&window->popup_tree->node,
 		window->seen && !window->drifting && !window->overviewed);
+	agent_window_drawn(window);
 }
 
 void window_apply_fullscreen(struct tw_window *window) {
@@ -300,6 +301,7 @@ static void window_update_clip(struct tw_window *window) {
 	if (clip.width < 0) {
 		wlr_scene_node_set_enabled(&window->surface_tree->node, true);
 		wlr_scene_subsurface_tree_set_clip(&window->surface_tree->node, NULL);
+		agent_window_drawn(window);
 		return;
 	}
 	/* An empty clip would mean "do not clip": a window cut off entirely is
@@ -311,6 +313,7 @@ static void window_update_clip(struct tw_window *window) {
 		wlr_scene_subsurface_tree_set_clip(&window->surface_tree->node, &clip);
 	}
 	wlr_scene_node_set_enabled(&window->surface_tree->node, visible);
+	agent_window_drawn(window);
 }
 
 /* Records the window's size. With `configure` the client is also asked for
@@ -646,6 +649,7 @@ void window_place(struct tw_window *window, const struct wlr_box *box, bool conf
 	window->cut_left = left;
 	window->cut_right = right;
 	window_update_clip(window);
+	agent_window_drawn(window);
 }
 
 /*
@@ -695,6 +699,16 @@ struct wlr_box window_floating_box(const struct tw_window *window, const struct 
 	int top = area->y + gap, bottom = area->y + area->height - gap - height;
 	int x = area->x + (area->width - width) / 2;
 	int y = area->y + (area->height - height) / 2;
+	const struct tw_window *over = window->opening.agents && window->pin == TW_PIN_NONE ?
+		window_by_id(window->server, window->opening.beside) : NULL;
+	if (over != NULL && over->workspace == window->workspace) {
+		/* One the agent opened, until the user goes to it: over the window it
+		 * works in and not over what the user looks at. */
+		x = (int)over->to.x + (over->width - width) / 2;
+		y = (int)over->to.y + (over->height - height) / 2;
+		x = x + width > area->x + area->width ? area->x + area->width - width : x;
+		y = y + height > area->y + area->height ? area->y + area->height - height : y;
+	}
 	switch (window->pin) {
 	case TW_PIN_NONE:
 		break;
@@ -727,8 +741,8 @@ void window_place_floating(struct tw_window *window, const struct wlr_box *area)
 
 /* Tells the window whether it is `wanted` awake or may stop drawing. */
 static void window_suspend(struct tw_window *window, bool wanted) {
-	/* Being recorded, it is seen even off screen. */
-	wanted = wanted || window->captures > 0;
+	/* Being recorded, or worked in by the agent, it is seen even off screen. */
+	wanted = wanted || window->captures > 0 || agent_window_wanted(window);
 	if (window->suspended != wanted) {
 		return;
 	}
@@ -886,7 +900,8 @@ static bool wants_float(struct wlr_xdg_toplevel *toplevel) {
  * that scene as for an output. Nothing of it exists until a recorder asks.
  */
 struct tw_capture {
-	struct tw_window *window;
+	struct tw_server *server;
+	struct tw_window *window; /* NULL: of an output */
 	struct wl_listener destroy;
 };
 
@@ -951,8 +966,14 @@ static void handle_capture_request(struct wl_listener *listener, void *data) {
 static void handle_capture_destroy(struct wl_listener *listener, void *data) {
 	struct tw_capture *capture = wl_container_of(listener, capture, destroy);
 	struct tw_window *window = capture->window;
+	struct tw_server *server = capture->server;
 	wl_list_remove(&capture->destroy.link);
 	free(capture);
+	if (window == NULL) {
+		server->recordings--;
+		agent_screens_taken(server);
+		return;
+	}
 	/* Off screen, it may be suspended again; not while it is unmapping. */
 	if (--window->captures == 0 && window->mapped) {
 		strip_arrange(window->server);
@@ -963,22 +984,24 @@ static void handle_capture_destroy(struct wl_listener *listener, void *data) {
 static void handle_capture_session(struct wl_listener *listener, void *data) {
 	struct tw_server *server = wl_container_of(listener, server, new_capture_session);
 	struct wlr_ext_image_copy_capture_session_v1 *session = data;
+	struct tw_capture *capture = calloc(1, sizeof(*capture));
+	if (capture == NULL) {
+		return; /* recorded all the same, only maybe suspended */
+	}
 	struct tw_window *window;
 	wl_list_for_each(window, &server->captured, capture_link) {
-		if (window->capture_source != session->source) {
-			continue;
+		if (window->capture_source == session->source) {
+			capture->window = window;
 		}
-		struct tw_capture *capture = calloc(1, sizeof(*capture));
-		if (capture == NULL) {
-			return; /* recorded all the same, only maybe suspended */
-		}
-		capture->window = window;
-		capture->destroy.notify = handle_capture_destroy;
-		wl_signal_add(&session->events.destroy, &capture->destroy);
-		if (window->captures++ == 0) {
-			strip_arrange(server);
-		}
-		return;
+	}
+	capture->server = server;
+	capture->destroy.notify = handle_capture_destroy;
+	wl_signal_add(&session->events.destroy, &capture->destroy);
+	if (capture->window == NULL) {
+		server->recordings++;
+		agent_screens_taken(server);
+	} else if (capture->window->captures++ == 0) {
+		strip_arrange(server);
 	}
 }
 
@@ -1028,6 +1051,7 @@ static void window_unmap(struct tw_window *window) {
 	struct tw_server *server = window->server;
 	window->mapped = false;
 	window->urgent = 0;
+	agent_window_gone(window);
 	window_uncard(window);
 	window->seen = false;
 	window_hide(window);
@@ -1068,6 +1092,8 @@ static void handle_map(struct wl_listener *listener, void *data) {
 		window->handle->data = window;
 	}
 
+	agent_window_mapped(window);
+
 	const char *app_id = window->xdg_toplevel->app_id;
 	wlr_log(WLR_DEBUG, "map %s %dx%d workspace=%zu decorations=%s%s%s",
 		app_id != NULL ? app_id : "(no app_id)", window->width, window->height,
@@ -1104,13 +1130,14 @@ static void initial_commit(struct tw_window *window) {
 
 	window->rule = rule_find(toplevel);
 	window->floating = wants_float(toplevel) || (window->rule != NULL && window->rule->floating);
+	agent_window_new(window);
 	bool fullscreen = toplevel->requested.fullscreen &&
 		(!window->floating || toplevel->parent == NULL);
 	bool tiled = !window->floating || fullscreen;
 	/* With no output showing the workspace, it picks its own size for now. */
 	int width = 0, height = 0;
 	if (tiled) {
-		strip_initial_size(window->server, fullscreen, &width, &height, window->rule);
+		strip_initial_size(window, fullscreen, &width, &height);
 	}
 	struct wlr_xdg_toplevel_configure configure = {
 		/* tw has no maximized or minimized state and no window menu: told
@@ -1141,8 +1168,11 @@ static void initial_commit(struct tw_window *window) {
 static void handle_set_parent(struct wl_listener *listener, void *data) {
 	struct tw_window *window = wl_container_of(listener, window, set_parent);
 	if (window->xdg_toplevel->parent != NULL && window->xdg_toplevel->base->initialized &&
-			!window->mapped && !window->floating) {
-		window_set_floating(window, true);
+			!window->mapped) {
+		if (!window->floating) {
+			window_set_floating(window, true);
+		}
+		agent_window_new(window);
 	}
 }
 
@@ -1287,9 +1317,13 @@ static void handle_new_toplevel(struct wl_listener *listener, void *data) {
  * against the surface it names: noted now, since that surface may be gone by
  * the time the token is used (a launcher's box, the last notification).
  */
+static char agents_token; /* what the data of one that came of the agent points at */
+
 static void handle_new_token(struct wl_listener *listener, void *data) {
+	struct tw_server *server = wl_container_of(listener, server, new_token);
 	struct wlr_xdg_activation_token_v1 *token = data;
-	token->data = token->seat != NULL && token->surface != NULL ? token : NULL;
+	token->data = agent_token(server, token) ? (void *)&agents_token :
+		token->seat != NULL && token->surface != NULL ? (void *)token : NULL;
 }
 
 /*
@@ -1311,6 +1345,14 @@ static void handle_request_activate(struct wl_listener *listener, void *data) {
 	bool allowed = event->token->data != NULL && !server->locked;
 	struct wlr_xdg_toplevel *toplevel = wlr_xdg_toplevel_try_from_wlr_surface(event->surface);
 	struct tw_window *window = toplevel != NULL ? window_from_toplevel(toplevel) : NULL;
+	if (window != NULL) {
+		agent_token_used(window, event->token);
+	}
+	/* Something the agent did: it takes no focus, and there is nothing the
+	 * user has to look at. */
+	if (event->token->data == &agents_token || (window != NULL && window->opening.agents)) {
+		return;
+	}
 	/* A window that is not mapped yet takes the focus when it maps anyway. */
 	if (window == NULL || !window->mapped) {
 		return;
@@ -1416,12 +1458,13 @@ static void windows_list(struct wl_client *client, struct wl_resource *resource)
 	tw_windows_v1_send_done(resource);
 }
 
-/* Only the client that has the keyboard may send the user somewhere, and not
- * while the session is locked: the same proof of a user's hand that
+/* Only the client that has the keyboard may send the user somewhere, and the
+ * agent, and not while the session is locked: the same proof of a user's hand that
  * handle_request_activate() asks for, without a token. */
 static bool windows_may_go(struct tw_server *server, struct wl_client *client) {
-	struct wlr_surface *focus = server->seat->keyboard_state.focused_surface;
-	return !server->locked && focus != NULL && wl_resource_get_client(focus->resource) == client;
+	const struct wlr_surface *focus = server->seat->keyboard_state.focused_surface;
+	return !server->locked && (agent_may_go(server, client) ||
+		(focus != NULL && wl_resource_get_client(focus->resource) == client));
 }
 
 struct window_find {
@@ -1542,7 +1585,7 @@ static void handle_new_decoration(struct wl_listener *listener, void *data) {
 
 /* --- Popups ----------------------------------------------------------------- */
 
-static struct tw_window *popup_window(struct wlr_xdg_popup *popup) {
+struct tw_window *popup_window(struct wlr_xdg_popup *popup) {
 	struct wlr_surface *parent = popup->parent;
 	while (parent != NULL) {
 		struct wlr_xdg_surface *xdg_surface = wlr_xdg_surface_try_from_wlr_surface(parent);
@@ -1570,7 +1613,9 @@ static void popup_unconstrain(struct tw_popup *popup) {
 	struct wlr_xdg_popup *xdg_popup = popup->xdg_popup;
 	struct tw_window *window = popup_window(xdg_popup);
 	struct wlr_box area, full;
-	if (window != NULL) {
+	if (window != NULL && agent_popup_box(window, xdg_popup, &area)) {
+		wlr_xdg_popup_unconstrain_from_box(xdg_popup, &area);
+	} else if (window != NULL) {
 		/* Every window of a shown workspace is placed, drawn or not: a menu
 		 * opened while the window is off screen, or the screen is off, is
 		 * kept on the output all the same. */

@@ -163,6 +163,21 @@ static const float overview_backdrop_color[4] = {0.0f, 0.0f, 0.0f, 0.55f};
 static const float overview_outline_color[4] = {0.5f, 0.75f, 1.0f, 1.0f};
 static const int overview_outline_width = 2;
 static const float overview_dim_color[4] = {0.0f, 0.0f, 0.0f, 0.45f};
+
+/* --- The agent --------------------------------------------------------------- */
+
+/*
+ * The one program that may work in the windows, through a tw-agent that tw
+ * starts with it (docs/agent.md): its app_id, and the command. Nothing happens
+ * if it, or tw-agent, is not installed.
+ */
+static const struct tw_raise agent_program = {.app_id = "ai-desktop", .command = "ai-desktop"};
+
+/* The outline around a window it works in, and its pointer there; and the
+ * marks it puts around what it is talking about. */
+static const float agent_outline_color[4] = {1.0f, 0.6f, 0.2f, 1.0f};
+static const float agent_mark_color[4] = {1.0f, 0.35f, 0.55f, 1.0f};
+static const int agent_outline_width = 2;
 /* How far a press must move to carry a window instead of clicking it. */
 static const int overview_drag_threshold = 8;
 
@@ -575,6 +590,11 @@ static const struct tw_binding bindings[] = {
 	/* The browser: its window wherever it is (the next one when the focused
 	 * window is one too), else started. */
 	{MOD,           XKB_KEY_b,          action_raise_or_spawn,              RAISE("firefox", "firefox")},
+
+	/* The agent (agent_program): begins to talk to it, about the window with
+	 * the focus; and cuts it off at once, whatever it is doing. */
+	{MOD,           XKB_KEY_a,          action_agent,                       {0}},
+	{MOD | SHIFT,   XKB_KEY_a,          action_agent_stop,                  {0}},
 
 	/* Screen: lock, power off until the next input, screenshots; with Mod, a
 	 * recording, begun and ended. */

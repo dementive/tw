@@ -177,9 +177,7 @@ bool textures_carry(struct tw_server *server, struct wlr_renderer *renderer) {
 /* A program starting now sees color-management-v1 only while there is a use
  * for it: without the renderer that understands them, colours a program names
  * would be shown as if it had not. */
-static bool global_shown(const struct wl_client *client, const struct wl_global *global,
-		void *data) {
-	const struct tw_server *server = data;
+bool hdr_shows(const struct tw_server *server, const struct wl_global *global) {
 	return server->hdr || server->color_manager == NULL ||
 		global != server->color_manager->global;
 }
@@ -355,7 +353,6 @@ void action_hdr(struct tw_server *server, const union tw_arg *arg) {
 
 void hdr_init(struct tw_server *server) {
 	wlr_color_pq_reference = hdr_sdr_white;
-	wl_display_set_global_filter(server->display, global_shown, server);
 }
 
 void hdr_finish(struct tw_server *server) {

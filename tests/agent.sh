@@ -1,0 +1,465 @@
+#!/bin/sh
+# The agent (docs/agent.md): it works in one window of a program while the
+# user is in another, or somewhere else. tests/agent.c stands in for tw-agent
+# and tests/program.c is the program.
+set -eu
+. "$(dirname "$0")/lib.sh"
+keys_bin=$3
+capture_bin=$4
+clip_bin=$5
+agent_bin=$(cd "$(dirname "$6")" && pwd)/$(basename "$6")
+program_bin=$(cd "$(dirname "$7")" && pwd)/$(basename "$7")
+
+orders=$run_dir/orders
+mkfifo "$orders"
+: >"$run_dir/agent.log"
+fake_program tw-agent "exec '$agent_bin' '$orders' >>'$run_dir/agent.log' 2>&1"
+# The program the agent is for: it goes when it is told to.
+fake_program ai-desktop "echo \"app \$TW_AGENT\" >'$run_dir/app.log'; read -r end <'$run_dir/app.end'"
+mkfifo "$run_dir/app.end"
+
+# program <name> [mode]: as start_client, for the program of two windows.
+program() {
+	name=$1
+	shift
+	: >"$run_dir/$name.log"
+	XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY="$wayland_display" \
+		"$program_bin" "$@" >"$run_dir/$name.log" 2>&1 &
+	last_client_pid=$!
+	client_pids="$client_pids $last_client_pid"
+}
+
+# ask <order>: tells the agent; answered <line>: what it said since then.
+asked=0
+ask() {
+	asked=$(lines agent)
+	echo "$*" >"$orders"
+}
+answered() { # <line> <what>
+	wait_until "$2 ($1)" answer_is "$1"
+}
+answer_is() { since agent "$asked" | grep -Eqx "$1"; }
+# do_it <order>: asks, and it is done.
+do_it() {
+	ask "$@"
+	answered "done $1 ok" "$*"
+}
+# said <name> <line> <what>: the program said so since `mark` was set.
+mark() { point=$(lines "$1"); }
+said() { wait_until "$3 ($2)" said_is "$1" "$2"; }
+said_is() { since "$1" "$point" | grep -Eqx "$2"; }
+# not_said <name> <pattern> <what>: it did not, by the time it answers.
+not_said() {
+	ask sync
+	answered synced "tw to have read all"
+	sleep 0.1
+	! said_is "$1" "$2" || fail "$3"
+}
+summon() {
+	press super+a
+	wait_until "the agent" answer_is 'summoned [0-9]+'
+}
+
+start_tw -d -a 0
+
+# --- Who may use it --------------------------------------------------------------
+
+look() {
+	XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 "$agent_bin" look
+}
+[ "$(look)" = "not shown" ] || fail "the global is there with no agent"
+program two
+two_pid=$last_client_pid
+said_mapped() { grep -qx 'b mapped' "$run_dir/two.log"; }
+wait_until "the two windows" said_mapped
+wait_settled
+expect_line two 'b keyboard enter 0' "the second window to have the focus"
+summon
+answered 'summoned 2' "the key to say which window had the focus"
+[ "$(look)" = "not shown" ] || fail "another program sees the global of the agent"
+grep -qx 'app [0-9]*' "$run_dir/app.log" || fail "the program was given no number"
+ask sync
+press super+a
+answered 'summoned 2' "the key pressed again"
+
+# --- Beside the user -------------------------------------------------------------------
+
+ask hold 1
+answered 'size 1 640x720 120' "the size of the window"
+answered 'menus 1 0 0,0 640x720' "that no menu is open"
+
+# A click in the one window, with the keyboard and the pointer in the other.
+pointer_to 900 300
+said_pointer() { last_line_matches two 'b pointer' enter; }
+wait_until "the pointer in the user's window" said_pointer
+mark two
+do_it click 1 300 200 272 1 0
+said two 'a press 272 300,200' "the agent's click"
+said two 'a release 272' "its end"
+said two 'b pointer enter' "the user's pointer to be back"
+not_said two '. keyboard .*' "a click moved the keyboard"
+[ "$(since two "$point" | grep -c pointer)" = 4 ] || fail "the pointer: $(since two "$point")"
+
+# Text: the keyboard is lent and comes back.
+mark two
+do_it text 1 'Hello, World {x}'
+said two 'a text Hello, World \{x\}' "what the agent typed"
+said two 'b keyboard enter 0' "the user's keyboard to be back"
+[ "$(since two "$point" | grep keyboard | tr '\n' ';')" = \
+	"b keyboard leave;a keyboard enter 0;a keyboard leave;b keyboard enter 0;" ] ||
+	fail "the keyboard: $(since two "$point")"
+press y
+said two 'b text y' "the user's own key in their window"
+
+# Letters no keyboard here has, a new line and a tab between them.
+mark two
+do_it text 1 'žluťoučký\n漢字 → 😀\tend'
+said two 'a text žluťoučký' "letters the keyboard lacks"
+said two 'a key Return' "a new line"
+said two 'a text 漢字 → 😀' "letters of other alphabets"
+said two 'a key Tab' "a tab"
+said two 'a text end' "what follows"
+mark two
+long=$(printf 'abcdefghij%.0s' $(seq 60))
+do_it text 1 "$long"
+said_long() { [ "$(since two "$point" | sed -n 's/^a text //p' | tr -d '\n')" = "$long" ]; }
+wait_until "a long text, whole" said_long
+
+# Keys, and modifiers.
+mark two
+do_it key 1 Page_Down 0
+said two 'a key Next' "a key"
+do_it key 1 z 3
+said two 'a key ctrl\+shift\+Z' "a key with modifiers"
+said two 'a mods 0' "the modifiers let go"
+do_it key 1 eacute 0
+said two 'a text é' "a key the keyboard lacks"
+ask key 1 Hyper_L 0
+answered 'done key (ok|failed)' "a key that may be nowhere"
+mark two
+do_it click 1 20 30 272 2 2
+said two 'a press 272 20,30 ctrl\+' "a click with Ctrl"
+[ "$(since two "$point" | grep -c 'a press')" = 2 ] || fail "a double click was not two"
+said two 'b mods 0' "the user's modifiers back"
+
+# The wheel, and a drag.
+mark two
+do_it scroll 1 50 60 0 3 0
+said two 'a wheel 0 45' "the wheel"
+do_it scroll 1 50 60 -1 0 0
+said two 'a wheel 1 -15' "the wheel to the left"
+do_it drag 1 10 20 200 20 272 0
+said two 'a press 272 10,20' "a drag's begin"
+said two 'a release 272' "a drag's end"
+
+# A point beside the window.
+ask click 1 700 100 272 1 0
+answered 'done click nothing_there' "a click beside the window"
+
+# What the user holds is told as it comes back, and their key goes first.
+mark two
+press during:g:h:50:300 &
+holding=$!
+said two 'b text g.*' "the user's key held down"
+do_it text 1 'w'
+wait "$holding"
+[ "$(since two "$point" | grep ' text ' | tr -d '\n')" = 'b text gha text w' ] ||
+	fail "the agent did not wait for the user's key: $(since two "$point")"
+
+# --- Menus -----------------------------------------------------------------------------------
+
+mark two
+do_it click 1 500 700 273 1 0
+said two 'menu open' "the agent's menu"
+answered 'menus 1 1 0,0 640x720' "how many menus are open, and that it is inside the window"
+said two 'menu at 440,620' "the menu kept inside the window"
+# The user's seat is not taken: they go on typing, and it closes.
+do_it click 1 450 640 272 1 0
+said two 'm press 272 10,20' "a click in the menu"
+mark two
+press k
+said two 'menu done' "the menu to close as the user types"
+said two 'b text k' "the user's key where they typed it"
+answered 'menus 1 0 0,0 640x720' "that the menu has gone"
+# By a click beside it, which arrives, and by Escape, which does not.
+do_it click 1 100 300 273 1 0
+answered 'menus 1 1 .*' "the menu again"
+mark two
+do_it click 1 400 200 272 1 0
+said two 'menu done' "the menu to close"
+said two 'a press 272 400,200' "the click that closed it"
+answered 'menus 1 0 .*' "that it has gone"
+do_it click 1 100 300 273 1 0
+answered 'menus 1 1 .*' "the menu a third time"
+mark two
+do_it key 1 Escape 0
+said two 'menu done' "Escape to close the menu"
+not_said two 'a key Escape' "Escape went on to the window"
+# One of the user's own holds the seat as ever.
+mark two
+press click:273
+said two 'menu open' "the user's own menu"
+ask click 1 100 100 272 1 0
+sleep 0.3
+! answer_is 'done click.*' || fail "the agent clicked while the user's menu was open"
+press move:100,600:1280,720 click
+said two 'menu done' "the user's menu to close at a click elsewhere"
+answered 'done click ok' "the agent's click after it"
+pointer_to 900 300
+
+# --- The clipboard ------------------------------------------------------------------------------
+
+paste_user() {
+	XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 "$clip_bin" paste \
+		'text/plain;charset=utf-8' | sed -n 's/^paste [^ ]*: //p'
+}
+press ctrl+c
+said_copy() { [ "$(paste_user 2>/dev/null)" = "$1" ]; }
+wait_until "the user's copy" said_copy 'copied in b'
+mark two
+do_it key 1 v 2
+said two 'a pasted nothing' "the agent not to see the user's clipboard"
+do_it key 1 c 2
+answered 'copied text/plain;charset=utf-8 copied in a' "what the agent copied"
+[ "$(paste_user)" = 'copied in b' ] || fail "the agent's copy is in the user's clipboard"
+do_it key 1 v 2
+said two 'a pasted copied in a' "the agent to paste what it copied"
+do_it paste 1 'text/plain;charset=utf-8' 'from the agent'
+do_it key 1 v 2
+said two 'a pasted from the agent' "the agent to paste what it was given"
+mark two
+press ctrl+v
+said two 'b pasted copied in b' "the user to paste their own"
+press ctrl+s
+mark two
+do_it click 1 100 300 274 1 0
+said two 'a selection nothing' "the agent not to see the user's selection"
+do_it key 1 s 2
+do_it click 1 100 300 274 1 0
+said two 'a selection selected in a' "the agent to paste its selection"
+mark two
+press click:274
+said two 'b selection selected in b' "the user to paste theirs"
+
+# --- What opens --------------------------------------------------------------------------------------
+
+mark two
+do_it key 1 o 2
+said two 'c mapped' "the window the agent opened"
+answered 'opened 3' "the agent to be told"
+not_said two 'c (keyboard.*|configure.* active)' "a window the agent opened has the focus"
+press n
+said two 'b text n' "the user to be where they were"
+mark two
+do_it key 1 d 2
+said two 'd mapped' "the dialog the agent opened"
+answered 'opened 4' "the agent to be told of the dialog"
+not_said two 'd (keyboard.*|configure.* active)' "a dialog the agent opened has the focus"
+press n
+said two 'b text n' "the user to be where they were, beside a dialog"
+# One the user opens has the focus, as always.
+mark two
+press ctrl+o
+said two 'c keyboard enter 0' "the user's own new window to have the focus"
+press ctrl+q
+said two 'b keyboard enter 0' "the user's window again"
+
+# --- Coming to rest -----------------------------------------------------------------------------------
+
+settled_in() { # <quiet|unchanged|restless> <least> <most>
+	answered "settled $1 [0-9]+" "the window to be $1"
+	took=$(since agent "$asked" | sed -n "s/^settled $1 //p")
+	[ "$took" -ge "$2" ] && [ "$took" -le "$3" ] || fail "$1 after $took ms, not $2 to $3"
+}
+ask settle 1 60 200 5000
+answered 'settled [a-z]+ [0-9]+' "the window to be at rest"
+do_it key 1 x 0
+ask settle 1 60 1000 5000
+settled_in quiet 60 500
+do_it key 1 r 2
+ask settle 1 60 1000 5000
+settled_in quiet 400 1200
+do_it click 1 300 300 272 1 0
+ask settle 1 60 150 5000
+settled_in unchanged 150 600
+# A caret blinks: that is at rest.
+do_it key 1 b 2
+sleep 0.4
+do_it click 1 300 300 272 1 0
+ask settle 1 100 300 5000
+answered 'settled (quiet|unchanged) [0-9]+' "a window with a caret to be at rest"
+do_it key 1 r 2
+ask settle 1 300 1000 100
+settled_in restless 90 1000
+
+# --- Out of sight -------------------------------------------------------------------------------------------
+
+# On another workspace, where nobody sees it: it draws, takes input and is
+# pictured all the same.
+press super+3
+start_client other
+mark two
+do_it key 1 f 2
+said two 'a drew' "a window nobody sees to be told to draw"
+do_it text 1 hidden
+said two 'a text hidden' "text in a window nobody sees"
+# With the user's mouse elsewhere a drag takes its time, and the stop key ends
+# it in the middle.
+do_it drag 1 10 20 200 20 272 0
+said two 'a press 272 10,20' "a drag's begin"
+said two 'a release 272' "a drag's end"
+mark two
+ask drag 1 10 20 600 700 272 0
+said two 'a press 272 10,20' "a drag begun"
+press super+shift+a
+answered stopped "the stop key"
+answered 'done drag stopped' "the drag cut off"
+said two 'a release 272' "the button let go"
+said two 'a pointer leave' "the pointer taken away"
+ask resume
+do_it capture 1 0 0 640 720 640 720 50,50 300,300 50,400
+answered 'pixel 50,50 ff0000' "the picture of a window nobody sees"
+answered 'pixel 300,300 204060' "its colour"
+expect_keyboard other enter "the user's window to have kept the keyboard"
+[ "$(grep -c keyboard "$run_dir/other.log")" = 1 ] || fail "the user's window lost the keyboard"
+
+# --- Pictures ----------------------------------------------------------------------------------------------------
+
+# Lines a pixel wide come out as their mean, not as one or the other.
+do_it capture 1 0 0 640 720 320 360 25,25 75,25 74,25 150,150
+answered 'pixel 25,25 ff0000' "a picture of half the size"
+answered 'pixel 75,25 (7|8)[0-9a-f](7|8)[0-9a-f](7|8)[0-9a-f]' "lines halved"
+answered 'pixel 150,150 204060' "the colour, halved"
+do_it capture 1 90 90 40 40 40 40 0,0 20,20 9,9
+answered 'pixel 0,0 ff0000' "a part of the window"
+answered 'pixel 20,20 204060' "the other end of the part"
+do_it capture 1 -20 -20 40 40 40 40 5,5 25,25
+answered 'pixel 5,5 000000' "nothing beside the window"
+answered 'pixel 25,25 ff0000' "the window's corner"
+do_it capture 1 0 0 640 720 213 240 10,10 100,100
+answered 'pixel 10,10 ff0000' "a third of the size"
+# With a menu in it, and without the marks and the pointer.
+do_it click 1 300 300 273 1 0
+answered 'menus 1 1 .*' "a menu in a window nobody sees"
+ask mark 1 1 200 200 40 40
+do_it capture 1 0 0 640 720 640 720 310,310 200,220 0,300 300,300
+answered 'pixel 310,310 00a000' "the menu in the picture"
+answered 'pixel 200,220 204060' "no mark in it"
+answered 'pixel 0,300 204060' "no outline in it"
+do_it key 1 Escape 0
+ask capture 1 0 0 640 720 0 0
+answered 'done capture failed' "a picture of no size"
+
+# --- What the user sees --------------------------------------------------------------------------------------------
+
+press super+1
+pointer_to 900 300
+# A picture of the screen is without them, and they are back after it.
+screen_pixel() { grab "$1" "$2"; near "$got" "$3"; }
+wait_until "a picture of the screen without the outline" screen_pixel 1 300 204060
+wait_until "and without the mark" screen_pixel 201 220 204060
+
+# --- The desktop ------------------------------------------------------------------------------------------------------
+
+mark two
+ask pick
+sleep 0.2
+pointer_to 330 240
+click
+answered 'picked 1 330,240' "the place the user pointed at"
+not_said two 'a press.*' "the window was clicked too"
+ask pick
+press Escape
+answered 'picked 0 0,0' "Escape to point at nothing"
+pointer_to 900 300
+
+export TW_TEST_COLOR=123456
+ask start 5 "XDG_RUNTIME_DIR='$run_dir' WAYLAND_DISPLAY=wayland-0 '$client_bin' >'$run_dir/begun.log' 2>&1"
+unset TW_TEST_COLOR
+answered 'started [0-9]+' "a program started for the agent"
+begun=$(since agent "$asked" | sed -n 's/^started //p')
+expect_line begun mapped "the window of the program started"
+! grep -q 'keyboard enter' "$run_dir/begun.log" || [ "$(tail -n 1 "$run_dir/begun.log")" != 'keyboard enter' ] ||
+	fail "the program started took the keyboard"
+mark two
+press m
+said two 'b text m' "the user's window to have kept the focus"
+expect_state begun 'suspended=1' "the window started to be on a workspace nobody sees"
+ask arrange "$begun" 0 0
+expect_keyboard begun enter "the agent to take the user to a window"
+ask arrange "$begun" 2 250
+expect_state begun '320x720' "the width the agent gave it"
+ask arrange "$begun" 3 1
+expect_state begun 'fullscreen=1' "the window made fullscreen"
+ask arrange "$begun" 3 0
+expect_state begun 'fullscreen=0' "and back"
+press super+1
+ask arrange "$begun" 4 0
+expect_line begun closed "the window asked to close"
+ask show HEADLESS-1 3
+expect_keyboard other enter "the agent to show a workspace"
+ask focus 2
+wait_until "the agent to go to a window" last_line_matches two 'b keyboard' enter
+ask show HEADLESS-1 1
+
+# --- Stop, and the lock ------------------------------------------------------------------------------------------------------
+
+mark two
+ask drag 1 10 20 600 700 272 0
+press super+shift+a
+answered stopped "the stop key"
+ask text 1 no
+answered 'done text stopped' "text after the stop key"
+ask click 1 10 10 272 1 0
+answered 'done click stopped' "a click after the stop key"
+ask resume
+do_it text 1 again
+said two 'a text again' "text after resume"
+
+fake_program tw-lock "exec '$client_bin' --lock >'$run_dir/lock.log' 2>&1"
+press super+alt+l
+expect_line lock locked "the session to be locked"
+mark two
+ask text 1 no
+answered 'done text locked' "text while locked"
+ask capture 1 0 0 10 10 10 10 5,5
+answered 'done capture locked' "a picture while locked"
+answered 'pixel 5,5 000000' "nothing in it"
+ask settle 1 10 100 500
+answered 'settled restless [0-9]+' "a window behind the lock"
+ask pick
+answered 'picked 0 0,0' "nothing to point at while locked"
+not_said two 'a .*' "a window heard of the agent while locked"
+press Return
+expect_line lock unlocked "the session to be unlocked"
+do_it text 1 back
+said two 'a text back' "text after the lock"
+
+# --- The end -------------------------------------------------------------------------------------------------------------------------
+
+# A window that goes, and one released.
+do_it key 1 q 2
+answered 'closed 1' "the window to have gone"
+ask text 1 no
+answered 'done text gone' "text for a window that has gone"
+ask release 1
+ask hold 2
+answered 'size 2 .*' "another window"
+# A program that dies with input on its way.
+ask text 2 "$long"
+kill -9 "$two_pid"
+answered 'closed 2' "the program to have died"
+# The program goes, and with it the agent and its global.
+echo end >"$run_dir/app.end"
+expect_line agent 'the program has gone' "the agent to hear of its program's end"
+wait_until "the agent to be gone" grep -q 'the agent has gone' "$run_dir/tw.log"
+[ "$(look)" = "not shown" ] || fail "the global outlived the agent"
+# And it can be called again.
+asked=$(lines agent)
+summon
+echo quit >"$orders"
+gone_twice() { [ "$(grep -c 'the agent has gone' "$run_dir/tw.log")" = 2 ]; }
+wait_until "the agent to be gone again" gone_twice
+echo end >"$run_dir/app.end"
+
+stop_tw

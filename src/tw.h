@@ -35,6 +35,8 @@ enum tw_pin {
 	TW_PIN_BOTTOM_RIGHT,
 };
 
+struct tw_agent;
+struct tw_agent_held;
 struct tw_clipboard;
 struct tw_column;
 struct tw_desk;
@@ -45,9 +47,13 @@ struct tw_power;
 struct tw_server;
 struct tw_window;
 struct tw_x11;
+struct wlr_data_source;
+struct wlr_keyboard;
 struct wlr_output;
 struct wlr_pointer_constraint_v1;
+struct wlr_primary_selection_source;
 struct wlr_surface;
+struct wlr_xdg_activation_token_v1;
 struct wlr_xdg_popup;
 struct wlr_xdg_toplevel;
 struct wlr_xdg_toplevel_decoration_v1;
@@ -327,6 +333,23 @@ struct tw_window {
 	struct wl_list capture_link; /* server->captured, while capture_scene != NULL */
 	int captures;
 
+	/* The agent (agent.c): it works in this window; NULL if not. */
+	struct tw_agent_held *held;
+	/*
+	 * The window came of the agent's doing and not of the user's: known as
+	 * it makes its first commit, before it is placed. While `agents` it is
+	 * where that put it, without the focus: beside another window, as long as
+	 * there is one by that id, or on a workspace, 1 to 9, or 0 for the active
+	 * one. Once it has the focus it is a window like any other.
+	 */
+	struct tw_opening {
+		bool agents;
+		uint32_t beside;
+		uint32_t workspace;
+		uint32_t holder;  /* the id of the window whose agent is told; 0: none */
+		unsigned started; /* the program tw started for the agent; 0: none */
+	} opening;
+
 	struct wl_listener map;
 	struct wl_listener unmap;
 	struct wl_listener commit;
@@ -363,6 +386,7 @@ struct tw_server {
 	struct wlr_linux_dmabuf_v1 *linux_dmabuf; /* NULL with the software renderer */
 	/* Screen and window capture (grim, xdg-desktop-portal-wlr). */
 	struct wlr_ext_image_copy_capture_manager_v1 *image_copy_capture;
+	struct wlr_screencopy_manager_v1 *screencopy;
 
 	/* output.c */
 	struct wlr_output_layout *output_layout;
@@ -423,6 +447,7 @@ struct tw_server {
 	struct wlr_ext_foreign_toplevel_list_v1 *toplevel_list;
 	struct wlr_ext_foreign_toplevel_image_capture_source_manager_v1 *toplevel_capture;
 	struct wl_list captured; /* tw_window.capture_link */
+	int recordings;          /* of an output, through ext-image-copy-capture */
 	struct wl_global *windows; /* tw_windows_v1 (window.c) */
 	struct wl_list window_listers; /* its resources, one per client that bound it */
 	/* main.c: commands of action_set_level() that are watched. */
@@ -504,6 +529,7 @@ struct tw_server {
 	struct xkb_keymap *keymap; /* every keyboard's but the virtual ones; NULL until the first */
 	struct wlr_virtual_keyboard_manager_v1 *virtual_keyboard_manager;
 	struct wlr_cursor_shape_manager_v1 *cursor_shape_manager;
+	struct wlr_primary_selection_v1_device_manager *primary_selection_manager;
 	struct wlr_pointer_gestures_v1 *pointer_gestures;
 	struct wlr_virtual_pointer_manager_v1 *virtual_pointer_manager;
 	struct wlr_relative_pointer_manager_v1 *relative_pointer_manager;
@@ -641,6 +667,9 @@ struct tw_server {
 	/* x11.c */
 	struct tw_x11 *x11; /* NULL when X11 support is off */
 	int x11_idle_ms;    /* 0 never stops the X11 helper */
+
+	/* agent.c */
+	struct tw_agent *agent; /* NULL unless a tw-agent is connected */
 };
 
 /* An output in use is in the layout and holds its monitor's desk: one
@@ -750,6 +779,14 @@ struct tw_machine {
 int64_t now_ms(void);
 /* Runs a shell command, detached from tw. */
 void spawn(const char *cmd);
+/* The same, with these in its environment, up to one with no name: a value, or
+ * if that is NULL the number of a file of tw's it is given. */
+struct tw_env {
+	const char *name;
+	const char *value;
+	int fd;
+};
+void spawn_with(const char *cmd, const struct tw_env env[]);
 /* In a child of tw, before exec: the signals as a new program expects them,
  * stdin from /dev/null, and no file of tw's left open across exec (a
  * caller that hands one on clears its close-on-exec flag afterwards). */
@@ -824,6 +861,8 @@ void outputs_lid(struct tw_server *server, bool closed);
 /* hdr.c */
 void hdr_init(struct tw_server *server);
 void hdr_finish(struct tw_server *server);
+/* Whether programs are shown this global now (main.c). */
+bool hdr_shows(const struct tw_server *server, const struct wl_global *global);
 /* Soon brings the monitors and the renderer to what each output's `hdr` asks.
  * Call when that, or which outputs are on, has changed. */
 void hdr_schedule(struct tw_server *server);
@@ -850,6 +889,11 @@ bool layer_popup_box(struct tw_server *server, struct wlr_xdg_popup *popup, stru
 /* window.c */
 void window_init(struct tw_server *server);
 void window_finish(struct tw_server *server);
+/* NULL for one that is on its way out. */
+struct tw_window *window_from_toplevel(struct wlr_xdg_toplevel *toplevel);
+/* The window a menu, or a menu of a menu, hangs from; NULL for a layer
+ * surface's. */
+struct tw_window *popup_window(struct wlr_xdg_popup *popup);
 /* A key has set a level (action_set_level()): says so over tw_windows_v1. */
 void window_levels_changed(struct tw_server *server);
 /* The session has just been locked: tells who has bound tw_windows_v1, so that
@@ -966,13 +1010,22 @@ void strip_init(struct tw_server *server);
  * fullscreen if its client asked. False if out of memory.
  */
 bool strip_add(struct tw_window *window);
+/* The window with this id on whichever workspace, or NULL. */
+struct tw_window *window_by_id(const struct tw_server *server, uint32_t id);
 /* A window has unmapped: it leaves its workspace and its focus passes on. */
 void strip_remove(struct tw_window *window);
 /* The size a window that maps now will get, fullscreen or in a column of its
  * own. False, leaving both untouched, if no output shows the active
  * workspace. */
-bool strip_initial_size(struct tw_server *server, bool fullscreen, int *width, int *height,
-	const struct tw_rule *rule);
+bool strip_initial_size(const struct tw_window *window, bool fullscreen, int *width,
+	int *height);
+/* What the agent arranges; none of it moves the user's focus unless it is the
+ * window that has it. To a workspace (1 to 9) of the window's own monitor,
+ * into a column of its own; its column's width, in thousandths of the output;
+ * and its column's place, so many to the right, or to the left. */
+void strip_send(struct tw_window *window, unsigned number);
+void strip_set_width(struct tw_window *window, int thousandths);
+void strip_shift(struct tw_window *window, int places);
 /* The output boxes for a workspace: `area` is what its windows may use,
  * `full` the whole output (for fullscreen). False if no output shows it. */
 bool workspace_boxes(struct tw_server *server, const struct tw_workspace *workspace,
@@ -1165,6 +1218,12 @@ void cursor_set_name(struct tw_server *server, const char *name);
 void shortcuts_inhibit_update(struct tw_server *server);
 /* Turns the holding off, or on again, for the surface that has it. */
 void action_shortcuts_override(struct tw_server *server, const union tw_arg *arg);
+/* The keys that are down on the keyboard last used and whose press went to a
+ * window, up to `most` of them: how many. *typing, if not NULL: one of them is
+ * no modifier. */
+size_t keyboard_held(struct tw_server *server, uint32_t keys[], size_t most, bool *typing);
+/* The keymap of the keyboards tw has or would have; NULL if none compiles. */
+struct xkb_keymap *keymap_default(struct tw_server *server);
 
 /* clipboard.c */
 /* Keeps what is copied for when its program exits. Call after input_init(). */
@@ -1228,6 +1287,63 @@ void lock_key_pressed(struct tw_server *server);
  * backend starts, so that the outputs come up in the right mode. */
 void power_init(struct tw_server *server);
 void power_finish(struct tw_server *server);
+
+/*
+ * agent.c, agent_input.c, agent_clip.c, agent_look.c: the agent, which works
+ * in some of the windows while the user works in others (docs/agent.md). Each
+ * of these does nothing, and says false, while there is none.
+ */
+/* Starts it, or says that the user calls. */
+void action_agent(struct tw_server *server, const union tw_arg *arg);
+void action_agent_stop(struct tw_server *server, const union tw_arg *arg);
+/* Whether this client is shown the global; whether it is tw-agent; whether it
+ * may go to a window or workspace. */
+bool agent_shows(const struct tw_server *server, const struct wl_client *client,
+	const struct wl_global *global);
+bool agent_client(const struct tw_server *server, const struct wl_client *client);
+bool agent_may_go(const struct tw_server *server, const struct wl_client *client);
+/* The session has just been locked. */
+void agent_locked(struct tw_server *server);
+/* A window makes its first commit, or names its parent: finds out whether it
+ * came of the agent (tw_window.opening). It has been placed; it is gone. */
+void agent_window_new(struct tw_window *window);
+void agent_window_mapped(struct tw_window *window);
+void agent_window_gone(struct tw_window *window);
+/* It is kept awake, seen or not. */
+bool agent_window_wanted(const struct tw_window *window);
+/* It is drawn somewhere else, or at another size: so are its marks. */
+void agent_window_drawn(struct tw_window *window);
+/* Where a menu the agent opened may be, in the coordinates of its window's
+ * surface; false for one it did not open. */
+bool agent_popup_box(const struct tw_window *window, const struct wlr_xdg_popup *popup,
+	struct wlr_box *box);
+/* A token for the focus was made of the agent's input; a window comes with
+ * one tw made for a program it started for the agent. */
+bool agent_token(const struct tw_server *server, const struct wlr_xdg_activation_token_v1 *token);
+void agent_token_used(struct tw_window *window, struct wlr_xdg_activation_token_v1 *token);
+/* The user presses a key that goes to a window: true if it goes no further. A
+ * mouse button, to what is under the pointer. */
+bool agent_user_key(struct tw_server *server, struct wlr_keyboard *keyboard, uint32_t keycode);
+void agent_user_button(struct tw_server *server);
+/* The user is to point at something, and the next press is that: true for
+ * that press. */
+bool agent_picking(const struct tw_server *server);
+bool agent_picks(struct tw_server *server, uint32_t button);
+/* The user's pointer or keyboard is about to enter the surface. */
+void agent_pointer_yield(struct tw_server *server, struct wlr_surface *surface);
+void agent_keyboard_yield(struct tw_server *server, struct wlr_surface *surface);
+/* What a program asks for because of the agent's input, by the serial of that:
+ * a cursor nobody is to see; the clipboard, or the selection, which goes to the
+ * agent; and a drag and drop, which there is none of. True: it is dealt with. */
+bool agent_cursor(struct tw_server *server, uint32_t serial);
+bool agent_set_selection(struct tw_server *server, struct wlr_data_source *source,
+	uint32_t serial);
+bool agent_set_primary_selection(struct tw_server *server,
+	struct wlr_primary_selection_source *source, uint32_t serial);
+bool agent_drag_refused(struct tw_server *server, uint32_t serial);
+/* An output is about to draw, or server->recordings has changed: the marks are
+ * left out of a picture of the screen. */
+void agent_screens_taken(struct tw_server *server);
 
 /* x11.c */
 /* Opens the X11 display sockets and sets DISPLAY for the programs tw starts,
