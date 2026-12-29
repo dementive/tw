@@ -432,6 +432,14 @@ static void expect(bool right, const char *what) {
 #define SAYS(words) (strstr(app_line, words) != NULL)
 #define DID(words) (did.data != NULL && strstr(did.data, words) != NULL)
 
+/* What has no answer reaches tw a moment after the app has heard that it is done. */
+static bool did_later(const char *words) {
+	for (int i = 0; i < 200 && !DID(words); i++) {
+		play(10);
+	}
+	return DID(words);
+}
+
 static long switches(void) {
 	char path[64], line[256];
 	long all = 0, count;
@@ -481,9 +489,9 @@ static void test_windows(void) {
 	snprintf(line, sizeof(line), "\"do\":\"act\",\"view\":%.0f,\"steps\":[[\"click\",[50,500]]]", json_number(json_get(&answer, "view"), 0));
 	expect(ask(line) && DID("click 7 -55,337"), "a click in that menu");
 	tw_agent_window_v1_send_menus(held[7], 0, 0, 0, 800, 600);
-	expect(ask("\"do\":\"arrange\",\"window\":7,\"what\":\"width\",\"value\":500") && !ask("\"do\":\"arrange\",\"window\":7,\"what\":\"paint\""),
+	expect(ask("\"do\":\"arrange\",\"window\":7,\"what\":\"width\",\"value\":500") && did_later("arrange 7 2 500;") && !ask("\"do\":\"arrange\",\"window\":7,\"what\":\"paint\""),
 		"arranging");
-	expect(ask("\"do\":\"mark\",\"view\":1,\"at\":[500,500,100,100]") && DID("mark 7 400,300 80x60;"), "a mark");
+	expect(ask("\"do\":\"mark\",\"view\":1,\"at\":[500,500,100,100]") && did_later("mark 7 400,300 80x60;"), "a mark");
 	expect(ask("\"do\":\"pick\"") && SAYS("\"at\":[500,250]"), "the owner points at something");
 }
 
