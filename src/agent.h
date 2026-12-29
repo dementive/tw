@@ -1,0 +1,245 @@
+/*
+ * The agent (docs/agent.md), between the files that make it up: agent.c has
+ * the connection and what is asked of tw as a whole, agent_input.c what is
+ * sent to a window, agent_clip.c what is copied and pasted, agent_look.c what
+ * the window shows. What the rest of tw calls is in tw.h.
+ *
+ * None of this exists while no tw-agent runs: server->agent is NULL then.
+ */
+#ifndef TW_AGENT_H
+#define TW_AGENT_H
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <wayland-server-core.h>
+#include <wlr/util/box.h>
+#include <xkbcommon/xkbcommon.h>
+
+#include "tw.h"
+
+struct wlr_buffer;
+struct wlr_data_source;
+struct wlr_primary_selection_source;
+struct wlr_scene_buffer;
+struct wlr_scene_tree;
+struct wlr_seat_client;
+
+#define TW_AGENT_MARKS 16
+/* How many letters a keymap made for them holds: those the user's lacks. */
+#define TW_AGENT_LETTERS 30
+/* Input counts as what a new window or a menu came from for this long. */
+#define TW_AGENT_CAUSE_MS 10000
+
+/*
+ * The serials of the events the agent's input was made of, a run of them for
+ * each time something was sent. A program names one when it asks for
+ * something: the clipboard, a cursor, the focus. That is how what it does for
+ * the agent is told from what it does for the user.
+ */
+struct tw_agent_burst {
+	uint32_t first, last;
+	const struct wl_client *client; /* who was sent them; compared, never followed */
+	uint32_t returned; /* the user's pointer came back with this one; 0 if not */
+};
+
+/* A key of a keymap that writes something. */
+struct tw_agent_key {
+	uint32_t code; /* evdev's */
+	uint32_t mods; /* a mask of the keymap */
+	uint32_t group;
+	bool looked, found;
+};
+
+/* A keymap a program is given for a moment, as a file it can map. */
+struct tw_agent_keymap {
+	int fd; /* -1: none */
+	uint32_t size;
+};
+
+struct tw_agent {
+	struct tw_server *server;
+	struct wl_client *client;
+	struct wl_resource *resource; /* NULL until it has bound the global */
+	struct wl_global *global;
+	struct wl_listener client_destroy;
+	struct wl_listener grab_begin;
+	bool summoned; /* the key was pressed before the client was there */
+	bool stopped;
+	struct wl_list held;   /* tw_agent_held.link */
+	struct wl_list starts; /* tw_agent_start.link */
+	unsigned started;      /* how many programs were started */
+	bool picking;
+	struct wl_list menus; /* tw_agent_menu.link, the newest first */
+
+	/* agent_input.c. Where the agent's pointer is, and which surface has its
+	 * keyboard: never one of a program in which the user's own is. */
+	struct wlr_surface *pointer;
+	struct wl_listener pointer_destroy;
+	uint32_t button; /* held down for a drag, or 0 */
+	struct wlr_surface *keyboard;
+	struct wl_listener keyboard_destroy;
+	struct tw_agent_burst bursts[64];
+	size_t burst; /* the last one */
+	struct xkb_keymap *keymap; /* the user's, as `keys` has looked it up */
+	struct tw_agent_key keys[128];
+	struct tw_agent_keymap plain; /* for a seat with no keyboard */
+	struct tw_agent_keymap letters;
+	xkb_keysym_t letter[TW_AGENT_LETTERS]; /* on it */
+	size_t letter_count;
+
+	/* agent_clip.c: what the agent copied, and the program that has it as
+	 * its clipboard now in place of the user's. */
+	struct wlr_data_source *copied;
+	struct wl_client *copied_by; /* NULL: it came from the agent */
+	struct wl_listener copied_destroy;
+	struct wlr_primary_selection_source *selected;
+	struct wl_client *selected_by;
+	struct wl_listener selected_destroy;
+	struct wl_client *lent; /* compared, never followed */
+
+	/* agent_look.c */
+	struct wlr_buffer *outline_colour, *mark_colour, *arrow;
+	bool recorded;     /* a screen is, as last looked at */
+	bool out_of_sight; /* the marks are, as a picture of the screen is taken */
+	struct wl_event_source *sight_timer;
+};
+
+/* A program started for the agent, for as long as its windows are awaited. */
+struct tw_agent_start {
+	struct wl_list link;
+	uint32_t serial;
+	unsigned number; /* TW_AGENT_STARTED in its environment */
+	char *token;     /* XDG_ACTIVATION_TOKEN there, or NULL */
+	uint32_t after;  /* its windows have ids above this one */
+	uint32_t workspace;
+	int64_t at_ms;
+};
+
+/* A menu that came of the agent's input and was not granted the seat. */
+struct tw_agent_menu {
+	struct wl_list link;
+	struct wlr_xdg_popup *popup;
+	struct tw_agent_held *held;
+	struct wl_listener destroy;
+};
+
+enum tw_agent_kind {
+	TW_AGENT_CLICK,
+	TW_AGENT_DRAG,
+	TW_AGENT_SCROLL,
+	TW_AGENT_KEY,
+	TW_AGENT_TEXT,
+	TW_AGENT_PASTE,
+	TW_AGENT_SETTLE,
+	TW_AGENT_CAPTURE,
+};
+
+/* What was asked of a window and is not answered yet. */
+struct tw_agent_request {
+	struct wl_list link; /* tw_agent_held.requests, the oldest last */
+	enum tw_agent_kind kind;
+	uint32_t serial;
+	bool cancelled; /* the user pressed stop before it was its turn */
+	int64_t since;  /* when its turn came; 0 before */
+	int x, y;
+	int to_x, to_y; /* also a scroll's notches */
+	int width, height;
+	uint32_t button, count, modifiers;
+	xkb_keysym_t sym;
+	char *text; /* or a MIME type */
+	size_t at;  /* how much of it is written */
+	int fd;     /* -1: none */
+	uint32_t size;
+	uint32_t to_width, to_height;
+	uint32_t quiet, first, limit;
+	/* A drag: how many steps are done, and whether the program made a drag
+	 * and drop of it. */
+	int step, steps;
+	bool dropped;
+	double sx, sy; /* where on the surface it began */
+};
+
+/* A window the agent works in. */
+struct tw_agent_held {
+	struct wl_list link; /* tw_agent.held */
+	struct tw_agent *agent;
+	struct wl_resource *resource;
+	struct tw_window *window; /* NULL once it is gone */
+	struct wl_client *client; /* whose window it is */
+	struct wl_list requests;
+	struct wl_event_source *timer; /* looks at the oldest request again */
+	bool running;
+
+	int64_t sent_ms;  /* when input was last sent to it; 0: never */
+	int64_t typed_ms; /* when the user last typed in it, */
+	int64_t program_typed_ms; /* in any window of the program, */
+	int64_t program_acted_ms; /* did something there that may open a window */
+
+	struct wl_list watches; /* tw_agent_watch.link */
+	bool drawn;             /* anew since the last input */
+	int64_t drawn_ms;
+	int width, height; /* as last said, like what follows */
+	uint32_t scale;
+	uint32_t menu_count;
+	struct wlr_box reach;
+	struct wl_event_source *frames; /* frame callbacks while it is not seen */
+	bool frames_due;
+
+	/* What the user sees of it: NULL while there is nothing to see. */
+	struct wlr_scene_tree *marks;
+	struct tw_agent_mark {
+		struct wlr_scene_buffer *edges[4];
+		struct wlr_box box;
+	} outline, mark[TW_AGENT_MARKS];
+	struct wlr_scene_buffer *arrow;
+	int arrow_x, arrow_y;
+	bool arrow_put;
+};
+
+/* agent.c */
+/* Has the requests of a window done as far as they can be now. */
+void agent_run(struct tw_agent_held *held);
+void agent_done(struct tw_agent_held *held, const struct tw_agent_request *request,
+	uint32_t status);
+/* The menu a surface is part of, if it is one the agent opened. */
+struct tw_agent_menu *agent_menu_of(struct tw_agent *agent, struct wlr_surface *surface);
+bool agent_menus_open(const struct tw_agent *agent, const struct wl_client *client);
+/* Has a program close the menus the agent opened in it. */
+void agent_menus_close(struct tw_agent *agent, const struct wl_client *client);
+
+/* agent_input.c */
+/* Does the next part of a request that sends something. 0 if it is answered,
+ * else in how many ms to look again. */
+int agent_input(struct tw_agent_held *held, struct tw_agent_request *request);
+/* Before a key and a click of the user's that closed a menu of the agent's. */
+void agent_keyboard_again(struct tw_agent *agent, uint32_t keycode);
+void agent_pointer_again(struct tw_agent *agent);
+/* Lets go of everything: button, pointer and keyboard. */
+void agent_let_go(struct tw_agent *agent);
+/* Whom the agent's event with this serial was sent to; NULL: it was none. */
+const struct wl_client *agent_serial(const struct tw_agent *agent, uint32_t serial);
+void agent_input_finish(struct tw_agent *agent);
+
+/* agent_clip.c */
+bool agent_paste(struct tw_agent_held *held, struct tw_agent_request *request);
+/* Gives a program the agent's clipboard, for input that may paste. */
+void agent_clip_lend(struct tw_agent *agent, struct wlr_seat_client *client);
+/* The user is about to work in that program: it has their clipboard again. */
+void agent_clip_return(struct tw_agent *agent, struct wl_client *client);
+void agent_clip_finish(struct tw_agent *agent);
+
+/* agent_look.c */
+bool agent_look_begin(struct tw_agent_held *held);
+void agent_look_end(struct tw_agent_held *held);
+void agent_look_finish(struct tw_agent *agent);
+/* Input is about to be sent: what is drawn from here on comes of it. */
+void agent_look_anew(struct tw_agent_held *held);
+/* A window of the program came of the agent's input: it counts, for as long. */
+void agent_look_also(struct tw_agent_held *held, struct tw_window *window);
+int agent_settle(struct tw_agent_held *held, struct tw_agent_request *request);
+uint32_t agent_capture(struct tw_agent_held *held, const struct tw_agent_request *request);
+void agent_mark(struct tw_agent_held *held, uint32_t number, const struct wlr_box *box);
+/* Shows the user where the agent's pointer is, in the window's pixels. */
+void agent_arrow(struct tw_agent_held *held, int x, int y);
+
+#endif

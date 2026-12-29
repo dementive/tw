@@ -399,6 +399,7 @@ static void handle_frame(struct wl_listener *listener, void *data) {
 	if (scene_output == NULL) {
 		return; /* left dark; see output_enter() */
 	}
+	agent_screens_taken(server);
 	/* A client commit puts a surface buffer's destination size back; do not
 	 * let the overview's cards snap to full size for a frame. */
 	struct tw_window *window;

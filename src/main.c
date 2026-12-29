@@ -91,7 +91,7 @@ struct wl_event_source *child_watch(struct tw_server *server, pid_t pid,
 	return source;
 }
 
-void spawn(const char *cmd) {
+void spawn_with(const char *cmd, const struct tw_env env[]) {
 	pid_t pid = fork();
 	if (pid < 0) {
 		wlr_log_errno(WLR_ERROR, "fork failed");
@@ -104,6 +104,14 @@ void spawn(const char *cmd) {
 		 * reap, so no SIGCHLD handler and no wakeups when children exit. */
 		pid_t command = fork();
 		if (command == 0) {
+			for (; env->name != NULL; env++) {
+				char number[16];
+				if (env->value == NULL) {
+					snprintf(number, sizeof(number), "%d", env->fd);
+					fcntl(env->fd, F_SETFD, 0);
+				}
+				setenv(env->name, env->value != NULL ? env->value : number, 1);
+			}
 			execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
 			_exit(127);
 		}
@@ -115,6 +123,10 @@ void spawn(const char *cmd) {
 	if (WIFEXITED(status) && WEXITSTATUS(status) != 0) {
 		wlr_log(WLR_ERROR, "not started (fork failed): %s", cmd);
 	}
+}
+
+void spawn(const char *cmd) {
+	spawn_with(cmd, &(const struct tw_env){0});
 }
 
 /* A file that can be run: a directory can be "executed" too. */
@@ -380,6 +392,14 @@ static int seconds_to_ms(int seconds) {
 	return seconds <= 0 ? 0 : (seconds > 86400 ? 86400 : seconds) * 1000;
 }
 
+/* What programs see of tw's globals: each that is there only for some, or only
+ * at times, is kept from the rest here. There is one such filter in a display. */
+static bool global_shown(const struct wl_client *client, const struct wl_global *global,
+		void *data) {
+	const struct tw_server *server = data;
+	return hdr_shows(server, global) && agent_shows(server, client, global);
+}
+
 static void backend_nested(struct wlr_backend *backend, void *data) {
 	if (wlr_backend_is_wl(backend)) {
 		*(bool *)data = true;
@@ -528,6 +548,8 @@ int main(int argc, char *argv[]) {
 		goto teardown_base;
 	}
 
+	wl_display_set_global_filter(server.display, global_shown, &server);
+
 	/*
 	 * Globals wlroots implements entirely on its own. Each one is a few
 	 * hundred bytes and does nothing until a client uses it.
@@ -541,7 +563,7 @@ int main(int argc, char *argv[]) {
 	wlr_presentation_create(server.display, server.backend, 2);
 	/* Screenshots and screen recording (grim, wf-recorder, portals); window
 	 * capture is window.c's. */
-	wlr_screencopy_manager_v1_create(server.display);
+	server.screencopy = wlr_screencopy_manager_v1_create(server.display);
 	server.image_copy_capture = wlr_ext_image_copy_capture_manager_v1_create(server.display, 1);
 	wlr_ext_output_image_capture_source_manager_v1_create(server.display, 1);
 	/* A window of one program named as the parent of another program's: the

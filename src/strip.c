@@ -132,6 +132,26 @@ void windows_each(const struct tw_server *server,
 	}
 }
 
+struct id_look {
+	uint32_t id;
+	struct tw_window *found;
+};
+
+static void id_visit(const struct tw_window *window, void *data) {
+	struct id_look *look = data;
+	if (window->id == look->id) {
+		look->found = (struct tw_window *)window;
+	}
+}
+
+struct tw_window *window_by_id(const struct tw_server *server, uint32_t id) {
+	struct id_look look = {.id = id};
+	if (id != 0) {
+		windows_each(server, id_visit, &look);
+	}
+	return look.found;
+}
+
 bool workspace_holds_idle(const struct tw_workspace *workspace) {
 	struct tw_column *column;
 	struct tw_window *window;
@@ -181,10 +201,15 @@ static void column_insert(struct tw_column *column, struct tw_window *window,
 }
 
 /* Puts the window into the strip, in a column of its own to the right of the
- * focused one: a new column never resizes the others. */
-static bool strip_insert(struct tw_workspace *workspace, struct tw_window *window) {
-	struct tw_column *column = column_new(workspace, workspace->tiled != NULL ?
-		&workspace->tiled->column->link : workspace->columns.prev);
+ * focused one, or where the agent has it (opening_link()): a new column never
+ * resizes the others. */
+static bool strip_insert(struct tw_workspace *workspace, struct tw_window *window,
+		struct wl_list *after) {
+	if (after == NULL) {
+		after = workspace->tiled != NULL ? &workspace->tiled->column->link :
+			workspace->columns.prev;
+	}
+	struct tw_column *column = column_new(workspace, after);
 	if (column == NULL) {
 		return false;
 	}
@@ -270,6 +295,18 @@ static struct tw_window *first_floating(struct tw_workspace *workspace) {
 static void floating_push(struct tw_workspace *workspace, struct tw_window *window) {
 	wl_list_insert(&workspace->floating, &window->link);
 	wlr_scene_node_raise_to_top(&window->scene_tree->node);
+}
+
+/* Puts a dialog in no list behind the others, but for the one it came of. */
+static void floating_push_behind(struct tw_workspace *workspace, struct tw_window *window,
+		const struct tw_window *over) {
+	if (over != NULL && over->floating && over->workspace == workspace) {
+		wl_list_insert(over->link.prev, &window->link);
+		wlr_scene_node_place_above(&window->scene_tree->node, &over->scene_tree->node);
+	} else {
+		wl_list_insert(workspace->floating.prev, &window->link);
+		wlr_scene_node_lower_to_bottom(&window->scene_tree->node);
+	}
 }
 
 /* Takes the window out of its workspace and passes its focus on: a closed
@@ -359,10 +396,77 @@ static struct tw_workspace *rule_workspace(struct tw_server *server,
 	return desk == active->desk ? active : &desk->workspaces[desk->shown];
 }
 
-bool strip_initial_size(struct tw_server *server, bool fullscreen, int *width, int *height,
-		const struct tw_rule *rule) {
+/* The window the agent had this one open beside, if it still counts. */
+static struct tw_window *opening_beside(const struct tw_window *window) {
+	return window->opening.agents ? window_by_id(window->server, window->opening.beside) : NULL;
+}
+
+static struct tw_workspace *opening_workspace(const struct tw_window *window) {
+	const struct tw_opening *opening = &window->opening;
+	const struct tw_window *beside = opening_beside(window);
+	struct tw_workspace *active = active_workspace(window->server);
+	if (beside != NULL) {
+		return beside->workspace;
+	}
+	if (!opening->agents) {
+		return rule_workspace(window->server, window->rule);
+	}
+	return opening->workspace >= 1 && opening->workspace <= TW_WORKSPACES ?
+		&active->desk->workspaces[opening->workspace - 1] : active;
+}
+
+/*
+ * After which column a window of the agent's opens: beside the one it came of,
+ * on the side away from the user's, so that nothing between the user's window
+ * and what they see around it moves; else at the end of the strip. `*before`:
+ * it goes in to the left of the user's column.
+ */
+static struct wl_list *opening_link(const struct tw_window *window,
+		struct tw_workspace *workspace, bool *before) {
+	const struct tw_window *beside = opening_beside(window);
+	*before = false;
+	if (beside == NULL || beside->floating) {
+		return workspace->columns.prev;
+	}
+	struct tw_column *column;
+	wl_list_for_each(column, &workspace->columns, link) {
+		if (column == beside->column) {
+			break;
+		}
+		if (workspace->tiled != NULL && column == workspace->tiled->column) {
+			return &beside->column->link;
+		}
+	}
+	*before = workspace->tiled != NULL && workspace->tiled->column != beside->column;
+	return *before ? beside->column->link.prev : &beside->column->link;
+}
+
+/* The strip is longer on the left by this column: what is in view stays where
+ * it is, and the view and all to the right of it are that much further on. */
+static void strip_lengthen(struct tw_column *column) {
+	struct tw_workspace *workspace = column->workspace;
 	struct wlr_box area, full;
-	if (!output_boxes(rule_workspace(server, rule)->desk->output, &area, &full)) {
+	if (!output_boxes(workspace->desk->output, &area, &full)) {
+		return;
+	}
+	int by = column_width(column, &area) + gap;
+	workspace->view_x += by;
+	workspace->view_pos += by;
+	struct tw_column *other;
+	bool passed = false;
+	wl_list_for_each(other, &workspace->columns, link) {
+		if (passed) {
+			other->x += by;
+		}
+		passed = passed || other == column;
+	}
+}
+
+bool strip_initial_size(const struct tw_window *window, bool fullscreen, int *width,
+		int *height) {
+	const struct tw_rule *rule = window->rule;
+	struct wlr_box area, full;
+	if (!output_boxes(opening_workspace(window)->desk->output, &area, &full)) {
 		return false;
 	}
 	if (fullscreen) {
@@ -545,6 +649,10 @@ static void workspace_place(struct tw_server *server, struct tw_workspace *works
 		/* A pinned one is out of the way of a fullscreen window, which goes
 		 * to the display uncomposited only with nothing over it. */
 		bool seen = shown && (window->pin == TW_PIN_NONE || covering == NULL);
+		/* One the agent opened is over the window it came of, and with that
+		 * out of view until the user goes to it. */
+		const struct tw_window *over = opening_beside(window);
+		seen = seen && (over == NULL || over->workspace != workspace || over->seen);
 		window_show(window, seen, seen);
 	}
 }
@@ -1528,6 +1636,7 @@ void focus_update(struct tw_server *server) {
 		server->focused = window;
 		if (window != NULL) {
 			window->urgent = 0;
+			window->opening.agents = false; /* the user's, from now on */
 			wlr_xdg_toplevel_set_activated(window->xdg_toplevel, true);
 		}
 	}
@@ -1559,6 +1668,7 @@ void focus_update(struct tw_server *server) {
 		wlr_seat_keyboard_end_grab(server->seat);
 		wlr_seat_pointer_end_grab(server->seat);
 	}
+	agent_keyboard_yield(server, surface);
 	if (surface == NULL) {
 		wlr_seat_keyboard_notify_clear_focus(server->seat);
 	} else {
@@ -1634,7 +1744,7 @@ static bool window_tile(struct tw_window *window) {
 	struct tw_workspace *workspace = window->workspace;
 	struct wl_list *prev = window->link.prev;
 	wl_list_remove(&window->link);
-	if (!strip_insert(workspace, window)) {
+	if (!strip_insert(workspace, window, NULL)) {
 		wl_list_insert(prev, &window->link);
 		return false;
 	}
@@ -1671,21 +1781,28 @@ bool strip_add(struct tw_window *window) {
 	/* A rule can send it to another workspace or monitor, where it opens
 	 * without taking the focus from the one in view (`server->active` stays
 	 * where it is). */
-	struct tw_workspace *workspace = rule_workspace(server, rule);
+	struct tw_workspace *workspace = opening_workspace(window);
+	/* What the agent has opened leaves the focus, too. */
+	bool agents = window->opening.agents, before = false;
 	/* Its state is settled here as if it had been asked for now: the
 	 * initial commit only told the client what to expect. A client may have
 	 * changed its mind about fullscreen since. */
 	bool fullscreen = window->xdg_toplevel->requested.fullscreen;
 	window->pin = rule != NULL ? rule->pin : TW_PIN_NONE;
 	/* `unfocused` leaves the focus where it is, unless nothing has it. */
-	bool focus = rule == NULL || !rule->unfocused ||
+	bool focus = (!agents && (rule == NULL || !rule->unfocused)) ||
 		(workspace->focused == NULL && window->pin == TW_PIN_NONE);
 	window->fullscreen = window->float_after_fullscreen = false;
 	window->home = NULL;
 	if (window->floating) {
 		window->workspace = workspace;
-		floating_push(workspace, window);
-	} else if (strip_insert(workspace, window)) {
+		if (agents) {
+			floating_push_behind(workspace, window, opening_beside(window));
+		} else {
+			floating_push(workspace, window);
+		}
+	} else if (strip_insert(workspace, window,
+			agents ? opening_link(window, workspace, &before) : NULL)) {
 		if (focus || workspace->tiled == NULL) {
 			workspace->tiled = window;
 		}
@@ -1702,6 +1819,9 @@ bool strip_add(struct tw_window *window) {
 		workspace->focused = window;
 	}
 	window_set_fullscreen(window, fullscreen);
+	if (before && window->column != NULL) {
+		strip_lengthen(window->column);
+	}
 	if (window->floating && window->fullscreen_applied) {
 		/* Told it was fullscreen at its first commit, which it no longer
 		 * wants or, having a parent now, may not have: it is a dialog
@@ -1779,6 +1899,55 @@ static void column_link(struct tw_column *column, struct tw_workspace *to,
 		member->workspace = to;
 		member->home = NULL;
 	}
+}
+
+void strip_send(struct tw_window *window, unsigned number) {
+	struct tw_workspace *from = window->workspace, *to = &from->desk->workspaces[number - 1];
+	if (to == from) {
+		return;
+	}
+	if (window->floating) {
+		window_remove(window);
+		window->workspace = to;
+		window->home = NULL;
+		floating_push_behind(to, window, NULL);
+	} else {
+		if (!column_single(window->column) && !window_expel(window, +1)) {
+			return;
+		}
+		struct tw_column *column = window->column;
+		column_unlink(column);
+		column_link(column, to, to->tiled != NULL ? &to->tiled->column->link : to->columns.prev);
+		to->tiled = to->tiled != NULL ? to->tiled : window;
+	}
+	to->focused = to->focused != NULL ? to->focused : window;
+	focus_update(window->server);
+	strip_arrange(window->server);
+}
+
+void strip_set_width(struct tw_window *window, int thousandths) {
+	if (window->column == NULL || window->fullscreen) {
+		return;
+	}
+	window->column->permille = thousandths < 100 ? 100 : thousandths > 1000 ? 1000 : thousandths;
+	window->column->maximized = false;
+	strip_arrange(window->server);
+}
+
+void strip_shift(struct tw_window *window, int places) {
+	struct tw_column *column = window->column;
+	if (column == NULL) {
+		return;
+	}
+	for (; places != 0; places += places < 0 ? 1 : -1) {
+		struct tw_column *neighbour = column_neighbour(column, places);
+		if (neighbour == NULL) {
+			break;
+		}
+		wl_list_remove(&column->link);
+		wl_list_insert(places < 0 ? neighbour->link.prev : &neighbour->link, &column->link);
+	}
+	strip_arrange(window->server);
 }
 
 static void window_carry(struct tw_server *server, struct tw_window *window,

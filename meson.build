@@ -185,8 +185,9 @@ protocols = {
 	'wlr-output-management-unstable-v1': 'protocols/wlr-output-management-unstable-v1.xml',
 	# tw's own: the windows and workspaces, for tw-control's list, tw-shot and tw-clip.
 	'tw-windows-v1': 'protocols/tw-windows-v1.xml',
-	# tw's own: working in a window beside the user, for tw-agent.
+	# tw's own: what tw-agent works in the user's windows with.
 	'tw-agent-v1': 'protocols/tw-agent-v1.xml',
+	'primary-selection-unstable-v1': wl_protocol_dir / 'unstable/primary-selection/primary-selection-unstable-v1.xml',
 }
 server_header = {}
 client_header = {}
@@ -230,10 +231,18 @@ tw = executable(
 	'src/power.c',
 	'src/x11.c',
 	'src/layout.c',
+	'src/agent.c',
+	'src/agent_input.c',
+	'src/agent_clip.c',
+	'src/agent_look.c',
 	# wlroots' layer-shell header includes this generated one.
 	server_header['wlr-layer-shell-unstable-v1'],
 	server_header['tw-windows-v1'],
 	protocol_code['tw-windows-v1'],
+	server_header['xdg-shell'],
+	server_header['tw-agent-v1'],
+	protocol_code['tw-agent-v1'],
+	server_header['primary-selection-unstable-v1'],
 	dependencies: [
 		wlroots, wayland_server, xkbcommon, libinput, libudev, egl, glesv2, libm,
 		display_info, vulkan_headers,
@@ -1255,6 +1264,28 @@ test_keys = executable(
 	dependencies: [wayland_client, xkbcommon],
 )
 
+# Stands in for tw-agent, and a program of two windows for it to work in.
+test_agent = executable(
+	'tw-test-agent',
+	'tests/agent.c',
+	client_header['tw-agent-v1'],
+	protocol_code['tw-agent-v1'],
+	client_header['tw-windows-v1'],
+	protocol_code['tw-windows-v1'],
+	dependencies: [wayland_client, xkbcommon],
+)
+test_program = executable(
+	'tw-test-program',
+	'tests/program.c',
+	client_header['xdg-shell'],
+	protocol_code['xdg-shell'],
+	client_header['xdg-activation-v1'],
+	protocol_code['xdg-activation-v1'],
+	client_header['primary-selection-unstable-v1'],
+	protocol_code['primary-selection-unstable-v1'],
+	dependencies: [wayland_client, xkbcommon],
+)
+
 # End-to-end on the headless backend, one compositor per test. In a sanitizer
 # build these are also the lifetime-bug and leak check. Each has a runtime
 # directory of its own, so they run side by side, but for x11: the X11
@@ -1298,6 +1329,9 @@ headless_tests = {
 	'windows': [tw, test_client, test_keys],
 	# a copy outlives the program it was made in
 	'clipboard': [tw, test_client, test_clip],
+	# the agent beside the user: input to a window that has no focus, menus, the
+	# clipboard, what opens, pictures, stopping it, and what it costs
+	'agent': [tw, test_client, test_keys, test_capture, test_clip, test_agent, test_program],
 	# the window list and recording a window, as a screen recorder does
 	'capture': [tw, test_client, test_capture],
 	# drawing with the graphics card, where there is one: what an update of
