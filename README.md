@@ -42,6 +42,8 @@ keys do the same.
 | Mod+Space, Mod+D | launcher |
 | Mod+E | file manager (`tw-files`: Thunar's layout and keys, its own trash and thumbnails; Space looks at the selected file inside it with `tw-view`: pictures, video, 3D models, DXF drawings, text with colours) |
 | Mod+Escape | Wi-Fi, Bluetooth, volume, brightness, battery, power mode, lock, log out, restart, power off |
+| Mod+A | the assistant: starts it, or tells it which window you are in; it works in windows beside you (`agent_program` in `src/config.h`) |
+| Mod+Shift+A | stops the assistant's hands at once |
 | Mod+Q | close the window |
 | Mod+J / Mod+L | focus the column on the left / right; past the end of the strip, the monitor on that side |
 | Mod+I / Mod+K | focus the window above / below in the column |

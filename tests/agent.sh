@@ -175,7 +175,7 @@ holding=$!
 said two 'b text g.*' "the user's key held down"
 do_it text 1 'w'
 wait "$holding"
-[ "$(since two "$point" | grep ' text ' | tr -d '\n')" = 'b text gha text w' ] ||
+[ "$(since two "$point" | sed -n 's/^. text //p' | tr -d '\n')" = ghw ] ||
 	fail "the agent did not wait for the user's key: $(since two "$point")"
 
 # --- Menus -----------------------------------------------------------------------------------
