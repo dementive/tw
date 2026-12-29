@@ -153,6 +153,8 @@ out and in again.
 Everything goes under `/usr/local`: `tw`, `tw-session`, `tw-lock`, `tw-notify`,
 `tw-gpu`, `tw-power`, `tw-bluetooth` in `bin`, their root helpers in
 `libexec`, units and rules under `lib` and `share`. Outside it go only
+tw-agent's add-on (`/usr/lib/firefox/browser/extensions/tw-agent@tw.xpi`, and
+`/usr/lib/mozilla/native-messaging-hosts/tw_agent.json`; `-Dfirefox_dir=` leaves both out) and
 pacman's hooks in `/etc/pacman.d/hooks`, which `sudo ninja -C build-release
 uninstall` takes away with the rest, and the copy of the source the hooks
 build from, which `sudo rm -rf /var/lib/tw /var/log/tw-gate.log` does.
@@ -184,6 +186,7 @@ without the hardware it is about.
 | `tw-lock` | the lock screen: every screen covered, a box for the password, checked through PAM | Mod+Alt+L, then type your password |
 | `tw-shot`, `tw-shot-edit` | screenshots, saved in the pictures folder and copied, with an editor and scrolling through a whole page; `grim` and `slurp` are not needed any more (`sudo pacman -Rns grim slurp` removes them) but for a program that asks the desktop portal for a screenshot | Print, click a window, Enter, draw an arrow, Enter; or Shift+Print, click a window, paste it somewhere |
 | `tw-clip` | a video of the screen, a window or a part of it, saved in the videos folder and copied; the graphics card makes it | Mod+Print, wait, Mod+Print, and paste it into `tw-files`; `tw-clip -d screen` in a terminal says "by the card" |
+| `tw-agent` | what the assistant on this computer works in your windows with, and its add-on for Firefox; nothing runs without the assistant | after a restart of Firefox `about:addons` lists tw-agent |
 | `tw-light` | the brightness and keyboard-light keys; `brightnessctl` is not needed any more (`sudo pacman -Rns brightnessctl` removes it, if nothing else wants it) | `tw-light screen` says how bright a laptop's screen is |
 | Keyboard rule | lets a laptop's built-in USB keyboard sleep two seconds after the last key | nothing to do |
 | Power key | a short press does nothing; hold it for five seconds, or type `systemctl poweroff`, to power off | a short press leaves everything running |

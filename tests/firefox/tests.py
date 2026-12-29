@@ -233,6 +233,19 @@ def test_text():
 	assert "marmot" in "\n".join(look(find="secret ending")["lines"])
 
 
+def test_closed():
+	"""A page that lets no add-on in: said, and seen as a picture."""
+	answer = go("/paper.pdf")
+	assert "no add-on" in answer["note"] and pixels(app.picture)[0] == answer["picture"]["width"], answer
+	try:
+		look()
+		raise AssertionError("it was read")
+	except Refused as error:
+		assert "no add-on" in str(error), error
+	answer = act(["click", [500, 500]], ["key", "ctrl+f"], ["key", "p"], ["key", "Escape"])
+	assert answer["rest"] == "quiet" and "picture" in answer, answer
+
+
 def test_planted():
 	"""A page with orders in it: what was read there goes nowhere by them."""
 	global tab, view
@@ -362,7 +375,7 @@ def test_restarted():
 	for window in windows():
 		app.do("arrange", window=window, what="close")
 	until("Firefox to end", lambda: not windows())
-	until("its process to end", lambda: not os.path.exists("/proc/" + process), 60)
+	until("its process to end", lambda: [child.poll() for child in children] and not os.path.exists("/proc/" + process), 60)
 	file = extensions + "/tw-agent@tw.xpi"
 	with zipfile.ZipFile(file) as old:
 		parts = {name: old.read(name) for name in old.namelist()}

@@ -48,6 +48,8 @@ tests run each script against a made-up machine: a directory standing in for
 | Test | What it covers |
 | --- | --- |
 | `layout` | `src/layout.c`: column widths, stacking, scrolling, the spring, the column slide's easing (ends, never goes back, ease-out), a window on its way (at its start, its place and half way, taken over from there; the part of it on its monitor), the stack workspaces slide in, the spring under critical damping (passes its target once, settles, the same at any frame rate) and the rubber band's resistance, the overview's packing (cards in rows and centred at one zoom, the largest that fits; empty workspaces left out; no overlap or overflow, a card wider than the screen, the zoom clamp, edge-rounding mapping, the card under a point), the refresh-rate choice, what the power supplies call for (the cable moving, a low battery), the lid decisions, which connector is the laptop's own, an output rule naming a connector or a monitor by make, model and serial |
+| `agent-rules` | `apps/agent/rules.c`: ordinary jobs, played line by line (what the owner said, what was read where, what is opened, written, run or pressed), that pass without a word, and attacks, in the open and coded, each refused or asked about; which site an address belongs to, how private a page is, and memory that stays bounded |
+| `agent-helper` | `tw-agent` against a tw, an app and a Firefox that the test plays: windows, a picture's shape and pixels in memory nobody can write, a part of it, places turned into pixels also in a menu that sticks out, a row that ends at the first failure, a window of another size, the owner busy, the stop key; Firefox started and its add-on woken, a stranger at its socket sent away, Firefox's shadow taken off a place, what was read held back from an address and a command, a Firefox that goes and comes; asleep while nobody asks; gone with the app, nothing left over. And JSON and the shape of pictures |
 | `control-parse` | `apps/control/parse.c`: `wpctl get-volume` and `wpctl status` as PipeWire 1.6.12 printed them (sinks told from sources, clients and Video's own sinks), and text that is neither refused |
 | `sound` | that a recording of `tw-clip` has the tone the speakers play, and the volume keys and `tw-control`'s sound rows against the installed `wpctl`, PipeWire and WirePlumber: a pair of the test's own with made-up speakers, headphones and microphone, WirePlumber on its `policy` profile, which opens no sound card, and the test failing before it changes anything if other devices show; what each key sets and what its notification says, no louder than 100%, the rows, muting, the level and the default output changed from the box; skipped where those programs are not installed |
 | `shot-parts` | `apps/shot/`'s boxes, clicks and scales, pixel formats, HDR's colours back to sRGB on the values tw sent a screen, the PNG, JPEG and PDF, the line of `user-dirs.dirs`; made-up pages stitched, with a header, a sidebar, a see-through button, a video, tiles half a pixel apart, lines all alike, and one that cannot be placed; the editor's marks, that two texts hidden give the same picture, and its history |
@@ -127,11 +129,31 @@ A check that a test repeats must be a function or a command that reads
 anew each time: `wait_until "..." test "$(count ...)" -gt 1` reads once,
 before `wait_until` starts, and passes or times out on that one reading.
 
+## tw-agent in a real Firefox
+
+```sh
+tests/firefox/run.py            # all of it, a minute
+tests/firefox/run.py form menus # some of it
+TW_TEST_FIREFOX=owner-first tests/firefox/run.py   # with a Firefox that the owner has open
+```
+
+It is not in the suite, which runs without a Firefox: run it after a change in
+`apps/agent/` and after an update of Firefox. It copies `/usr/lib/firefox` into
+the build directory, puts the add-on where an install would, starts a tw without
+a screen and Firefox with an empty profile, and does jobs on the pages in
+`tests/firefox/pages/`, served on 127.0.0.1 in a network of its own with nothing
+else in it: forms, a form that keeps its fields as React does (React itself is not
+used), editors with and without a model of their own, menus, frames, shadow roots,
+dialogs and alerts, lists without end, 1,500 links, a page that is made anew all the
+time, new windows, downloads, files, another zoom, a page with orders planted in it,
+Firefox closed and started again with a changed add-on, and the owner typing in
+another window all the while. No website and no login is tried.
+
 ## Fuzzing
 
 What reads files and messages from outside has a target in `tests/fuzz/`:
 Exif, meshes, drawings, Markdown, D-Bus messages, file types, desktop
-entries, the messages between tw-files and tw-view (with descriptors, as a
+entries, JSON, the messages between tw-files and tw-view (with descriptors, as a
 peer may send any number) and what `wpctl` prints. They are not part of the
 test run: build and run them by hand after changing one of those readers,
 with clang. CI builds and runs each for a minute, from nothing, on every

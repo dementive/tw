@@ -61,6 +61,11 @@ class Pages(http.server.BaseHTTPRequestHandler):
 			kind, body = "text/plain", b"came late"
 		elif path == "/file.bin":
 			kind, body, extra = "application/octet-stream", b"x" * 1000, {"Content-Disposition": "attachment; filename=file.bin"}
+		elif path == "/paper.pdf":
+			page = b"BT /F1 24 Tf 40 100 Td (A paper) Tj ET"
+			parts = [b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Kids[3 0 R]/Count 1>>", b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]/Contents 4 0 R"
+				b"/Resources<</Font<</F1 5 0 R>>>>>>", b"<</Length %d>>stream\n%s\nendstream" % (len(page), page), b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"]
+			kind, body = "application/pdf", b"%PDF-1.4\n" + b"".join(b"%d 0 obj%s endobj\n" % (i + 1, part) for i, part in enumerate(parts)) + b"trailer<</Root 1 0 R/Size 6>>\n"
 		elif re.fullmatch(r"/[a-z]+\.html", path) and os.path.exists(file):
 			body = open(file, "rb").read().replace(b"PORT", str(port).encode())
 			if path == "/mail.html":

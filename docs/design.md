@@ -2722,6 +2722,57 @@ which logind allows whoever is at the seat: no udev rule, group or setuid.
 `tw-light` runs for that one call. `tw-control` uses the same two files and
 its own bus connection.
 
+## Between the agent and the desktop: tw-agent
+
+What it is for, who may use it, its lines and its limits are in
+[agent.md](agent.md). How it is made (`apps/agent/`):
+
+**One thread waits, others do.** The main thread (`main.c`) is in `poll()`
+without a time limit over tw, the app, the socket of the add-on and what is
+copied. Each request of the app gets a thread that is written as if it were
+alone, `click`, then `settle`, then `look`, and ends with the answer. One
+lock is held by whoever runs; a thread that waits for an answer gives it up.
+So nothing is shared by accident, two windows are worked in side by side, and
+at rest there is one thread that does not wake. Requests for the same window
+or tab take turns in the order they came.
+
+**The add-on is asleep** (`firefox/`, plain JavaScript, no build). Its
+background script is an event page: Firefox loads it when its key comes, and
+drops it half a minute after tw-agent has gone. Nothing is put into a page
+before the agent asks about that page. A key and not a socket or a timer, as an
+extension can listen to neither without running all day. That it runs is no
+secret from the owner: `about:addons` lists it.
+
+**The list is made where the page is** (`page.js`), in one walk over the
+elements, through shadow roots and what a component is given to show, in
+milliseconds for an ordinary page. What the walk leaves out matters as much as what it finds: what
+cannot be seen, what lies behind an open dialog, text (which `show` `text` has),
+and everything below the fold of a long page but for a line that counts it.
+Names come in the order a screen reader takes them. Many pages draw buttons
+without saying so: what has the hand as its cursor and nothing in it to press is
+listed as one.
+
+**A click is a real one** when it can be. The page says where the element is,
+scrolls it into view, checks that nothing lies over it, also in the frames around
+it, and tells afterwards where the click landed: "it was sent" is never reported as
+"it worked". Firefox drops clicks for a page it drew less than a tenth of a second ago,
+and one that closes a list of its own; a click no page has heard of is sent again, twice at
+most. Fields are set by script, because that needs neither the focus nor the tab in
+front, and through the setter of the element's class, because React keeps its own on
+the element and takes no notice of a value it saw itself. Then they are read back.
+
+**At rest** means: for 100 ms no change of the page, no request open that began
+after the step, no page loading. What changes the same place again and again, a
+clock, a spinner, a list made anew every 50 ms, stops counting after the third time.
+
+**Which window is which.** Firefox does not know what tw calls its windows, and
+tw knows only their titles. A new one gets a mark in front of its title for a
+few milliseconds, once.
+
+**What it costs**: nothing while it does not run. Running, 0.4 MB of its own and
+0.2 MB for its helper, no wakeups while nobody asks. A look at a page of 25
+fields takes 7 ms, one at 1,500 links 50, a picture 12.
+
 ## Notifications: tw-notify
 
 `tw-notify` shows notifications. It is a program of its own in

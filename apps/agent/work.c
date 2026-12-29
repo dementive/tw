@@ -723,6 +723,12 @@ static bool settle(struct row *row, bool quick, bool clicked, char *why) {
 	}
 	static const char *const rests[] = {"quiet", "unchanged", "restless", "gone", "dialog"};
 	const char *rest = words_of(&answer, "rest");
+	if (strcmp(rest, "closed") == 0) {
+		/* A page that lets no add-on in: what tw sees of its window has to do. */
+		row->moved = row->moved || json_true(json_get(&answer, "moved"), false);
+		json_free(&answer);
+		return row->window == 0 || good(hand_settle(row->window, rest_quiet, rest_first, rest_limit, &row->rest, &row->took), why);
+	}
 	row->rest = "gone";
 	for (size_t i = 0; i < LENGTH(rests); i++) {
 		row->rest = strcmp(rest, rests[i]) == 0 ? rests[i] : row->rest;
@@ -1559,8 +1565,11 @@ static bool open_address(const struct json *json, const char *address, struct te
 		text_format(line, ",\"rest\":\"%s\"", row.rest);
 	} else {
 		/* It is open all the same, and that is said. */
-		text_format(line, ",\"tab\":%.0f,\"window\":%u", tab, window);
 		note(&row.notes, why);
+		text_format(line, ",\"tab\":%.0f", tab);
+		if (window == 0 || !look_at_window(window, tab, json, line, file, why)) {
+			note(&row.notes, why);
+		}
 	}
 	notes_put(line, &row.notes);
 	return true;

@@ -151,6 +151,7 @@ async function rest({tab, frame, quiet, first, limit, load}) {
 		try { s = await ask(tab, t.moved === moved ? frame || 0 : 0, {do: "state"}, 1500); } catch (error) {
 			if (t.loading) continue;
 			if (/gone|went away/.test(error.message) && ++asked < 20) { await wait(20); continue; }
+			if (error.message === closed) return {rest: "closed", took: took(), moved: t.moved !== moved};
 			if (error.message === silent) return {rest: "restless", took: took(), heard, moved: t.moved !== moved};
 			return {rest: "gone", took: took(), heard, moved: t.moved !== moved, note: error.message};
 		}

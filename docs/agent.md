@@ -90,6 +90,39 @@ So tw-agent knows of every text it handed over whether it came from the owner's 
 
 - **An address that is no link on a page that was seen, nor in the owner's words,** if it carries a piece of what was read (in the open or coded).
 - **Text read on one site written into another** which the owner's words do not name and in which the job did not begin.
+- **A command** that sends off what was read, or that stands on a page and the owner did not say to run it.
+- **A file** given to a page when the owner named neither.
 
-Both come back to the model as a refusal with the reason, not to the owner. And one key of the owner's (`ask`) is needed at the last step before paying,
+These come back to the model as a refusal with the reason, not to the owner. And one key of the owner's (`ask`) is needed at the last step before paying,
 sending to somebody who was named only on a page, deleting for good, and changing a password or who may log in, when the owner's words did not say it.
+
+`rules.c` is all of it, with its tables of sites and words in `config.h`; `tests/agent_rules_test.c` has over fifty ordinary jobs
+that pass without a word, and over sixty attacks that do not. The rules are narrow, so that they are not in the way. A piece that
+is held up has 12 letters and more, or is a code, a number or a mail address; what anybody can read on the web, and what the owner
+said themselves, goes anywhere.
+
+**What they do not stop.** They make it hard to lead the agent into carrying something off. They do not make it safe to have it read
+anything whatsoever while it is logged in everywhere.
+
+- What the model says in its own words: a summary of a mail is no piece of it. Neither is a word or two, or a code nobody thought of
+  (base64, hex, percent, rot13, reversed and spelt out are known).
+- What was read only in a picture of a program other than Firefox. Of pages the text behind the picture is known.
+- Another person on the same site: a mail to a colleague that the owner's words allow, a comment on a page where strangers read too.
+- A site the owner named, or one that took a name the owner said.
+- A click by place in a program other than Firefox, and a button there that sends or deletes: only pages say what a button is for.
+- A last step whose button is called something harmless or in a language the words in `config.h` are not in.
+- What a program does that the agent started, once it runs.
+
+## What an ordinary add-on cannot do
+
+It has no privileged part, so some things are left to a picture and to tw's hands, and the answer says so each time:
+
+- **Pages of Firefox's own** (`about:`, the add-on store, the PDF viewer, reader view) let no add-on in. `look` with `picture` gives the window.
+- **Private windows** are not shown to it, until the owner allows that for the add-on in `about:addons`.
+- **An alert, a confirm, a prompt, a login box of the server's, a permission question** are Firefox's: the first three are noticed (`dialog`), the
+  others are only seen in a picture.
+- **Drag and drop** within a page: tw gives no program a drag beside the owner's mouse. Dragging a slider or a selection works.
+- **A canvas** says nothing about what is drawn on it; places in a picture work.
+- **A page that answers nothing for 8 seconds** is left alone, and that is said.
+- **Clicks and typing are real** where a page may tell the difference; fields, choices and tick boxes are set by script, with the
+  events a page listens for, and read back. `navigator.webdriver` is not set and the page sees nothing of the add-on, but for what it does.
