@@ -1,0 +1,10 @@
+{
+	"manifest_version": 2,
+	"name": "tw-agent",
+	"version": "1.0",
+	"description": "Lets the assistant on this computer read pages and work in them, through tw-agent. Asleep unless it is asked.",
+	"browser_specific_settings": {"gecko": {"id": "tw-agent@tw", "strict_min_version": "140.0"}},
+	"permissions": ["<all_urls>", "tabs", "nativeMessaging", "webNavigation", "webRequest", "cookies", "downloads"],
+	"background": {"scripts": ["back.js"], "persistent": false},
+	"commands": {"wake": {"suggested_key": {"default": "Ctrl+Alt+F12"}, "description": "tw-agent has something to ask"}}
+}

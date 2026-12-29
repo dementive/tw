@@ -1,0 +1,167 @@
+/*
+ * What tw-agent's parts share. One thread waits for whatever comes (main.c); each
+ * thing the app asks for is done in a thread of its own, which is written as if
+ * it were alone and waits where it has to (work.c). Only one of them runs at a
+ * time: whoever is not waiting holds the lock. With nothing to do there is one
+ * thread, asleep in poll() without a time limit.
+ */
+#ifndef TW_AGENT_H
+#define TW_AGENT_H
+
+#include <poll.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "../common/json.h"
+
+enum { why_most = 700 };
+
+/* --- main.c --------------------------------------------------------------------- */
+
+/* Gives up the lock until `*done`, at most for `limit` ms; false if that was too
+ * short. NULL waits out the time. */
+bool wait_for(const bool *done, int limit);
+/* The same as long as `*counter` is not above `above`. */
+bool wait_above(const unsigned *counter, unsigned above, int limit);
+long long now_ms(void);
+/* A line for the app, and a file that goes with it (or -1), which is closed. */
+void app_say(struct text *line, int file);
+/* An event for the app that takes nothing but numbers and words already in JSON. */
+void app_event(const char *format, ...) __attribute__((format(printf, 1, 2)));
+/* Does something that waits, in a thread of its own. */
+bool work_begin(void (*work)(void *data), void *data);
+/* Has the main thread look again at what there is to wait for. */
+void main_again(void);
+
+/* --- channel.c: lines in both directions over a socket ------------------------------ */
+
+struct channel {
+	int fd;                 /* -1: closed */
+	struct text in;
+	size_t looked;          /* how much of `in` has no newline in it */
+	size_t line_most;
+	struct parcel *out, **out_end;
+};
+
+void channel_open(struct channel *channel, int fd, size_t line_most);
+void channel_close(struct channel *channel);
+/* Takes the line over; the file goes with its first byte and is closed. */
+void channel_send(struct channel *channel, struct text *line, int file);
+/* Sends what can be sent. False when the other end is gone. */
+bool channel_flush(struct channel *channel);
+bool channel_waits(const struct channel *channel); /* there is more to send */
+/* Reads what is there, and calls `line` for each that is whole. False at the end. */
+bool channel_read(struct channel *channel, void (*line)(const char *text, size_t length));
+
+/* --- hands.c: tw --------------------------------------------------------------------- */
+
+/* As tw_agent_v1.status. */
+enum status { DONE, GONE, NOTHING_THERE, BUSY, STOPPED, LOCKED, FAILED, SILENT };
+/* What went wrong, in words for the model. */
+const char *status_words(enum status status);
+
+struct window {
+	uint32_t id;
+	char *app, *title, *monitor;
+	uint32_t workspace;
+	bool focused, seen;
+};
+
+bool hands_open(void);
+void hands_close(void);
+int hands_fd(void);
+bool hands_flush(void);        /* false: tw is gone */
+bool hands_ready(bool readable);
+/* The windows there are now; windows_free() them. */
+bool windows_now(struct window **windows, size_t *count);
+void windows_free(struct window *windows, size_t count);
+bool app_is(const char *app, const char *const *apps, size_t count);
+
+/* A window the agent works in. It is let go when nothing was done with it for a
+ * while, so one of these is not to be kept over a wait but by its `id`. */
+struct held {
+	struct held *next;
+	uint32_t id;
+	struct tw_agent_window_v1 *object;
+	int width, height, scale; /* scale in 120ths */
+	bool sized, closed;
+	unsigned menus;           /* open over it, and the box around it and them */
+	int menus_x, menus_y, menus_width, menus_height;
+	uint32_t opened[8];       /* windows that came of what the agent did; the latest */
+	unsigned opened_count;    /* how many there ever were */
+	long long used;
+};
+
+struct held *hold(uint32_t id); /* NULL if it is gone */
+int hold_expire(void);          /* lets go of what is not used; ms until the next, or -1 */
+void hold_drop_all(void);
+
+enum status hand_click(uint32_t id, double x, double y, uint32_t button, unsigned count, uint32_t modifiers);
+enum status hand_drag(uint32_t id, double x, double y, double to_x, double to_y);
+enum status hand_scroll(uint32_t id, double x, double y, int right, int down);
+/* "ctrl+shift+t", "Return", "F5". */
+enum status hand_key(uint32_t id, const char *key);
+enum status hand_text(uint32_t id, const char *text);
+enum status hand_paste(uint32_t id, const char *text);
+/* `rest`: quiet, unchanged, restless or gone. */
+enum status hand_settle(uint32_t id, int quiet, int first, int limit, const char **rest, unsigned *took);
+enum status hand_capture(uint32_t id, double x, double y, double width, double height, int fd, int to_width, int to_height);
+enum status hand_mark(uint32_t id, unsigned number, double x, double y, double width, double height);
+/* Starts a command; its first window, or 0. */
+uint32_t hand_start(const char *command, unsigned workspace, int limit);
+bool hand_arrange(uint32_t id, const char *what, int value);
+/* Has the owner point at something: the window, or 0. */
+uint32_t hand_pick(int *x, int *y);
+bool hands_stopped(void);
+void hands_resume(void);
+/* What was copied last because of the agent: its text, or NULL, and from which window. */
+const char *hands_copied(uint32_t *window);
+void hands_fds(struct pollfd *add, size_t *count); /* pipes to be watched */
+
+/* --- page.c: the add-on --------------------------------------------------------------- */
+
+bool page_open(void);
+void page_close(void);
+int page_listener(void);
+int page_fd(void);
+bool page_waits(void);
+void page_accept(void);
+void page_ready(bool readable, bool writable);
+bool page_here(void);
+/* Asks the add-on, waking it if need be: `line` is the members of an object without
+ * its braces, and is taken over. False with `why`; the answer is freed by the caller. */
+bool page_ask(struct text *line, int limit, struct json *answer, char *why);
+/* The window of tw that a window of Firefox is, or 0. */
+uint32_t page_window(double firefox_window);
+void page_forget_window(uint32_t id);
+
+/* --- picture.c ---------------------------------------------------------------------------- */
+
+/* The shape of every picture of something of this size: see docs/agent.md. */
+void picture_shape(double width, double height, int *to_width, int *to_height);
+/* Makes a part as wide or high as it has to be to have the shape of the whole, within
+ * the whole. */
+void picture_part(double whole_width, double whole_height, double *x, double *y, double *width, double *height);
+/* A PNG in memory of a part of a window; -1 with `why`. */
+int picture_take(uint32_t id, double x, double y, double width, double height, int to_width, int to_height, char *why);
+/* The same from the text of a PNG in base64. */
+int picture_decode(const char *base64);
+
+/* --- work.c: what the app asks for ----------------------------------------------------------- */
+
+void work_open(void);
+void work_close(void);
+/* A line from the app. */
+void work_line(const char *text, size_t length);
+/* The agent's key was pressed, with this window in front. */
+void work_summoned(uint32_t window);
+void work_stopped(void);
+
+/* --- helper.c: between Firefox and tw-agent ----------------------------------------------------- */
+
+int helper_run(void);
+/* $XDG_RUNTIME_DIR/tw-agent/firefox; false without one. */
+bool socket_path(char *out, size_t size);
+
+#endif

@@ -1,0 +1,288 @@
+/*
+ * The add-on's own part: carries what tw-agent asks to the frames of a page, and does
+ * what a page cannot: tabs, windows, navigation, requests under way, downloads.
+ *
+ * It does not run until tw-agent sends Firefox the key named in the manifest, and
+ * goes to sleep half a minute after tw-agent has gone. For that nothing but the key
+ * is listened to at the top of this file: a listener there would wake it.
+ */
+"use strict";
+
+browser.commands.onCommand.addListener(connect);
+
+let port = null;
+const visit = Math.random();      // the numbers given out are this run's
+let next = 1;                     // the next number for an element
+const owners = [];                // [first, count, tab, frame]: whose numbers are whose
+const mine = new Set();           // tabs the agent opened, or that came of one
+let home = null;                  // the agent's own window
+const tabs = new Map();           // tab -> what is under way in it
+let opened = [], downloads = [];  // since the last look after a step
+const wait = ms => new Promise(done => setTimeout(done, ms));
+
+function connect() {
+	if (port) return;
+	port = browser.runtime.connectNative("tw_agent");
+	port.onDisconnect.addListener(() => { port = null; listen("removeListener"); });
+	port.onMessage.addListener(async m => {
+		if (m.do === "hello") return;
+		let answer;
+		try { answer = await jobs[m.do](m) || {}; } catch (error) { answer = {why: error.message || String(error)}; }
+		port?.postMessage({...answer, id: m.id});
+	});
+	listen("addListener");
+}
+
+/* --- What goes on in a tab ------------------------------------------------------------ */
+
+const stateOf = tab => { if (!tabs.has(tab)) tabs.set(tab, {loading: false, moved: 0, asked: new Set(), had: 0, watching: false}); return tabs.get(tab); };
+const slow = ["main_frame", "sub_frame", "xmlhttprequest", "script", "stylesheet"];
+
+const on = {
+	before: d => { if (d.frameId === 0) { const t = stateOf(d.tabId); t.loading = true; t.moved++; t.asked.clear(); } },
+	ready: d => { if (d.frameId === 0) stateOf(d.tabId).loading = false; },
+	request: d => { const t = tabs.get(d.tabId); if (t?.watching) { t.asked.add(d.requestId); t.had++; } },
+	answer: d => tabs.get(d.tabId)?.asked.delete(d.requestId),
+	created: t => { if (mine.has(t.openerTabId) || t.windowId === home) mine.add(t.id); opened.push(t.id); },
+	removed: id => { mine.delete(id); tabs.delete(id); opened = opened.filter(t => t !== id); },
+	window: id => { if (id === home) home = null; },
+	download: d => downloads.push(d.id),
+};
+
+function listen(how) {
+	const {webNavigation: nav, webRequest: web} = browser, filter = {urls: ["<all_urls>"], types: slow};
+	const adding = how === "addListener";
+	nav.onBeforeNavigate[how](on.before);
+	nav.onDOMContentLoaded[how](on.ready);
+	nav.onErrorOccurred[how](on.ready);
+	web.onBeforeRequest[how](on.request, ...(adding ? [filter] : []));
+	web.onCompleted[how](on.answer, ...(adding ? [filter] : []));
+	web.onErrorOccurred[how](on.answer, ...(adding ? [filter] : []));
+	browser.tabs.onCreated[how](on.created);
+	browser.tabs.onRemoved[how](on.removed);
+	browser.windows.onRemoved[how](on.window);
+	browser.downloads.onCreated[how](on.download);
+}
+
+/* --- Asking a page ------------------------------------------------------------------------ */
+
+browser.runtime.onMessage.addListener((m, from) => {
+	if (m.take === undefined || from.id !== browser.runtime.id || !from.tab) return;
+	owners.push([next, m.take, from.tab.id, from.frameId]);
+	next += m.take;
+	return Promise.resolve(next - m.take);
+});
+
+const closed = "Firefox lets no add-on into this page; a picture of its window shows it";
+const silent = "the page does not answer: it shows a dialog of its own (alert, confirm, prompt), or is busy. A picture of the window shows which; the key Return or Escape answers a dialog";
+
+/* A frame that has not been asked before gets page.js first. */
+async function ask(tab, frame, m, limit = 8000) {
+	const send = () => browser.tabs.sendMessage(tab, {...m, visit}, {frameId: frame});
+	const answer = (async () => {
+		try { return await send(); } catch (error) {
+			if (!/Receiving end|establish connection/i.test(error.message)) throw error;
+			try { await browser.tabs.executeScript(tab, {file: "/page.js", frameId: frame, matchAboutBlank: true, runAt: "document_start"}); } catch (e) {
+				if (/Missing host permission|not be accessed|Frame not found|No matching message/i.test(e.message)) throw new Error(frame ? "that frame is gone" : closed);
+				throw e;
+			}
+			return send();
+		}
+	})();
+	const result = await Promise.race([answer, wait(limit).then(() => { throw new Error(silent); })]);
+	if (!result) throw new Error("the page went away while it was asked");
+	if (result.why !== undefined) throw new Error(result.why);
+	return result.is;
+}
+
+const frameOf = (tab, n) => { const o = owners.find(o => o[2] === tab && n >= o[0] && n < o[0] + o[1]); if (!o) throw new Error(`${n} is no number of this page`); return o[3]; };
+
+/* The same for the frame an element is in. */
+const askAbout = (m, limit) => ask(m.tab, m.n === undefined ? m.frame || 0 : frameOf(m.tab, m.n), m, limit);
+
+/* A line of the page may stand for a frame: its lines take that place. */
+async function frames(m, out, frame, sources, depth) {
+	const lines = [];
+	let links = out.links || [];
+	for (const line of out.lines || []) {
+		if (typeof line === "string") { lines.push(line); continue; }
+		if (depth > 3 || (line.clip && line.clip.right - line.clip.left < 40)) continue;
+		try {
+			const inner = await ask(m.tab, line.frame, {...m, do: "look", part: null, clip: line.clip, show: "list"}, 1500);
+			const more = await frames(m, inner, line.frame, sources, depth + 1);
+			if (!more.lines.length) continue;
+			const host = new URL(inner.address, "http://x").host;
+			lines.push(`frame "${line.title || ""}"${host && host !== m.host ? " of " + host : ""}:`, ...more.lines);
+			links = links.concat(more.links);
+			sources.push({address: inner.address, text: more.lines.join("\n"), account: inner.account, stranger: inner.stranger});
+		} catch { /* an advertisement that is still loading, or is gone */ }
+	}
+	return {lines, links};
+}
+
+/* Cookies that a script of the page cannot see are what logins are kept in; those of
+ * the networks that carry the page are not. */
+async function cookies(address) {
+	try {
+		const all = await browser.cookies.getAll({url: address, firstPartyDomain: null, partitionKey: {}});
+		return all.some(c => c.httpOnly && !/^(__cf|cf_|_cfuvid|AWSALB|ak_|bm_|incap_|visid_|nlbi_|datadome|JSESSIONID$|PHPSESSID$|csrf)/i.test(c.name) && c.value.length >= 16);
+	} catch { return false; }
+}
+
+const about = async id => { const t = await browser.tabs.get(id); return {tab: t.id, window: t.windowId, title: t.title, address: t.url, active: t.active, mine: mine.has(t.id)}; };
+
+/* Until the page has come to rest after what was done: no change that means anything
+ * for `quiet` ms, no request under way that began since, no other page loading. */
+async function rest({tab, frame, quiet, first, limit, load}) {
+	const t = stateOf(tab), began = performance.now(), took = () => Math.round(performance.now() - began), moved = t.began ?? t.moved;
+	let heard = null, changes = 0, how = "quiet", requested = t.had;
+	const over = () => took() > (t.loading || t.moved !== moved ? load : limit);
+	for (let asked = 0; ; ) {
+		if (t.loading) { if (over()) { how = "restless"; break; } await wait(15); continue; }
+		let s;
+		try { s = await ask(tab, t.moved === moved ? frame || 0 : 0, {do: "state"}, 1500); } catch (error) {
+			if (t.loading) continue;
+			if (/gone|went away/.test(error.message) && ++asked < 20) { await wait(20); continue; }
+			if (error.message === silent) return {rest: "dialog", took: took(), heard, moved: t.moved !== moved, note: silent};
+			return {rest: "gone", took: took(), heard, moved: t.moved !== moved, note: error.message};
+		}
+		heard = s.heard ?? heard;
+		changes = s.changes;
+		if (over()) { how = "restless"; break; }
+		if (t.asked.size === 0 && !s.loading && s.ago >= quiet) {
+			const anything = changes > 0 || t.moved !== moved || requested > 0;
+			if (anything || took() >= first) { how = anything ? "quiet" : "unchanged"; break; }
+		}
+		await wait(Math.max(8, Math.min(quiet - s.ago, 25)));
+	}
+	t.watching = false;
+	return {rest: how, took: took(), heard, moved: t.moved !== moved};
+}
+
+async function begin(tab, frame) {
+	const t = stateOf(tab);
+	Object.assign(t, {watching: true, had: 0, began: t.moved});
+	t.asked.clear();
+	try { await ask(tab, frame || 0, {do: "begin"}); } catch (error) { if (error.message !== closed) throw error; }
+}
+
+const base64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+let file = [];
+
+const jobs = {
+	tabs: async () => ({tabs: await Promise.all((await browser.tabs.query({})).map(t => about(t.id))), home}),
+	name: m => browser.windows.update(m.window, {titlePreface: m.title}).then(() => ({})),
+	about: m => about(m.tab),
+
+	/* The agent's tabs live in a window of its own, made when it is first needed. */
+	open: async m => {
+		if (home !== null && !await browser.windows.get(home).catch(() => null)) home = null;
+		let tab, made = false;
+		if (m.adopt) {
+			const blank = (await browser.tabs.query({})).filter(t => t.url === "about:blank" || t.url === "about:newtab" || t.url === "about:home");
+			for (const t of blank.reverse()) if ((await browser.tabs.query({windowId: t.windowId})).length === 1) { home = t.windowId; tab = t; break; }
+		}
+		if (m.own === false) {
+			const front = await browser.windows.getLastFocused().catch(() => null);
+			tab = await browser.tabs.create({url: "about:blank", active: true, ...(front && front.id !== home ? {windowId: front.id} : {})});
+		} else if (!tab && home === null) {
+			const w = await browser.windows.create({url: "about:blank"});
+			home = w.id; tab = w.tabs[0]; made = true;
+		} else if (!tab) {
+			const own = await browser.tabs.query({windowId: home});
+			tab = made || (own.length === 1 && own[0].url === "about:blank") ? own[0] : await browser.tabs.create({url: "about:blank", windowId: home, active: true});
+		}
+		mine.add(tab.id);
+		opened = opened.filter(t => t !== tab.id);
+		await begin(tab.id).catch(() => {});
+		if (m.address !== "about:blank") { stateOf(tab.id).loading = true; stateOf(tab.id).moved++; await browser.tabs.update(tab.id, {url: m.address}).catch(e => { stateOf(tab.id).loading = false; throw e; }); }
+		return about(tab.id);
+	},
+	go: async m => { await begin(m.tab).catch(() => {}); const t = stateOf(m.tab), moved = t.moved; await browser.tabs.update(m.tab, {url: m.address}); for (let i = 0; i < 20 && t.moved === moved; i++) await wait(10); return {}; },
+	back: async m => { await begin(m.tab).catch(() => {}); const t = stateOf(m.tab), moved = t.moved, was = (await browser.tabs.get(m.tab)).url; await browser.tabs.goBack(m.tab); for (let i = 0; i < 40 && t.moved === moved && (await browser.tabs.get(m.tab)).url === was; i++) await wait(10); return {}; },
+	front: async m => { await browser.tabs.update(m.tab, {active: true}); return {}; },
+
+	look: async m => {
+		const top = await ask(m.tab, 0, m), sources = [];
+		const {lines, links} = m.show !== "list" ? {lines: [], links: []} : await frames({...m, host: new URL(top.address, "http://x").host}, top, 0, sources, 0);
+		if (m.show !== "list" && top.text !== undefined && top.text.length < 3000) {
+			for (const f of await browser.webNavigation.getAllFrames({tabId: m.tab})) if (f.frameId && f.parentFrameId === 0) {
+				try { const inner = await ask(m.tab, f.frameId, {do: "look", show: "text", find: m.find}, 1500); if (inner.text.trim().length > 40) { top.text += `\n[frame of ${new URL(inner.address, "http://x").host}]\n${inner.text}`; sources.push({address: inner.address, text: inner.text, account: inner.account, stranger: inner.stranger}); } } catch { /* gone */ }
+			}
+		}
+		const after = {};
+		if (m.after) {
+			after.opened = [];
+			for (const id of opened) try { after.opened.push(await about(id)); } catch { /* closed again */ }
+			after.downloads = [];
+			for (const id of downloads) for (const d of await browser.downloads.search({id})) after.downloads.push({file: d.filename, state: d.state});
+			opened = []; downloads = [];
+		}
+		return {...top, lines: m.show === "list" ? lines : undefined, links, sources, cookies: await cookies(top.address), ...after, ...await about(m.tab), address: top.address};
+	},
+
+	/* Where to click. In a frame, what lies over that frame counts too. */
+	where: async m => {
+		let frame = m.n === undefined ? 0 : frameOf(m.tab, m.n);
+		await begin(m.tab, frame);
+		let at = await ask(m.tab, frame, m);
+		for (let depth = 0; at.frame !== undefined && depth < 4; depth++) { frame = at.frame; await begin(m.tab, frame); at = await ask(m.tab, frame, {...m, x: at.x, y: at.y}); }
+		const all = frame ? await browser.webNavigation.getAllFrames({tabId: m.tab}) : [];
+		for (let f = frame; f; ) {
+			const parent = all.find(a => a.frameId === f)?.parentFrameId ?? 0;
+			const over = await ask(m.tab, parent, {do: "over", frame: f, screenX: at.screenX, screenY: at.screenY});
+			if (over !== true) throw new Error(`${m.n ?? "that place"} is in a frame that is ${over ? "covered by " + over : "out of view"}`);
+			f = parent;
+		}
+		const t = await browser.tabs.get(m.tab);
+		return {...at, inFrame: frame, window: t.windowId, active: t.active};
+	},
+	set: async m => { await begin(m.tab, frameOf(m.tab, m.n)); return askAbout(m); },
+	choose: async m => { await begin(m.tab, frameOf(m.tab, m.n)); return askAbout(m); },
+	options: m => askAbout(m),
+	tick: async m => { await begin(m.tab, frameOf(m.tab, m.n)); return askAbout(m); },
+	scroll: async m => { await begin(m.tab); return askAbout(m); },
+	on: async m => ({on: await askAbout(m)}),
+	reads: async m => ({reads: await askAbout(m)}),
+	enter: async m => ({press: await ask(m.tab, await focusedFrame(m.tab), m), address: (await browser.tabs.get(m.tab)).url}),
+	focus: async m => ({...await ask(m.tab, await focusedFrame(m.tab), m)}),
+	begin: async m => { await begin(m.tab, m.frame); return {}; },
+	rest,
+	has: async m => ({has: await ask(m.tab, 0, m)}),
+	link: async m => { for (const t of await browser.tabs.query({})) if (tabs.has(t.id)) try { if (await ask(t.id, 0, m, 1000)) return {link: true}; } catch { /* not that one */ } return {link: false}; },
+	selected: async m => ({selected: await ask(m.tab, await focusedFrame(m.tab), m)}),
+	number: async m => ({line: await ask(m.tab, 0, m)}),
+
+	/* A file comes in pieces, as Firefox takes no message above 1 MB. */
+	file: async m => {
+		if (m.first) file = [];
+		file.push(base64(m.data));
+		if (!m.last) return {};
+		const bytes = new Uint8Array(file.reduce((sum, piece) => sum + piece.length, 0));
+		let at = 0;
+		for (const piece of file) { bytes.set(piece, at); at += piece.length; }
+		file = [];
+		await begin(m.tab, frameOf(m.tab, m.n));
+		return askAbout({do: "file", tab: m.tab, n: m.n, name: m.name, type: m.type, bytes: bytes.buffer});
+	},
+
+	/* Of a tab that is not in front, which tw does not see. In the shape asked for. */
+	picture: async m => {
+		const see = await ask(m.tab, 0, {do: "look", show: "none"});
+		const w = see.width * m.w / 1000, h = see.height * m.h / 1000;
+		const data = await browser.tabs.captureTab(m.tab, {format: "png", rect: {x: see.scroll[0] + see.width * m.x / 1000, y: see.scroll[1] + see.height * m.y / 1000, width: w, height: h}, scale: m.width / w});
+		const image = await createImageBitmap(await (await fetch(data)).blob());
+		const canvas = document.createElement("canvas");
+		canvas.width = m.width; canvas.height = m.height;
+		canvas.getContext("2d", {alpha: false}).drawImage(image, 0, 0, m.width, m.height);
+		return {png: canvas.toDataURL("image/png").slice(22)};
+	},
+};
+
+/* The frame that has the cursor. */
+async function focusedFrame(tab) {
+	const all = await browser.webNavigation.getAllFrames({tabId: tab});
+	if (all.length === 1) return 0;
+	for (const f of all.slice(1, 20)) try { const at = await ask(tab, f.frameId, {do: "focus"}, 500); if (at.page && at.element && !/^frame/.test(at.element)) return f.frameId; } catch { /* gone */ }
+	return 0;
+}

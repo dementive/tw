@@ -185,6 +185,8 @@ protocols = {
 	'wlr-output-management-unstable-v1': 'protocols/wlr-output-management-unstable-v1.xml',
 	# tw's own: the windows and workspaces, for tw-control's list, tw-shot and tw-clip.
 	'tw-windows-v1': 'protocols/tw-windows-v1.xml',
+	# tw's own: working in a window beside the user, for tw-agent.
+	'tw-agent-v1': 'protocols/tw-agent-v1.xml',
 }
 server_header = {}
 client_header = {}
@@ -417,6 +419,38 @@ tw_sleep = executable(
 	include_directories: 'apps/common',
 	install: true,
 )
+
+# tw-agent: between a desktop agent, tw and Firefox (docs/agent.md). The second one
+# is for the tests: it takes a Firefox from another place, and frees what it had.
+agent_sources = files(
+	'apps/agent/main.c',
+	'apps/agent/channel.c',
+	'apps/agent/hands.c',
+	'apps/agent/page.c',
+	'apps/agent/picture.c',
+	'apps/agent/work.c',
+	'apps/agent/helper.c',
+	'apps/agent/rules.c',
+	'apps/common/json.c',
+	'apps/common/mime.c',
+	'apps/common/path.c',
+	'apps/shot/encode.c',
+)
+agent_programs = {}
+foreach name, args : {'tw-agent': [], 'tw-test-agent': ['-DTW_AGENT_TESTING']}
+	agent_programs += {name: executable(
+		name,
+		agent_sources,
+		client_header['tw-agent-v1'],
+		protocol_code['tw-agent-v1'],
+		client_header['tw-windows-v1'],
+		protocol_code['tw-windows-v1'],
+		include_directories: 'apps/common',
+		c_args: args,
+		dependencies: [libm, wayland_client, xkbcommon, libpng, dependency('threads')],
+		install: args.length() == 0,
+	)}
+endforeach
 
 # tw-shot: pictures of the screen, for the Print keys. Draws no text, so that
 # the quick ones wait for no font: what does is tw-shot-edit, below.
@@ -1087,6 +1121,16 @@ test('dbus', executable(
 ))
 
 # The screen's and the keyboard's light, against made-up devices.
+# Where tw-agent lets text go: ordinary jobs, and what a page may try.
+test('agent-rules', executable(
+	'agent-rules-test',
+	'tests/agent_rules_test.c',
+	'apps/agent/rules.c',
+	'apps/common/json.c',
+	include_directories: 'apps/agent',
+	dependencies: libm,
+))
+
 test('light', executable(
 	'light-test',
 	'tests/light_test.c',

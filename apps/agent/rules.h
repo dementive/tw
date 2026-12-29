@@ -2,7 +2,7 @@
  * Where text may go: what the owner said, what was read where, and from that
  * whether an address may be opened, a text written into a site, a command run, a
  * file handed over or a button pressed. Pure: no Wayland, no Firefox, no clock.
- * tests/rules_test.c has the ordinary jobs that must pass and the attacks that
+ * tests/agent_rules_test.c has the ordinary jobs that must pass and the attacks that
  * must not; docs/agent.md says what the rules do not stop. The tables of sites
  * and words are in config.h.
  *
