@@ -88,6 +88,18 @@ ask hold 1
 answered 'size 1 640x720 120' "the size of the window"
 answered 'menus 1 0 0,0 640x720' "that no menu is open"
 
+# Held, outlined and marked it costs nothing while nobody asks for anything.
+ask mark 1 1 10 10 40 40
+switches() {
+	cat /proc/"$tw_pid"/task/*/status | awk '/^voluntary_ctxt_switches/ { n += $2 } END { print n }'
+}
+ask sync
+answered synced "tw to have read all"
+sleep 1
+before=$(switches)
+sleep 2
+[ "$(switches)" = "$before" ] || fail "tw woke up $(($(switches) - before)) times with nothing to do"
+
 # A click in the one window, with the keyboard and the pointer in the other.
 pointer_to 900 300
 said_pointer() { last_line_matches two 'b pointer' enter; }
@@ -195,6 +207,23 @@ mark two
 do_it key 1 Escape 0
 said two 'menu done' "Escape to close the menu"
 not_said two 'a key Escape' "Escape went on to the window"
+# While they type elsewhere in the program a click that opens a menu for sure
+# waits until they have been still for half a second, any other until the
+# moment behind a key of theirs.
+(for i in 1 2 3 4 5 6 7 8; do echo t; echo pause:120; done) >"$run_dir/typed"
+mark two
+press $(cat "$run_dir/typed") &
+typing=$!
+said two 'b text t.*' "the user to type"
+ask click 1 100 300 272 1 0
+answered 'done click ok' "a click while the user types"
+kill -0 "$typing" || fail "a click waited until the user had finished"
+ask click 1 100 300 273 1 0
+answered 'done click ok' "a menu after the user has typed"
+! kill -0 "$typing" 2>/dev/null || fail "a menu was opened while the user typed"
+wait "$typing"
+said two 'menu open' "that menu"
+do_it key 1 Escape 0
 # One of the user's own holds the seat as ever.
 mark two
 press click:273
@@ -235,6 +264,8 @@ mark two
 do_it click 1 100 300 274 1 0
 said two 'a selection nothing' "the agent not to see the user's selection"
 do_it key 1 s 2
+said two 'a key ctrl\+s' "the agent to select"
+sleep 0.2 # what it says it selected comes back to it by way of tw
 do_it click 1 100 300 274 1 0
 said two 'a selection selected in a' "the agent to paste its selection"
 mark two
@@ -273,7 +304,12 @@ settled_in() { # <quiet|unchanged|restless> <least> <most>
 }
 ask settle 1 60 200 5000
 answered 'settled [a-z]+ [0-9]+' "the window to be at rest"
+# Asked for before the program has had time to draw, and after.
+ask "key 1 x 0
+settle 1 60 1000 5000"
+settled_in quiet 60 500
 do_it key 1 x 0
+sleep 0.1
 ask settle 1 60 1000 5000
 settled_in quiet 60 500
 do_it key 1 r 2
@@ -320,6 +356,11 @@ ask resume
 do_it capture 1 0 0 640 720 640 720 50,50 300,300 50,400
 answered 'pixel 50,50 ff0000' "the picture of a window nobody sees"
 answered 'pixel 300,300 204060' "its colour"
+# With a token made of the agent's input it cannot call the user elsewhere.
+do_it key 1 w 2
+said two 'a asked for the focus elsewhere' "the program to ask for the focus"
+ask sync
+answered synced "tw to have read all"
 expect_keyboard other enter "the user's window to have kept the keyboard"
 [ "$(grep -c keyboard "$run_dir/other.log")" = 1 ] || fail "the user's window lost the keyboard"
 
@@ -358,6 +399,24 @@ pointer_to 900 300
 screen_pixel() { grab "$1" "$2"; near "$got" "$3"; }
 wait_until "a picture of the screen without the outline" screen_pixel 1 300 204060
 wait_until "and without the mark" screen_pixel 201 220 204060
+# So are the frames of a recording, of the window and of the screen.
+ask mark 1 2 320 340 40 40
+for recording in record 'screen HEADLESS-1 201 220'; do
+	XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY="$wayland_display" \
+		"$capture_bin" $recording >"$run_dir/rec.log" 2>&1 &
+	recorder=$!
+	client_pids="$client_pids $recorder"
+	expect_line rec 'frame [0-9]*x[0-9]* 204060' "a recording ($recording)"
+	do_it click 1 300 300 272 1 0
+	do_it key 1 x 0
+	ask settle 1 60 200 2000
+	answered 'settled [a-z]+ [0-9]+' "the window to be at rest"
+	! grep 'frame' "$run_dir/rec.log" | grep -qv 204060 || fail "a mark is in the recording: $recording"
+	kill "$recorder"
+	wait "$recorder" 2>/dev/null || true
+done
+ask mark 1 1 0 0 0 0
+ask mark 1 2 0 0 0 0
 
 # --- The desktop ------------------------------------------------------------------------------------------------------
 
@@ -435,6 +494,21 @@ expect_line lock unlocked "the session to be unlocked"
 do_it text 1 back
 said two 'a text back' "text after the lock"
 
+# A drag and drop takes the mouse, which is the user's: there is none.
+press super+4
+program dragged --drag --one
+expect_line dragged 'a keyboard enter 0' "a program that drags"
+ask sync
+press super+a
+answered 'summoned [0-9]+' "its window's number"
+dragged=$(since agent "$asked" | sed -n 's/^summoned //p')
+press super+1
+ask hold "$dragged"
+ask drag "$dragged" 10 20 300 300 272 0
+answered 'done drag failed' "a drag and drop to be refused"
+expect_line dragged 'drag cancelled' "the program to be told"
+! grep -q 'drag begun' "$run_dir/dragged.log" || fail "a drag and drop began"
+
 # --- The end -------------------------------------------------------------------------------------------------------------------------
 
 # A window that goes, and one released.
@@ -448,6 +522,7 @@ answered 'size 2 .*' "another window"
 # A program that dies with input on its way.
 ask text 2 "$long"
 kill -9 "$two_pid"
+wait "$two_pid" 2>/dev/null || true
 answered 'closed 2' "the program to have died"
 # The program goes, and with it the agent and its global.
 echo end >"$run_dir/app.end"
@@ -463,3 +538,5 @@ wait_until "the agent to be gone again" gone_twice
 echo end >"$run_dir/app.end"
 
 stop_tw
+
+echo "ok: the agent works beside the user: input, menus, the clipboard, what opens, rest, pictures, stop and lock"

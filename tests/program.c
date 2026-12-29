@@ -29,7 +29,7 @@
  *   other keys    draw the window once
  *
  * --drag: a press begins a drag and drop: "drag cancelled", or "drag begun".
- * --opens <file>: opens "c" when that file is there, whatever the reason.
+ * --one: has the window "a" alone.
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -85,7 +85,6 @@ static double pointer_x, pointer_y;
 static uint32_t held_mods;
 static char written[1024]; /* text that has not been said yet */
 static bool drags;
-static const char *opens;
 
 static struct wl_data_offer *copied;
 static struct zwp_primary_selection_offer_v1 *selected;
@@ -672,13 +671,6 @@ static int tick(void) {
 			wait = wait < 0 ? 60 : wait;
 		}
 	}
-	if (opens != NULL) {
-		if (access(opens, F_OK) == 0) {
-			opens = NULL;
-			window_open('c', 0x406020, NULL);
-		}
-		wait = wait < 0 ? 20 : wait;
-	}
 	return wait;
 }
 
@@ -688,9 +680,6 @@ int main(int argc, char *argv[]) {
 	for (int i = 1; i < argc; i++) {
 		drags = drags || strcmp(argv[i], "--drag") == 0;
 		one = one || strcmp(argv[i], "--one") == 0;
-		if (strcmp(argv[i], "--opens") == 0) {
-			opens = argv[++i];
-		}
 	}
 	display = wl_display_connect(NULL);
 	if (display == NULL) {

@@ -81,6 +81,10 @@ struct tw_agent_watch {
 static void watch_add(struct tw_agent_held *held, struct wlr_surface *surface, bool also);
 
 static void drew(struct tw_agent_held *held) {
+	if (!held->drawn && !wl_list_empty(&held->requests)) {
+		/* What waits for the first drawing now waits for the last. */
+		wl_event_source_timer_update(held->timer, 1);
+	}
 	held->drawn = true;
 	held->drawn_ms = now_ms();
 }
@@ -155,6 +159,9 @@ static void say_menus(struct tw_agent_held *held, bool first) {
 	if (first || reach.count != held->menu_count || !wlr_box_equal(&box, &held->reach)) {
 		held->menu_count = reach.count;
 		held->reach = box;
+		if (held->arrow != NULL) { /* a menu comes above what was there */
+			wlr_scene_node_raise_to_top(&held->arrow->node);
+		}
 		tw_agent_window_v1_send_menus(held->resource, reach.count, box.x, box.y, box.width,
 			box.height);
 	}
@@ -813,8 +820,6 @@ void agent_arrow(struct tw_agent_held *held, int x, int y) {
 	if (held->arrow == NULL) {
 		return;
 	}
-	/* Above a menu that has opened since. */
-	wlr_scene_node_raise_to_top(&held->arrow->node);
 	wlr_scene_node_set_position(&held->arrow->node, x, y);
 	if (!held->arrow_put) {
 		held->arrow_put = true;
