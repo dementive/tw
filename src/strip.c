@@ -1675,9 +1675,8 @@ void focus_update(struct tw_server *server) {
 		/* No keys are said to be held. The one down is most often the
 		 * binding's that moved the focus, whose release goes to nobody, and
 		 * a client told of it would take it as stuck. */
-		struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(server->seat);
 		wlr_seat_keyboard_notify_enter(server->seat, surface, NULL, 0,
-			keyboard != NULL ? &keyboard->modifiers : NULL);
+			&wlr_seat_get_keyboard(server->seat)->modifiers);
 	}
 	/* A pointer lock, and a hold on the shortcuts, belong to the window with
 	 * the keyboard. */

@@ -214,6 +214,9 @@ stop_tw() {
 	if grep -q 'Sanitizer\|runtime error' "$run_dir/tw.log"; then
 		fail "sanitizer report"
 	fi
+	if grep -q 'without a keymap$' "$run_dir"/*.log; then
+		fail "a window got the keyboard before it had a keymap"
+	fi
 }
 
 skip() {

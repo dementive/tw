@@ -82,7 +82,6 @@ struct tw_agent {
 	size_t burst; /* the last one */
 	struct xkb_keymap *keymap; /* the user's, as `keys` has looked it up */
 	struct tw_agent_key keys[128];
-	struct tw_agent_keymap plain; /* for a seat with no keyboard */
 	struct tw_agent_keymap letters;
 	xkb_keysym_t letter[TW_AGENT_LETTERS]; /* on it */
 	size_t letter_count;

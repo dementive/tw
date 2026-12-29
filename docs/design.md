@@ -744,7 +744,12 @@ be Alt+L, which is Mod+L's.
 Every keyboard but a virtual one gets the same keymap, compiled once from
 the `XKB_DEFAULT_*` variables. The seat sends the keymap to every client
 whenever the keyboard in use has a different one, and a laptop has several
-keyboards: the hotkeys and the power button are keyboards too. If the
+keyboards: the hotkeys and the power button are keyboards too. The seat always
+has one, as it says it does: when the keyboard used last goes it gets another
+that is there, and with none left one of tw's own with that keymap and no keys
+(`no_keyboard`). Without, a window would hear of modifiers and never have had a
+keymap to read them by, and Chromium, so every Electron program, crashes at
+that. If the
 variables name a layout xkeyboard-config does not have (an update renamed a
 variant, or they came from another machine), tw logs an error and uses
 xkbcommon's built-in default (US): with no keymap at all nobody could type,

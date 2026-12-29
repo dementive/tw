@@ -906,7 +906,7 @@ static bool agent_connect(struct tw_server *server, int fd) {
 		return false;
 	}
 	agent->server = server;
-	agent->plain.fd = agent->letters.fd = -1;
+	agent->letters.fd = -1;
 	wl_list_init(&agent->held);
 	wl_list_init(&agent->starts);
 	wl_list_init(&agent->menus);

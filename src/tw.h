@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <wayland-server-core.h>
+#include <wlr/types/wlr_keyboard.h>
 #include <wlr/util/box.h>
 #include <xkbcommon/xkbcommon.h>
 
@@ -526,7 +527,11 @@ struct tw_server {
 	struct wlr_seat *seat;
 	struct wlr_cursor *cursor;
 	struct wlr_xcursor_manager *cursor_manager;
-	struct xkb_keymap *keymap; /* every keyboard's but the virtual ones; NULL until the first */
+	struct xkb_keymap *keymap; /* every keyboard's but the virtual ones; NULL if none compiles */
+	struct wl_list keyboards;  /* tw_keyboard.link */
+	/* The seat's while there is no other: it always has one, so whoever is
+	 * told of a key or a modifier has a keymap to read it by. */
+	struct wlr_keyboard no_keyboard;
 	struct wlr_virtual_keyboard_manager_v1 *virtual_keyboard_manager;
 	struct wlr_cursor_shape_manager_v1 *cursor_shape_manager;
 	struct wlr_primary_selection_v1_device_manager *primary_selection_manager;
@@ -1222,8 +1227,6 @@ void action_shortcuts_override(struct tw_server *server, const union tw_arg *arg
  * window, up to `most` of them: how many. *typing, if not NULL: one of them is
  * no modifier. */
 size_t keyboard_held(struct tw_server *server, uint32_t keys[], size_t most, bool *typing);
-/* The keymap of the keyboards tw has or would have; NULL if none compiles. */
-struct xkb_keymap *keymap_default(struct tw_server *server);
 
 /* clipboard.c */
 /* Keeps what is copied for when its program exits. Call after input_init(). */

@@ -5,6 +5,7 @@
 #include <wlr/backend.h>
 #include <wlr/backend/session.h>
 #include <wlr/config.h>
+#include <wlr/interfaces/wlr_keyboard.h>
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_cursor_shape_v1.h>
 #include <wlr/types/wlr_data_device.h>
@@ -37,8 +38,10 @@
 #define BINDING_MODS (WLR_MODIFIER_SHIFT | WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT | WLR_MODIFIER_LOGO)
 
 struct tw_keyboard {
+	struct wl_list link; /* tw_server.keyboards */
 	struct tw_server *server;
 	struct wlr_keyboard *wlr_keyboard;
+	bool is_virtual; /* a program's: see new_keyboard() */
 	/* Keycodes whose press ran a binding; their release is swallowed too,
 	 * so clients never see half of a key press. 0 marks a free slot. */
 	uint32_t consumed[8];
@@ -489,23 +492,42 @@ static void handle_modifiers(struct wl_listener *listener, void *data) {
 	wlr_seat_keyboard_notify_modifiers(seat, &keyboard->wlr_keyboard->modifiers);
 }
 
-static void handle_keyboard_destroy(struct wl_listener *listener, void *data) {
-	struct tw_keyboard *keyboard = wl_container_of(listener, keyboard, destroy);
-	struct wlr_seat *seat = keyboard->server->seat;
-	/* Gone with a modifier down (a program typing for the user that died
-	 * halfway): the window it was typing into would go on believing so, as
-	 * no key will come from it to say otherwise. */
-	struct wlr_keyboard *last = wlr_seat_get_keyboard(seat);
-	if ((last == NULL || last == keyboard->wlr_keyboard) &&
-			(keyboard->wlr_keyboard->modifiers.depressed != 0 ||
-			keyboard->wlr_keyboard->modifiers.latched != 0)) {
-		struct wlr_keyboard_modifiers none = {0};
-		wlr_seat_keyboard_notify_modifiers(seat, &none);
-	}
+static void keyboard_forget(struct tw_keyboard *keyboard) {
+	wl_list_remove(&keyboard->link);
 	wl_list_remove(&keyboard->modifiers.link);
 	wl_list_remove(&keyboard->key.link);
 	wl_list_remove(&keyboard->destroy.link);
 	free(keyboard);
+}
+
+/* The keyboard for the seat when the one it had is gone: another that is
+ * there, a real one before a program's, else the one that stands in. */
+static struct wlr_keyboard *keyboard_left(struct tw_server *server) {
+	struct wlr_keyboard *left = &server->no_keyboard;
+	struct tw_keyboard *keyboard;
+	wl_list_for_each(keyboard, &server->keyboards, link) {
+		if (!keyboard->is_virtual) {
+			return keyboard->wlr_keyboard;
+		}
+		/* A program's has no keymap until the program sends one. */
+		if (left == &server->no_keyboard && keyboard->wlr_keyboard->keymap != NULL) {
+			left = keyboard->wlr_keyboard;
+		}
+	}
+	return left;
+}
+
+static void handle_keyboard_destroy(struct wl_listener *listener, void *data) {
+	struct tw_keyboard *keyboard = wl_container_of(listener, keyboard, destroy);
+	struct tw_server *server = keyboard->server;
+	bool used = wlr_seat_get_keyboard(server->seat) == keyboard->wlr_keyboard;
+	keyboard_forget(keyboard);
+	if (used) {
+		/* This also tells the window with the keyboard which modifiers are
+		 * held now. One that went with a modifier down (a program typing for
+		 * the user that died halfway) sends no key to say otherwise. */
+		wlr_seat_set_keyboard(server->seat, keyboard_left(server));
+	}
 }
 
 /*
@@ -542,13 +564,12 @@ static struct xkb_keymap *keymap_compile(void) {
 
 /* All keyboards share one keymap. The seat sends the keymap to every client
  * whenever the keyboard in use has a different one, and a laptop has several
- * keyboards: the hotkeys and the power button are keyboards too. Compiled with
- * the first: a tw without a keyboard (headless) has no use for one. */
-struct xkb_keymap *keymap_default(struct tw_server *server) {
-	if (server->keymap == NULL) {
-		server->keymap = keymap_compile();
+ * keyboards: the hotkeys and the power button are keyboards too. */
+static void keyboard_setup(struct tw_server *server, struct wlr_keyboard *wlr_keyboard) {
+	if (server->keymap != NULL) {
+		wlr_keyboard_set_keymap(wlr_keyboard, server->keymap);
 	}
-	return server->keymap;
+	wlr_keyboard_set_repeat_info(wlr_keyboard, repeat_rate, repeat_delay);
 }
 
 static bool is_modifier(struct xkb_keymap *keymap, uint32_t keycode) {
@@ -561,10 +582,9 @@ static bool is_modifier(struct xkb_keymap *keymap, uint32_t keycode) {
 
 size_t keyboard_held(struct tw_server *server, uint32_t keys[], size_t most, bool *typing) {
 	struct wlr_keyboard *wlr_keyboard = wlr_seat_get_keyboard(server->seat);
-	struct wl_listener *listener = wlr_keyboard != NULL ?
-		wl_signal_get(&wlr_keyboard->events.key, handle_key) : NULL;
+	struct wl_listener *listener = wl_signal_get(&wlr_keyboard->events.key, handle_key);
 	size_t count = 0;
-	if (listener == NULL) {
+	if (listener == NULL) { /* server->no_keyboard */
 		return 0;
 	}
 	struct tw_keyboard *keyboard = wl_container_of(listener, keyboard, key);
@@ -596,14 +616,8 @@ static void new_keyboard(struct tw_server *server, struct wlr_keyboard *wlr_keyb
 	}
 	keyboard->server = server;
 	keyboard->wlr_keyboard = wlr_keyboard;
-
-	if (!is_virtual) {
-		if (keymap_default(server) != NULL) {
-			wlr_keyboard_set_keymap(wlr_keyboard, server->keymap);
-		}
-		wlr_keyboard_set_repeat_info(wlr_keyboard, repeat_rate, repeat_delay);
-		wlr_seat_set_keyboard(server->seat, wlr_keyboard);
-	}
+	keyboard->is_virtual = is_virtual;
+	wl_list_insert(&server->keyboards, &keyboard->link);
 
 	keyboard->modifiers.notify = handle_modifiers;
 	wl_signal_add(&wlr_keyboard->events.modifiers, &keyboard->modifiers);
@@ -611,6 +625,13 @@ static void new_keyboard(struct tw_server *server, struct wlr_keyboard *wlr_keyb
 	wl_signal_add(&wlr_keyboard->events.key, &keyboard->key);
 	keyboard->destroy.notify = handle_keyboard_destroy;
 	wl_signal_add(&wlr_keyboard->base.events.destroy, &keyboard->destroy);
+
+	/* After the listeners: the seat has one for the same end, which leaves it
+	 * without a keyboard, and handle_keyboard_destroy() must come first. */
+	if (!is_virtual) {
+		keyboard_setup(server, wlr_keyboard);
+		wlr_seat_set_keyboard(server->seat, wlr_keyboard);
+	}
 }
 
 static void handle_new_virtual_keyboard(struct wl_listener *listener, void *data) {
@@ -1154,11 +1175,8 @@ static void overview_axis(struct tw_server *server,
 		return;
 	}
 	bool horizontal = event->orientation == WL_POINTER_AXIS_HORIZONTAL_SCROLL;
-	uint32_t mods = 0;
-	struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(server->seat);
-	if (keyboard != NULL) {
-		mods = wlr_keyboard_get_modifiers(keyboard) & BINDING_MODS;
-	}
+	uint32_t mods = wlr_keyboard_get_modifiers(wlr_seat_get_keyboard(server->seat)) &
+		BINDING_MODS;
 	/* Only unmodified scroll, or Shift, is the overview's; any other
 	 * modifier either ran a binding already or goes nowhere, as in niri. */
 	if (mods != 0 && mods != WLR_MODIFIER_SHIFT) {
@@ -1263,7 +1281,7 @@ static uint32_t button_bit(uint32_t button) {
  */
 static uint32_t pointer_mods(struct tw_server *server) {
 	struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(server->seat);
-	uint32_t mods = keyboard != NULL ? wlr_keyboard_get_modifiers(keyboard) & BINDING_MODS : 0;
+	uint32_t mods = wlr_keyboard_get_modifiers(keyboard) & BINDING_MODS;
 	if (server->buttons_taken & button_bit(mod_button)) {
 		mods |= server->mod;
 	}
@@ -1844,6 +1862,14 @@ void input_init(struct tw_server *server) {
 	 * come and go without making every client rebind its keyboard. */
 	wlr_seat_set_capabilities(server->seat,
 		WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD);
+	/* So it must have one too: a client that is told of modifiers before any
+	 * keymap crashes, if it is Chromium. */
+	server->keymap = keymap_compile();
+	wl_list_init(&server->keyboards);
+	static const struct wlr_keyboard_impl no_keyboard = {.name = "tw-no-keyboard"};
+	wlr_keyboard_init(&server->no_keyboard, &no_keyboard, no_keyboard.name);
+	keyboard_setup(server, &server->no_keyboard);
+	wlr_seat_set_keyboard(server->seat, &server->no_keyboard);
 	server->request_set_cursor.notify = handle_request_set_cursor;
 	wl_signal_add(&server->seat->events.request_set_cursor, &server->request_set_cursor);
 	server->pointer_focus_change.notify = handle_pointer_focus_change;
@@ -1925,6 +1951,12 @@ void input_finish(struct tw_server *server) {
 	wl_list_remove(&server->request_set_shape.link);
 	wlr_xcursor_manager_destroy(server->cursor_manager);
 	wlr_cursor_destroy(server->cursor);
+	/* The keyboards themselves go with the backend, later. */
+	struct tw_keyboard *keyboard, *next;
+	wl_list_for_each_safe(keyboard, next, &server->keyboards, link) {
+		keyboard_forget(keyboard);
+	}
+	wlr_keyboard_finish(&server->no_keyboard);
 	/* The keyboards that use it hold a reference of their own. */
 	xkb_keymap_unref(server->keymap);
 	server->keymap = NULL;

@@ -484,5 +484,23 @@ press hold:ctrl
 wait_until "the window to hear Ctrl held" grep -qx 'modifiers 4' "$run_dir/typed.log"
 wait_until "the window to hear it is up again" last_line_matches typed modifiers 'modifiers 0'
 
+# --- The keyboard used last goes, and another stays -----------------------------
+# One of two is unplugged and then a program starts: it has a keymap before the
+# keyboard enters (the check of every client here, in stop_tw), and hears what
+# is held on the one that stayed.
+press hold:shift "until:$run_dir/let-go" &
+stays=$!
+wait_until "the window to hear Shift held" last_line_matches typed modifiers 'modifiers 1'
+press ctrl+x
+wait_until "the window to hear Shift of the other again" last_line_matches typed modifiers 'modifiers 1'
+start_client later
+expect_keyboard later enter "a window opened then to get the keyboard"
+wait_until "it to hear Shift held" last_line_matches later modifiers 'modifiers 1'
+touch "$run_dir/let-go"
+wait "$stays" || fail "the keyboard that stayed could not let go"
+wait_until "it to hear Shift let go" last_line_matches later modifiers 'modifiers 0'
+start_client alone
+expect_keyboard alone enter "a window opened with no keyboard there to get it"
+
 stop_tw
 echo "ok: pointer focus, click to focus, focus following the mouse, the cursor following the focus, lock, raw movement, cursor hint, confinement, locked session, a glide under the pointer, screens off, a held button, a bar's menu"

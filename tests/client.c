@@ -846,8 +846,13 @@ static const struct ext_session_lock_surface_v1_listener lock_surface_listener =
 
 /* --- Keyboard --------------------------------------------------------------- */
 
+/* Chromium crashes when it is told of modifiers before a keymap to read them
+ * by; every client here says if that happens, and stop_tw() looks. */
+static bool keymap_known;
+
 static void keyboard_keymap(void *data, struct wl_keyboard *wl_keyboard, uint32_t format,
 		int32_t fd, uint32_t size) {
+	keymap_known = true;
 	close(fd);
 }
 
@@ -917,6 +922,9 @@ static void windows_ask(void) {
 
 static void keyboard_enter(void *data, struct wl_keyboard *wl_keyboard, uint32_t serial,
 		struct wl_surface *wl_surface, struct wl_array *keys) {
+	if (!keymap_known) {
+		say("entered without a keymap");
+	}
 	if (keys->size > 0) {
 		printf("keyboard enter with %zu keys held\n", keys->size / sizeof(uint32_t));
 		fflush(stdout);
@@ -994,6 +1002,9 @@ static void keyboard_modifiers(void *data, struct wl_keyboard *wl_keyboard, uint
 		uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group) {
 	/* Said as they change, so that a window that never sees one says nothing. */
 	static uint32_t held;
+	if (!keymap_known) {
+		say("told of modifiers without a keymap");
+	}
 	if ((depressed | latched) != held) {
 		held = depressed | latched;
 		printf("modifiers %u\n", held);

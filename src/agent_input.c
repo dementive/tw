@@ -246,8 +246,7 @@ static struct wlr_seat_client *surface_seat(const struct tw_agent *agent,
 
 /* What the user holds down: the modifiers of the keyboard they used last. */
 static struct wlr_keyboard_modifiers user_modifiers(const struct tw_agent *agent) {
-	const struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(agent->server->seat);
-	return keyboard != NULL ? keyboard->modifiers : (struct wlr_keyboard_modifiers){0};
+	return wlr_seat_get_keyboard(agent->server->seat)->modifiers;
 }
 
 /* The program sees the modifiers it would without the agent. */
@@ -742,36 +741,21 @@ static bool keymap_share(struct tw_agent_keymap *shared, struct xkb_keymap *keym
 	return true;
 }
 
-/* The user's keymap is the one to type by, as every program has it. With no
- * keyboard at all it is what the first would get. */
+/* The user's keymap is the one to type by, as every program has it. */
 static struct xkb_keymap *keymap_current(struct tw_agent *agent) {
-	const struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(agent_seat(agent));
-	struct xkb_keymap *keymap = keyboard != NULL && keyboard->keymap != NULL ?
-		keyboard->keymap : keymap_default(agent->server);
+	struct xkb_keymap *keymap = wlr_seat_get_keyboard(agent_seat(agent))->keymap;
 	if (keymap != agent->keymap) {
 		xkb_keymap_unref(agent->keymap);
 		agent->keymap = keymap != NULL ? xkb_keymap_ref(keymap) : NULL;
 		memset(agent->keys, 0, sizeof(agent->keys));
-		keymap_drop(&agent->plain);
 	}
 	return agent->keymap;
 }
 
-/* Has the program type by the user's keymap, which it has already unless it
- * was given another or there is no keyboard. */
-static bool keymap_restore(struct tw_agent *agent, struct wlr_seat_client *client, bool changed) {
+/* The program had another for a while. */
+static void keymap_restore(struct tw_agent *agent, struct wlr_seat_client *client) {
 	const struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(agent_seat(agent));
-	if (keyboard != NULL && keyboard->keymap != NULL) {
-		if (changed) {
-			send_keymap(client, keyboard->keymap_fd, (uint32_t)keyboard->keymap_size);
-		}
-		return true;
-	}
-	if (agent->plain.fd < 0 && !keymap_share(&agent->plain, agent->keymap)) {
-		return false;
-	}
-	send_keymap(client, agent->plain.fd, agent->plain.size);
-	return true;
+	send_keymap(client, keyboard->keymap_fd, (uint32_t)keyboard->keymap_size);
 }
 
 static struct tw_agent_key key_look(struct xkb_keymap *keymap, xkb_keysym_t sym) {
@@ -925,7 +909,7 @@ static void stroke(struct tw_agent *agent, struct wlr_seat_client *client, uint3
 		if (letters) {
 			send_keymap(client, agent->letters.fd, agent->letters.size);
 		} else {
-			keymap_restore(agent, client, true);
+			keymap_restore(agent, client);
 		}
 		send_mods(agent, client, key.mods, key.group);
 	} else if (key.mods != state->mods || key.group != state->group) {
@@ -977,7 +961,6 @@ static int input_text(struct tw_agent_held *held, struct wlr_seat_client *client
 	struct lent lent = {0};
 	struct strokes state = {0};
 	uint32_t time = (uint32_t)now_ms();
-	keymap_restore(agent, client, false);
 	keyboard_lend(agent, client, held->window->xdg_toplevel->base->surface, &lent);
 	while (request->at < end) {
 		int32_t letter = letter_next(request->text, &request->at);
@@ -987,7 +970,7 @@ static int input_text(struct tw_agent_held *held, struct wlr_seat_client *client
 		}
 	}
 	if (state.letters) {
-		keymap_restore(agent, client, true);
+		keymap_restore(agent, client);
 	}
 	if (state.letters || state.mods != 0 || state.group != 0) {
 		send_mods(agent, client, 0, 0);
@@ -1030,7 +1013,6 @@ static uint32_t input_key(struct tw_agent_held *held, struct wlr_seat_client *cl
 	}
 	struct lent lent = {0};
 	uint32_t time = (uint32_t)now_ms(), mods = 0;
-	keymap_restore(agent, client, false);
 	keyboard_lend(agent, client, held->window->xdg_toplevel->base->surface, &lent);
 	/* As fingers do it: the modifiers down, the key, and back up. */
 	for (size_t i = 0; i < LENGTH(held_down); i++) {
@@ -1049,7 +1031,7 @@ static uint32_t input_key(struct tw_agent_held *held, struct wlr_seat_client *cl
 	send_key(agent, client, time, key.code, true);
 	send_key(agent, client, time, key.code, false);
 	if (letters) {
-		keymap_restore(agent, client, true);
+		keymap_restore(agent, client);
 	}
 	for (size_t i = LENGTH(held_down); i-- > 0;) {
 		if (request->modifiers & held_down[i].modifier) {
@@ -1118,7 +1100,6 @@ int agent_input(struct tw_agent_held *held, struct tw_agent_request *request) {
 }
 
 void agent_input_finish(struct tw_agent *agent) {
-	keymap_drop(&agent->plain);
 	keymap_drop(&agent->letters);
 	xkb_keymap_unref(agent->keymap);
 	agent->keymap = NULL;
