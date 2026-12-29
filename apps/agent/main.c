@@ -104,8 +104,8 @@ bool work_begin(void (*function)(void *data), void *data) {
 
 /* --- The app --------------------------------------------------------------------------- */
 
-void app_say(struct text *line, int file) {
-	channel_send(&app, line, file);
+void app_say(struct text *line) {
+	channel_send(&app, line);
 	main_again();
 }
 
@@ -117,7 +117,7 @@ void app_event(const char *format, ...) {
 	vsnprintf(words, sizeof(words), format, args);
 	va_end(args);
 	text_put(&line, words);
-	app_say(&line, -1);
+	app_say(&line);
 }
 
 /* --- Waiting for what comes --------------------------------------------------------------- */

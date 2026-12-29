@@ -5,7 +5,6 @@
  * thing's size.
  */
 #define _GNU_SOURCE
-#include <fcntl.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -58,26 +57,6 @@ void picture_part(double whole_width, double whole_height, double *x, double *y,
 	grow(whole_height, *height, y, height);
 }
 
-/* Bytes as a file in memory that nobody can change any more. */
-static int memory_file(const void *bytes, size_t size) {
-	int file = memfd_create("picture", MFD_CLOEXEC | MFD_ALLOW_SEALING);
-	const char *from = bytes;
-	while (file >= 0 && size > 0) {
-		ssize_t done = write(file, from, size);
-		if (done <= 0) {
-			close(file);
-			return -1;
-		}
-		from += done;
-		size -= (size_t)done;
-	}
-	if (file >= 0) {
-		lseek(file, 0, SEEK_SET);
-		fcntl(file, F_ADD_SEALS, F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE);
-	}
-	return file;
-}
-
 struct pixels {
 	const uint32_t *data;
 	int width;
@@ -88,63 +67,64 @@ static void row(uint32_t *out, int y, void *data) {
 	memcpy(out, pixels->data + (size_t)y * (size_t)pixels->width, (size_t)pixels->width * sizeof(*out));
 }
 
-int picture_take(uint32_t id, double x, double y, double width, double height, int to_width, int to_height, char *why) {
+static void add_base64(struct text *out, const unsigned char *bytes, size_t length) {
+	static const char letters[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+	char piece[4096];
+	size_t n = 0;
+	for (size_t i = 0; i < length; i += 3) {
+		unsigned three = (unsigned)bytes[i] << 16 | (i + 1 < length ? (unsigned)bytes[i + 1] << 8 : 0) |
+			(i + 2 < length ? bytes[i + 2] : 0);
+		piece[n++] = letters[three >> 18];
+		piece[n++] = letters[three >> 12 & 63];
+		piece[n++] = i + 1 < length ? letters[three >> 6 & 63] : '=';
+		piece[n++] = i + 2 < length ? letters[three & 63] : '=';
+		if (n == sizeof(piece)) {
+			text_add(out, piece, n);
+			n = 0;
+		}
+	}
+	text_add(out, piece, n);
+	explicit_bzero(piece, sizeof(piece));
+}
+
+bool picture_take(uint32_t id, double x, double y, double width, double height, int to_width, int to_height, struct text *out,
+		char *why) {
 	size_t size = (size_t)to_width * (size_t)to_height * 4;
-	int memory = memfd_create("capture", MFD_CLOEXEC), file = -1;
+	int memory = memfd_create("capture", MFD_CLOEXEC);
 	if (memory < 0 || ftruncate(memory, (off_t)size) != 0) {
 		snprintf(why, why_most, "there is no memory for a picture");
 		close(memory);
-		return -1;
+		return false;
 	}
 	enum status status = hand_capture(id, x, y, width, height, memory, to_width, to_height);
 	if (status != DONE) {
 		snprintf(why, why_most, "no picture: %s", status_words(status));
 		close(memory);
-		return -1;
+		return false;
 	}
+	bool made = false;
 	void *map = mmap(NULL, size, PROT_READ, MAP_SHARED, memory, 0);
 	if (map != MAP_FAILED) {
 		size_t length;
 		struct pixels pixels = {map, to_width};
 		/* As little compressed as it can be: it goes next door and is taken apart at once. */
 		unsigned char *png = png_encode(row, &pixels, to_width, to_height, 1, &length);
-		file = png != NULL ? memory_file(png, length) : -1;
 		if (png != NULL) {
+			add_base64(out, png, length);
 			explicit_bzero(png, length);
+			made = !out->failed;
 		}
 		free(png);
 		munmap(map, size);
 	}
 	close(memory);
-	if (file < 0) {
+	if (!made) {
 		snprintf(why, why_most, "there is no memory for a picture");
 	}
-	return file;
+	return made;
 }
 
-int picture_decode(const char *base64) {
-	size_t length = strlen(base64), n = 0;
-	unsigned char *bytes = malloc(length / 4 * 3 + 4);
-	unsigned held = 0;
-	int have = 0;
-	for (size_t i = 0; bytes != NULL && i < length && base64[i] != '='; i++) {
-		char c = base64[i];
-		int digit = c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52 :
-			c == '+' ? 62 : c == '/' ? 63 : -1;
-		if (digit < 0) {
-			break;
-		}
-		held = (held << 6 | (unsigned)digit) & 0xffffff;
-		have += 6;
-		if (have >= 8) {
-			have -= 8;
-			bytes[n++] = (unsigned char)(held >> have);
-		}
-	}
-	int file = n > 8 && memcmp(bytes, "\x89PNG", 4) == 0 ? memory_file(bytes, n) : -1;
-	if (bytes != NULL) {
-		explicit_bzero(bytes, n);
-	}
-	free(bytes);
-	return file;
+bool picture_good(const char *base64) {
+	size_t length = strspn(base64, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/");
+	return strncmp(base64, "iVBORw0KGgo", 11) == 0 && base64[length + strspn(base64 + length, "=")] == '\0';
 }

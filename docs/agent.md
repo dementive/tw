@@ -78,8 +78,8 @@ dialog, `table` with its first row, `frame` before what is in one, and in bracke
 A page of up to 80 lines is listed whole. Of a longer one only what is in view is, at most 150 lines: the rest by `find`, which looks
 through all of the page, or by a `part` whose y goes beyond 1000.
 
-**A picture** is `{"width", "height", "fd", "part"}`, sent with the line as a file descriptor (SCM_RIGHTS; `fd` is its place among those of
-the line, always 0): a PNG in memory. `part` is what it really shows, a little more than was asked for so that the shape is right. Every picture of a view, whole or
+**A picture** is `{"width", "height", "part", "png"}`, `png` being the PNG in base64, in the line itself: such a line can be 7 MB long.
+`part` is what it really shows, a little more than was asked for so that the shape is right. Every picture of a view, whole or
 a part, has the same shape: its model misplaces what it sees when a second picture has another shape than the first. At most 1,605,632 pixels, sides
 in multiples of 28.
 

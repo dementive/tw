@@ -25,8 +25,8 @@ bool wait_for(const bool *done, int limit);
 /* The same as long as `*counter` is not above `above`. */
 bool wait_above(const unsigned *counter, unsigned above, int limit);
 long long now_ms(void);
-/* A line for the app, and a file that goes with it (or -1), which is closed. */
-void app_say(struct text *line, int file);
+/* A line for the app, which is taken over. */
+void app_say(struct text *line);
 /* An event for the app that takes nothing but numbers and words already in JSON. */
 void app_event(const char *format, ...) __attribute__((format(printf, 1, 2)));
 /* Does something that waits, in a thread of its own. */
@@ -46,8 +46,8 @@ struct channel {
 
 void channel_open(struct channel *channel, int fd, size_t line_most);
 void channel_close(struct channel *channel);
-/* Takes the line over; the file goes with its first byte and is closed. */
-void channel_send(struct channel *channel, struct text *line, int file);
+/* Takes the line over. */
+void channel_send(struct channel *channel, struct text *line);
 /* Sends what can be sent. False when the other end is gone. */
 bool channel_flush(struct channel *channel);
 bool channel_waits(const struct channel *channel); /* there is more to send */
@@ -145,10 +145,11 @@ void picture_shape(double width, double height, int *to_width, int *to_height);
 /* Makes a part as wide or high as it has to be to have the shape of the whole, within
  * the whole. */
 void picture_part(double whole_width, double whole_height, double *x, double *y, double *width, double *height);
-/* A PNG in memory of a part of a window; -1 with `why`. */
-int picture_take(uint32_t id, double x, double y, double width, double height, int to_width, int to_height, char *why);
-/* The same from the text of a PNG in base64. */
-int picture_decode(const char *base64);
+/* Adds a PNG of a part of a window to `out`, in base64. False with `why`. */
+bool picture_take(uint32_t id, double x, double y, double width, double height, int to_width, int to_height, struct text *out,
+	char *why);
+/* Whether that is what a PNG in base64 looks like, and nothing else. */
+bool picture_good(const char *base64);
 
 /* --- work.c: what the app asks for ----------------------------------------------------------- */
 

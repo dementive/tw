@@ -9,7 +9,7 @@ this machine is touched: a runtime directory, home and network of its own (127.0
 else), drawing without the graphics card, and a copy of /usr/lib/firefox, as the add-on is
 installed among its files. The copy is kept in the build directory for the next time.
 """
-import ctypes, http.server, json, os, re, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time, urllib.parse, zipfile, zlib
+import base64, ctypes, http.server, json, os, re, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time, urllib.parse, zipfile, zlib
 
 here = os.path.dirname(os.path.abspath(__file__))
 source = os.path.dirname(os.path.dirname(here))
@@ -164,21 +164,20 @@ class Refused(Exception):
 class App:
 	def __init__(self, fd):
 		self.socket = socket.socket(fileno=fd)
-		self.answers, self.events, self.files, self.last = {}, [], {}, 0
+		self.answers, self.events, self.pictures, self.last = {}, [], {}, 0
 		self.ready = threading.Condition()
 		self.yes = None  # what is answered to a question to the owner
 		threading.Thread(target=self.read, daemon=True).start()
 
 	def read(self):
-		data, files = b"", []
+		data = b""
 		while True:
 			try:
-				got, fds, _, _ = socket.recv_fds(self.socket, 1 << 20, 4)
+				got = self.socket.recv(1 << 20)
 			except OSError:
 				return
 			if not got:
 				return
-			files += fds
 			data += got
 			while b"\n" in data:
 				line, data = data.split(b"\n", 1)
@@ -190,9 +189,7 @@ class App:
 							self.send({"id": 0, "do": "yes", "ask": line["ask"], "is": self.yes})
 					elif line["id"]:
 						if "picture" in line:
-							with os.fdopen(files.pop(0), "rb") as file:
-								file.seek(0)
-								self.files[line["id"]] = file.read()
+							self.pictures[line["id"]] = base64.b64decode(line["picture"].pop("png"), validate=True)
 						self.answers[line["id"]] = line
 					self.ready.notify_all()
 
@@ -216,7 +213,7 @@ class App:
 		with self.ready:
 			assert self.ready.wait_for(lambda: number in self.answers, limit), "no answer"
 			answer = self.answers.pop(number)
-		self.picture = self.files.pop(number, None)
+		self.picture = self.pictures.pop(number, None)
 		if not answer["ok"]:
 			raise Refused(answer["why"])
 		return answer

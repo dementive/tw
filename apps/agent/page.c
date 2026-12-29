@@ -183,7 +183,7 @@ void page_accept(void) {
 	here = true;
 	struct text hello = {0};
 	text_put(&hello, "{\"do\":\"hello\"}");
-	channel_send(&firefox, &hello, -1);
+	channel_send(&firefox, &hello);
 	channel_flush(&firefox);
 }
 
@@ -269,7 +269,7 @@ bool page_ask(struct text *line, int limit, struct json *answer, char *why) {
 	text_put(&whole, "}");
 	text_clear(line);
 	questions = &question;
-	channel_send(&firefox, &whole, -1);
+	channel_send(&firefox, &whole);
 	main_again();
 	bool in_time = wait_for(&question.done, limit);
 	struct question **at = &questions;

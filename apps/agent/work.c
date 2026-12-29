@@ -79,14 +79,14 @@ static void refuse(const struct request *request, const char *why) {
 	line_begin(&line, request, false);
 	line_string(&line, "why", why);
 	text_put(&line, "}");
-	app_say(&line, -1);
+	app_say(&line);
 }
 
 static void accept(const struct request *request) {
 	struct text line = {0};
 	line_begin(&line, request, true);
 	text_put(&line, "}");
-	app_say(&line, -1);
+	app_say(&line);
 }
 
 static bool fail(char *why, const char *format, ...) __attribute__((format(printf, 2, 3)));
@@ -385,19 +385,20 @@ static bool part_of(const struct json *json, double part[4], char *why) {
 	return (part[2] > 0 && part[3] > 0) || fail(why, "that part is empty");
 }
 
-static void picture_put(struct text *line, int file, int width, int height, const double part[4]) {
-	if (file >= 0) {
-		text_format(line, ",\"picture\":{\"width\":%d,\"height\":%d,\"fd\":0,\"part\":[%.0f,%.0f,%.0f,%.0f]}", width, height,
-			part[0], part[1], part[2], part[3]);
-	}
+/* `png` is taken over. */
+static void picture_put(struct text *line, struct text *png, int width, int height, const double part[4]) {
+	text_format(line, ",\"picture\":{\"width\":%d,\"height\":%d,\"part\":[%.0f,%.0f,%.0f,%.0f],\"png\":\"", width, height,
+		part[0], part[1], part[2], part[3]);
+	text_add(line, png->data, png->length);
+	text_put(line, "\"}");
+	text_clear(png);
 }
 
 /* A picture of a window or a part of it, and the view that its places belong to. */
-static int window_picture(struct view *view, const double part[4], struct text *line, char *why) {
+static bool window_picture(struct view *view, const double part[4], struct text *line, char *why) {
 	struct held *held = hold(view->window);
 	if (held == NULL) {
-		fail(why, "%s", status_words(GONE));
-		return -1;
+		return fail(why, "%s", status_words(GONE));
 	}
 	double whole_width = held->width, whole_height = held->height, scale = held->scale / 120.0;
 	view->x = fmin(part[0], 1000) * whole_width / 1000;
@@ -418,23 +419,29 @@ static int window_picture(struct view *view, const double part[4], struct text *
 	}
 	int width, height;
 	picture_shape(whole_width * scale, whole_height * scale, &width, &height);
-	int file = picture_take(view->window, view->x, view->y, view->width, view->height, width, height, why);
-	picture_put(line, file, width, height, (double[]){view->x * 1000 / whole_width, view->y * 1000 / whole_height,
+	struct text png = {0};
+	if (!picture_take(view->window, view->x, view->y, view->width, view->height, width, height, &png, why)) {
+		text_clear(&png);
+		return false;
+	}
+	picture_put(line, &png, width, height, (double[]){view->x * 1000 / whole_width, view->y * 1000 / whole_height,
 		view->width * 1000 / whole_width, view->height * 1000 / whole_height});
-	return file;
+	return true;
 }
 
 /* A picture of what is seen of a page. tw takes it when the tab is in front, with
  * whatever menu hangs over it; else Firefox draws it, and the owner's window stays as
  * it is. */
-static int page_picture(struct view *view, const struct json *look, const double part[4], struct text *line, char *why) {
+static bool page_picture(struct view *view, const struct json *look, const double part[4], struct text *line, char *why) {
 	double seen_width = get(look, "width", 1), seen_height = get(look, "height", 1), ratio = get(look, "ratio", 1);
 	view->x = fmin(part[0], 1000);
 	view->y = fmin(part[1], 1000);
 	view->width = part[2];
 	view->height = part[3];
 	picture_part(1000, 1000, &view->x, &view->y, &view->width, &view->height);
-	int width, height, file = -1;
+	int width, height;
+	struct text png = {0};
+	bool taken = false;
 	picture_shape(seen_width * ratio, seen_height * ratio, &width, &height);
 	uint32_t window = json_true(json_get(look, "active"), false) ? page_window(get(look, "window", -1)) : 0;
 	struct held *held = window != 0 ? hold(window) : NULL;
@@ -453,27 +460,30 @@ static int page_picture(struct view *view, const struct json *look, const double
 	if (held != NULL && in_window(held, &place, &left, &top)) {
 		double scale = ratio / (held->scale / 120.0);
 		double across = fmin(seen_width * scale, held->width - left), down = fmin(seen_height * scale, held->height - top);
-		file = picture_take(window, left + view->x * across / 1000, top + view->y * down / 1000, view->width * across / 1000,
-			view->height * down / 1000, width, height, why);
+		taken = picture_take(window, left + view->x * across / 1000, top + view->y * down / 1000, view->width * across / 1000,
+			view->height * down / 1000, width, height, &png, why);
 	}
 	struct json answer;
-	if (file < 0 && ask(&answer, why, "\"do\":\"picture\",\"tab\":%.0f,\"x\":%.3f,\"y\":%.3f,\"w\":%.3f,\"h\":%.3f,\"width\":%d,"
+	if (!taken && ask(&answer, why, "\"do\":\"picture\",\"tab\":%.0f,\"x\":%.3f,\"y\":%.3f,\"w\":%.3f,\"h\":%.3f,\"width\":%d,"
 			"\"height\":%d", view->tab, view->x, view->y, view->width, view->height, width, height)) {
-		file = picture_decode(words_of(&answer, "png"));
+		const char *made = words_of(&answer, "png");
+		taken = picture_good(made) || fail(why, "Firefox made no picture of that page");
+		text_clear(&png);
+		text_put(&png, taken ? made : "");
 		json_free(&answer);
-		if (file < 0) {
-			fail(why, "Firefox made no picture of that page");
-		}
 	}
-	picture_put(line, file, width, height, (double[]){view->x, view->y, view->width, view->height});
-	return file;
+	if (taken) {
+		picture_put(line, &png, width, height, (double[]){view->x, view->y, view->width, view->height});
+	}
+	text_clear(&png);
+	return taken;
 }
 
 /* Looks at a tab and puts what is there into `line`. `after`: how the page was before,
  * to say what changed instead of all of it. `notes`: what else is to be said. False
  * with `why` if it cannot be read. */
 static bool look_at_tab(double tab, const struct json *json, struct show show, bool after, struct text *line, struct text *notes,
-		int *file, char *why) {
+		char *why) {
 	double part[4];
 	const char *find = json_string(json_get(json, "find"), NULL);
 	bool partly = json_count(json_get(json, "part")) == 4;
@@ -571,8 +581,7 @@ static bool look_at_tab(double tab, const struct json *json, struct show show, b
 	}
 	if (show.picture) {
 		view = view_find(number);
-		*file = view != NULL ? page_picture(view, &look, part, line, why) : -1;
-		if (*file < 0) {
+		if (view != NULL && !page_picture(view, &look, part, line, why)) {
 			note(notes, why);
 		}
 	}
@@ -595,15 +604,14 @@ static bool look_at_tab(double tab, const struct json *json, struct show show, b
 }
 
 /* `tab`: the one in front, if it is a window of Firefox's, or -1. */
-static bool look_at_window(uint32_t window, double tab, const struct json *json, struct text *line, int *file, char *why) {
+static bool look_at_window(uint32_t window, double tab, const struct json *json, struct text *line, char *why) {
 	double part[4];
 	if (!part_of(json, part, why)) {
 		return false;
 	}
 	struct view *view = view_new(window, tab);
 	text_format(line, ",\"view\":%u,\"window\":%u", view->number, window);
-	*file = window_picture(view, part, line, why);
-	return *file >= 0;
+	return window_picture(view, part, line, why);
 }
 
 static void do_look(struct request *request) {
@@ -611,7 +619,6 @@ static void do_look(struct request *request) {
 	char why[why_most] = "";
 	double tab = get(json, "tab", -1), window = get(json, "window", -1);
 	struct text line = {0}, notes = {0};
-	int file = -1;
 	line_begin(&line, request, true);
 	bool ok;
 	if (tab < 0 && window < 0) {
@@ -624,17 +631,17 @@ static void do_look(struct request *request) {
 		}
 		struct show show = show_of(json, page);
 		if (page) {
-			ok = look_at_tab(tab, json, show, false, &line, &notes, &file, why);
+			ok = look_at_tab(tab, json, show, false, &line, &notes, why);
 		}
 		/* A page that no add-on may read is a window like any other. */
 		if (!ok && window >= 0 && (!page || show.picture)) {
-			ok = look_at_window((uint32_t)window, tab, json, &line, &file, why);
+			ok = look_at_window((uint32_t)window, tab, json, &line, why);
 		} else if (!ok && window < 0 && show.picture) {
 			struct json about;
 			char ignored[why_most];
 			if (ask(&about, ignored, "\"do\":\"about\",\"tab\":%.0f", tab)) {
 				uint32_t shown = json_true(json_get(&about, "active"), false) ? page_window(get(&about, "window", -1)) : 0;
-				ok = shown != 0 && look_at_window(shown, tab, json, &line, &file, why);
+				ok = shown != 0 && look_at_window(shown, tab, json, &line, why);
 				json_free(&about);
 			}
 		}
@@ -642,7 +649,7 @@ static void do_look(struct request *request) {
 	if (ok) {
 		notes_put(&line, &notes);
 		text_put(&line, "}");
-		app_say(&line, file);
+		app_say(&line);
 	} else {
 		text_clear(&notes);
 		text_clear(&line);
@@ -675,7 +682,7 @@ static bool ask_owner(const char *what) {
 	text_format(&line, "{\"event\":\"ask\",\"ask\":%u", question.number);
 	line_string(&line, "what", what);
 	text_put(&line, "}");
-	app_say(&line, -1);
+	app_say(&line);
 	while (!question.done && !hands_stopped()) {
 		wait_for(&question.done, 60000);
 	}
@@ -1385,7 +1392,6 @@ static void do_act(struct request *request) {
 		settle(&row, false, false, ignored);
 	}
 	struct text line = {0};
-	int file = -1;
 	line_begin(&line, request, true);
 	text_format(&line, ",\"done\":%zu,\"of\":%zu,\"rest\":\"%s\",\"took\":%u", done, count, row.rest, row.took);
 	if (!fine) {
@@ -1396,7 +1402,7 @@ static void do_act(struct request *request) {
 	}
 	bool looked = false;
 	if (row.tab >= 0 && !row.stuck) {
-		looked = look_at_tab(row.tab, json, show_of(json, true), true, &line, &row.notes, &file, why);
+		looked = look_at_tab(row.tab, json, show_of(json, true), true, &line, &row.notes, why);
 		if (!looked) {
 			note(&row.notes, why);
 		}
@@ -1423,7 +1429,7 @@ static void do_act(struct request *request) {
 		}
 		const char *show = json_string(json_get(json, "show"), "picture");
 		if (row.tab >= 0 || strcmp(show, "picture") == 0 || strcmp(show, "both") == 0) {
-			if (!look_at_window(row.window, row.tab, json, &line, &file, why)) {
+			if (!look_at_window(row.window, row.tab, json, &line, why)) {
 				note(&row.notes, why);
 			}
 		} else {
@@ -1436,7 +1442,7 @@ static void do_act(struct request *request) {
 	}
 	notes_put(&line, &row.notes);
 	text_put(&line, "}");
-	app_say(&line, file);
+	app_say(&line);
 }
 
 /* --- The rest of what can be asked -------------------------------------------------------------------- */
@@ -1467,7 +1473,7 @@ static void do_windows(struct request *request) {
 	}
 	windows_free(windows, count);
 	text_put(&line, "]}");
-	app_say(&line, -1);
+	app_say(&line);
 }
 
 static void do_tabs(struct request *request) {
@@ -1494,10 +1500,10 @@ static void do_tabs(struct request *request) {
 	}
 	json_free(&answer);
 	text_put(&line, "]}");
-	app_say(&line, -1);
+	app_say(&line);
 }
 
-static bool open_address(const struct json *json, const char *address, struct text *line, int *file, char *why) {
+static bool open_address(const struct json *json, const char *address, struct text *line, char *why) {
 	char *whole = address_whole(address, why);
 	struct json answer;
 	unsigned workspace = (unsigned)get(json, "workspace", 0);
@@ -1561,13 +1567,13 @@ static bool open_address(const struct json *json, const char *address, struct te
 	struct row row = {.tab = tab, .window = window, .rest = "quiet"};
 	char ignored[why_most];
 	settle(&row, false, false, ignored);
-	if (look_at_tab(tab, json, show_of(json, true), false, line, &row.notes, file, why)) {
+	if (look_at_tab(tab, json, show_of(json, true), false, line, &row.notes, why)) {
 		text_format(line, ",\"rest\":\"%s\"", row.rest);
 	} else {
 		/* It is open all the same, and that is said. */
 		note(&row.notes, why);
 		text_format(line, ",\"tab\":%.0f", tab);
-		if (window == 0 || !look_at_window(window, tab, json, line, file, why)) {
+		if (window == 0 || !look_at_window(window, tab, json, line, why)) {
 			note(&row.notes, why);
 		}
 	}
@@ -1575,7 +1581,7 @@ static bool open_address(const struct json *json, const char *address, struct te
 	return true;
 }
 
-static bool open_command(const struct json *json, const char *command, struct text *line, int *file, char *why) {
+static bool open_command(const struct json *json, const char *command, struct text *line, char *why) {
 	if (rules_command(rules, command, why, why_most) != PASS) {
 		return false;
 	}
@@ -1586,7 +1592,7 @@ static bool open_command(const struct json *json, const char *command, struct te
 	const char *rest;
 	unsigned took;
 	hand_settle(window, 300, 1000, rest_limit, &rest, &took);
-	return look_at_window(window, -1, json, line, file, why);
+	return look_at_window(window, -1, json, line, why);
 }
 
 static void do_open(struct request *request) {
@@ -1594,12 +1600,11 @@ static void do_open(struct request *request) {
 	const char *address = json_string(json_get(json, "address"), NULL), *command = json_string(json_get(json, "command"), NULL);
 	struct text line = {0};
 	char why[why_most] = "";
-	int file = -1;
 	line_begin(&line, request, true);
-	if (address != NULL ? open_address(json, address, &line, &file, why) : command != NULL ?
-			open_command(json, command, &line, &file, why) : fail(why, "open what? An address or a command")) {
+	if (address != NULL ? open_address(json, address, &line, why) : command != NULL ?
+			open_command(json, command, &line, why) : fail(why, "open what? An address or a command")) {
 		text_put(&line, "}");
-		app_say(&line, file);
+		app_say(&line);
 	} else {
 		text_clear(&line);
 		refuse(request, why);
@@ -1709,7 +1714,7 @@ static void do_pick(struct request *request) {
 		}
 	}
 	text_put(&line, "}");
-	app_say(&line, -1);
+	app_say(&line);
 }
 
 static void do_copied(struct request *request) {
@@ -1739,7 +1744,7 @@ static void do_copied(struct request *request) {
 	line_string(&line, "text", text);
 	text_put(&line, "}");
 	free(text);
-	app_say(&line, -1);
+	app_say(&line);
 }
 
 /* --- Requests ------------------------------------------------------------------------------------------ */
@@ -1866,7 +1871,7 @@ static void summoned_run(void *data) {
 		}
 	}
 	text_put(&line, "}");
-	app_say(&line, -1);
+	app_say(&line);
 }
 
 void work_summoned(uint32_t window) {

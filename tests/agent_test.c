@@ -89,11 +89,7 @@ static void test_shapes(void) {
 	x = 0, y = 0, width = 5000, height = 5000;
 	picture_part(1000, 500, &x, &y, &width, &height);
 	assert(x == 0 && y == 0 && width == 1000 && height == 500);
-	int file = picture_decode("iVBORw0KGgoAAAA=");
-	char bytes[32];
-	assert(file >= 0 && read(file, bytes, sizeof(bytes)) == 11 && memcmp(bytes, "\x89PNG\r\n\x1a\n", 8) == 0);
-	close(file);
-	assert(picture_decode("AAAAAAAAAAAAAAAA") < 0 && picture_decode("") < 0);
+	assert(picture_good("iVBORw0KGgoAAAA=") && !picture_good("iVBORw0KGgoA\"AA=") && !picture_good("AAAAAAAAAAAAAAAA") && !picture_good(""));
 }
 
 /* --- tw, played ------------------------------------------------------------------------------ */
@@ -270,7 +266,6 @@ static void bind_lister(struct wl_client *client, void *data, uint32_t version, 
 static int app = -1;
 static pid_t tw_agent;
 static struct text app_in, helper_in;
-static int app_file = -1;
 static char *app_line;
 static double tab_seen;
 
@@ -362,19 +357,10 @@ static bool play(int limit) {
 		}
 		wl_event_loop_dispatch(loop, 0);
 		if (wait[1].revents != 0) {
-			char bytes[4096], control[CMSG_SPACE(sizeof(int))];
-			struct iovec into = {bytes, sizeof(bytes)};
-			struct msghdr message = {.msg_iov = &into, .msg_iovlen = 1, .msg_control = control, .msg_controllen = sizeof(control)};
-			ssize_t got = recvmsg(app, &message, MSG_CMSG_CLOEXEC);
+			char bytes[4096];
+			ssize_t got = read(app, bytes, sizeof(bytes));
 			if (got <= 0) {
 				return false;
-			}
-			struct cmsghdr *header = CMSG_FIRSTHDR(&message);
-			if (header != NULL) {
-				if (app_file >= 0) {
-					close(app_file);
-				}
-				memcpy(&app_file, CMSG_DATA(header), sizeof(int));
 			}
 			text_add(&app_in, bytes, (size_t)got);
 		}
@@ -398,6 +384,21 @@ static bool play(int limit) {
 			}
 		}
 	}
+}
+
+/* The first bytes of what is in base64. */
+static size_t base64_begin(const char *text, unsigned char *out, size_t size) {
+	static const char letters[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+	size_t n = 0;
+	unsigned bits = 0;
+	for (size_t i = 0; text[i] != '\0' && text[i] != '=' && n < size; i++) {
+		assert(strchr(letters, text[i]) != NULL);
+		bits = bits << 6 | (unsigned)(strchr(letters, text[i]) - letters);
+		if (i % 4 != 0) {
+			out[n++] = (unsigned char)(bits >> (6 - 2 * (i % 4)));
+		}
+	}
+	return n;
 }
 
 static struct json answer;
@@ -461,10 +462,11 @@ static void test_windows(void) {
 	expect(ask("\"do\":\"look\",\"window\":7") && SAYS("\"view\":1") && DID("capture 7 0,0 800x600;"), "a look at a window");
 	const struct json *picture = json_get(&answer, "picture");
 	int width = (int)json_number(json_get(picture, "width"), 0), height = (int)json_number(json_get(picture, "height"), 0);
+	const char *png = json_string(json_get(picture, "png"), "");
 	unsigned char bytes[32];
-	expect(width == 812 && height == 588 && app_file >= 0 && read(app_file, bytes, 32) == 32 && memcmp(bytes, "\x89PNG", 4) == 0 &&
+	expect(width == 812 && height == 588 && strlen(png) % 4 == 0 && picture_good(png) && base64_begin(png, bytes, 32) == 32 &&
+		memcmp(bytes, "\x89PNG", 4) == 0 && json_count(json_get(picture, "part")) == 4 && json_get(picture, "fd") == NULL &&
 		(bytes[18] << 8 | bytes[19]) == width && (bytes[22] << 8 | bytes[23]) == height, "its picture");
-	expect(write(app_file, bytes, 1) < 0, "a picture that can be written into");
 	expect(ask("\"do\":\"look\",\"window\":7,\"part\":[500,500,250,100]") && DID("capture 7 400,255 200x150;") && SAYS("\"width\":812"),
 		"a part of it has the same shape");
 	expect(ask("\"do\":\"act\",\"view\":2,\"steps\":[[\"click\",[500,500]],[\"double\",[0,0]],[\"key\",\"ctrl+shift+s\"],[\"scroll\",[1000,1000],-2]]") &&
@@ -615,9 +617,6 @@ int main(int argc, char **argv) {
 	text_clear(&app_in);
 	text_clear(&helper_in);
 	free(app_line);
-	if (app_file >= 0) {
-		close(app_file);
-	}
 	char path[4200];
 	snprintf(path, sizeof(path), "%s/tw-agent/firefox", run_dir);
 	unlink(path);
