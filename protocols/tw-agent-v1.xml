@@ -1,0 +1,264 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="tw_agent_v1">
+  <!-- tw's own: how tw-agent works in the user's windows without taking their keyboard, mouse or focus. Only the
+       tw-agent that tw itself started, over a connection made for it, is shown this global: docs/agent.md. -->
+  <interface name="tw_agent_v1" version="1">
+    <description summary="work in the user's windows beside the user">
+      Windows are named by the ids of tw_windows_v1, which this client may also use to go to a window or a workspace
+      without having the keyboard. While the session is locked nothing is sent to a window and nothing is captured:
+      requests are answered with the status locked. All of it ends when the client goes.
+    </description>
+
+    <request name="destroy" type="destructor"/>
+
+    <enum name="status">
+      <entry name="ok" value="0" summary="it was sent; whether the program did something with it is another matter"/>
+      <entry name="gone" value="1" summary="the window is gone"/>
+      <entry name="nothing_there" value="2" summary="no surface of the window is under that point"/>
+      <entry name="busy" value="3" summary="the user was at work in the same program for as long as was waited"/>
+      <entry name="stopped" value="4" summary="the user pressed the stop key, and resume has not been asked for since"/>
+      <entry name="locked" value="5" summary="the session is locked"/>
+      <entry name="failed" value="6" summary="it cannot be done: no such key, no memory, a wrong size"/>
+    </enum>
+
+    <enum name="error">
+      <entry name="held" value="0" summary="the window is held already"/>
+    </enum>
+
+    <request name="hold">
+      <description summary="begin to work in a window">
+        While held, the window is not suspended and gets frame callbacks also when it cannot be seen, and windows
+        its program opens because of the agent's input come up beside it, without the focus and without moving what
+        the user looks at. The outline that shows the user where the agent works is drawn around it.
+      </description>
+      <arg name="held" type="new_id" interface="tw_agent_window_v1"/>
+      <arg name="id" type="uint" summary="of tw_windows_v1"/>
+    </request>
+
+    <request name="start">
+      <description summary="start a program for the agent">
+        Its windows open without the focus on the workspace named, and are announced by the started event.
+      </description>
+      <arg name="serial" type="uint" summary="comes back in started"/>
+      <arg name="command" type="string" summary="as for sh -c"/>
+      <arg name="workspace" type="uint" summary="1 to 9; 0: the one the user looks at"/>
+    </request>
+
+    <event name="started">
+      <description summary="a window of a program that start began"/>
+      <arg name="serial" type="uint"/>
+      <arg name="id" type="uint"/>
+    </event>
+
+    <enum name="arrange">
+      <entry name="focus" value="0" summary="show it to the user and give it the focus"/>
+      <entry name="workspace" value="1" summary="move it to the workspace in value, 1 to 9, without following it"/>
+      <entry name="width" value="2" summary="value thousandths of the monitor's width"/>
+      <entry name="fullscreen" value="3" summary="value: 1 on, 0 off"/>
+      <entry name="close" value="4" summary="ask it to close"/>
+      <entry name="order" value="5" summary="move its column value places to the right, or left if less than nothing"/>
+    </enum>
+
+    <request name="arrange">
+      <description summary="arrange the user's desktop"/>
+      <arg name="id" type="uint"/>
+      <arg name="what" type="uint" enum="arrange"/>
+      <arg name="value" type="int"/>
+    </request>
+
+    <request name="pick">
+      <description summary="have the user point at something">
+        The cursor becomes a cross, and the next click names a place instead of going to the window under it. Answered
+        by picked, with the window 0 if the user pressed Escape, clicked where no window is, or the session was locked.
+      </description>
+    </request>
+
+    <event name="picked">
+      <arg name="id" type="uint"/>
+      <arg name="x" type="int" summary="in the window's own pixels"/>
+      <arg name="y" type="int"/>
+    </event>
+
+    <event name="summoned">
+      <description summary="the user pressed the agent's key">
+        Sent when tw has just started this client and at every press after that.
+      </description>
+      <arg name="id" type="uint" summary="the window that had the focus, 0 for none"/>
+    </event>
+
+    <event name="stopped">
+      <description summary="the user pressed the stop key">
+        From this moment nothing reaches a window, and what was held down is let go. It takes no help of the client.
+      </description>
+    </event>
+
+    <request name="resume">
+      <description summary="work again after stopped, because the user said so"/>
+    </request>
+  </interface>
+
+  <interface name="tw_agent_window_v1" version="1">
+    <description summary="a window the agent works in">
+      Points are in the window's own logical pixels, from the top left of its window geometry (so without a shadow).
+      Every request with a serial is answered once, by done or by the event it names, in the order they were sent.
+      A key or a click of the user goes first and is never mixed with one of the agent's.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="leave the window alone"/>
+    </request>
+
+    <event name="size">
+      <description summary="its size, at once and whenever it changes"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+      <arg name="scale" type="uint" summary="120ths: how many pixels of a full picture are one of these"/>
+    </event>
+
+    <event name="closed">
+      <description summary="the window is gone; what is asked of this object is answered with gone"/>
+    </event>
+
+    <event name="opened">
+      <description summary="its program opened a window because of the agent"/>
+      <arg name="id" type="uint"/>
+    </event>
+
+    <event name="menus">
+      <description summary="how many menus of the window are open, when that changes"/>
+      <arg name="count" type="uint"/>
+    </event>
+
+    <enum name="modifier" bitfield="true">
+      <entry name="shift" value="1"/>
+      <entry name="ctrl" value="2"/>
+      <entry name="alt" value="4"/>
+      <entry name="super" value="8"/>
+    </enum>
+
+    <request name="click">
+      <description summary="move there, press and let go">
+        It does not take the keyboard from another window of the same program. If the user is typing in another window of
+        the same program it waits until they have been still for a moment, when a menu may open: with the right button, or
+        while one is open.
+      </description>
+      <arg name="serial" type="uint"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="button" type="uint" summary="evdev code, 0x110 is the left one"/>
+      <arg name="count" type="uint" summary="2 for a double click; 0 only moves there"/>
+      <arg name="modifiers" type="uint" enum="modifier"/>
+    </request>
+
+    <request name="drag">
+      <description summary="press at one point, move to another in steps, let go"/>
+      <arg name="serial" type="uint"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="to_x" type="int"/>
+      <arg name="to_y" type="int"/>
+      <arg name="button" type="uint"/>
+      <arg name="modifiers" type="uint" enum="modifier"/>
+    </request>
+
+    <request name="scroll">
+      <arg name="serial" type="uint"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="right" type="int" summary="notches of a wheel"/>
+      <arg name="down" type="int"/>
+      <arg name="modifiers" type="uint" enum="modifier"/>
+    </request>
+
+    <request name="key">
+      <description summary="press a key and let it go"/>
+      <arg name="serial" type="uint"/>
+      <arg name="keysym" type="uint" summary="of XKB"/>
+      <arg name="modifiers" type="uint" enum="modifier"/>
+    </request>
+
+    <request name="text">
+      <description summary="write text where the window's caret is">
+        Through text-input if the field takes it, else by keys, also letters the keyboard does not have. A newline is the
+        key Return.
+      </description>
+      <arg name="serial" type="uint"/>
+      <arg name="text" type="string"/>
+    </request>
+
+    <request name="paste">
+      <description summary="give it something to paste">
+        From now on the window's program finds this in the clipboard while the agent's input reaches it, and what it
+        copies then goes to copied and not to the user's clipboard. A key such as ctrl+v has to follow.
+      </description>
+      <arg name="serial" type="uint"/>
+      <arg name="mime_type" type="string"/>
+      <arg name="fd" type="fd" summary="the contents, a file to be read from its start"/>
+      <arg name="size" type="uint"/>
+    </request>
+
+    <event name="copied">
+      <description summary="the program copied something because of the agent">
+        The user's clipboard is as it was. The contents come through the file descriptor, a pipe.
+      </description>
+      <arg name="mime_type" type="string" summary="the plainest of what it offers: text if there is any"/>
+      <arg name="fd" type="fd"/>
+    </event>
+
+    <event name="done">
+      <arg name="serial" type="uint"/>
+      <arg name="status" type="uint" enum="tw_agent_v1.status"/>
+    </event>
+
+    <request name="settle">
+      <description summary="say when the window has come to rest">
+        Answered by settled: when the window, its menus or a window it opened has been drawn anew since the last input
+        that was sent to it and then has stood still for quiet ms, or after first ms if nothing was drawn at all, or
+        after limit ms. A small part that is drawn again and again, a caret or a spinner, counts as standing still.
+      </description>
+      <arg name="serial" type="uint"/>
+      <arg name="quiet" type="uint" summary="ms"/>
+      <arg name="first" type="uint" summary="ms"/>
+      <arg name="limit" type="uint" summary="ms"/>
+    </request>
+
+    <enum name="rest">
+      <entry name="quiet" value="0" summary="drawn anew, then still"/>
+      <entry name="unchanged" value="1" summary="nothing was drawn"/>
+      <entry name="restless" value="2" summary="still being drawn when the time was up"/>
+      <entry name="gone" value="3"/>
+    </enum>
+
+    <event name="settled">
+      <arg name="serial" type="uint"/>
+      <arg name="rest" type="uint" enum="rest"/>
+      <arg name="took" type="uint" summary="ms since the last input"/>
+    </event>
+
+    <request name="capture">
+      <description summary="take a picture of a part of the window">
+        The part, with the window's menus and without the agent's marks and pointer, is made as large as the picture and
+        written into the memory: XRGB8888, stride 4 x to_width, from its start. Answered by done.
+      </description>
+      <arg name="serial" type="uint"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+      <arg name="fd" type="fd" summary="shared memory of to_width x to_height x 4 bytes"/>
+      <arg name="to_width" type="uint"/>
+      <arg name="to_height" type="uint"/>
+    </request>
+
+    <request name="mark">
+      <description summary="outline a part of the window for the user">
+        In no picture that any program takes of the window. Width 0 takes the mark away.
+      </description>
+      <arg name="number" type="uint" summary="0 to 15, which of the marks"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </request>
+  </interface>
+</protocol>
