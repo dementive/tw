@@ -270,8 +270,7 @@ bool page_ask(struct text *line, int limit, struct json *answer, char *why) {
 	if (!in_time || question.answer.kind != JSON_OBJECT) {
 		json_free(answer);
 		snprintf(why, why_most, in_time ? "Firefox went away" :
-			"the page does not answer: it is busy, or shows a dialog of its own (alert, confirm, prompt), which a picture of the "
-			"window shows; Return or Escape answers that");
+			"Firefox does not answer: it is busy");
 		return false;
 	}
 	const char *wrong = json_string(json_get(answer, "why"), NULL);

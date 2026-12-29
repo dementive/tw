@@ -1,0 +1,20 @@
+<!DOCTYPE html><meta charset=utf-8><title>Editors</title><style>[contenteditable] { border: 1px solid; min-height: 60px; padding: 4px }</style>
+<h1>Two editors</h1>
+<div contenteditable=true aria-label="Plain editor" id=plain><p>Old words</p></div>
+<h2>One with a model of its own</h2>
+<div contenteditable=true role=textbox aria-multiline=true aria-label="Rich editor" id=rich></div>
+<p id=model>[]</p>
+<script>
+/* As ProseMirror and its like do: nothing reaches the page but through the model. */
+let lines = ["First"], all = false;
+const draw = () => { rich.innerHTML = lines.map(l => `<p>${l.replace(/&/g, "&amp;").replace(/</g, "&lt;") || "<br>"}</p>`).join(""); model.textContent = JSON.stringify(lines);
+	const last = rich.lastElementChild, r = document.createRange(); r.selectNodeContents(last); r.collapse(false); getSelection().removeAllRanges(); getSelection().addRange(r); };
+const covers = () => { const s = getSelection(); return !s.isCollapsed && s.toString().trim().length >= lines.join("").trim().length; };
+const put = text => { if (covers()) lines = [""]; const parts = text.split("\n"); lines[lines.length - 1] += parts[0]; lines.push(...parts.slice(1)); draw(); };
+rich.addEventListener("beforeinput", e => { e.preventDefault();
+	if (e.inputType === "insertText") put(e.data);
+	else if (e.inputType === "insertParagraph") put("\n");
+	else if (e.inputType.startsWith("delete")) { if (covers()) lines = [""]; else lines[lines.length - 1] = lines[lines.length - 1].slice(0, -1); draw(); } });
+rich.addEventListener("paste", e => { e.preventDefault(); put(e.clipboardData.getData("text/plain")); });
+rich.innerHTML = "<p>First</p>"; model.textContent = JSON.stringify(lines);
+</script>

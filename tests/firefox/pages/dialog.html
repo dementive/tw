@@ -1,0 +1,12 @@
+<!DOCTYPE html><meta charset=utf-8><title>Dialogs</title>
+<h1>Dialogs</h1>
+<button onclick="d.showModal()">Open the dialog</button> <button onclick="said.textContent = 'behind'">Behind</button>
+<button onclick="said.textContent = confirm('Really?') ? 'yes' : 'no'">Ask me</button>
+<button onclick="veil.hidden = false">Veil</button> <button onclick="said.textContent = 'under'">Under it</button>
+<button onclick="setTimeout(() => { const t = document.createElement('div'); t.setAttribute('role', 'alert'); t.textContent = 'Saved in 40 ms'; document.body.append(t); }, 40)">Toast</button>
+<button onclick="fetch('/slow').then(r => r.text()).then(t => said.textContent = t)">Slow</button>
+<button onclick="setInterval(() => spin.textContent = spin.textContent === '|' ? '-' : '|', 40); said.textContent = 'spinning'">Spin</button>
+<p id=said></p><span id=spin></span>
+<dialog id=d aria-label=Rename><p>A new name for the file</p><label>New name <input></label> <button onclick="said.textContent = 'renamed ' + d.querySelector('input').value; d.close()">Rename</button> <button onclick="d.close()">Cancel</button></dialog>
+<div id=veil role=dialog aria-label=Cookies hidden style="position:fixed;inset:60px 0 0 0;background:#fffd">We use cookies <button onclick="veil.hidden = true">Fine</button></div>
+<style>[hidden] { display: none !important }</style>

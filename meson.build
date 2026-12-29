@@ -437,7 +437,7 @@ agent_sources = files(
 	'apps/shot/encode.c',
 )
 agent_programs = {}
-foreach name, args : {'tw-agent': [], 'tw-test-agent': ['-DTW_AGENT_TESTING']}
+foreach name, args : {'tw-agent': [], 'tw-agent-tested': ['-DTW_AGENT_TESTING']}
 	agent_programs += {name: executable(
 		name,
 		agent_sources,

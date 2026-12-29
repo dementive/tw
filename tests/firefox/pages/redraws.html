@@ -1,0 +1,10 @@
+<!DOCTYPE html><meta charset=utf-8><title>Redraws</title><h1>Redraws</h1><div id=box></div>
+<script>
+/* Keeps its fields and buttons apart from a list that is made anew all the time, and makes
+ * even its buttons anew after every click. */
+const got = []; let k = 0;
+box.innerHTML = "<label>First <input id=a></label> <label>Second <input id=b></label><div id=buttons></div><ul id=list></ul><p id=out></p>";
+const buttons = () => { document.getElementById("buttons").innerHTML = ["One", "Two", "Three"].map(t => `<button>${t}</button>`).join(" "); };
+buttons(); document.getElementById("buttons").onclick = e => { got.push(e.target.textContent); out.textContent = got.join(","); buttons(); };
+setInterval(() => { k++; list.innerHTML = Array.from({length: 10}, (_, i) => `<li>Row ${i} at ${k} <a href="/r/${i}">open ${i}</a></li>`).join(""); }, 50);
+</script>

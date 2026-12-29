@@ -44,6 +44,10 @@ const on = {
 	request: d => { const t = tabs.get(d.tabId); if (t?.watching) { t.asked.add(d.requestId); t.had++; } },
 	answer: d => tabs.get(d.tabId)?.asked.delete(d.requestId),
 	created: t => { if (mine.has(t.openerTabId) || t.windowId === home) mine.add(t.id); opened.push(t.id); },
+	/* A window that a page opens does not say in its tab which page that was. */
+	target: d => { if (mine.has(d.sourceTabId)) mine.add(d.tabId); },
+	/* A page that comes back out of the memory is not loaded, and says only this. */
+	updated: (id, what) => { if (what.status === "complete" && tabs.has(id)) stateOf(id).loading = false; },
 	removed: id => { mine.delete(id); tabs.delete(id); opened = opened.filter(t => t !== id); },
 	window: id => { if (id === home) home = null; },
 	download: d => downloads.push(d.id),
@@ -55,10 +59,12 @@ function listen(how) {
 	nav.onBeforeNavigate[how](on.before);
 	nav.onDOMContentLoaded[how](on.ready);
 	nav.onErrorOccurred[how](on.ready);
+	nav.onCreatedNavigationTarget[how](on.target);
 	web.onBeforeRequest[how](on.request, ...(adding ? [filter] : []));
 	web.onCompleted[how](on.answer, ...(adding ? [filter] : []));
 	web.onErrorOccurred[how](on.answer, ...(adding ? [filter] : []));
 	browser.tabs.onCreated[how](on.created);
+	browser.tabs.onUpdated[how](on.updated);
 	browser.tabs.onRemoved[how](on.removed);
 	browser.windows.onRemoved[how](on.window);
 	browser.downloads.onCreated[how](on.download);
@@ -74,7 +80,7 @@ browser.runtime.onMessage.addListener((m, from) => {
 });
 
 const closed = "Firefox lets no add-on into this page; a picture of its window shows it";
-const silent = "the page does not answer: it shows a dialog of its own (alert, confirm, prompt), or is busy. A picture of the window shows which; the key Return or Escape answers a dialog";
+const silent = "the page does not answer: it is busy";
 
 /* A frame that has not been asked before gets page.js first. */
 async function ask(tab, frame, m, limit = 8000) {
@@ -143,12 +149,21 @@ async function rest({tab, frame, quiet, first, limit, load}) {
 		try { s = await ask(tab, t.moved === moved ? frame || 0 : 0, {do: "state"}, 1500); } catch (error) {
 			if (t.loading) continue;
 			if (/gone|went away/.test(error.message) && ++asked < 20) { await wait(20); continue; }
-			if (error.message === silent) return {rest: "dialog", took: took(), heard, moved: t.moved !== moved, note: silent};
+			if (error.message === silent) return {rest: "restless", took: took(), heard, moved: t.moved !== moved};
 			return {rest: "gone", took: took(), heard, moved: t.moved !== moved, note: error.message};
 		}
 		heard = s.heard ?? heard;
 		changes = s.changes;
 		if (over()) { how = "restless"; break; }
+		if (t.asked.size === 0 && !s.loading && s.ago >= quiet && s.frozen) {
+			/* Asked again until that timer has had its time. */
+			if (!t.frozen) t.frozen = performance.now();
+			if (performance.now() - t.frozen < 120) { await wait(15); continue; }
+			t.watching = false;
+			t.frozen = 0;
+			return {rest: "dialog", took: took(), heard, moved: t.moved !== moved};
+		}
+		t.frozen = 0;
 		if (t.asked.size === 0 && !s.loading && s.ago >= quiet) {
 			const anything = changes > 0 || t.moved !== moved || requested > 0;
 			if (anything || took() >= first) { how = anything ? "quiet" : "unchanged"; break; }
@@ -157,6 +172,15 @@ async function rest({tab, frame, quiet, first, limit, load}) {
 	}
 	t.watching = false;
 	return {rest: how, took: took(), heard, moved: t.moved !== moved};
+}
+
+/* Whether the page shows a dialog of its own. */
+async function modal(tab) {
+	for (let i = 0; i < 6; i++) {
+		try { if (!(await ask(tab, 0, {do: "state"}, 500)).frozen) return false; } catch { return true; }
+		await wait(20);
+	}
+	return true;
 }
 
 async function begin(tab, frame) {
@@ -211,6 +235,7 @@ const jobs = {
 			}
 		}
 		const after = {};
+		if (m.show !== "none" && await modal(m.tab)) after.dialog = true;
 		if (m.after) {
 			after.opened = [];
 			for (const id of opened) try { after.opened.push(await about(id)); } catch { /* closed again */ }

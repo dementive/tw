@@ -48,6 +48,7 @@ function wordsOf(e, most = 400) {
 		if (node.nodeType !== 1) return;
 		const tag = node.localName;
 		if (tag === "script" || tag === "style" || tag === "noscript" || tag === "template" || tag === "select" || tag === "textarea") return;
+		if (tag === "br") { out += " "; return; }
 		if (tag === "img") { out += " " + (node.alt || "") + " "; return; }
 		if (tag === "svg") { const t = node.querySelector("title"); out += " " + (attribute(node, "aria-label") || (t ? t.textContent : "")) + " "; return; }
 		if (node !== e && !node.checkVisibility()) return;
@@ -149,7 +150,7 @@ function valueOf(e, kind) {
 	if (kind === "editor") return tidy(e.innerText);
 	if (isField(e)) return e.value;
 	if (e.localName === "input" && e.type === "range") return e.value;
-	return attribute(e, "aria-valuetext") || attribute(e, "aria-valuenow");
+	return attribute(e, "aria-valuetext") || attribute(e, "aria-valuenow") || (kind === "combobox" || kind === "textbox" ? wordsOf(e) : "");
 }
 
 /* Behind the name: what it is set to and in what state. */
@@ -227,7 +228,7 @@ function survey(region) {
 			const range = document.createRange();
 			range.selectNodeContents(line.first);
 			const box = range.getBoundingClientRect();
-			items.push({text: line.text, e: line.first.parentElement, box, where: place(box, line.clip), inner: line.inner});
+			items.push({text: line.text, bare: tidy(line.bare), e: line.first.parentElement, box, where: place(box, line.clip), inner: !tidy(line.bare)});
 		}
 		line = null;
 	};
@@ -282,8 +283,9 @@ function survey(region) {
 		for (const child of shadow ? shadow.childNodes : slotted && slotted.length ? slotted : e.childNodes) {
 			if (child.nodeType === 1) go(child, clip, inner || mine >= 0, on, hand);
 			else if (child.nodeType === 3 && on && seen && /\S/.test(child.data)) {
-				if (!line) line = {text: "", first: child, clip, inner: inner || mine >= 0};
+				if (!line) line = {text: "", bare: "", first: child, clip};
 				line.text += child.data;
+				if (!inner && mine < 0) line.bare += child.data; // what is no name of a button in it
 			} else if (child.nodeType === 3 && line) line.text += " ";
 		}
 		if (press && !items.slice(from).some(i => i.kind)) {
@@ -376,8 +378,9 @@ async function list({part, find, clip, frames}) {
 			i.line = (heading ? "heading " : "notice ") + quote(text, heading ? 100 : 240);
 			return text !== "" && !(heading && closest(heading, "a,button,summary"));
 		}
-		if (dialog) i.line = "text " + quote(i.text, 240);
-		return dialog !== null;
+		if (!dialog || closest(i.e, "label")?.control) return false;
+		i.line = "text " + quote(i.bare, 240);
+		return true;
 	});
 
 	if (words) {
@@ -386,15 +389,16 @@ async function list({part, find, clip, frames}) {
 			if (hits.length >= foundMost) break;
 			if (i.frame !== undefined) { hits.push(i); continue; }
 			let hay;
+			const all = s => words.every(w => s.toLowerCase().includes(w));
 			if (i.kind) { if (i.name === undefined) continue; i.place = placeOf(i.e, i.name); hay = i.kind + " " + i.name + " " + i.place + " " + valueOf(i.e, i.kind); }
-			else if (i.text && !i.inner) { hay = i.text; const at = hay.toLowerCase().indexOf(words[0]); i.line = "text " + quote((at > 120 ? "…" : "") + hay.slice(Math.max(0, at - 120), at + 200), 330); }
+			/* Not the text around a link that has said it already. */
+			else if (i.text && !i.inner && (all(i.bare) || !hits.some(h => h.kind && i.e.contains(h.e)))) { hay = i.text; const at = hay.toLowerCase().indexOf(words[0]); i.line = "text " + quote((at > 120 ? "…" : "") + hay.slice(Math.max(0, at - 120), at + 200), 330); }
 			else continue;
-			hay = hay.toLowerCase();
-			if (words.every(w => hay.includes(w))) hits.push(i);
+			if (all(hay)) hits.push(i);
 		}
 		await number(hits.filter(i => i.kind).map(i => i.e));
 		for (const i of hits) {
-			if (i.frame !== undefined) lines.push({frame: i.frame, clip: null});
+			if (i.frame !== undefined) lines.push({frame: i.frame, title: i.title, clip: null});
 			else lines.push(describe(i) + (i.where > 0 ? " (further down)" : i.where < 0 ? " (further up)" : ""));
 			if (i.kind === "link") links.push(i.e.href);
 		}
@@ -416,13 +420,14 @@ async function list({part, find, clip, frames}) {
 		} };
 		put(here);
 		if (left) lines.push(`(${left} more lines in view: ask with find, or for a part)`);
+		const page = Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight || 0);
+		const screens = clip ? 0 : Math.ceil((page - scrollY - region.bottom) / innerHeight);
 		const headings = group => { const h = group.filter(i => i.line && i.line.startsWith("heading")).map(i => i.line.slice(8)); return h.length ? ", under " + h.slice(0, 6).join(", ") + (h.length > 6 ? ` and ${h.length - 6} more headings` : "") : ""; };
 		if (whole) {
 			if (down.length) { lines.push("(further down:)"); put(down); }
 			if (up.length) { lines.push("(further up:)"); put(up); }
-		} else if (!clip) {
-			const page = Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight || 0);
-			const screens = Math.ceil((page - scrollY - region.bottom) / innerHeight);
+			if (screens > 1 && !down.length) lines.push(`(further down, ${screens} screens: only text; show "text" gives it)`);
+		} else {
 			if (down.length) lines.push(`(further down${screens > 0 ? `, ${screens} screen${screens > 1 ? "s" : ""}` : ""}: ${howMany(down) || "text"}${headings(down)})`);
 			if (up.length) lines.push(`(further up: ${howMany(up) || "text"}${headings(up)})`);
 		}
@@ -469,25 +474,36 @@ function who() {
 
 let lastChange = 0, changes = 0;
 let touched = new Set();  // elements whose text is new since the page was last looked at
-let restless = new Map(); // element -> how often it changed with nothing coming of it
+let restless = new Map(); // node -> how often it changed since something was done
 let expected = null, heard = null;
+
+/* While a page shows a dialog of its own (alert, confirm, prompt) it answers, but its
+ * timers stand still. In a tab that is not in front they are only slow. */
+let probe = 0;
+function frozen() {
+	if (document.visibilityState !== "visible") return false;
+	if (!probe) { probe = performance.now(); setTimeout(() => { probe = 0; }, 0); }
+	return performance.now() - probe > 1;
+}
 
 new MutationObserver(records => {
 	let real = false;
+	const again = new Set();
 	for (const r of records) {
 		const e = r.type === "characterData" ? r.target.parentElement : r.target;
 		if (!e) continue;
-		/* A caret, a clock and a spinner change the same thing again and again. */
-		if (r.type === "attributes" || r.type === "characterData") {
-			const times = (restless.get(r.target) || 0) + 1;
-			restless.set(r.target, times);
-			if (times > 3) continue;
+		/* A clock, a spinner and a list that is made anew change the same thing again and
+		 * again. What only grows, an answer that is being written, is no such thing. */
+		if (r.type !== "childList" || r.removedNodes.length) {
+			again.add(r.target);
+			if (restless.get(r.target) > 3) continue;
 		}
 		real = true;
 		if (r.type === "childList") { for (const n of r.addedNodes) if (touched.size < 400) touched.add(n.nodeType === 1 ? n : e); }
 		else if (r.type === "characterData" && touched.size < 400) touched.add(e);
 		else if (r.type === "attributes" && /^(class|style|hidden|open|aria-hidden)$/.test(r.attributeName) && touched.size < 400) touched.add(e);
 	}
+	for (const node of again) restless.set(node, (restless.get(node) || 0) + 1);
 	if (real) { changes++; lastChange = performance.now(); }
 }).observe(document, {subtree: true, childList: true, attributes: true, characterData: true});
 
@@ -502,7 +518,7 @@ function fresh() {
 	for (const i of survey(view()).items) {
 		if (!i.text || i.inner || i.where !== 0 || letters > 1500) continue;
 		if (closest(i.e, "h1,h2,h3,h4,h5,h6,[role=heading]") || closest(i.e, alerts) || closest(i.e, "dialog,[role=dialog]") || i.e.isContentEditable) continue;
-		if (top.some(e => e.contains(i.e) || holds(e, i.e))) { const t = cut(i.text, 240); if (!out.has(t)) { out.add(t); letters += t.length; } }
+		if (top.some(e => e.contains(i.e) || holds(e, i.e))) { const t = cut(i.bare, 240); if (!out.has(t)) { out.add(t); letters += t.length; } }
 	}
 	return [...out].slice(0, 25).map(t => "text " + quote(t, 240));
 }
@@ -511,7 +527,8 @@ function fresh() {
 for (const type of ["mousedown", "click", "dblclick", "contextmenu"]) addEventListener(type, event => {
 	if (!event.isTrusted || !expected) return;
 	const at = event.composedPath()[0];
-	const right = holds(expected, at) || (at.closest?.("label")?.control === expected) || expected.contains?.(at);
+	/* What is in a closed shadow is only seen as the element that has it. */
+	const right = holds(expected, at) || (shadowOf(at) && holds(at, expected)) || (at.closest?.("label")?.control === expected) || expected.contains?.(at);
 	if (heard !== true) heard = right || describeShort(at);
 }, true);
 
@@ -765,6 +782,7 @@ const jobs = {
 		if (m.show === "list") Object.assign(out, await list(m));
 		if (m.show === "text") Object.assign(out, text(m));
 		if (m.fresh) out.fresh = fresh(); else touched = new Set();
+		frozen();
 		return out;
 	},
 	where, set, choose, options, tick, scroll, file: giveFile, selected,
@@ -772,7 +790,7 @@ const jobs = {
 	/* Is the frame this is about what lies there, and not something over it? */
 	over: ({frame, screenX, screenY}) => { const e = elementAt(screenX - mozInnerScreenX, screenY - mozInnerScreenY); return !e ? "" : (e.localName === "iframe" || e.localName === "frame") && browser.runtime.getFrameId(e) === frame ? true : describeShort(e); },
 	begin: () => { restless = new Map([...restless].filter(([e, times]) => times > 3 && e.isConnected)); changes = 0; lastChange = performance.now(); return true; },
-	state: () => ({changes, ago: performance.now() - lastChange, heard, loading: document.readyState === "loading"}),
+	state: () => ({changes, ago: performance.now() - lastChange, heard, frozen: frozen(), loading: document.readyState === "loading"}),
 	reads: ({n, text}) => { const e = find(n), has = tidy(e.isContentEditable ? e.innerText : e.value ?? e.textContent); written.add(e); return has.replace(/ /g, "").includes(tidy(text).replace(/ /g, "")) || cut(has, 100); },
 	on: ({n}) => isOn(find(n)),
 	has: ({text}) => { const t = tidy(text).toLowerCase(); return survey({left: -1e9, top: -1e9, right: 1e9, bottom: 1e9}).items.some(i => (i.text || (i.kind && valueOf(i.e, i.kind)) || "").toLowerCase().includes(t)); },

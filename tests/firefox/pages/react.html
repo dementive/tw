@@ -1,0 +1,29 @@
+<!DOCTYPE html><meta charset=utf-8><title>React form</title>
+<div id=root></div>
+<script>
+/* How React keeps a controlled field, in small: it puts its own `value` on the element to
+ * know what it holds itself, takes no notice of an event after which that is the same, and
+ * puts its state back into the field after every event. */
+const state = {name: "", agree: false, city: "Bern"};
+function track(e, key) {
+	const own = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e), key);
+	let held = String(e[key]);
+	Object.defineProperty(e, key, {configurable: true, enumerable: own.enumerable, get() { return own.get.call(this); }, set(v) { held = String(v); own.set.call(this, v); }});
+	return () => { const now = String(own.get.call(e)); if (now === held) return false; held = now; return true; };
+}
+root.innerHTML = `<h1>Profile</h1><label>Full name <input id=name></label><p>
+<label>City <select id=city><option>Bern<option>Basel<option>Genf</select></label><p>
+<label><input type=checkbox id=agree> I agree</label><p><button id=save disabled>Save</button><p id=out></p>`;
+const changed = {name: track(document.getElementById("name"), "value"), city: track(city, "value"), agree: track(agree, "checked")};
+function render() {
+	const field = document.getElementById("name");
+	if (field.value !== state.name) field.value = state.name;
+	if (city.value !== state.city) city.value = state.city;
+	agree.checked = state.agree;
+	save.disabled = !(state.name && state.agree);
+}
+root.addEventListener("input", e => { if (e.target.id === "name") { if (changed.name()) state.name = e.target.value.toUpperCase(); render(); } });
+root.addEventListener("change", e => { if (e.target.id === "city") { if (changed.city()) state.city = e.target.value; render(); } });
+root.addEventListener("click", e => { if (e.target.id === "agree") { if (changed.agree()) state.agree = e.target.checked; queueMicrotask(render); } });
+save.addEventListener("click", () => setTimeout(() => { out.textContent = "Saved " + JSON.stringify(state); }, 150));
+</script>

@@ -1,0 +1,23 @@
+<!DOCTYPE html><meta charset=utf-8><title>Order form</title>
+<style>#far { margin-top: 1800px } #ghost { opacity: 0; position: absolute } .drawn { border: 1px solid; padding: 2px 8px }</style>
+<h1>Order</h1>
+<form id=f onsubmit="event.preventDefault(); done.textContent = 'Got ' + JSON.stringify(Object.fromEntries(new FormData(f)))">
+<p><label>Name <input name=name required></label>
+<p><label for=mail>Mail address</label> <input id=mail name=mail type=email value="old@example.org">
+<p><input name=phone placeholder="Phone number">
+<p><input name=code aria-label="Voucher code" maxlength=6>
+<table><tr><td>Street<td><input name=street></table>
+<p>Size <select name=size aria-label=Size><option>Small<option selected>Medium<option>Large<option disabled>Huge</select>
+<p><label><input type=checkbox name=gift> Wrap as a gift</label>
+<p><label><input type=checkbox name=news checked> Newsletter</label>
+<p><input id=ghost type=checkbox name=terms><label for=ghost class=drawn>I accept the terms</label>
+<p><label><input type=radio name=ship value=post checked> Post</label> <label><input type=radio name=ship value=courier> Courier</label>
+<p><label>Day <input type=date name=day></label> <label>Count <input type=number name=count min=1 max=9></label>
+<p><label>Colour depth <input type=range name=depth min=0 max=10 value=3></label>
+<p><label>Password <input type=password name=pass></label>
+<p><label>Remarks <textarea name=remarks></textarea></label>
+<p><label>Picture <input type=file name=file onchange="picked.textContent = 'File ' + this.files[0].name + ' of ' + this.files[0].size"></label> <span id=picked></span>
+<p><button disabled>Not yet</button> <button>Order now</button>
+</form>
+<p id=done role=status></p>
+<div id=far><h2>Far below</h2><a href="/menus.html">To the menus</a> <a href="http://other.example.net/x">Elsewhere</a> <button onclick="this.textContent = 'Pressed'">Deep button</button></div>

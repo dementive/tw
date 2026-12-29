@@ -1,0 +1,3 @@
+<!DOCTYPE html><meta charset=utf-8><title>Endless</title><style>li { height: 60px }</style><h1>Endless</h1><ul id=list></ul><div id=end>Loading</div>
+<script>let n = 0, busy = false; const more = async () => { if (busy) return; busy = true; await fetch("/slow?ms=80"); for (let i = 0; i < 20; i++) { const li = document.createElement("li"); li.innerHTML = `Post ${++n} <a href="/post/${n}">Read post ${n}</a>`; list.append(li); } busy = false; };
+new IntersectionObserver(e => { if (e[0].isIntersecting) more(); }).observe(end); more();</script>

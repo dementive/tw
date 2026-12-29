@@ -615,6 +615,7 @@ struct row {
 	const char *rest;
 	unsigned took;
 	bool moved;         /* another page came */
+	bool unheard;       /* nothing of the last click came to the page */
 	bool stuck;         /* the page shows a dialog of its own: nothing can be asked of it */
 	struct text notes;
 };
@@ -666,6 +667,8 @@ static bool press_allowed(const struct json *place, const char *address, char *w
 	return allowed(rules_press(rules, &press, words, sizeof(words)), words, why);
 }
 
+static const char dialog_words[] = "the page shows a dialog of its own (alert, confirm or prompt): Return says yes to it, Escape no";
+
 static bool good(enum status status, char *why) {
 	return status == DONE || fail(why, "%s", status_words(status));
 }
@@ -686,17 +689,18 @@ static bool settle(struct row *row, bool quick, bool clicked, char *why) {
 	for (size_t i = 0; i < LENGTH(rests); i++) {
 		row->rest = strcmp(rest, rests[i]) == 0 ? rests[i] : row->rest;
 	}
-	row->took = (unsigned)get(&answer, "took", 0);
+	row->took += (unsigned)get(&answer, "took", 0);
 	bool moved = json_true(json_get(&answer, "moved"), false);
 	row->moved = row->moved || moved;
 	const struct json *heard = json_get(&answer, "heard");
 	bool right = true;
 	if (strcmp(row->rest, "dialog") == 0) {
 		row->stuck = true;
-		note(row, "the page shows a dialog of its own (alert, confirm or prompt): Return says yes to it, Escape no");
+		note(row, dialog_words);
 	} else if (clicked && heard != NULL && heard->kind == JSON_STRING) {
 		right = fail(why, "the click landed on %s instead", heard->string);
 	} else if (clicked && (heard == NULL || heard->kind == JSON_NULL) && !moved && strcmp(row->rest, "unchanged") == 0) {
+		row->unheard = true;
 		right = fail(why, "the click was sent, but the page did not get it and nothing changed");
 	}
 	json_free(&answer);
@@ -845,8 +849,19 @@ static bool click(struct row *row, struct target target, uint32_t button, unsign
 			json_free(&place);
 		}
 	}
-	return fine && good(hand_click(row->window, x, y, button, count, 0), why) &&
-		settle(row, quick, count > 0 && target.number, why);
+	/* Firefox takes no clicks for a page it has only just drawn, and one that closes a
+	 * list of its own is not handed on. If the page has heard nothing it is safe to try again. */
+	for (int tries = 0; fine; tries++) {
+		row->unheard = false;
+		if (good(hand_click(row->window, x, y, button, count, 0), why) && settle(row, quick, count > 0 && target.number, why)) {
+			return true;
+		}
+		fine = row->unheard && tries < 2 && page_place(row, target, &place, &x, &y, why);
+		if (fine) {
+			json_free(&place);
+		}
+	}
+	return false;
 }
 
 /* Text for whatever has the cursor: with more than one line as something to paste, for
@@ -1043,6 +1058,10 @@ static bool scroll_step(struct row *row, const struct json *step, char *why) {
 	struct target target = target_of(json_at(step, 1));
 	/* Down is more, as on a page. */
 	double notches = json_number(json_at(step, target.given || json_count(step) > 2 ? 2 : 1), 3);
+	if (json_count(step) == 2 && target.number) {
+		notches = target.n; /* a number alone: the page, so far */
+		target.given = false;
+	}
 	int down = (int)fmax(-100, fmin(100, notches));
 	double x, y;
 	if (row->tab < 0) {
@@ -1310,6 +1329,7 @@ static void do_act(struct request *request) {
 			fine = fail(why, "%s", status_words(STOPPED));
 			break;
 		}
+		row.took = 0; /* of the last one it is told */
 		fine = step_do(&row, &steps->children[done], why);
 		done += fine;
 	}

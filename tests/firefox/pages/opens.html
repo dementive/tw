@@ -1,0 +1,3 @@
+<!DOCTYPE html><meta charset=utf-8><title>Opens things</title><h1>Opens things</h1>
+<a href="/form.html" target=_blank>In a new tab</a> <button onclick="window.open('/menus.html', '', 'width=500,height=400')">In a new window</button>
+<a href="/file.bin" download>Download it</a> <a href="/react.html">Same tab</a> <button onclick="history.pushState({}, '', '/opens.html?page=2'); document.querySelector('h1').textContent = 'Page two'">Next</button>

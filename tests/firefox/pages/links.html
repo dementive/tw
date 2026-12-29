@@ -1,0 +1,2 @@
+<!DOCTYPE html><meta charset=utf-8><title>Links</title><h1>Many links</h1><div id=all></div>
+<script>all.innerHTML = Array.from({length: 1500}, (_, i) => (i % 50 ? "" : `<h2>Group ${i / 50}</h2>`) + `<p><a href="/item/${i}">Item number ${i} of the long list</a> costs ${i} francs</p>`).join("");</script>

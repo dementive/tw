@@ -1,0 +1,26 @@
+<!DOCTYPE html><meta charset=utf-8><title>Menus</title>
+<style>[role=menu],[role=listbox] { position: absolute; background: #eee; border: 1px solid } [hidden] { display: none !important } iframe { width: 400px; height: 120px }
+.switch { display: inline-block; width: 40px; height: 20px; border: 1px solid; vertical-align: middle } [aria-checked=true] { background: green }</style>
+<h1>Menus and such</h1>
+<button id=more aria-haspopup=menu aria-expanded=false>More</button>
+<div role=menu id=menu hidden><div role=menuitem tabindex=-1>Rename</div><div role=menuitem tabindex=-1>Copy link</div><div role=menuitem tabindex=-1 aria-disabled=true>Move</div></div>
+<p><div id=fruit role=combobox tabindex=0 aria-label=Fruit aria-haspopup=listbox aria-expanded=false aria-controls=fruits>Apple</div>
+<div role=listbox id=fruits hidden><div role=option>Apple</div><div role=option>Pear</div><div role=option>Plum</div></div>
+<p>Dark mode <span role=switch tabindex=0 aria-checked=false aria-label="Dark mode" class=switch id=dark></span>
+<p><x-card></x-card>
+<ul><li>Report.pdf <button>Delete</button><li>Notes.txt <button>Delete</button></ul>
+<div class=tile style="cursor:pointer" onclick="said.textContent = 'tile'"><b>A tile</b><br>without a role</div>
+<p id=said role=status></p>
+<iframe src="/inner.html" title=Inner></iframe>
+<iframe src="http://pay.example.net:PORT/inner.html" title=Card></iframe>
+<script>
+const show = (button, list, on) => { list.hidden = !on; button.setAttribute("aria-expanded", on); };
+more.onclick = () => show(more, menu, menu.hidden);
+fruit.onclick = () => setTimeout(() => show(fruit, fruits, fruits.hidden), 120);
+menu.onclick = e => { if (e.target.ariaDisabled !== "true") { said.textContent = "menu " + e.target.textContent; show(more, menu, false); } };
+fruits.onclick = e => { fruit.textContent = e.target.textContent; show(fruit, fruits, false); };
+dark.onclick = e => { if (e.isTrusted) dark.setAttribute("aria-checked", dark.getAttribute("aria-checked") !== "true"); };
+document.querySelector("ul").onclick = e => { if (e.target.localName === "button") said.textContent = "delete " + e.target.parentElement.firstChild.data.trim(); };
+customElements.define("x-card", class extends HTMLElement { connectedCallback() { const s = this.attachShadow({mode: "closed"});
+	s.innerHTML = "<label>Inside a shadow <input></label> <button>Shadow button</button>"; s.querySelector("button").onclick = e => { e.target.textContent = "Was pressed"; }; } });
+</script>

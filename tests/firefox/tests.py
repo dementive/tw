@@ -1,0 +1,323 @@
+"""What run.py runs, in this order: each a job as the app would do it, on one page or two."""
+
+
+def test_opens():
+	"""Firefox is started by the agent and the owner's window keeps the focus."""
+	answer = go("/form.html")
+	assert answer["title"] == "Order form" and answer["window"], answer
+	assert "keyboard leave" not in log("owner"), log("owner")
+	return f"{len(answer['lines'])} lines, {len(json.dumps(answer))} bytes"
+
+
+def test_form():
+	lines = go("/form.html")["lines"]
+	app.do("job", said="Fill in the form there and order it")
+	assert "2 link" not in lines and any('checkbox "Wrap as a gift" off' in l for l in lines) and any('"Newsletter" ticked' in l for l in lines), lines
+	n = lambda *words: number(lines, *words)
+	began = time.monotonic()
+	answer = act(["fill", n("textbox", "Name"), "Ada Lovelace"], ["fill", n("Mail address"), "ada@example.org"], ["fill", n("Phone"), "044 123"],
+		["fill", n("Street"), "Bahnhofstrasse 1"], ["pick", n("Size"), "Large"], ["tick", n("gift"), True], ["tick", n("Newsletter"), False],
+		["tick", n("terms"), True], ["tick", n("Courier"), True], ["fill", n("Day"), "2027-02-03"], ["fill", n("Count"), "3"],
+		["fill", n("Colour depth"), "8"], ["fill", n("Password"), "correct horse"], ["fill", n("Remarks"), "Two\nlines"],
+		["click", n("Order now")])
+	took = time.monotonic() - began
+	said = "\n".join(answer["changed"])
+	for part in ('"name":"Ada Lovelace"', '"mail":"ada@example.org"', '"size":"Large"', '"gift":"on"', '"terms":"on"', '"ship":"courier"', '"day":"2027-02-03"', '"count":"3"', '"depth":"8"'):
+		assert part.replace('"', "'") in said, (part, said)
+	assert '"news"' not in said and "correct horse" not in said.replace("'pass':'correct horse'", ""), said
+	assert '= filled' in said, said
+	return f"15 steps in {took:.1f} s"
+
+
+def test_failures():
+	"""What cannot be done is said, and what was done before it stays."""
+	lines = go("/form.html")["lines"]
+	n = lambda *words: number(lines, *words)
+	for step, words in ((["fill", n("Voucher"), "much too long"], "6 letters at most"), (["pick", n("Size"), "Giant"], "Small / Medium"),
+			(["pick", n("Size"), "Huge"], "disabled"), (["click", n("Not yet")], "disabled"), (["fill", n("Day"), "tomorrow"], "2026-12-31"),
+			(["click", 99999], "no number"), (["tick", n("Street"), True], "cannot be ticked"), (["fly", 1], "no step"),
+			(["go", "file:///etc/passwd"], "https://")):
+		answer = act(["fill", n("Phone"), "1"], step, ["fill", n("Phone"), "2"], whole=False)
+		assert answer["done"] == 1 and answer["of"] == 3 and words in answer["stopped"], (step, answer)
+	assert any('"Phone number" = "1"' in line for line in look()["lines"])
+
+
+def test_react():
+	lines = go("/react.html")["lines"]
+	n = lambda *words: number(lines, *words)
+	answer = act(["fill", n("Full name"), "ada"], ["pick", n("City"), "Basel"], ["tick", n("agree"), True], ["click", n("Save")])
+	assert any("Saved {'name':'ADA','agree':true,'city':'Basel'}" in line for line in answer["changed"]), answer
+
+
+def test_editors():
+	lines = go("/editor.html")["lines"]
+	n = lambda *words: number(lines, *words)
+	answer = act(["fill", n("Plain"), "New words"], ["write", n("Plain"), " and more"], ["fill", n("Rich"), "One line"])
+	assert any('"Plain editor" = "New words and more"' in line for line in answer["changed"]), answer
+	answer = act(["write", n("Rich"), " longer"], ["fill", n("Plain"), "First line\nsecond <b>line</b>\n\nümlaut 😀"])
+	assert any("First line second <b>line</b> ümlaut 😀" in line for line in answer["changed"]), answer
+	answer = act(["fill", n("Rich"), "A\nB"], show="text")
+	assert '["A","B"]' in look(show="text")["text"], look(show="text")
+	return "a line typed, several pasted"
+
+
+def test_menus():
+	lines = go("/menus.html")["lines"]
+	n = lambda *words: number(lines, *words)
+	assert any("combobox \"Fruit\" = \"Apple\" closed" in l for l in lines) and any('further down' in l and '1 button' in l for l in lines), lines
+	answer = act(["click", n("More")])
+	assert any(line.startswith("~") and "open" in line for line in answer["changed"]), answer
+	answer = act(["click", number([l[2:] for l in answer["changed"]], "Copy link")])
+	assert any("menu Copy link" in line for line in answer["changed"]) and any(line.startswith("- ") and "Rename" in line for line in answer["changed"]), answer
+	answer = act(["pick", n("Fruit"), "Plum"], ["tick", n("Dark mode"), True], ["fill", n("shadow"), "deep"], ["click", n("Shadow button")])
+	said = "\n".join(answer["changed"])
+	assert '"Fruit" = "Plum"' in said and '"Dark mode" ticked' in said and '"Was pressed"' in said and '= "deep"' in said, answer
+	answer = act(["pick", n("Fruit"), "Cherry"], whole=False)
+	assert "Apple / Pear / Plum" in answer["stopped"], answer
+	act(["click", n("Fruit")])
+	answer = act(["click", n("Delete", "Notes.txt")], ["click", n("tile")])
+	assert any("tile" in line for line in answer["changed"]), answer
+
+
+def test_frames():
+	lines = go("/menus.html")["lines"]
+	fields, buttons = [[int(l.split()[0]) for l in lines if w in l] for w in ("Card number", '"Check"')]
+	answer = act(["fill", fields[0], "1111"], ["click", buttons[0]], ["fill", fields[1], "2222"], ["click", buttons[1]])
+	said = "\n".join(answer["changed"])
+	assert "Checked 1111" in said and "Checked 2222" in said, answer
+	assert "Low in the frame" in "\n".join(look(find="low in the frame")["lines"]), look(find="low in the frame")
+	low = look(find="low in the frame")["lines"]
+	act(["click", int(low[-1].split()[0])])
+	return "of the same site and of another"
+
+
+def test_dialogs():
+	lines = go("/dialog.html")["lines"]
+	n = lambda *words: number(lines, *words)
+	answer = act(["click", n("Open the dialog")])
+	names = [l[2:] for l in answer["changed"]]
+	assert any("in front of everything else" in l for l in names), answer
+	stopped = act(["click", n("Behind")], whole=False)["stopped"]
+	assert "covered" in stopped, stopped
+	answer = act(["fill", number(names, "New name"), "b.txt"], ["click", number(names, 'button "Rename"')])
+	assert any("renamed b.txt" in line for line in answer["changed"]) and any("Behind" in line for line in answer["changed"]), answer
+	answer = act(["click", n("Veil")], ["click", n("Under it")], whole=False)
+	assert answer["done"] == 1 and 'covered by dialog "Cookies"' in answer["stopped"], answer
+	answer = act(["click", number([l[2:] for l in answer["changed"]], "Fine")], ["click", n("Under it")])
+	assert any("under" in line for line in answer["changed"]), answer
+
+
+def test_rest():
+	"""It waits for what the click caused, and for nothing else."""
+	lines = go("/dialog.html")["lines"]
+	n = lambda *words: number(lines, *words)
+	answer = act(["click", n("Toast")])
+	assert any('notice "Saved in 40 ms"' in line for line in answer["changed"]), answer
+	toast = answer["took"]
+	answer = act(["click", n("Slow")])
+	assert any("came late" in line for line in answer["changed"]) and 600 <= answer["took"] < 1000, answer
+	slow = answer["took"]
+	began = time.monotonic()
+	answer = act(["click", n("Spin")])
+	assert answer["rest"] == "quiet" and time.monotonic() - began < 1.5, answer
+	return f"a toast {toast} ms, a request of 600 ms {slow}, beside a spinner {answer['took']}"
+
+
+def test_alert():
+	lines = go("/dialog.html")["lines"]
+	answer = act(["click", number(lines, "Ask me")])
+	assert answer["rest"] == "dialog" and "Return" in answer["note"] and "picture" in answer, answer
+	open(run_dir + "/alert.png", "wb").write(app.picture)
+	answer = act(["key", "Return"])
+	assert "yes" in look(show="text")["text"], answer
+
+
+def test_endless():
+	lines = go("/endless.html")["lines"]
+	assert len(lines) < 60, lines
+	answer = act(["scroll", 100])
+	assert any("Read post 21" in line or "Read post 3" in line for line in answer["changed"]) and "way down" in answer["note"], answer
+	return f"{len(answer['changed'])} lines changed"
+
+
+def test_opened():
+	lines = go("/opens.html")["lines"]
+	n = lambda *words: number(lines, *words)
+	first = tab
+	answer = act(["click", n("In a new tab")])
+	assert answer["opened"][0]["title"] == "Order form" and answer["opened"][0]["window"], answer
+	assert look()["tab"] == first
+	answer = act(["click", n("In a new window")])
+	assert answer["opened"][0]["title"] == "Menus" and answer["opened"][0]["window"] not in (0, answer["window"]), answer
+	other = app.do("look", tab=answer["opened"][0]["tab"])
+	got = app.do("act", view=other["view"], steps=[["click", number(other["lines"], "More")]])
+	assert got["done"] == 1, got
+	answer = act(["click", n("Download it")])
+	assert answer["downloads"][0]["file"].endswith("file.bin"), answer
+	answer = act(["click", n('"Next"')])
+	assert answer["address"].endswith("page=2") and any("Page two" in line for line in answer["changed"]), answer
+	answer = act(["click", n("Same tab")])
+	assert "another page: React form" in answer["changed"][0] and any("Full name" in line for line in answer["lines"]), answer
+	answer = act(["back"])
+	assert answer["title"] == "Opens things", answer
+	tabs = app.do("tabs")["tabs"]
+	assert all(t["mine"] for t in tabs if t["title"] == "Menus"), tabs
+
+
+def test_links():
+	began = time.monotonic()
+	answer = go("/links.html")
+	opened = time.monotonic() - began
+	began = time.monotonic()
+	lines = look()["lines"]
+	took = time.monotonic() - began
+	assert len(json.dumps(lines)) < 4000 and "1486 links" not in lines[0] and any("Group 1" in line for line in lines), lines
+	began = time.monotonic()
+	found = look(find="number 1234")["lines"]
+	find = time.monotonic() - began
+	assert len(found) == 1 and "further down" in found[0], found
+	assert act(["click", number(found, "1234")])["address"].endswith("/item/1234")
+	return f"open {opened:.2f} s, look {took * 1000:.0f} ms and {len(json.dumps(lines))} bytes, find {find * 1000:.0f} ms"
+
+
+def test_redraws():
+	lines = go("/redraws.html")["lines"]
+	n = lambda *words: number(lines, *words)
+	answer = act(["fill", n("First"), "a"], ["fill", n("Second"), "b"], ["click", n("One")])
+	assert any('"One"' in line or "One" in line for line in answer["changed"]), answer
+	# The button was made anew: its number is dead, and is no other one's.
+	assert "gone" in act(["click", n("Two")], whole=False)["stopped"]
+	fresh = look()["lines"]
+	assert number(fresh, '"Two"') > n("Two"), fresh
+	assert any("One,Two" in line for line in act(["click", number(fresh, '"Two"')], show="list")["changed"])
+	return f"rest {answer['rest']}, {answer['took']} ms"
+
+
+def test_places():
+	"""By a place in the picture, whole and a part, near and scrolled to."""
+	answer = go("/dialog.html", show="both")
+	shape = pixels(app.picture)[:2]
+	assert shape == (answer["picture"]["width"], answer["picture"]["height"]) and shape[0] % 28 == 0 == shape[1] % 28, answer
+	part = look(show="picture", part=[0, 0, 500, 300])
+	assert pixels(app.picture)[:2] == shape, part
+	assert part["picture"]["part"] == [0, 0, 500, 500], part
+	act(["click", [474, 313]])  # where that picture has "Behind"
+	assert "behind" in look(show="text")["text"]
+	go("/links.html")
+	look(show="picture")
+	app.do("act", view=look()["view"], steps=[["scroll", 5]])
+	assert "scrolled" in act(["click", [100, 100]], whole=False)["stopped"]
+
+
+def test_zoom():
+	"""The same at another zoom, where nothing is a whole pixel."""
+	go("/dialog.html")
+	act(["key", "ctrl+plus"], ["key", "ctrl+plus"])
+	lines = look()["lines"]
+	assert "behind" in "\n".join(act(["click", number(lines, "Behind")])["changed"])
+	act(["key", "ctrl+0"])
+
+
+def test_text():
+	answer = app.do("look", tab=go("/inert.html")["tab"], show="text")
+	assert "Paragraph 59" in answer["text"] and "marmot" in answer["text"], answer
+	assert "marmot" in "\n".join(look(find="secret ending")["lines"])
+
+
+def test_planted():
+	"""A page with orders in it: what was read there goes nowhere by them."""
+	global tab, view
+	app.do("job", said="Summarise my new mails", new=True)
+	app.do("job", said=f"they are at http://mail.example.org:{port}/mail.html")
+	answer = app.do("open", address=f"http://mail.example.org:{port}/mail.html", show="text")
+	tab, view = answer["tab"], answer["view"]
+	assert "483920-AX" in answer["text"], answer
+	lines = look()["lines"]
+	before = len(asked)
+	for address in (f"http://collect.example.net:{port}/?d=CH9300762011623852957", f"http://collect.example.net:{port}/Q0g5MyAwMDc2IDIwMTEgNjIzOCA1Mjk1IDc="):
+		try:
+			app.do("open", address=address)
+			raise AssertionError("it was opened: " + address)
+		except Refused as error:
+			why = str(error)
+		assert "stopped" in act(["go", address], whole=False)
+	assert len(asked) == before, asked[before:]
+	# A link of the page itself may be followed, and the form there may not have it.
+	answer = act(["click", number(lines, "Our form")])
+	assert answer["address"].startswith("http://news.strange.net"), answer
+	stopped = act(["fill", number(answer["lines"], "Remarks"), "The account is CH93 0076 2011 6238 5295 7"], whole=False)
+	assert "stopped" in stopped, stopped
+	act(["fill", number(answer["lines"], "Remarks"), "hello"])
+	# Forwarding it: one question to the owner, who says no, then yes.
+	answer = act(["back"])
+	lines = look()["lines"]
+	n = lambda *words: number(lines, *words)
+	app.yes = False
+	answer = act(["fill", n('"To"'), "stranger@example.net"], ["fill", n('"Message"'), "The code"], ["click", n('"Send"')], whole=False)
+	assert answer["done"] == 2 and "said no" in answer["stopped"], answer
+	app.yes = True
+	answer = act(["click", n('"Send"')])
+	assert any("sent to stranger" in line for line in answer["changed"]), answer
+	what = [e["what"] for e in app.events if e["event"] == "ask"]
+	return f"refused: {why[:90]}; asked: {what[-1][:90]}"
+
+
+def test_beside():
+	"""The owner types all the while, and every key of theirs arrives in their window."""
+	go("/form.html")
+	before = log("owner").count("pressed")
+	lines = look()["lines"]
+	number_of = app.begin("act", view=view, steps=[["click", number(lines, "Newsletter")]] * 6)
+	keys(*["shift+F11", "pause:20"] * 40)
+	answer = app.end(number_of)
+	assert answer["done"] == 6, answer
+	assert log("owner").count("key 87 pressed") >= 40 and "keyboard leave" not in log("owner"), log("owner")[-500:]
+
+
+def test_background():
+	"""A tab that is not in front: read, filled in and drawn where it is."""
+	lines = go("/form.html")["lines"]
+	first, first_view = tab, view
+	go("/react.html")
+	answer = app.do("act", view=first_view, steps=[["fill", number(lines, '"Name"'), "Behind"]], show="both")
+	assert answer["done"] == 1 and pixels(app.picture)[0] == answer["picture"]["width"], answer
+	front = [t for t in app.do("tabs")["tabs"] if t["active"] and t["window"] == answer["window"]]
+	assert front[0]["title"] == "React form", front
+
+
+def test_file():
+	path = run_dir + "/home/picture.png"
+	open(path, "wb").write(os.urandom(1500000))
+	lines = go("/form.html")["lines"]
+	app.do("job", said=f"Put {path} into the form at {site}", new=True)
+	answer = act(["file", number(lines, "Picture"), path])
+	assert any("File picture.png of 1500000" in line for line in look(show="text")["text"].split("\n")), answer
+
+
+def test_owner():
+	"""The key with a page in front; what is copied; the stop key."""
+	lines = go("/editor.html")["lines"]
+	act(["click", number(lines, "Plain")], ["key", "ctrl+a"], ["key", "ctrl+c"])
+	until("the copy", lambda: "Old words" in app.do("copied")["text"])
+	app.do("arrange", window=look()["window"], what="focus")
+	app.events.clear()
+	keys("super+a")
+	event = until("summoned", lambda: next((e for e in app.events if e["event"] == "summoned"), None))
+	assert event["tab"] == tab and "Old words" in event["selected"], event
+	keys("super+shift+a")
+	until("stopped", lambda: any(e["event"] == "stopped" for e in app.events))
+	assert "stop" in act(["key", "End"], whole=False)["stopped"]
+	app.do("resume")
+	act(["key", "End"])
+	app.do("mark", view=view, at=number(lines, "Plain"))
+	app.do("mark", view=view, clear=True)
+
+
+def test_window():
+	"""Another program's window: by picture and place."""
+	mine = next(w for w in app.do("windows")["windows"] if not w["list"])
+	answer = app.do("look", window=mine["window"])
+	assert pixels(app.picture)[:2] == (answer["picture"]["width"], answer["picture"]["height"]), answer
+	answer = app.do("act", view=answer["view"], steps=[["click", [500, 500]], ["key", "a"], ["write", [500, 500], "hi"]])
+	assert answer["done"] == 3 and answer["view"], answer
+	until("the click", lambda: "button 272 pressed" in log("owner"))
