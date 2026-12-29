@@ -18,7 +18,7 @@ app** has the model and talks to the owner. It is in another repository; tw know
 (Mod+A) starts the program and a tw-agent for it, joined by a socket pair: the program finds its end as a number in
 `TW_AGENT`, tw-agent its end in `TW_AGENT_APP` and its Wayland connection in `WAYLAND_SOCKET`. Only that connection is shown
 `tw_agent_v1` and may use `tw_windows_v1` to go somewhere without the keyboard. If the program runs already the key only sends
-summoned. When the program goes, tw-agent goes, and with it all it held. `action_agent_stop` (Mod+Shift+A) cuts the agent's input at once.
+summoned; one that runs without a tw-agent, because somebody else started it, is only gone to. When the program goes, tw-agent goes, and with it all it held. `action_agent_stop` (Mod+Shift+A) cuts the agent's input at once.
 
 Firefox starts the add-on's helper (`tw-agent --firefox`, native messaging), which finds tw-agent by a socket in
 `$XDG_RUNTIME_DIR/tw-agent`. tw-agent takes a connection there only from a program whose file is its own (`/proc/PID/exe`, by

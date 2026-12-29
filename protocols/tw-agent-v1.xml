@@ -15,10 +15,10 @@
       <entry name="ok" value="0" summary="it was sent; whether the program did something with it is another matter"/>
       <entry name="gone" value="1" summary="the window is gone"/>
       <entry name="nothing_there" value="2" summary="no surface of the window is under that point"/>
-      <entry name="busy" value="3" summary="the user was at work in the same program for as long as was waited"/>
+      <entry name="busy" value="3" summary="the user was at work in the same program, or that took no input, for as long as was waited; of a text the first part may be written"/>
       <entry name="stopped" value="4" summary="the user pressed the stop key, and resume has not been asked for since"/>
       <entry name="locked" value="5" summary="the session is locked"/>
-      <entry name="failed" value="6" summary="it cannot be done: no such key, no memory, a wrong size"/>
+      <entry name="failed" value="6" summary="it cannot be done: no such key, no memory, a wrong size, a drag that the program made a drag and drop of"/>
     </enum>
 
     <enum name="error">
@@ -125,8 +125,16 @@
     </event>
 
     <event name="menus">
-      <description summary="how many menus of the window are open, when that changes"/>
+      <description summary="how many menus of the window are open, and where they reach, when that changes">
+        Every surface the window has put up over itself counts: a menu, a list of suggestions, a tooltip. The box is the one
+        around the window and all of them, in the window's pixels: tw keeps a menu opened by the agent inside the window if
+        it fits, and else it sticks out. Sent once at the beginning.
+      </description>
       <arg name="count" type="uint"/>
+      <arg name="x" type="int" summary="0, or less where a menu sticks out"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
     </event>
 
     <enum name="modifier" bitfield="true">
@@ -140,7 +148,8 @@
       <description summary="move there, press and let go">
         It does not take the keyboard from another window of the same program. If the user is typing in another window of
         the same program it waits until they have been still for a moment, when a menu may open: with the right button, or
-        while one is open.
+        while one is open. A menu the agent opened closes with a click beside it, which then arrives, with the key Escape,
+        and as soon as the user types or clicks in that program.
       </description>
       <arg name="serial" type="uint"/>
       <arg name="x" type="int"/>
@@ -151,7 +160,10 @@
     </request>
 
     <request name="drag">
-      <description summary="press at one point, move to another in steps, let go"/>
+      <description summary="press at one point, move to another in steps, let go">
+        For what follows the mouse: a selection, a slider, a picture. A drag and drop needs the seat, which is the user's: the
+        program is told it was cancelled, and this answers failed.
+      </description>
       <arg name="serial" type="uint"/>
       <arg name="x" type="int"/>
       <arg name="y" type="int"/>
@@ -179,8 +191,8 @@
 
     <request name="text">
       <description summary="write text where the window's caret is">
-        Through text-input if the field takes it, else by keys, also letters the keyboard does not have. A newline is the
-        key Return.
+        By keys, also letters the keyboard does not have. A newline is the key Return. Not through text-input: every program
+        would see that tw has it and keep it switched on, all day and without an agent.
       </description>
       <arg name="serial" type="uint"/>
       <arg name="text" type="string"/>
@@ -188,8 +200,9 @@
 
     <request name="paste">
       <description summary="give it something to paste">
-        From now on the window's program finds this in the clipboard while the agent's input reaches it, and what it
-        copies then goes to copied and not to the user's clipboard. A key such as ctrl+v has to follow.
+        From now on the window's program finds this in the clipboard while the agent's input reaches it. Without it it finds
+        what it copied itself because of the agent, until the user has worked in that program, or nothing: never what is in
+        the user's clipboard. A key such as ctrl+v has to follow.
       </description>
       <arg name="serial" type="uint"/>
       <arg name="mime_type" type="string"/>
@@ -214,7 +227,8 @@
       <description summary="say when the window has come to rest">
         Answered by settled: when the window, its menus or a window it opened has been drawn anew since the last input
         that was sent to it and then has stood still for quiet ms, or after first ms if nothing was drawn at all, or
-        after limit ms. A small part that is drawn again and again, a caret or a spinner, counts as standing still.
+        after limit ms. first counts from the last input, limit from this request. A small part that is drawn again and
+        again, a caret or a spinner, counts as standing still.
       </description>
       <arg name="serial" type="uint"/>
       <arg name="quiet" type="uint" summary="ms"/>
@@ -225,7 +239,7 @@
     <enum name="rest">
       <entry name="quiet" value="0" summary="drawn anew, then still"/>
       <entry name="unchanged" value="1" summary="nothing was drawn"/>
-      <entry name="restless" value="2" summary="still being drawn when the time was up"/>
+      <entry name="restless" value="2" summary="still being drawn when the time was up, or the session was locked"/>
       <entry name="gone" value="3"/>
     </enum>
 
@@ -238,7 +252,8 @@
     <request name="capture">
       <description summary="take a picture of a part of the window">
         The part, with the window's menus and without the agent's marks and pointer, is made as large as the picture and
-        written into the memory: XRGB8888, stride 4 x to_width, from its start. Answered by done.
+        written into the memory: XRGB8888, stride 4 x to_width, from its start. It may reach past the window, where a menu
+        sticks out; where nothing is it is black. Answered by done.
       </description>
       <arg name="serial" type="uint"/>
       <arg name="x" type="int"/>
