@@ -84,6 +84,7 @@ static struct window *pointed, *typed;
 static double pointer_x, pointer_y;
 static uint32_t held_mods;
 static char written[1024]; /* text that has not been said yet */
+static int64_t written_at, caret_at; /* when the last of it came, and when a caret was drawn last */
 static bool drags;
 
 static struct wl_data_offer *copied;
@@ -526,6 +527,7 @@ static void keyboard_key(void *data, struct wl_keyboard *keyboard, uint32_t seri
 		xkb_state_mod_name_is_active(state, XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE) > 0;
 	if (length > 0 && (unsigned char)letters[0] >= ' ' && !ctrl && !alt) {
 		strncat(written, letters, sizeof(written) - strlen(written) - 1);
+		written_at = now_ms();
 		draw(typed, false);
 		return;
 	}
@@ -659,16 +661,33 @@ static const struct wl_registry_listener registry_listener = {
 	.global_remove = registry_remove,
 };
 
-/* What is drawn by the clock; in how many ms to look again, or -1. */
+static int sooner(int wait, int64_t at) {
+	int left = (int)(at > now_ms() ? at - now_ms() : 0);
+	return wait < 0 || left < wait ? left : wait;
+}
+
+/* What is drawn and said by the clock, however often something comes from the
+ * compositor meanwhile: it answers each drawing. In how many ms to look again, or -1. */
 static int tick(void) {
-	int wait = written[0] != '\0' ? 50 : -1;
+	int wait = -1;
+	if (written[0] != '\0') {
+		if (now_ms() - written_at >= 50) {
+			say_written();
+		} else {
+			wait = sooner(wait, written_at + 50);
+		}
+	}
+	bool blinks = now_ms() - caret_at >= 60;
 	for (size_t i = 0; i < 8; i++) {
 		if (all[i].surface != NULL && all[i].restless > now_ms()) {
 			draw(&all[i], false);
-			wait = 20;
+			wait = sooner(wait, now_ms() + 20);
 		} else if (all[i].surface != NULL && all[i].caret) {
-			draw(&all[i], true);
-			wait = wait < 0 ? 60 : wait;
+			if (blinks) {
+				draw(&all[i], true);
+				caret_at = now_ms();
+			}
+			wait = sooner(wait, caret_at + 60);
 		}
 	}
 	return wait;
@@ -727,9 +746,6 @@ int main(int argc, char *argv[]) {
 		}
 		if (ready > 0 && paste.fd >= 0 && fds[1].revents != 0) {
 			paste_read();
-		}
-		if (ready == 0) {
-			say_written();
 		}
 	}
 }
