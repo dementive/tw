@@ -146,10 +146,11 @@
 
     <request name="click">
       <description summary="move there, press and let go">
-        It does not take the keyboard from another window of the same program. If the user is typing in another window of
-        the same program it waits until they have been still for a moment, when a menu may open: with the right button, or
-        while one is open. A menu the agent opened closes with a click beside it, which then arrives, with the key Escape,
-        and as soon as the user types or clicks in that program.
+        It does not take the keyboard from another window of the same program. Any click may open a menu, and in some
+        toolkits (GTK 4, Qt 6) that takes the keys of all of the program's windows. So while the user types in another window
+        of the program a click goes right behind a key of theirs; with the right button, or while a menu is open, it waits
+        until they have been still for half a second. A menu the agent opened closes with a click beside it, which then
+        arrives, with the key Escape, and as soon as the user types or clicks in that program.
       </description>
       <arg name="serial" type="uint"/>
       <arg name="x" type="int"/>

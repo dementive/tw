@@ -1229,6 +1229,91 @@ after the window closed; then tw stops the helper and offers its own copy.
 tw does not take the selection from the helper: it cannot tell that the X11
 owner is gone, and would take it from a running program too.
 
+## The agent
+
+What the parts are to each other is in [agent.md](agent.md); this is how tw
+does its own. None of it exists until Mod+A: then tw makes one `tw_agent`,
+with a global that only the client it started can see (`agent_shows()`, which
+shares the one filter wlroots allows with HDR's), and frees it when that
+client goes. A window it holds has a `tw_agent_held`, with one list of
+requests, done in order, and one timer that is set only while the first of
+them waits for something.
+
+**Input without focus** (`agent_input.c`). Programs take a click in a window
+that has no keyboard focus, so a click is an enter, a motion, a press, a
+release and a leave, sent to the `wl_pointer`s the program already has. A
+second seat would be cleaner and no toolkit supports it. Text needs a keyboard
+enter. Where the user's own pointer or keyboard is in another window of the
+same program it is taken away and given back in the same dispatch, with the
+keys and modifiers the user holds: nothing of theirs can come in between, as tw
+reads the user's input in another. The program sees its focus go and return
+within a millisecond.
+
+Letters are looked up in the user's keymap. For those it lacks tw makes a
+keymap of just those letters, sends it, and sends the user's again after.
+
+**The user goes first.** A key of the agent's waits while they hold one in that
+program, and half a second after they last typed in that window (`user_busy()`).
+A menu that opens in GTK 4 or Qt 6 takes the keys of all of the program's
+windows. So a click that opens one for sure, or any while one is open, waits
+until they have been still for half a second in the program, and every other
+click goes right behind a key of theirs: it is some 100 ms to their next, and
+the menu is there after 50. That next key closes it. GTK 4 would give that key
+to the menu all the same, unless a leave and an enter come between
+(`agent_keyboard_again()`). After five seconds of waiting the request is
+answered `busy`.
+
+**Whose doing was it?** Every event carries a serial, and a program that opens a
+menu, copies, asks for a token or starts a drag names the serial of the event
+it answers. tw remembers which serials it sent for the agent (`agent_serial()`;
+a few dozen stretches of numbers, not each):
+
+- *a menu* does not get the seat. wlroots has given it by the time tw hears of
+  it, and `handle_grab_begin()` takes it back. What the grab would have done, close
+  the menu at a click elsewhere, tw does itself (`agent_menus_close()`);
+- *a copy* goes to the agent and never to the seat (`agent_clip.c`). The program
+  is told that it owns the selection, as it does, and is offered the user's again
+  as soon as they type or click in it. What the user has on the clipboard is
+  never offered to a program while the agent works in it: it sees its own copy, or
+  nothing;
+- *a drag and drop* is refused, as it takes the mouse;
+- *a token* for the focus gives none;
+- *a new window* names no serial. It is the agent's if the program was sent input
+  in the last ten seconds and the user has not pressed Return, a shortcut or a
+  button in that program since; or if it belongs to a program `start` began, told by a word in
+  its environment that its children inherit. It opens beside the agent's window with
+  no focus, and on the left of it if the user is to the right: nothing they see moves.
+
+**At rest** (`agent_look.c`). tw sees every commit, so it knows when a window
+stopped drawing better than any fixed wait. A part of at most 96 pixels that is drawn
+for the second time in a row is a caret or a spinner and does not count. A window nobody
+sees gets no frame callbacks, and would never finish what it draws: while a request
+waits, and only then, a timer gives it some.
+
+**Pictures** are drawn by the renderer from the window's surfaces and menus into a
+buffer of their own, wherever the window is, and read into the client's memory. They
+are for a model that reads small letters. What is made smaller is drawn large and
+halved, so every pixel is the mean of those it stands for. 640x720 take 1 to 4 ms
+with the software renderer.
+
+**What the user sees** is an outline, marks and a second pointer. They are buffers in the
+scene that say they are not there when the mouse asks (rectangles cannot). No picture of
+a window has them, being drawn from its surfaces. While somebody records or
+photographs the screen they are switched off, and half a second later on again.
+
+Locked, or after Mod+Shift+A, all input ends where it is: the button is let go, what
+waits is answered `locked` or `stopped`, and nothing new is taken until `resume`. tw does that by
+itself, whatever the client is doing.
+
+**What it costs.** Nothing without Mod+A but the code (about 85 kB) and a pointer in each
+window. With it some 270 kB, most of it the connection's buffers, and no wakeup while
+nobody asks for anything (`tests/agent.sh` holds it to that). A click wakes tw twice.
+
+Known, and left: what the agent copied is gone from the program once the user has worked
+in it (tw-agent has it, and can `paste` it). A window that a program opens by itself in the
+ten seconds after the agent's input opens without focus. If `tw-agent` dies while
+its program runs, the program has to be started again to have one.
+
 ## On battery
 
 `power.c` does three things, all off one event source. What that costs on a

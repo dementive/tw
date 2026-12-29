@@ -10,6 +10,7 @@ This file is what a change has to know and keep. The rest is in `docs/`:
 | --- | --- |
 | [docs/design.md](docs/design.md) | changing a part: how each one works and why |
 | [docs/testing.md](docs/testing.md) | judging what a test proves: coverage, what no test reaches, what has been seen on real hardware and what has not |
+| [docs/agent.md](docs/agent.md) | changing anything of the agent: the contract between tw, `tw-agent`, the app and Firefox. How tw does its part is in design.md |
 | [docs/setup.md](docs/setup.md) | a change needs a new program or a step done by hand: the owner's guide to installing tw on a machine |
 | [docs/system.md](docs/system.md) | the owner asks about slimming the system around tw: services, kernel settings, replacing KDE's parts. Not tw; optional |
 | [docs/g533zw.md](docs/g533zw.md) | the owner asks about memory, battery or sleep on their laptop: measurements, what was tried, what they decided |
@@ -73,6 +74,7 @@ what it would do and starts nothing.
 | `src/idle.c` | Screen blanking, locking and sleep after inactivity (`tw-sleep`), idle inhibitors and a fullscreen window holding them off, keyboards and mice let sleep while the screen is off (`tw-power away`, `back`) |
 | `src/graphics.c` | What the open windows want of the graphics card (a game, a program that shares it, nothing), and the command that says so |
 | `src/lock.c` | Session lock (ext-session-lock-v1): the curtain, the lock surfaces and where they go; locking by itself (`lock_now()`) and starting the locker |
+| `src/agent.c`, `agent_input.c`, `agent_clip.c`, `agent_look.c` | The agent (Mod+A): `tw_agent_v1` for the one `tw-agent` that tw started, whose program works in windows beside the user. `agent.c`: starting and stopping it, its requests in a row, the windows and menus its input opens; `agent_input.c`: clicks, keys and text to a window without the focus, lending the keyboard and the mouse, waiting for the user; `agent_clip.c`: a clipboard of its own; `agent_look.c`: when a window has come to rest, pictures of it, the outline, marks and pointer the user sees |
 | `src/power.c` | On battery: learns from udev when the power cable moves, slows the outputs, runs the power-profile command, warns on a low battery |
 | `src/x11.c` | X11 display sockets; starts xwayland-satellite on the first X11 client, stops it when none is left |
 | `src/layout.c` | Strip maths: column widths, stacking, scrolling, the spring; which refresh rate on battery; what the power supplies and the lid call for, and which screen is the laptop's own. Pure functions, no wlroots, unit tested |
@@ -84,8 +86,8 @@ what it would do and starts nothing.
 | `data/tw-check`, `tw.hook.in` | Names the programs and modules a system update left without a library; run at login and by a pacman hook |
 | `data/tw-gpu`, `tw-power`, `tw-model`, `tw-bluetooth` | The four commands that need root. Each comes with a root helper (`*-root`), a system unit (`*@.service.in`) and a polkit rule (`*.rules`) |
 | `data/` (rest) | udev rules, the Bluetooth blacklist, timer and service drop-in, the accessibility drop-in, the logind drop-in for the power key, the sleep keys and the lid, the Thunderbolt rule, the login-screen entry, the portal configuration, the D-Bus entry that starts `tw-notify`, and `post-install.sh`, which `meson install` runs to have the system read all of it |
-| `protocols/` | Protocol XML that wayland-protocols does not ship: copied from the pinned wlroots, and `tw-windows-v1.xml`, tw's own |
-| `tests/` | `firefox/run.py` tries `tw-agent` in a real Firefox, by hand; `lib.sh` starts tw headless with a private runtime directory and PATH; `client.c`, `keys.c`, `clip.c`, `capture.c` and `hdr.c` are the test programs, `radios.c` stands in for iwd, BlueZ and logind, `fuzz/` has libFuzzer targets for what reads files and messages; one `.sh` per area. [docs/testing.md](docs/testing.md) lists them |
+| `protocols/` | Protocol XML that wayland-protocols does not ship: copied from the pinned wlroots, and tw's own: `tw-windows-v1.xml`, `tw-agent-v1.xml` |
+| `tests/` | `firefox/run.py` tries `tw-agent` in a real Firefox, by hand; `lib.sh` starts tw headless with a private runtime directory and PATH; `client.c`, `keys.c`, `clip.c`, `capture.c` and `hdr.c` are the test programs, `agent.c` stands in for `tw-agent` and `program.c` for a program of two windows it works in, `radios.c` stands in for iwd, BlueZ and logind, `fuzz/` has libFuzzer targets for what reads files and messages; one `.sh` per area. [docs/testing.md](docs/testing.md) lists them |
 
 How it hangs together, in one paragraph; [docs/design.md](docs/design.md)
 has the rest. Each workspace is a strip of columns, each monitor has nine
@@ -142,7 +144,7 @@ node disabled (no frame callbacks) and are sent the xdg `suspended` state.
 Keep both when changing the layout code.
 
 **A locked session stays locked.** While `server->locked`, no binding runs
-(only VT switching), only lock surfaces get input, and windows stay hidden.
+(only VT switching), only lock surfaces get input, the agent's neither, and windows stay hidden.
 If the lock client dies the session remains locked until a new one unlocks
 it. Any new input path or binding mechanism must respect this, with a test.
 tw never locks by itself unless the locker is installed
@@ -162,9 +164,11 @@ in its code. A program that must not be cut off holds a systemd inhibitor.
 
 **Stay out of the pixel business.** tw draws nothing around windows: no
 borders, blur, shadows, rounded corners or text. They need custom shaders
-or a font stack, and they defeat direct scanout. The one exception, which
-the owner asked for, is in the overview, where no window is scanned out: flat
-rectangles that frame the selected window and shade the others.
+or a font stack, and they defeat direct scanout. The two exceptions, which
+the owner asked for, are flat rectangles: in the overview, where no window is
+scanned out, they frame the selected window and shade the others; and they
+outline the window the agent works in, with its marks and its pointer, for as
+long as it holds it.
 
 **Keep everything else out of process.** X11 apps go through
 xwayland-satellite, bars and launchers are layer-shell clients,

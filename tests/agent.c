@@ -250,8 +250,15 @@ static bool obey(char *line) {
 	rest += more;
 	struct held *of = held_find(id);
 	if (strcmp(what, "hold") == 0) {
+		if (of != NULL) {
+			return true;
+		}
 		for (size_t i = 0; i < 32 && of == NULL; i++) {
 			of = held[i].window == NULL ? &held[i] : NULL;
+		}
+		if (of == NULL) {
+			fprintf(stderr, "tw-test-agent: too many windows\n");
+			return true;
 		}
 		*of = (struct held){id, tw_agent_v1_hold(agent, id)};
 		tw_agent_window_v1_add_listener(of->window, &window_listener, of);

@@ -84,6 +84,7 @@ tests run each script against a made-up machine: a directory standing in for
 | `capture` | the window list as windows map and close; recording a window at its size and colour, a window being recorded not suspended when scrolled off screen and suspended once nobody records it, a recording ending as its window goes (`tests/capture.c` is the recorder) |
 | `x11` | the X11 sockets, starting the helper on demand and stopping it when unused, a helper that dies, fails or is uninstalled, taking over the display a killed tw left behind, a pipe where a lock file goes, with a stand-in helper |
 | `clipboard` | a copy outlives its program; an emptied clipboard stays empty; a copy marked secret is not kept; long copies, slow and vanishing readers, the size limit, programs that die or do not answer while being read; a window copying with an input serial older than tw's offer; readers that never read, no more of them held than the limit |
+| `agent` | the agent, with stand-ins for `tw-agent` and its program (`tests/agent.c`, `program.c`): that no other client sees its protocol; no wakeup while it holds a window and asks for nothing; clicks, double clicks, the wheel, drags, keys and text (letters no keymap here has, 600 at once) into one window of a program with the user in the other, whose keyboard, pointer, held key and modifiers come back; menus: the user's seat not taken, closed by a click beside, Escape or the user's key, not opened while they type, the user's own as ever; both clipboards kept apart; what opens beside with no focus, a dialog too; a token that takes the user nowhere; rest told in time, with a caret blinking; a window on a workspace nobody sees; pictures by their pixels, made smaller, past the window's edge, with a menu, without marks, and none of tw's marks in other programs' pictures and recordings; pick, start, arrange, show; stop in the middle of a drag, resume, the lock; a window, a program and a `tw-agent` that die; a program started by somebody else |
 | `windows` | `tw_windows_v1`, the protocol behind tw-control's list: the snapshot (the monitor and the workspace it shows, windows by workspace with the strip before the dialogs, the focused window and dialogs flagged, ids that differ); a client without the keyboard asking to go to every window and to a workspace moving nothing, and neither does the lock screen while the session is locked. Going somewhere for a client that has the keyboard is in `control`; a title too long for one message cut short between letters, and the list still complete |
 | `power` | what tw makes of the power supplies it finds as it starts, and the command it runs; which entry of `src/machines.h` it takes, by the board name, and for an unknown board or none |
 | `powercap` | the frame cap on battery (`power`'s other half, apart for its waits): an animating window held to 2 frames a second after 5 s without input, the full rate back at a key press, and no cap under a window keeping the screen on |
@@ -229,6 +230,16 @@ They are not tw's. The tests use the software renderer, where the report
 must be empty.
 
 ## What no test reaches
+
+- **The agent with a graphics card.** Its pictures were compared with the software
+  renderer only: the GLES2 one needs a render node, and there is no software one here
+  (`vgem`, a module only root can load). By hand, on a machine with a card:
+  `tw_renderer=gles2 WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128 meson test -C build --suite tw agent`.
+- **The agent in real programs.** Tried by hand on 2026-12-29, headless, with the user typing
+  in a second window of the same program at 100 ms a key: foot, GTK 4 and Qt 6 (entries, text, menus, drop-downs,
+  the clipboard, new windows), Electron 42 and Firefox with an empty profile (the same in a page, and `<select>`). All of the
+  user's letters arrived. A click in Firefox comes to rest after half a second: it goes on drawing the whole
+  page for that long. The outline and the pointer were looked at in a tw inside a tw.
 
 - **Hardening changes of 2026-12-13 that only a real machine, or a race, can
   show.** `tw-gate-run` now unshares the network as well (`--net`): CI's
