@@ -207,6 +207,8 @@ def test_close():
 		app.do("arrange", window=theirs["window"], what="close")
 		app.do("arrange", window=next(w for w in app.do("windows")["windows"] if not w["list"])["window"], what="focus")
 	until("the owner's window to go", lambda: theirs["tab"] not in [t["tab"] for t in app.do("tabs")["tabs"]])
+	time.sleep(0.5)
+	open(run_dir + "/owner.log", "w")  # that the focus went and came is this test's doing
 
 
 def test_links():
