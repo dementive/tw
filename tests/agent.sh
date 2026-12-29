@@ -13,7 +13,7 @@ program_bin=$(cd "$(dirname "$7")" && pwd)/$(basename "$7")
 orders=$run_dir/orders
 mkfifo "$orders"
 : >"$run_dir/agent.log"
-fake_program tw-agent "exec '$agent_bin' '$orders' >>'$run_dir/agent.log' 2>&1"
+fake_program tw-agent "echo \$\$ >'$run_dir/agent.pid'; exec '$agent_bin' '$orders' >>'$run_dir/agent.log' 2>&1"
 # The program the agent is for: it goes when it is told to.
 fake_program ai-desktop "echo \"app \$TW_AGENT\" >'$run_dir/app.log'; read -r end <'$run_dir/app.end'"
 mkfifo "$run_dir/app.end"
@@ -529,12 +529,36 @@ echo end >"$run_dir/app.end"
 expect_line agent 'the program has gone' "the agent to hear of its program's end"
 wait_until "the agent to be gone" grep -q 'the agent has gone' "$run_dir/tw.log"
 [ "$(look)" = "not shown" ] || fail "the global outlived the agent"
-# And it can be called again.
+# And it can be called again. This time tw-agent dies with the button down: it
+# is let go, and nobody has the global.
+program again --one
+expect_line again 'a keyboard enter 0' "a window"
 asked=$(lines agent)
-summon
-echo quit >"$orders"
+press super+a
+answered 'summoned [0-9]+' "the agent called again"
+again=$(since agent "$asked" | sed -n 's/^summoned //p')
+ask hold "$again"
+answered "size $again .*" "the window's size"
+mark again
+ask drag "$again" 10 20 600 700 272 0
+said again 'a press 272 10,20' "a drag begun"
+first=$(cat "$run_dir/agent.pid")
+kill -9 "$first"
+said again 'a release 272' "the button let go for an agent that died"
 gone_twice() { [ "$(grep -c 'the agent has gone' "$run_dir/tw.log")" = 2 ]; }
 wait_until "the agent to be gone again" gone_twice
+[ "$(look)" = "not shown" ] || fail "the global outlived the agent that died"
+press z
+said again 'a text z' "the user to go on"
+# One with a window that somebody else started has no hands: it is gone to.
+export TW_TEST_APP_ID=ai-desktop
+start_client app
+unset TW_TEST_APP_ID
+press super+j
+wait_until "the user elsewhere" last_line_matches app keyboard leave
+press super+a
+expect_keyboard app enter "the key to go to the program's window"
+[ "$(cat "$run_dir/agent.pid")" = "$first" ] || fail "an agent for a program somebody else started"
 echo end >"$run_dir/app.end"
 
 stop_tw
