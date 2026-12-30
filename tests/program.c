@@ -39,6 +39,8 @@
  *
  * --drag: a press begins a drag and drop: "drag cancelled", or "drag begun".
  * --one: has the window "a" alone.
+ * --toolkit: pastes what it copied itself without a look at what it is
+ * offered, as GTK and Firefox do, for as long as it is not told that it is over.
  * --shy: gives up its pointer at the first press.
  * --calls <pipe>: each line of it is a token of another program's, with which
  * it opens a window "c".
@@ -97,7 +99,9 @@ static double pointer_x, pointer_y;
 static uint32_t held_mods;
 static char written[1024]; /* text that has not been said yet */
 static int64_t written_at, caret_at; /* when the last of it came, and when a caret was drawn last */
-static bool drags, shy;
+static bool drags, shy, toolkit;
+static const char *text_last; /* what is in source_last */
+
 static struct wl_pointer *mouse;
 static struct wl_data_source *source_last;
 static uint32_t last_serial, serial_b;
@@ -424,6 +428,10 @@ static struct {
 static void paste_begin(const struct window *window, bool primary) {
 	int ends[2];
 	const char *what = primary ? "selection" : "pasted";
+	if (toolkit && !primary && source_last != NULL) {
+		say("%c pasted %s\n", window->name, text_last);
+		return;
+	}
 	if ((primary ? (void *)selected : (void *)copied) == NULL || pipe2(ends, O_CLOEXEC) != 0) {
 		say("%c %s nothing\n", window->name, what);
 		return;
@@ -482,7 +490,8 @@ static void command(struct window *window, xkb_keysym_t sym, uint32_t serial) {
 	switch (sym) {
 	case XKB_KEY_c:
 		snprintf(texts[0][which], sizeof(texts[0][which]), "copied in %c", window->name);
-		source_last = source_new(texts[0][which]);
+		text_last = texts[0][which];
+		source_last = source_new(text_last);
 		wl_data_device_set_selection(data_device, source_last, serial);
 		break;
 	case XKB_KEY_e:
@@ -793,6 +802,7 @@ int main(int argc, char *argv[]) {
 		drags = drags || strcmp(argv[i], "--drag") == 0;
 		one = one || strcmp(argv[i], "--one") == 0;
 		shy = shy || strcmp(argv[i], "--shy") == 0;
+		toolkit = toolkit || strcmp(argv[i], "--toolkit") == 0;
 		if (strcmp(argv[i], "--calls") == 0 && i + 1 < argc) {
 			calls = open(argv[++i], O_RDWR | O_CLOEXEC);
 		}

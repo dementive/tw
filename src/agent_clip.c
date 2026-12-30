@@ -14,6 +14,7 @@
 #define _GNU_SOURCE /* pipe2(), memfd_create() */
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/input-event-codes.h>
 #include <poll.h>
 #include <stdlib.h>
 #include <string.h>
@@ -210,6 +211,29 @@ static void selected_set(struct tw_agent *agent, struct wlr_primary_selection_so
 		wl_signal_add(&source->events.destroy, &agent->selected_destroy);
 	}
 	agent->lent = NULL;
+}
+
+int agent_clip_ready(struct tw_agent_held *held, const struct tw_agent_request *request) {
+	struct tw_agent *agent = held->agent;
+	const struct wlr_seat *seat = agent->server->seat;
+	struct wlr_seat_client *client = wlr_seat_client_for_wl_client(agent->server->seat, held->client);
+	bool key = request->kind == TW_AGENT_KEY;
+	bool insert = key && (request->sym == XKB_KEY_Insert || request->sym == XKB_KEY_KP_Insert);
+	bool middle = request->kind == TW_AGENT_CLICK && request->count > 0 && request->button == BTN_MIDDLE;
+	/* A copy was made with a serial of an event that its program was sent. tw
+	 * keeps none of a selection, and taking it away would unmark it. */
+	if ((middle || insert) && seat->primary_selection_source != NULL && agent->selected_by != held->client &&
+			wlr_seat_client_validate_event_serial(client, seat->primary_selection_serial)) {
+		return -1;
+	}
+	if (seat->selection_source == NULL || agent->copied_by == held->client ||
+			!wlr_seat_client_validate_event_serial(client, seat->selection_serial)) {
+		return 0;
+	}
+	int taken = clipboard_take(agent->server);
+	bool pastes = insert || middle || (key && (request->sym == XKB_KEY_XF86Paste ||
+		(request->modifiers & (TW_AGENT_WINDOW_V1_MODIFIER_CTRL | TW_AGENT_WINDOW_V1_MODIFIER_SUPER)) != 0));
+	return taken > 0 || !pastes ? 0 : taken < 0 ? -1 : 20;
 }
 
 void agent_clip_lend(struct tw_agent *agent, struct wlr_seat_client *client) {

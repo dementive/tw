@@ -262,6 +262,10 @@ static void modifiers_return(struct tw_agent *agent, struct wlr_seat_client *cli
 
 static void handle_pointer_destroy(struct wl_listener *listener, void *data) {
 	struct tw_agent *agent = wl_container_of(listener, agent, pointer_destroy);
+	struct wlr_seat_client *client = surface_seat(agent, agent->pointer);
+	if (agent->drag != NULL && client != NULL) {
+		modifiers_return(agent, client);
+	}
 	wl_list_remove(&agent->pointer_destroy.link);
 	agent->pointer = NULL;
 	agent->drag = NULL;
@@ -520,6 +524,17 @@ static int user_busy(const struct tw_agent_held *held, const struct tw_agent_req
 		if (more) {
 			return LOOK_MS;
 		}
+	}
+	/* The helper of the X11 programs does not keep to the order in which it is
+	 * told of its windows, so nothing of the user's is lent there: a key would
+	 * land in the window they are in. */
+	const struct wlr_surface *own = held->window->xdg_toplevel->base->surface;
+	bool points = request->kind == TW_AGENT_CLICK || request->kind == TW_AGENT_DRAG ||
+		request->kind == TW_AGENT_SCROLL;
+	if (held->x11 && ((pointing && points && seat->pointer_state.focused_surface != own) ||
+			(typing && seat->keyboard_state.focused_surface != own &&
+			(lends || user_modifiers(held->agent).depressed != 0)))) {
+		return LOOK_MS;
 	}
 	/* What they have just done with a shortcut or a button may be a copy, or a
 	 * window that opens. A program answers in its own time and by the last
@@ -953,11 +968,25 @@ static bool text_prepare(struct tw_agent *agent, const char *text, size_t at, si
 	return made || letters_make(agent, letters, count);
 }
 
+/* Whether the user's own keymap writes all of it. */
+static bool text_known(struct tw_agent *agent, const char *text) {
+	int32_t letter;
+	for (size_t at = 0; (letter = letter_next(text, &at)) > 0;) {
+		xkb_keysym_t sym = letter_sym(letter);
+		if (sym != 0 && !key_find(agent, sym).found) {
+			return false;
+		}
+	}
+	return true;
+}
+
 static int input_text(struct tw_agent_held *held, struct wlr_seat_client *client,
 		struct tw_agent_request *request) {
 	struct tw_agent *agent = held->agent;
 	size_t end;
-	if (keymap_current(agent) == NULL ||
+	/* An X11 program looks a key up as it reads it, with the user's keymap
+	 * back in force by then: it is written there whole, or pasted. */
+	if (keymap_current(agent) == NULL || (held->x11 && request->at == 0 && !text_known(agent, request->text)) ||
 			!text_prepare(agent, request->text, request->at, &end)) {
 		agent_done(held, request, TW_AGENT_V1_STATUS_FAILED);
 		return 0;
@@ -1007,7 +1036,7 @@ static uint32_t input_key(struct tw_agent_held *held, struct wlr_seat_client *cl
 	struct tw_agent_key key = key_find(agent, request->sym);
 	bool letters = !key.found;
 	if (letters) {
-		if (xkb_keysym_to_utf32(request->sym) == 0 || !letters_make(agent, &request->sym, 1)) {
+		if (held->x11 || xkb_keysym_to_utf32(request->sym) == 0 || !letters_make(agent, &request->sym, 1)) {
 			return TW_AGENT_V1_STATUS_FAILED;
 		}
 		key = (struct tw_agent_key){.code = letter_code(0)};
@@ -1062,6 +1091,13 @@ int agent_input(struct tw_agent_held *held, struct tw_agent_request *request) {
 	int wait = user_busy(held, request);
 	if (wait == 0 && !program_reads(held)) {
 		wait = LOOK_MS;
+	}
+	if (wait == 0) {
+		wait = agent_clip_ready(held, request);
+	}
+	if (wait < 0) {
+		agent_done(held, request, TW_AGENT_V1_STATUS_FAILED);
+		return 0;
 	}
 	if (wait > 0) {
 		if (now_ms() - request->since < BUSY_MS) {

@@ -2162,6 +2162,7 @@ void action_raise_or_spawn(struct tw_server *server, const union tw_arg *arg) {
 	strip_each_window(server, raise_visit, &scan);
 	struct tw_window *target = scan.next != NULL ? scan.next : scan.first;
 	if (target == NULL) {
+		agent_user_called(server);
 		spawn_installed(arg->raise->command);
 		return;
 	}

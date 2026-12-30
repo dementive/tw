@@ -395,11 +395,13 @@ static const struct wlr_data_source_impl copy_impl = {
 	.destroy = copy_destroy,
 };
 
-/* The program that made the copy is gone: tw offers what it read of it. */
+/* The program that made the copy is gone, or is not to have it for its own any
+ * longer: tw offers what it read of it. */
 static void handle_takeover(void *data) {
 	struct tw_clipboard *clip = data;
 	struct tw_copy *copy = clip->copy;
 	clip->takeover = NULL;
+	clip->following = NULL;
 	clip->copy = NULL;
 	clip->next = 0;
 	clip->bytes = 0;
@@ -421,13 +423,34 @@ static void handle_takeover(void *data) {
 		*slot = name;
 		offered++;
 	}
-	wlr_log(WLR_DEBUG, "clipboard: its program is gone, offering %zu formats", offered);
+	wlr_log(WLR_DEBUG, "clipboard: offering %zu formats in its program's place", offered);
 	/* With the serial of the copy it stands in for, which the seat still
 	 * holds: a copy that would have replaced the original replaces this.
 	 * A new serial would refuse one a program makes later than the input
 	 * event it gives (a screenshot tool when its capture is done). */
 	struct wlr_seat *seat = clip->server->seat;
 	wlr_seat_set_selection(seat, &copy->source, seat->selection_serial);
+}
+
+int clipboard_take(struct tw_server *server) {
+	struct tw_clipboard *clip = server->clipboard;
+	const struct wlr_data_source *source = server->seat->selection_source;
+	if (source != NULL && source->impl == &copy_impl) {
+		return 1;
+	}
+	if (clip == NULL || clip->copy == NULL || source == NULL || clip->following != source) {
+		return -1;
+	}
+	if (clip->next < clip->copy->count) {
+		return 0;
+	}
+	for (size_t i = 0; i < clip->copy->count; i++) {
+		if (clip->copy->formats[i].blob != NULL) {
+			handle_takeover(clip);
+			return 1;
+		}
+	}
+	return -1;
 }
 
 /* --- What is on the clipboard changed --------------------------------------- */

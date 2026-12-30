@@ -20,6 +20,7 @@
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_keyboard.h>
+#include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_scene.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_xdg_activation_v1.h>
@@ -33,6 +34,8 @@
 
 /* How long after a program was started its windows are still the agent's. */
 #define START_MS 60000
+/* A window the user called for comes within this long. */
+#define CALLED_MS 3000
 
 /* --- Requests -------------------------------------------------------------- */
 
@@ -350,6 +353,7 @@ static void agent_hold(struct wl_client *client, struct wl_resource *resource, u
 	}
 	held->window = window;
 	held->client = wl_resource_get_client(window->xdg_toplevel->resource);
+	held->x11 = x11_client(agent->server, held->client);
 	window->held = held;
 	if (agent->user_client == held->client) {
 		held->program_typed_ms = agent->user_typed_ms;
@@ -433,6 +437,12 @@ void agent_window_new(struct tw_window *window) {
 			from = held;
 		}
 	}
+	struct tw_agent_start *start = start_of(agent, client);
+	bool first = start != NULL && !start->seen;
+	if (!first && parent == NULL && now_ms() - agent->user_called_ms < CALLED_MS) {
+		agent->user_called_ms = 0;
+		return; /* the one they are waiting for */
+	}
 	if (from != NULL) {
 		window->opening = (struct tw_opening){
 			.agents = true,
@@ -441,8 +451,10 @@ void agent_window_new(struct tw_window *window) {
 		};
 		return;
 	}
-	const struct tw_agent_start *start = start_of(agent, client);
-	if (start != NULL) {
+	/* Once they have been in it, what it opens is theirs. */
+	if (first || (start != NULL &&
+			(agent->user_client != client || agent->user_acted_ms < start->at_ms))) {
+		start->seen = true;
 		window->opening = (struct tw_opening){
 			.agents = true, .workspace = start->workspace, .started = start->number,
 		};
@@ -491,6 +503,7 @@ void agent_token_used(struct tw_window *window, struct wlr_xdg_activation_token_
 				window->id <= start->after) {
 			continue;
 		}
+		start->seen = true;
 		window->opening = (struct tw_opening){
 			.agents = true, .workspace = start->workspace, .started = start->number,
 		};
@@ -674,6 +687,24 @@ static void user_did(struct tw_agent *agent, const struct wl_client *client, boo
 	}
 }
 
+void agent_user_called(struct tw_server *server) {
+	struct tw_agent *agent = server->agent;
+	if (agent == NULL) {
+		return;
+	}
+	agent->user_called_ms = now_ms();
+	/* Which program will open it is not known. */
+	struct tw_agent_held *held;
+	wl_list_for_each(held, &agent->held, link) {
+		held->program_acted_ms = agent->user_called_ms;
+	}
+}
+
+/* A launcher, a bar, a notification: what starts there may open anywhere. */
+static bool calls_from(struct wlr_surface *surface) {
+	return wlr_layer_surface_v1_try_from_wlr_surface(wlr_surface_get_root_surface(surface)) != NULL;
+}
+
 bool agent_user_key(struct tw_server *server, struct wlr_keyboard *keyboard, uint32_t keycode) {
 	struct tw_agent *agent = server->agent;
 	if (agent == NULL) {
@@ -685,9 +716,12 @@ bool agent_user_key(struct tw_server *server, struct wlr_keyboard *keyboard, uin
 		pick_end(agent, 0, 0, 0);
 		return true;
 	}
-	const struct wlr_surface *focus = server->seat->keyboard_state.focused_surface;
+	struct wlr_surface *focus = server->seat->keyboard_state.focused_surface;
 	if (focus == NULL) {
 		return false;
+	}
+	if (key_acts(keyboard, sym) && calls_from(focus)) {
+		agent_user_called(server);
 	}
 	struct wl_client *client = wl_resource_get_client(focus->resource);
 	bool taken = false;
@@ -721,6 +755,9 @@ void agent_user_button(struct tw_server *server, bool pressed) {
 	}
 	struct wl_client *client = wl_resource_get_client(under->resource);
 	user_did(agent, client, false, true);
+	if (calls_from(under)) {
+		agent_user_called(server);
+	}
 	if (!pressed) {
 		return;
 	}

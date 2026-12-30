@@ -168,23 +168,27 @@ static void say_menus(struct tw_agent_held *held, bool first) {
 }
 
 struct scale_look {
+	struct wlr_box window; /* without the shadow, in the first surface's own pixels */
 	int area;
 	double scale;
 };
 
-/* The scale is that of the largest surface: a window may be a small or an empty
- * one with what it shows in another above it. */
+/* The scale is that of the surface that fills most of the window, the highest
+ * of those: what a window shows may be in one above its own. GTK draws the
+ * shadow in the window's own, which is the larger one then, and at a whole
+ * scale while Firefox's page above it has the screen's. */
 static void scale_surface(struct wlr_surface *surface, int x, int y, void *data) {
 	struct scale_look *look = data;
 	const struct wlr_surface_state *state = &surface->current;
+	struct wlr_box box = {x, y, state->width, state->height}, seen;
 	struct wlr_fbox source;
-	int area = state->width * state->height;
-	if (surface->buffer == NULL || state->width <= 0 || state->height <= 0 || area < look->area) {
+	if (surface->buffer == NULL || !wlr_box_intersection(&seen, &box, &look->window) ||
+			seen.width * seen.height < look->area) {
 		return;
 	}
 	wlr_surface_get_buffer_source_box(surface, &source);
 	bool turned = (state->transform & WL_OUTPUT_TRANSFORM_90) != 0;
-	look->area = area;
+	look->area = seen.width * seen.height;
 	look->scale = (turned ? source.height : source.width) / state->width;
 }
 
@@ -193,7 +197,7 @@ static void say_size(struct tw_agent_held *held, bool first) {
 		return;
 	}
 	struct wlr_box geometry = window_geometry(held->window);
-	struct scale_look look = {.scale = 1};
+	struct scale_look look = {.window = geometry, .scale = 1};
 	wlr_surface_for_each_surface(held->window->xdg_toplevel->base->surface, scale_surface, &look);
 	double scale = look.scale < 1 ? 1 : look.scale > 8 ? 8 : look.scale;
 	uint32_t parts = (uint32_t)lround(scale * 120);
