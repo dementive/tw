@@ -30,7 +30,7 @@ function connect() {
 	port.onMessage.addListener(async m => {
 		if (m.do === "hello") { next = Math.max(next, m.next || 1); return; }
 		let answer;
-		try { answer = await jobs[m.do](m) || {}; } catch (error) { answer = {why: error.message || String(error)}; }
+		try { answer = await jobs[m.do](m) || {}; } catch (error) { answer = {why: /Invalid tab ID/.test(error.message) ? "that tab is closed" : error.message || String(error)}; }
 		if (m.id) port?.postMessage({...answer, id: m.id, next});
 	});
 	listen("addListener");
@@ -111,9 +111,19 @@ browser.runtime.onMessage.addListener((m, from) => {
 const closed = "Firefox lets no add-on into this page; a picture of its window shows it";
 const silent = "the page does not answer: it is busy";
 
+/* Firefox lets go of pages that nobody has looked at for long: such a one is loaded again. */
+async function reload(tab) {
+	const t = await browser.tabs.get(tab);
+	if (!t.discarded) return false;
+	await browser.tabs.reload(tab);
+	for (let i = 0; i < 300; i++) { await wait(50); const now = await browser.tabs.get(tab); if (!now.discarded && now.status === "complete") break; }
+	return true;
+}
+
 /* A frame that has not been asked before gets page.js first. */
 async function ask(tab, frame, m, limit = 8000) {
 	askedNow(tab);
+	if (!frame && m.do === "look") await reload(tab);
 	const send = () => browser.tabs.sendMessage(tab, {...m, visit}, {frameId: frame});
 	const answer = (async () => {
 		try { return await send(); } catch (error) {
@@ -167,9 +177,9 @@ async function frames(m, out, frame, sources, depth) {
 
 /* Cookies that a script of the page cannot see are what logins are kept in; those of
  * the networks that carry the page are not. */
-async function cookies(address) {
+async function cookies({url: address, cookieStoreId: storeId}) {
 	try {
-		const all = await browser.cookies.getAll({url: address, firstPartyDomain: null, partitionKey: {}});
+		const all = await browser.cookies.getAll({url: address, storeId, firstPartyDomain: null, partitionKey: {}});
 		return all.some(c => c.httpOnly && !/^(__cf|cf_|_cfuvid|AWSALB|ak_|bm_|incap_|visid_|nlbi_|datadome|csrf)/i.test(c.name) && c.value.length >= 16);
 	} catch { return false; }
 }
@@ -180,7 +190,7 @@ const about = async id => { const t = await browser.tabs.get(id); return {tab: t
  * for `quiet` ms, no request under way that began since, no other page loading. */
 async function rest({tab, frame, quiet, first, limit, load}) {
 	const t = stateOf(tab), began = performance.now(), took = () => Math.round(performance.now() - began), moved = t.began ?? t.moved;
-	let heard = null, changes = 0, how = "quiet", requested = t.had;
+	let heard = null, file, changes = 0, how = "quiet", requested = t.had;
 	const over = () => took() > (t.loading || t.moved !== moved ? load : limit);
 	for (let asked = 0; ; ) {
 		if (t.loading) { if (over()) { how = "restless"; break; } await wait(15); continue; }
@@ -193,6 +203,7 @@ async function rest({tab, frame, quiet, first, limit, load}) {
 			return {rest: "gone", took: took(), heard, moved: t.moved !== moved, note: error.message};
 		}
 		heard = s.heard ?? heard;
+		file = s.file ?? file;
 		changes = s.changes;
 		if (over()) { how = "restless"; break; }
 		if (t.asked.size === 0 && !s.loading && s.ago >= quiet && s.frozen) {
@@ -211,7 +222,7 @@ async function rest({tab, frame, quiet, first, limit, load}) {
 		await wait(Math.max(8, Math.min(quiet - s.ago, 25)));
 	}
 	t.watching = false;
-	return {rest: how, took: took(), heard, moved: t.moved !== moved};
+	return {rest: how, took: took(), heard, file, moved: t.moved !== moved, loading: t.loading};
 }
 
 /* Whether the page shows a dialog of its own. */
@@ -232,12 +243,12 @@ async function begin(tab, frame) {
 }
 
 const base64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
-let file = [];
+let pieces = [];
 
 const jobs = {
 	tabs: async () => ({tabs: await Promise.all((await browser.tabs.query({})).map(t => about(t.id))), home}),
 	name: m => browser.windows.update(m.window, {titlePreface: m.title}).then(() => ({})),
-	about: async m => { const a = await about(m.tab); return m.cookies ? {...a, cookies: await cookies(a.address)} : a; },
+	about: async m => { const a = await about(m.tab); return m.cookies ? {...a, cookies: await cookies(await browser.tabs.get(m.tab))} : a; },
 
 	/* The agent's tabs live in a window of its own, made when it is first needed. */
 	open: async m => {
@@ -305,7 +316,7 @@ const jobs = {
 			for (const n of m.had || []) { let f = -1; try { f = frameOf(m.tab, n); } catch { /* no longer known */ } at.set(f, [...at.get(f) || [], n]); }
 			for (const [f, numbers] of at) try { after.gone.push(...f < 0 ? numbers : await ask(m.tab, f, {do: "gone", numbers}, 1500)); } catch { after.gone.push(...numbers); }
 		}
-		return {...top, lines: m.show === "list" ? lines : undefined, links, sources, cookies: await cookies(top.address), ...after, ...await about(m.tab), address: top.address.slice(0, addressMost)};
+		return {...top, zoom: await browser.tabs.getZoom(m.tab), lines: m.show === "list" ? lines : undefined, links, sources, cookies: await cookies(await browser.tabs.get(m.tab)), ...after, ...await about(m.tab), address: top.address.slice(0, addressMost)};
 	},
 
 	/* Where to click. In a frame, what lies over that frame counts too. */
@@ -315,14 +326,26 @@ const jobs = {
 		let at = await ask(m.tab, frame, m);
 		for (let depth = 0; at.frame !== undefined && depth < 4; depth++) { frame = at.frame; await begin(m.tab, frame); at = await ask(m.tab, frame, {...m, x: at.x, y: at.y}); }
 		const all = frame ? await browser.webNavigation.getAllFrames({tabId: m.tab}) : [];
-		for (let f = frame; f; ) {
+		for (let f = frame, brought = false; f; ) {
 			const parent = all.find(a => a.frameId === f)?.parentFrameId ?? 0;
 			const over = await ask(m.tab, parent, {do: "over", frame: f, screenX: at.screenX, screenY: at.screenY});
+			if (over !== true && !brought && m.n !== undefined) {
+				/* It is in view in its frame, but that frame is not in the page: from the inside to the outside. */
+				brought = true;
+				for (let g = frame, x = at.inX, y = at.inY; g; ) {
+					const its = all.find(a => a.frameId === g)?.parentFrameId ?? 0, spot = await ask(m.tab, its, {do: "bring", frame: g, x, y});
+					({x, y} = spot);
+					g = its;
+				}
+				at = await ask(m.tab, frame, m);
+				f = frame;
+				continue;
+			}
 			if (over !== true) throw new Error(`${m.n ?? "that place"} is in a frame that is ${over ? "covered by " + over : "out of view"}`);
 			f = parent;
 		}
 		const t = await browser.tabs.get(m.tab);
-		return {...at, address: await addressOf(m.tab, frame, at.address), inFrame: frame, window: t.windowId, active: t.active};
+		return {...at, address: await addressOf(m.tab, frame, at.address), inFrame: frame, window: t.windowId, active: t.active, zoom: await browser.tabs.getZoom(m.tab)};
 	},
 	/* What a number stands for: whose page or frame it is in, and whether a password goes there. */
 	what: async m => { const at = await askAbout(m); return {...at, address: await addressOf(m.tab, frameOf(m.tab, m.n), at.address)}; },
@@ -331,6 +354,9 @@ const jobs = {
 	set: async m => { await begin(m.tab, frameOf(m.tab, m.n)); return askAbout(m); },
 	choose: async m => { await begin(m.tab, frameOf(m.tab, m.n)); return askAbout(m); },
 	options: m => askAbout(m),
+	kept: m => askAbout(m),
+	lost: m => ask(m.tab, m.frame || 0, m),
+	under: async m => ({under: await ask(m.tab, m.frame || 0, m)}),
 	tick: async m => { await begin(m.tab, frameOf(m.tab, m.n)); return askAbout(m); },
 	scroll: async m => { await begin(m.tab); return askAbout(m); },
 	dial: m => askAbout(m),
@@ -363,19 +389,20 @@ const jobs = {
 			return {...top, changes: t.moved * 1e6 + top.changes, busy: t.asked.size > 0, has: top.has || inner.some(i => i?.has)};
 		} catch (error) { if (/gone|went away/.test(error.message)) return busy; throw error; }
 	},
-	link: async m => { for (const t of await browser.tabs.query({})) if (tabs.has(t.id)) try { if (await ask(t.id, 0, m, 1000)) return {link: true, from: t.url.slice(0, addressMost)}; } catch { /* not that one */ } return {link: false}; },
+	/* Only in pages that were looked at: page.js is there, and is not put into any other for this. */
+	link: async m => { for (const t of await browser.tabs.query({})) if (tabs.has(t.id)) try { if ((await browser.tabs.sendMessage(t.id, {...m, visit}, {frameId: 0}))?.is) return {link: true, from: t.url.slice(0, addressMost)}; } catch { /* not that one */ } return {link: false}; },
 	selected: async m => ({selected: await ask(m.tab, m.frame ?? await focusedFrame(m.tab), m)}),
 	number: async m => ({line: await ask(m.tab, 0, m)}),
 
 	/* A file comes in pieces, as Firefox takes no message above 1 MB. */
 	file: async m => {
-		if (m.first) file = [];
-		file.push(base64(m.data));
+		if (m.first) pieces = [];
+		pieces.push(base64(m.data));
 		if (!m.last) return {};
-		const bytes = new Uint8Array(file.reduce((sum, piece) => sum + piece.length, 0));
+		const bytes = new Uint8Array(pieces.reduce((sum, piece) => sum + piece.length, 0));
 		let at = 0;
-		for (const piece of file) { bytes.set(piece, at); at += piece.length; }
-		file = [];
+		for (const piece of pieces) { bytes.set(piece, at); at += piece.length; }
+		pieces = [];
 		await begin(m.tab, frameOf(m.tab, m.n));
 		return askAbout({do: "file", tab: m.tab, n: m.n, name: m.name, type: m.type, bytes: bytes.buffer});
 	},

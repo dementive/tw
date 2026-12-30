@@ -24,7 +24,7 @@
 #define LENGTH(array) (sizeof(array) / sizeof((array)[0]))
 
 enum {
-	views_kept = 64, pages_kept = 32, marks_most = 16, talks_kept = 8, talk_name_most = 200, pressed_kept = 16, typed_kept = 8,
+	views_kept = 64, pages_kept = 32, talks_kept = 8, talk_name_most = 200, pressed_kept = 16, typed_kept = 8,
 	left_button = 0x110, right_button = 0x111,
 };
 
@@ -37,7 +37,9 @@ struct view {
 	uint32_t window;
 	double tab; /* or -1 */
 	double x, y, width, height;
-	double scroll[2];
+	bool pictured; /* only then somebody can know a place in it */
+	unsigned made;
+	double scroll[2], at; /* `at`: when it was taken, by the clock of the page */
 	int whole_width, whole_height; /* of the window, if the part is in its pixels; else 0 */
 };
 
@@ -100,6 +102,7 @@ static struct view views[views_kept];
 static unsigned view_count;
 static struct page pages[pages_kept];
 static unsigned page_next, marks_next;
+static unsigned moments; /* of the pictures and of what the agent scrolled, to know which came first */
 static struct request *requests; /* the oldest first */
 static unsigned requests_done;
 /* The question to the owner that waits for an answer. */
@@ -449,10 +452,20 @@ static double shadow_of(int length, double scale, const struct json *place, cons
 	return fmax((get(place, outer, 0) / scale - length) / 2, 0);
 }
 
+/* How many of the screen's pixels are one of the window's own. tw says it of what the window has drawn, which for one that is
+ * out of sight may be of before; Firefox knows it of itself. The one that fits its size is right. */
+static double scale_of(const struct held *held, const struct json *place) {
+	enum { shadows_most = 200 };
+	double told = held->scale / 120.0, zoom = get(place, "zoom", 0), own = zoom > 0 ? get(place, "ratio", 0) / zoom : 0;
+	double outer = get(place, "outerWidth", 0), around = outer / told - held->width;
+	double around_own = own > 0 ? outer / own - held->width : -shadows_most;
+	return (around < -2 || around > shadows_most) && around_own >= -2 && around_own <= shadows_most ? own : told;
+}
+
 /* A window's own pixels from those the page counts in, which are the screen's and
  * begin with the shadow that Firefox draws around itself. */
 static bool in_window(const struct held *held, const struct json *place, double *x, double *y) {
-	double scale = held->scale / 120.0;
+	double scale = scale_of(held, place);
 	*x = get(place, "x", -1) / scale - shadow_of(held->width, scale, place, "outerWidth");
 	*y = get(place, "y", -1) / scale - shadow_of(held->height, scale, place, "outerHeight");
 	return *x >= 0 && *y >= 0 && *x < held->width && *y < held->height;
@@ -484,6 +497,21 @@ static bool is_firefox(uint32_t window) {
 	windows_now(&windows, &count);
 	for (size_t i = 0; i < count; i++) {
 		is = is || (windows[i].id == window && app_is(windows[i].app, firefox_apps, LENGTH(firefox_apps)));
+	}
+	windows_free(windows, count);
+	return is;
+}
+
+static const char own_words[] = "that is the window the owner speaks to you in: it is not for you to look at or to work in";
+
+/* The window the owner speaks to the agent in: what is written there is their word. */
+static bool is_own(uint32_t window) {
+	struct window *windows;
+	size_t count;
+	bool is = false;
+	windows_now(&windows, &count);
+	for (size_t i = 0; i < count; i++) {
+		is = is || (windows[i].id == window && app_is(windows[i].app, own_apps, LENGTH(own_apps)));
 	}
 	windows_free(windows, count);
 	return is;
@@ -592,6 +620,8 @@ static bool window_picture(struct view *view, const double part[4], struct text 
 		text_clear(&png);
 		return false;
 	}
+	view->pictured = true;
+	view->made = ++moments;
 	picture_put(line, &png, width, height, (double[]){view->x * 1000 / whole_width, view->y * 1000 / whole_height,
 		view->width * 1000 / whole_width, view->height * 1000 / whole_height});
 	return true;
@@ -623,10 +653,11 @@ static bool page_picture(struct view *view, const struct json *look, const doubl
 		{.kind = JSON_NUMBER, .key = (char *)"y", .number = get(look, "top", 0)},
 		{.kind = JSON_NUMBER, .key = (char *)"outerWidth", .number = get(look, "outerWidth", 0)},
 		{.kind = JSON_NUMBER, .key = (char *)"outerHeight", .number = get(look, "outerHeight", 0)},
+		{.kind = JSON_NUMBER, .key = (char *)"ratio", .number = ratio}, {.kind = JSON_NUMBER, .key = (char *)"zoom", .number = get(look, "zoom", 0)},
 	};
 	const struct json place = {.kind = JSON_OBJECT, .children = (struct json *)corner, .count = LENGTH(corner)};
 	if (held != NULL && in_window(held, &place, &left, &top)) {
-		double scale = ratio / (held->scale / 120.0);
+		double scale = ratio / scale_of(held, look);
 		double across = fmin(seen_width * scale, held->width - left), down = fmin(seen_height * scale, held->height - top);
 		taken = picture_take(window, left + view->x * across / 1000, top + view->y * down / 1000, view->width * across / 1000,
 			view->height * down / 1000, width, height, &png, why);
@@ -641,6 +672,7 @@ static bool page_picture(struct view *view, const struct json *look, const doubl
 		json_free(&answer);
 	}
 	if (taken) {
+		view->pictured = true;
 		picture_put(line, &png, width, height, (double[]){view->x, view->y, view->width, view->height});
 	}
 	text_clear(&png);
@@ -698,6 +730,7 @@ static bool look_at_tab(double tab, const struct json *json, struct show show, b
 	const struct json *scroll = json_get(&look, "scroll");
 	view->scroll[0] = json_number(json_at(scroll, 0), 0);
 	view->scroll[1] = json_number(json_at(scroll, 1), 0);
+	view->at = get(&look, "at", 0);
 	uint32_t window = page_window(get(&look, "window", -1));
 	view->window = window;
 	unsigned number = view->number;
@@ -807,6 +840,8 @@ static void do_look(struct request *request) {
 	bool ok;
 	if (tab < 0 && window < 0) {
 		ok = fail(why, "look at which? A window or a tab has to be named");
+	} else if (tab < 0 && is_own((uint32_t)window)) {
+		ok = fail(why, "%s", own_words);
 	} else {
 		ok = false;
 		bool page = tab >= 0;
@@ -856,6 +891,7 @@ struct row {
 	bool unheard;       /* nothing of the last click came to the page */
 	bool closed;        /* the tab is gone, as was asked */
 	bool fronted;       /* the tab was not in front, and had to be brought there */
+	bool wrote;         /* into a field, which the page may change again */
 	bool stuck;         /* the page shows a dialog of its own: nothing can be asked of it */
 	char judged[256];   /* the site that what is typed next was let through for */
 	struct text notes;
@@ -906,6 +942,7 @@ static bool allowed(enum verdict verdict, const char *words, char *why) {
 static bool press_allowed(double tab, const struct json *place, char *why) {
 	const struct press press = {
 		.where = words_of(place, "address"), .name = words_of(place, "name"), .near = words_of(place, "near"), .to = words_of(place, "to"),
+		.sum = words_of(place, "sum"),
 		.wrote_to = json_true(json_get(place, "wrote"), false), .text = json_true(json_get(place, "text"), false),
 		.password = json_true(json_get(place, "change"), false), .link = words_of(place, "link")[0] != '\0',
 	};
@@ -979,6 +1016,15 @@ static bool settle(struct row *row, bool quick, bool clicked, char *why) {
 	row->took += (unsigned)get(&answer, "took", 0);
 	bool moved = json_true(json_get(&answer, "moved"), false);
 	row->moved = row->moved || moved;
+	double file = get(&answer, "file", -1);
+	if (file >= 0) {
+		char words[why_most];
+		snprintf(words, sizeof(words), "the page asks for a file: [\"file\", %.0f, its path] gives it one", file);
+		note(&row->notes, words);
+	}
+	if (strcmp(row->rest, "restless") == 0 && json_true(json_get(&answer, "loading"), false)) {
+		note(&row->notes, "the page is still loading: what is seen may be the one before it, or a part");
+	}
 	const struct json *heard = json_get(&answer, "heard");
 	bool right = true;
 	if (strcmp(row->rest, "dialog") == 0) {
@@ -1010,10 +1056,29 @@ static struct target target_of(const struct json *json) {
 	return target;
 }
 
+/* The owner has the keyboard in this window: what they do there may come before what the agent does. */
+static bool owner_in(uint32_t window) {
+	struct window *windows;
+	size_t count;
+	bool is = false;
+	windows_now(&windows, &count);
+	for (size_t i = 0; i < count; i++) {
+		is = is || (windows[i].id == window && windows[i].focused);
+	}
+	windows_free(windows, count);
+	return is;
+}
+
+static const char no_picture[] = "view %u has no picture, so no place in it is known: name a number of its list, look with \"show\": \"picture\", or "
+	"name the view in whose picture you saw that place";
+
 /* Where a target of a page is, in the pixels of its window, once it is in front and in
  * view. `place` is what the page says about it, to be freed when this is true. */
 static bool page_place(struct row *row, struct target target, struct json *place, double *x, double *y, char *why) {
 	struct held *held = NULL;
+	if (!target.number && !row->view.pictured) {
+		return fail(why, no_picture, row->view.number);
+	}
 	for (int round = 0; round < 2; round++) {
 		if (target.number) {
 			if (!ask(place, why, "\"do\":\"where\",\"tab\":%.0f,\"n\":%.0f", row->tab, target.n)) {
@@ -1033,7 +1098,7 @@ static bool page_place(struct row *row, struct target target, struct json *place
 			if (!same) {
 				return fail(why, "the page has been scrolled since view %u: look again", row->view.number);
 			}
-			if (!ask(place, why, "\"do\":\"where\",\"tab\":%.0f,\"x\":%.2f,\"y\":%.2f", row->tab,
+			if (!ask(place, why, "\"do\":\"where\",\"tab\":%.0f,\"since\":%.0f,\"x\":%.2f,\"y\":%.2f", row->tab, row->view.at,
 					(row->view.x + target.x * row->view.width / 1000) * across / 1000,
 					(row->view.y + target.y * row->view.height / 1000) * down / 1000)) {
 				return false;
@@ -1047,6 +1112,10 @@ static bool page_place(struct row *row, struct target target, struct json *place
 		json_free(place);
 		row->fronted = true;
 		struct json front;
+		/* The owner may be typing in another tab of that window: the rest of it would land in this one. */
+		if (round == 0 && owner_in(row->window) && !good(hand_still(row->window), why)) {
+			return false;
+		}
 		if (round > 0 || !ask(&front, why, "\"do\":\"front\",\"tab\":%.0f", row->tab)) {
 			return round > 0 ? fail(why, "the tab does not come to the front of its window") : false;
 		}
@@ -1065,6 +1134,19 @@ static bool page_place(struct row *row, struct target target, struct json *place
 	return true;
 }
 
+/* Where the agent has scrolled: a picture of before shows other things at its places. */
+static struct { uint32_t window; unsigned when; } scrolled[32];
+static unsigned scrolled_next;
+
+static bool not_scrolled(const struct row *row, char *why) {
+	for (size_t i = 0; i < LENGTH(scrolled); i++) {
+		if (scrolled[i].window == row->window && scrolled[i].when > row->view.made) {
+			return fail(why, "the window was scrolled since view %u: look again", row->view.number);
+		}
+	}
+	return true;
+}
+
 static bool window_place(struct row *row, struct target target, double *x, double *y, char *why) {
 	if (!target.given || target.number) {
 		return fail(why, "in this window a target is [x, y] in 0 to 1000 of the picture");
@@ -1073,8 +1155,8 @@ static bool window_place(struct row *row, struct target target, double *x, doubl
 	if (held == NULL) {
 		return fail(why, "%s", status_words(GONE));
 	}
-	if (row->view.width <= 0) {
-		return fail(why, "places need a view with a picture: look first");
+	if (!row->view.pictured) {
+		return fail(why, no_picture, row->view.number);
 	}
 	if (held->width != row->view.whole_width || held->height != row->view.whole_height) {
 		return fail(why, "the window has another size than in view %u: look again", row->view.number);
@@ -1082,19 +1164,6 @@ static bool window_place(struct row *row, struct target target, double *x, doubl
 	*x = row->view.x + fmin(target.x * row->view.width / 1000, row->view.width - 1);
 	*y = row->view.y + fmin(target.y * row->view.height / 1000, row->view.height - 1);
 	return true;
-}
-
-/* The owner has the keyboard in this window: what they do there may come before what the agent does. */
-static bool owner_in(uint32_t window) {
-	struct window *windows;
-	size_t count;
-	bool is = false;
-	windows_now(&windows, &count);
-	for (size_t i = 0; i < count; i++) {
-		is = is || (windows[i].id == window && windows[i].focused);
-	}
-	windows_free(windows, count);
-	return is;
 }
 
 static const char owner_words[] = "the owner is at work in that window of Firefox and keeps another tab in front; try again";
@@ -1148,7 +1217,7 @@ static bool in_front(struct row *row, char *why) {
 		if (!active) {
 			const char *rest;
 			unsigned took;
-			if (!ask(&about, why, "\"do\":\"front\",\"tab\":%.0f", row->tab)) {
+			if ((owner_in(row->window) && !good(hand_still(row->window), why)) || !ask(&about, why, "\"do\":\"front\",\"tab\":%.0f", row->tab)) {
 				return false;
 			}
 			json_free(&about);
@@ -1385,7 +1454,7 @@ static bool paste_allowed(struct row *row, char *why) {
 		snprintf(row->judged, sizeof(row->judged), "%s", here);
 		rules_site(from, there, sizeof(there));
 		fine = strcmp(here, there) == 0 || privacy == OPEN || (row->tab < 0 && !row->terminal) ||
-			allowed(rules_file(rules_here(), where, "that was copied", words, sizeof(words)), words, why);
+			allowed(rules_file(rules_here(), where, "that was copied", NULL, words, sizeof(words)), words, why);
 		json_free(&focus);
 	}
 	free(text);
@@ -1400,10 +1469,11 @@ static bool menu_open(uint32_t window) {
 }
 
 /* What the page has at a place of its window; false if it has nothing there or does not
- * answer. */
-static bool page_under(struct row *row, double x, double y, struct json *place) {
+ * answer, with `why` if it is no longer what the picture had. */
+static bool page_under(struct row *row, double x, double y, struct json *place, char *why) {
 	struct json now;
 	char ignored[why_most];
+	why[0] = '\0';
 	*place = (struct json){0};
 	if (!ask(&now, ignored, "\"do\":\"look\",\"tab\":%.0f,\"show\":\"none\"", row->tab)) {
 		return false;
@@ -1411,11 +1481,12 @@ static bool page_under(struct row *row, double x, double y, struct json *place) 
 	struct held *held = hold(row->window);
 	bool there = false;
 	if (held != NULL) {
-		double scale = held->scale / 120.0, ratio = get(&now, "ratio", 1);
+		double scale = scale_of(held, &now), ratio = get(&now, "ratio", 1);
 		x = ((x + shadow_of(held->width, scale, &now, "outerWidth")) * scale - get(&now, "left", 0)) / ratio;
 		y = ((y + shadow_of(held->height, scale, &now, "outerHeight")) * scale - get(&now, "top", 0)) / ratio;
 		there = x >= 0 && y >= 0 && x < get(&now, "width", 0) && y < get(&now, "height", 0) &&
-			ask(place, ignored, "\"do\":\"where\",\"tab\":%.0f,\"x\":%.2f,\"y\":%.2f", row->tab, x, y);
+			ask(place, why, "\"do\":\"where\",\"tab\":%.0f,\"since\":%.0f,\"x\":%.2f,\"y\":%.2f", row->tab,
+				menu_open(row->window) ? 0 : row->view.at, x, y);
 	}
 	json_free(&now);
 	return there;
@@ -1425,14 +1496,14 @@ static bool click(struct row *row, struct target target, uint32_t button, unsign
 	double x, y;
 	unsigned agreed = current->agreed_count;
 	if (row->tab < 0) {
-		bool may = window_place(row, target, &x, &y, why) && (count == 0 || !menu_open(row->window) || paste_allowed(row, why));
+		bool may = window_place(row, target, &x, &y, why) && not_scrolled(row, why) && (count == 0 || !menu_open(row->window) || paste_allowed(row, why));
 		return may && good(hand_click(row->window, x, y, button, count, 0), why) && settle(row, quick, false, why);
 	}
 	struct json place;
 	if (!target.number && row->view.whole_width > 0) {
 		/* In a picture of all of Firefox, a menu or a dialog of its own among it. What lies
 		 * under that place in the page is asked for all the same. */
-		if (!window_place(row, target, &x, &y, why) || (count > 0 && !in_front(row, why))) {
+		if (!window_place(row, target, &x, &y, why) || !not_scrolled(row, why) || (count > 0 && !in_front(row, why))) {
 			return false;
 		}
 		bool may = true;
@@ -1441,11 +1512,10 @@ static bool click(struct row *row, struct target target, uint32_t button, unsign
 			may = ask(&about, why, "\"do\":\"about\",\"tab\":%.0f", row->tab) && dialog_allowed(row, words_of(&about, "address"), why);
 			json_free(&about);
 		} else if (count > 0) {
-			may = (button != left_button || !page_under(row, x, y, &place) || press_allowed(row->tab, &place, why)) &&
+			bool under = page_under(row, x, y, &place, why);
+			may = (under || why[0] == '\0' || menu_open(row->window)) && (button != left_button || !under || press_allowed(row->tab, &place, why)) &&
 				(!menu_open(row->window) || paste_allowed(row, why));
-			if (button == left_button) {
-				json_free(&place);
-			}
+			json_free(&place);
 		}
 		if (may && current->agreed_count != agreed) {
 			return click(row, target, button, count, quick, why);
@@ -1476,8 +1546,27 @@ static bool click(struct row *row, struct target target, uint32_t button, unsign
 	 * list of its own is not handed on. If the page has heard nothing it is safe to try again. */
 	for (int tries = 0; fine; tries++) {
 		row->unheard = false;
+		/* The pointer comes first, and the page says what it is over: only then something is pressed. */
+		if (count > 0 && target.number && tries == 0 && good(hand_click(row->window, x, y, button, 0, 0), why)) {
+			struct json under;
+			char ignored[why_most];
+			if (ask(&under, ignored, "\"do\":\"under\",\"tab\":%.0f,\"frame\":%.0f", row->tab, row->frame)) {
+				const char *other = json_string(json_get(&under, "under"), NULL);
+				fine = other == NULL || fail(why, "nothing was pressed: %s lies over %.0f now", other, target.n);
+				json_free(&under);
+				if (!fine) {
+					return false;
+				}
+			}
+		}
 		if (good(hand_click(row->window, x, y, button, count, 0), why) && settle(row, quick, count > 0 && target.number, why)) {
 			return true;
+		}
+		/* Something of Firefox's own lies over it, such as the list of downloads that opens by itself. */
+		if (row->unheard && target.number && menu_open(row->window) && good(hand_key(row->window, "Escape"), why)) {
+			const char *rest;
+			unsigned took;
+			hand_settle(row->window, rest_quiet, rest_first, 1000, &rest, &took);
 		}
 		fine = row->unheard && tries < 2 && place_ready(row, target, &place, &x, &y, why);
 		if (fine) {
@@ -1501,7 +1590,12 @@ static bool type_text(struct row *row, const char *text, char *why) {
 			length--;
 		}
 		snprintf(piece, sizeof(piece), "%.*s", (int)length, text);
-		if (!ready_to_type(row, why) || !good(hand_text(row->window, piece), why)) {
+		if (!ready_to_type(row, why)) {
+			return false;
+		}
+		enum status status = hand_text(row->window, piece);
+		/* An X11 program that has no keys for some of the letters takes them from the clipboard. */
+		if (!good(status == FAILED ? hand_paste(row->window, piece) : status, why)) {
 			return false;
 		}
 		text += length;
@@ -1729,7 +1823,18 @@ static bool write_step(struct row *row, struct target target, const char *text, 
 			return dial_step(row, target, to, why);
 		}
 		if (!editor) {
-			return settle(row, true, false, why);
+			if (!settle(row, true, false, why)) {
+				return false;
+			}
+			if (row->moved || row->stuck) {
+				return true;
+			}
+			/* A page may take it back, and may only keep what was left. */
+			row->wrote = true;
+			char other[why_most];
+			fine = ask(&answer, other, "\"do\":\"kept\",\"tab\":%.0f,\"n\":%.0f", row->tab, target.n);
+			json_free(&answer);
+			return (fine || strstr(other, "did not keep") == NULL || fail(why, "%s", other)) && settle(row, true, false, why);
 		}
 		if (!click(row, target, left_button, 1, true, why) ||
 				!key(row, add ? "ctrl+End" : "ctrl+a", why) ||
@@ -1804,7 +1909,9 @@ static bool pick_step(struct row *row, struct target target, const char *option,
 	if (!expanded && !click(row, target, left_button, 1, false, why)) {
 		return false;
 	}
-	for (int round = 0;; round++) {
+	/* The entries may come from somewhere far away. */
+	bool wrote = false;
+	for (long long began = now_ms();;) {
 		if (!ask_with(&answer, why, "option", option, "\"do\":\"options\",\"tab\":%.0f,\"n\":%.0f", row->tab, target.n)) {
 			return false;
 		}
@@ -1815,13 +1922,16 @@ static bool pick_step(struct row *row, struct target target, const char *option,
 		if (found >= 0) {
 			return click(row, (struct target){.given = true, .number = true, .n = found}, left_button, 1, false, why);
 		}
-		if (round == 0 && field) {
+		long long took = now_ms() - began;
+		if (field && !wrote && (names[0] != '\0' || took > 500)) {
 			/* One that shows what fits what is written. */
 			if (!write_step(row, target, option, false, why) || !settle(row, false, false, why)) {
 				return false;
 			}
-		} else if (round < 3 && names[0] == '\0') {
-			wait_for(NULL, 200);
+			wrote = true;
+			began = now_ms();
+		} else if (took < (names[0] == '\0' || wrote ? list_limit : 0) && !hands_stopped()) {
+			wait_for(NULL, 50);
 		} else {
 			return fail(why, names[0] != '\0' ? "%.0f has no \"%s\": it has %s" : "%.0f opened no list with \"%s\"%s", target.n,
 				option, names);
@@ -2072,8 +2182,13 @@ static bool scroll_step(struct row *row, const struct json *step, char *why) {
 		if (!target.given) {
 			target = (struct target){.given = true, .x = 500, .y = 500};
 		}
-		return window_place(row, target, &x, &y, why) && good(hand_scroll(row->window, x, y, 0, down), why) &&
-			settle(row, false, false, why);
+		if (!window_place(row, target, &x, &y, why) || !good(hand_scroll(row->window, x, y, 0, down), why)) {
+			return false;
+		}
+		scrolled[scrolled_next].window = row->window;
+		scrolled[scrolled_next].when = ++moments;
+		scrolled_next = (scrolled_next + 1) % LENGTH(scrolled);
+		return settle(row, false, false, why);
 	}
 	struct json answer;
 	if (target.given && !target.number) {
@@ -2100,7 +2215,7 @@ static bool drag_step(struct row *row, struct target from, struct target to, cha
 	double x, y, to_x, to_y;
 	unsigned agreed = current->agreed_count;
 	if (row->tab < 0) {
-		return window_place(row, from, &x, &y, why) && window_place(row, to, &to_x, &to_y, why) &&
+		return not_scrolled(row, why) && window_place(row, from, &x, &y, why) && window_place(row, to, &to_x, &to_y, why) &&
 			good(hand_drag(row->window, x, y, to_x, to_y), why) && settle(row, false, false, why);
 	}
 	/* The second first: going to it may scroll the page. */
@@ -2242,17 +2357,21 @@ static bool file_step(struct row *row, struct target target, const char *path, c
 	if (!field_ask(row, target, &answer, why)) {
 		return false;
 	}
-	char words[why_most];
+	char words[why_most], link[64], real[4096];
 	unsigned agreed = current->agreed_count;
-	bool fine = allowed(rules_file(rules_here(), words_of(&answer, "address"), path, words, sizeof(words)), words, why);
-	json_free(&answer);
-	if (fine && current->agreed_count != agreed) {
-		return file_step(row, target, path, why);
-	}
 	struct stat info;
-	int fd = fine ? open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK) : -1;
-	if (!fine) {
-		return false;
+	/* Opened before it is judged, so that what is behind a link is the same afterwards. */
+	int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+	snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
+	ssize_t length = fd >= 0 ? readlink(link, real, sizeof(real) - 1) : -1;
+	real[length > 0 ? length : 0] = '\0';
+	bool fine = allowed(rules_file(rules_here(), words_of(&answer, "address"), path, length > 0 ? real : NULL, words, sizeof(words)), words, why);
+	json_free(&answer);
+	if (!fine || current->agreed_count != agreed) {
+		if (fd >= 0) {
+			close(fd);
+		}
+		return fine && file_step(row, target, path, why);
 	}
 	if (fd < 0 || fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size > file_most) {
 		close(fd);
@@ -2398,6 +2517,10 @@ static void do_act(struct request *request) {
 		return;
 	}
 	struct row row = {.view = *view, .tab = view->tab, .window = view->window, .rest = "unchanged"};
+	if (row.tab < 0 && is_own(row.window)) {
+		refuse(request, own_words);
+		return;
+	}
 	if (row.tab < 0 && !app_of(row.window, row.where, sizeof(row.where), &row.terminal)) {
 		refuse(request, status_words(GONE));
 		return;
@@ -2429,6 +2552,12 @@ static void do_act(struct request *request) {
 		/* The last step waited only for a moment. */
 		char ignored[why_most];
 		settle(&row, false, false, ignored);
+	}
+	struct json lost;
+	char unasked[why_most];
+	if (row.wrote && !row.closed && !row.stuck && !row.moved && ask(&lost, unasked, "\"do\":\"lost\",\"tab\":%.0f,\"frame\":%.0f", row.tab, row.frame)) {
+		note(&row.notes, words_of(&lost, "lost"));
+		json_free(&lost);
 	}
 	struct text line = {0};
 	line_begin(&line, request, true);
@@ -2500,8 +2629,9 @@ static void do_windows(struct request *request) {
 	text_put(&line, ",\"windows\":[");
 	for (size_t i = 0; i < count; i++) {
 		const struct window *window = &windows[i];
-		text_format(&line, "%s{\"window\":%u,\"workspace\":%u,\"focused\":%s,\"seen\":%s,\"list\":%s", i > 0 ? "," : "", window->id,
-			window->workspace, window->focused ? "true" : "false", window->seen ? "true" : "false",
+		bool own = app_is(window->app, own_apps, LENGTH(own_apps));
+		text_format(&line, "%s{\"window\":%u%s,\"workspace\":%u,\"focused\":%s,\"seen\":%s,\"list\":%s", i > 0 ? "," : "", window->id,
+			own ? ",\"own\":true" : "", window->workspace, window->focused ? "true" : "false", window->seen ? "true" : "false",
 			app_is(window->app, firefox_apps, LENGTH(firefox_apps)) ? "true" : "false");
 		line_string(&line, "app", window->app);
 		line_string(&line, "title", window->title);
@@ -2510,7 +2640,9 @@ static void do_windows(struct request *request) {
 		/* Titles are read like everything else: that of a mail is its subject. */
 		char where[256];
 		snprintf(where, sizeof(where), "window:%s", window->app);
-		all_read(where, PRIVATE, window->title);
+		if (!own) {
+			all_read(where, PRIVATE, window->title);
+		}
 	}
 	windows_free(windows, count);
 	text_put(&line, "]}");
@@ -2574,14 +2706,27 @@ static bool open_address(const struct json *json, const char *address, struct te
 	}
 	bool own = json_true(json_get(json, "new"), true);
 	struct json tabs;
+	uint32_t theirs = 0;
+	windows_now(&windows, &count);
+	for (size_t i = 0; i < count; i++) {
+		theirs = windows[i].focused && app_is(windows[i].app, firefox_apps, LENGTH(firefox_apps)) ? windows[i].id : theirs;
+	}
+	windows_free(windows, count);
 	if (own && !started && ask(&tabs, why, "\"do\":\"tabs\"")) {
 		/* A window that comes right after the agent's input is the agent's: tw lets it come
 		 * up without the focus. */
 		const struct json *home = json_get(&tabs, "home");
 		if (home == NULL || home->kind != JSON_NUMBER) {
 			page_call(why);
+			theirs = 0;
+		} else if (page_window(home->number) != theirs) {
+			theirs = 0;
 		}
 		json_free(&tabs);
+	}
+	/* A tab that comes to the front of the window they type in would get the rest of it. */
+	if (theirs != 0 && !started) {
+		hand_still(theirs);
 	}
 	for (int tries = 0;; tries++) {
 		/* A Firefox that has just come may not have its add-ons yet. */
@@ -2593,6 +2738,7 @@ static bool open_address(const struct json *json, const char *address, struct te
 			free(whole);
 			return false;
 		}
+		page_expect();
 	}
 	free(whole);
 	double tab = get(&answer, "tab", -1);
@@ -2676,12 +2822,25 @@ static void do_may(struct request *request) {
 
 static void do_arrange(struct request *request) {
 	const struct json *value = json_get(&request->json, "value");
-	bool done = hand_arrange((uint32_t)get(&request->json, "window", 0), words_of(&request->json, "what"),
-		value != NULL && value->kind == JSON_BOOL ? value->number != 0 : (int)json_number(value, 1));
-	if (done) {
+	const char *what = words_of(&request->json, "what");
+	uint32_t id = (uint32_t)get(&request->json, "window", 0);
+	bool given = value != NULL && (value->kind == JSON_NUMBER || value->kind == JSON_BOOL), own = is_own(id), focus = strcmp(what, "focus") == 0;
+	int number = given && value->kind == JSON_BOOL ? value->number != 0 : (int)fmax(-100000, fmin(100000, json_number(value, 1)));
+	char where[256], why[why_most] = "";
+	bool terminal, fine = app_of(id, where, sizeof(where), &terminal) || fail(why, "there is no window %u", id);
+	fine = fine && (!own || focus || fail(why, "%s", own_words));
+	fine = fine && ((strcmp(what, "workspace") != 0 || (given && number >= 1 && number <= 9)) || fail(why, "which workspace? \"value\" is one of 1 to 9"));
+	fine = fine && ((strcmp(what, "width") != 0 || (given && number >= 10 && number <= 1000)) ||
+		fail(why, "how wide? \"value\" is in thousandths of the monitor: 500 is half of it"));
+	fine = fine && ((strcmp(what, "order") != 0 || (given && number != 0)) || fail(why, "where to? \"value\" is how many places to the right, or less than nothing to the left"));
+	/* tw does not answer this one, and does nothing while the screen is locked or the agent stopped. */
+	fine = fine && (own || !hands_stopped() || fail(why, "%s", status_words(STOPPED)));
+	fine = fine && (own || !hands_locked(id) || fail(why, "%s", status_words(LOCKED)));
+	fine = fine && (hand_arrange(id, what, number) || fail(why, "a window can be given focus, workspace, width, fullscreen, close or order"));
+	if (fine) {
 		accept(request);
 	} else {
-		refuse(request, "a window can be given focus, workspace, width, fullscreen, close or order");
+		refuse(request, why);
 	}
 }
 
@@ -2691,14 +2850,13 @@ static void do_mark(struct request *request) {
 	const struct view *view = view_find(get(json, "view", -1));
 	uint32_t window = view != NULL ? view->window : (uint32_t)get(json, "window", 0);
 	char why[why_most] = "";
-	bool fine = window != 0 || fail(why, "mark what? A window or a view has to be named");
-	if (fine && json_true(json_get(json, "clear"), false)) {
-		for (unsigned i = 0; i < marks_most; i++) {
-			hand_mark(window, i, 0, 0, 0, 0);
-		}
+	if (json_true(json_get(json, "clear"), false)) {
+		hands_unmark(window);
 		accept(request);
 		return;
 	}
+	bool fine = window != 0 || fail(why, "mark what? A window or a view has to be named");
+	fine = fine && (!is_own(window) || fail(why, "%s", own_words));
 	struct held *held = fine ? hold(window) : NULL;
 	double box[4] = {0, 0, held != NULL ? held->width : 0, held != NULL ? held->height : 0};
 	fine = fine && (held != NULL || fail(why, "%s", status_words(GONE)));
@@ -2710,10 +2868,12 @@ static void do_mark(struct request *request) {
 			struct json corner = {.kind = JSON_NULL};
 			const struct json *left = json_get(&place, "at");
 			fine = in_window(held, left != NULL ? left : &corner, &box[0], &box[1]) || fail(why, "it is not in view");
-			box[2] = get(&place, "width", 0) / (held->scale / 120.0);
-			box[3] = get(&place, "height", 0) / (held->scale / 120.0);
+			box[2] = get(&place, "width", 0) / scale_of(held, &place);
+			box[3] = get(&place, "height", 0) / scale_of(held, &place);
 		}
 		json_free(&place);
+	} else if (fine && json_count(at) == 4 && view != NULL && !view->pictured) {
+		fine = fail(why, no_picture, view->number);
 	} else if (fine && json_count(at) == 4 && view != NULL) {
 		double whole[4] = {view->x, view->y, view->width, view->height};
 		if (view->tab >= 0 && view->whole_width == 0) {
@@ -2722,7 +2882,7 @@ static void do_mark(struct request *request) {
 			fine = ask(&look, why, "\"do\":\"look\",\"tab\":%.0f,\"show\":\"none\"", view->tab);
 			held = hold(window);
 			if (fine && held != NULL) {
-				double scale = held->scale / 120.0, ratio = get(&look, "ratio", 1) / scale;
+				double scale = scale_of(held, &look), ratio = get(&look, "ratio", 1) / scale;
 				double across = get(&look, "width", 0) * ratio / 1000, down = get(&look, "height", 0) * ratio / 1000;
 				whole[0] = get(&look, "left", 0) / scale - shadow_of(held->width, scale, &look, "outerWidth") + view->x * across;
 				whole[1] = get(&look, "top", 0) / scale - shadow_of(held->height, scale, &look, "outerHeight") + view->y * down;
@@ -2748,6 +2908,10 @@ static void do_pick(struct request *request) {
 	int x, y;
 	uint32_t window = hand_pick(&x, &y);
 	struct text line = {0};
+	if (window != 0 && is_own(window)) {
+		refuse(request, own_words);
+		return;
+	}
 	struct held *held = window != 0 ? hold(window) : NULL;
 	if (held == NULL) {
 		refuse(request, "the owner pointed at nothing");
@@ -2760,7 +2924,7 @@ static void do_pick(struct request *request) {
 	struct json page;
 	if (is_firefox(window) && tab_in_front(window, &tab, why) && ask(&page, why, "\"do\":\"look\",\"tab\":%.0f,\"show\":\"none\"", tab)) {
 		held = hold(window);
-		double scale = held != NULL ? held->scale / 120.0 : 1, ratio = get(&page, "ratio", 1);
+		double scale = held != NULL ? scale_of(held, &page) : 1, ratio = get(&page, "ratio", 1);
 		double shadow_x = held != NULL ? shadow_of(held->width, scale, &page, "outerWidth") : 0;
 		double shadow_y = held != NULL ? shadow_of(held->height, scale, &page, "outerHeight") : 0;
 		char *address = strdup(words_of(&page, "address"));
@@ -2787,6 +2951,10 @@ static void do_copied(struct request *request) {
 	const char *copied = hands_copied(&window);
 	if (copied == NULL) {
 		refuse(request, "nothing was copied yet");
+		return;
+	}
+	if (is_own(window)) {
+		refuse(request, own_words);
 		return;
 	}
 	char *text = strdup(copied);
@@ -3008,20 +3176,22 @@ void work_line(const char *text, size_t length) {
 
 static void summoned_run(void *data) {
 	uint32_t window = (uint32_t)(uintptr_t)data;
-	struct text line = {0};
-	text_format(&line, "{\"event\":\"summoned\",\"window\":%u", window);
+	/* The owner waits for the app, and Firefox may take its time: first what is known, then the page. */
+	app_event("{\"event\":\"summoned\",\"window\":%u}", window);
 	double tab;
 	char why[why_most];
+	if (window == 0 || !is_firefox(window) || page_missing() || !tab_in_front(window, &tab, why)) {
+		return;
+	}
+	struct text line = {0};
 	struct json answer;
-	if (window != 0 && is_firefox(window) && tab_in_front(window, &tab, why)) {
-		text_format(&line, ",\"tab\":%.0f", tab);
-		if (ask(&answer, why, "\"do\":\"selected\",\"tab\":%.0f", tab)) {
-			const char *selected = words_of(&answer, "selected");
-			if (selected[0] != '\0') {
-				line_string(&line, "selected", selected);
-			}
-			json_free(&answer);
+	text_format(&line, "{\"event\":\"summoned\",\"window\":%u,\"tab\":%.0f", window, tab);
+	if (ask(&answer, why, "\"do\":\"selected\",\"tab\":%.0f", tab)) {
+		const char *selected = words_of(&answer, "selected");
+		if (selected[0] != '\0') {
+			line_string(&line, "selected", selected);
 		}
+		json_free(&answer);
 	}
 	text_put(&line, "}");
 	app_say(&line);

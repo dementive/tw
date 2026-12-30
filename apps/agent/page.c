@@ -32,6 +32,7 @@ static const char wake_key[] = "ctrl+alt+F12"; /* as in firefox/manifest.json */
 static int listener = -1;
 static struct channel firefox = {.fd = -1};
 static bool here, waking;
+#define missing_words "the add-on in Firefox does not answer: it is not installed, or switched off"
 
 /* A question to the add-on, on the stack of the thread that asks it. */
 struct question {
@@ -219,6 +220,32 @@ void page_ready(bool readable, bool writable) {
 
 /* Presses the add-on's key in up to three windows of Firefox, until it is here. The
  * window that the owner has in front comes last: a key lends it the focus. */
+/* When the add-on was called in vain, and in which windows: as long as one of them is there it is the same Firefox. */
+static long long missed;
+static uint32_t missed_in[8];
+
+bool page_missing(void) {
+	if (here || missed == 0) {
+		return false;
+	}
+	struct window *windows;
+	size_t count;
+	bool same = false;
+	windows_now(&windows, &count);
+	for (size_t i = 0; i < count; i++) {
+		for (size_t j = 0; j < sizeof(missed_in) / sizeof(missed_in[0]); j++) {
+			same = same || (missed_in[j] == windows[i].id && app_is(windows[i].app, firefox_apps, sizeof(firefox_apps) / sizeof(firefox_apps[0])));
+		}
+	}
+	windows_free(windows, count);
+	missed = same ? missed : 0;
+	return same;
+}
+
+void page_expect(void) {
+	missed = 0;
+}
+
 bool page_call(char *why) {
 	struct window *windows;
 	size_t count, tried = 0;
@@ -236,7 +263,14 @@ bool page_call(char *why) {
 			if (!pressed) {
 				snprintf(why, why_most, "%s", status_words(status));
 			} else if (!wait_for(&here, wake_limit)) {
-				snprintf(why, why_most, "the add-on in Firefox does not answer: it is not installed, or switched off");
+				snprintf(why, why_most, missing_words);
+				missed = now_ms();
+				memset(missed_in, 0, sizeof(missed_in));
+				for (size_t j = 0, n = 0; j < count; j++) {
+					if (n < sizeof(missed_in) / sizeof(missed_in[0]) && app_is(windows[j].app, firefox_apps, sizeof(firefox_apps) / sizeof(firefox_apps[0]))) {
+						missed_in[n++] = windows[j].id;
+					}
+				}
 			}
 		}
 	}
@@ -252,7 +286,12 @@ static bool wake(char *why) {
 		return here;
 	}
 	waking = true;
-	page_call(why);
+	/* The owner may have switched it on since: it is tried again, but not for each thing that is asked. */
+	if (page_missing() && now_ms() - missed < missing_kept) {
+		snprintf(why, why_most, missing_words);
+	} else {
+		page_call(why);
+	}
 	waking = false;
 	return here;
 }

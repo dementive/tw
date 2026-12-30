@@ -15,7 +15,7 @@
 
 #include "../common/json.h"
 
-enum { why_most = 700 };
+enum { why_most = 1200 };
 
 /* --- main.c --------------------------------------------------------------------- */
 
@@ -94,6 +94,7 @@ struct held {
 	int menus_x, menus_y, menus_width, menus_height;
 	uint32_t opened[8];       /* windows that came of what the agent did; the latest */
 	unsigned opened_count;    /* how many there ever were */
+	bool marked;              /* something is shown to the owner there */
 	long long used;
 };
 
@@ -118,6 +119,12 @@ enum status hand_capture(uint32_t id, double x, double y, double width, double h
 enum status hand_mark(uint32_t id, unsigned number, double x, double y, double width, double height);
 /* Starts a command; its first window, or 0. */
 uint32_t hand_start(const char *command, unsigned workspace, int limit);
+enum { marks_most = 16 }; /* in a window at once */
+/* Takes the marks off a window, or with 0 off all. */
+void hands_unmark(uint32_t id);
+/* Whether the screen is locked; `id`: a window to ask tw with. */
+bool hands_locked(uint32_t id);
+/* False if there is no such thing to do. */
 bool hand_arrange(uint32_t id, const char *what, int value);
 /* Has the owner point at something: the window, or 0. */
 uint32_t hand_pick(int *x, int *y);
@@ -147,6 +154,9 @@ bool page_here(void);
 bool page_ask(struct text *line, int limit, struct json *answer, char *why);
 /* Presses the add-on's key in a window of Firefox. */
 bool page_call(char *why);
+/* It was called in the Firefox that runs, and did not come. */
+bool page_missing(void);
+void page_expect(void); /* it may well come yet: Firefox has only just started */
 /* The window of tw that a window of Firefox is, or 0. */
 uint32_t page_window(double firefox_window);
 void page_forget_window(uint32_t id);

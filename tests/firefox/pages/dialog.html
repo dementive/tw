@@ -6,7 +6,8 @@
 <button onclick="setTimeout(() => { const t = document.createElement('div'); t.setAttribute('role', 'alert'); t.textContent = 'Saved in 40 ms'; document.body.append(t); }, 40)">Toast</button>
 <button onclick="fetch('/slow').then(r => r.text()).then(t => said.textContent = t)">Slow</button>
 <button onclick="setInterval(() => spin.textContent = spin.textContent === '|' ? '-' : '|', 40); said.textContent = 'spinning'">Spin</button>
-<p id=said></p><span id=spin></span>
+<p id=said></p><p id=at></p><span id=spin></span>
 <dialog id=d aria-label=Rename><p>A new name for the file</p><label>New name <input></label> <button onclick="said.textContent = 'renamed ' + d.querySelector('input').value; d.close()">Rename</button> <button onclick="d.close()">Cancel</button></dialog>
 <div id=veil role=dialog aria-label=Cookies hidden style="position:fixed;inset:60px 0 0 0;background:#fffd">We use cookies <button onclick="veil.hidden = true">Fine</button></div>
 <style>[hidden] { display: none !important }</style>
+<script>const b = document.querySelectorAll("button")[1].getBoundingClientRect(); at.textContent = `Behind is at ${Math.round((b.left + b.width / 2) / innerWidth * 1000)} ${Math.round((b.top + b.height / 2) / innerHeight * 1000)}`;</script>

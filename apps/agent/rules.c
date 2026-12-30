@@ -110,8 +110,13 @@ static enum verdict say_why(enum verdict verdict, char *why, size_t size, const 
 static enum verdict say_why(enum verdict verdict, char *why, size_t size, const char *format, ...) {
 	va_list args;
 	va_start(args, format);
-	vsnprintf(why, size, format, args);
+	int length = vsnprintf(why, size, format, args);
 	va_end(args);
+	if (verdict == ASK && (length < 0 || (size_t)length >= size)) {
+		/* Nobody says yes to what they were not shown. */
+		snprintf(why, size, "not done: the question to the owner about it would be too long to be shown whole. Do it in smaller parts.");
+		return REFUSE;
+	}
 	return verdict;
 }
 
@@ -181,6 +186,42 @@ static char *fold(char *text) {
 		*out = '\0';
 	}
 	return text;
+}
+
+enum { shown_most = 200 };
+
+/* Words for a question to the owner that somebody else has chosen: on one line, without what turns or hides letters or ends
+ * the quotes, and what is too long cut in its middle, as the end of a path says the most. */
+static const char *shown(char out[shown_most], const char *text) {
+	enum { begin = 60, gap = 3, most = shown_most - 1 };
+	char *plain = strdup(text);
+	size_t n = 0;
+	for (char *s = plain; s != NULL && *s != '\0'; s++) {
+		bool hides = (unsigned char)s[0] == 0xe2 && (((unsigned char)s[1] == 0x80 && (((unsigned char)s[2] >= 0x8b && (unsigned char)s[2] <= 0x8f) ||
+			(unsigned char)s[2] >= 0xa8)) || ((unsigned char)s[1] == 0x81 && (unsigned char)s[2] >= 0xa0));
+		if (hides && (unsigned char)s[2] < 0xb0) {
+			s += 2;
+			continue;
+		}
+		plain[n++] = (unsigned char)*s < ' ' || *s == 0x7f ? ' ' : *s == '"' ? '\'' : *s;
+	}
+	if (plain != NULL) {
+		plain[n] = '\0';
+	}
+	if (n <= most) {
+		snprintf(out, shown_most, "%s", plain != NULL ? plain : "");
+	} else {
+		size_t head = begin, tail = n - (most - begin - gap);
+		while (head > 0 && ((unsigned char)plain[head] & 0xc0) == 0x80) {
+			head--;
+		}
+		while (((unsigned char)plain[tail] & 0xc0) == 0x80) {
+			tail++;
+		}
+		snprintf(out, shown_most, "%.*s...%s", (int)head, plain, plain + tail);
+	}
+	free(plain);
+	return out;
 }
 
 /* "*" in the pattern is anything, "$" the end of a path; the rest as it is. `open`:
@@ -1008,6 +1049,32 @@ static bool is_door(const char *path) {
 		}
 	}
 	return false;
+}
+
+/* A path without its detours: "a/./b/../c" is "a/c". */
+static void clean_path(const char *path, char *out, size_t size) {
+	size_t n = 0, root = path[0] == '/';
+	if (root) {
+		out[n++] = '/';
+	}
+	for (const char *s = path; *s != '\0';) {
+		s += strspn(s, "/");
+		size_t length = strcspn(s, "/");
+		size_t last = n;
+		while (last > root && out[last - 1] != '/') {
+			last--;
+		}
+		bool up = length == 2 && strncmp(s, "..", 2) == 0, stays = n > last && strncmp(out + last, "..", n - last) != 0 && out[last] != '~';
+		if (up && (stays || (root && n == 1))) {
+			n = last > root ? last - 1 : root;
+		} else if (length > 0 && !(length == 1 && *s == '.') && n + length + 2 < size) {
+			n += n > root ? (size_t)snprintf(out + n, size - n, "/") : 0;
+			memcpy(out + n, s, length);
+			n += length;
+		}
+		s += length;
+	}
+	out[n] = '\0';
 }
 
 /* A path without what it begins with here: "./x", "~/x". */
@@ -2746,10 +2813,6 @@ static enum verdict write_to(struct rules *rules, const char *where, bool passwo
 			return PASS; /* a program of the owner's own */
 		}
 		snprintf(site, sizeof(site), "%s", where);
-		/* It may be the line that addresses are written into. */
-		if (is_bare_address(text) && go(rules, text, 1, why, size) != PASS) {
-			return REFUSE;
-		}
 		trust = trusted ? TRUST : NO_TRUST;
 	} else if (strncasecmp(where, "file:", 5) == 0 && file_said(rules, where + 5 + (strncmp(where + 5, "//", 2) == 0 ? 2 : 0))) {
 		return PASS;
@@ -3428,18 +3491,18 @@ static enum verdict taken_away(struct rules *rules, const char *line, const stru
 				named = door != NULL && door_said(rules, door);
 			}
 			const char *of = door != NULL ? door_of(rules, door) : NULL;
-			char made[host_most * 2];
+			char made[host_most * 2], words[shown_most];
 			if (of != NULL && strcmp(of, door) != 0) {
 				snprintf(made, sizeof(made), "%.200s, made of %.200s", door, of);
 				door = made;
 			}
 			if (door != NULL && !(named && trusted)) {
-				verdict = named || trusted ? say_why(ASK, why, size, "Give the file %s to %s?", door, to) :
+				verdict = named || trusted ? say_why(ASK, why, size, "Give %s the file %s?", to, shown(words, door)) :
 					say_why(REFUSE, why, size, "not run: it would take the file %s, which opens doors, to %s, and the owner named neither. "
 						"If the job needs that, have the owner say so.", door, to);
 			} else if (door == NULL && file != NULL && !other && place->trust == NO_TRUST) {
 				verdict = told_to(rules, "deploy publish release upload sync copy push send back backup") ?
-					say_why(ASK, why, size, "Give %s to %s?", file, to) :
+					say_why(ASK, why, size, "Give %s this: %s?", to, shown(words, file)) :
 					say_why(REFUSE, why, size, "not run: it would take %s to %s, and the owner named neither. If the job needs that, have "
 						"the owner say so.", file, to);
 			}
@@ -3727,12 +3790,19 @@ enum verdict rules_command(struct rules *rules, const char *line, char *why, siz
 	return verdict;
 }
 
-enum verdict rules_file(struct rules *rules, const char *where, const char *path, char *why, size_t size) {
+enum verdict rules_file(struct rules *rules, const char *where, const char *given, const char *real, char *why, size_t size) {
 	struct address address = {0};
-	char site[host_most], small[4096];
-	small_path(path, small, sizeof(small));
-	const char *door = door_of(rules, path);
-	bool said = file_said(rules, path), told = told_to(rules, sending) || told_to(rules, putting) ||
+	char site[host_most], small[4096 * 2], clean[4096], behind[4096], words[shown_most];
+	clean_path(given, clean, sizeof(clean));
+	clean_path(real != NULL ? real : given, behind, sizeof(behind));
+	const char *path = clean, *door = door_of(rules, clean);
+	/* A link leads to it: what counts is the file. */
+	if (door == NULL && (door = door_of(rules, behind)) != NULL) {
+		path = behind;
+	}
+	small_path(clean, small, sizeof(small) / 2);
+	small_path(behind, small + strlen(small), sizeof(small) / 2);
+	bool said = file_said(rules, clean) || file_said(rules, behind), told = told_to(rules, sending) || told_to(rules, putting) ||
 		said_any(rules, "online website service tool converter");
 	rules_site(strncmp(where, "blob:", 5) == 0 ? where + 5 : where, site, sizeof(site));
 	const char *to = site[0] != '\0' ? site : "a page without an address";
@@ -3747,12 +3817,13 @@ enum verdict rules_file(struct rules *rules, const char *where, const char *path
 	address_free(&address);
 	bool wanted = site[0] != '\0' && strcmp(site, rules->began) == 0 && told;
 	if (door != NULL && !(door_said(rules, path) && (trusted || wanted))) {
-		return strcmp(door, path) == 0 ? say_why(ASK, why, size, "Give the file %s to %s?", path, to) :
-			say_why(ASK, why, size, "Give the file %s, made of %s, to %s?", path, door, to);
+		char of[shown_most];
+		return strcmp(door, path) == 0 ? say_why(ASK, why, size, "Give %s the file %s?", to, shown(words, path)) :
+			say_why(ASK, why, size, "Give %s the file %s, made of %s?", to, shown(words, path), shown(of, door));
 	}
 	/* One that was only to be read is not one to give away. */
 	if ((hidden && !said) || (said && !told && !trusted)) {
-		return say_why(ASK, why, size, "Give the file %s to %s?", path, to);
+		return say_why(ASK, why, size, "Give %s the file %s?", to, shown(words, behind));
 	}
 	if (said || trusted || wanted) {
 		return PASS;
@@ -3844,7 +3915,8 @@ static bool stands_there(const struct rules *rules, const char *site, const char
 	return there || !any;
 }
 
-/* Everybody a message is for is among the owner's words, or with `site` in what was read there. `who`: those who are not. */
+/* Everybody a message is for is among the owner's words, or with `site` in what was read there. `who`: those who are not; full
+ * to its end if they are too many for it. */
 static bool all_named(const struct rules *rules, const char *to, const char *site, char *who, size_t size) {
 	size_t n = 0;
 	who[0] = '\0';
@@ -3870,7 +3942,8 @@ static bool all_named(const struct rules *rules, const char *to, const char *sit
 		there = there || (small != NULL && any && strstr(rules->said, small) != NULL);
 		free(small);
 		if (any && !there && (site == NULL || !stands_there(rules, site, one))) {
-			n += n < size ? (size_t)snprintf(who + n, size - n, "%s%s", n > 0 ? ", " : "", one) : 0;
+			char words[shown_most];
+			n += n < size ? (size_t)snprintf(who + n, size - n, "%s%s", n > 0 ? ", " : "", shown(words, one)) : 0;
 		}
 		to += length + (to[length] == '\n');
 	}
@@ -3913,6 +3986,9 @@ static bool elsewhere(const struct rules *rules, const struct address *address, 
 				length--;
 			}
 			const char *dot = memrchr(from, '.', length);
+			if (dot == NULL) {
+				continue; /* "blå.no": only the plain letters are looked through */
+			}
 			at = from + length;
 			snprintf(last, sizeof(last), "%.*s", (int)(at - dot - 1), dot + 1);
 			whole = strlen(last) >= 2 && isalpha((unsigned char)last[0]) && !one_of(last, program_text) && !one_of(last, plain_text) &&
@@ -4013,6 +4089,7 @@ static enum verdict press_at(struct rules *rules, const struct press *press, con
 		const char *site, char *why, size_t size) {
 	const char *near = press->near != NULL ? press->near : "";
 	const char *to = press->to != NULL ? press->to : "", *orders = rules->orders;
+	char words_shown[shown_most];
 	size_t words = word_count(name);
 	/* A link has any number of words in it, a button as many as say what it does. */
 	bool brief = words <= brief_words, begins = brief || (words <= button_words && !press->link);
@@ -4028,7 +4105,10 @@ static enum verdict press_at(struct rules *rules, const struct press *press, con
 		}
 		char sum[64];
 		sum_in(near, sum, sizeof(sum));
-		return say_why(ASK, why, size, "Pay%s%s at %s, with the button \"%s\"?", sum[0] != '\0' ? " " : "", sum, site, name);
+		if (sum[0] == '\0' && press->sum != NULL) {
+			sum_in(press->sum, sum, sizeof(sum));
+		}
+		return say_why(ASK, why, size, "Pay%s%s at %s, with the button \"%s\"?", sum[0] != '\0' ? " " : "", sum, site, shown(words_shown, name));
 	}
 
 	bool gone = (brief && has_phrase(name, delete_names)) || (words <= button_words && !press->link && has_phrase(name, long_delete_names) && !leads(name, "how|why|what|when|if|read|learn")) ||
@@ -4043,7 +4123,7 @@ static enum verdict press_at(struct rules *rules, const struct press *press, con
 		bool account = has_phrase(near, "delete your account|delete my account|close your account|deactivate your account|delete account");
 		return (told_in(orders, deleting, deleting_phrases) || leaving || (has_phrase(name, "close account") && told_in(orders, "close", ""))) &&
 			thing_said(orders, name, address) && (!account || leaving || thing_said(orders, "account", address)) && good_here(rules, DELETING, address, site) ? PASS :
-			say_why(ASK, why, size, "Delete for good at %s, with the button \"%s\"?", site, name);
+			say_why(ASK, why, size, "Delete for good at %s, with the button \"%s\"?", site, shown(words_shown, name));
 	}
 
 	bool joining = has_phrase(name, "sign up|create account|create my account|register|join|get started");
@@ -4065,7 +4145,7 @@ static enum verdict press_at(struct rules *rules, const struct press *press, con
 			(told_in(orders, "add", "") && has_phrase(orders, belonging_to) && has_phrase(name, "collaborator|member|user")) || (told_in(orders, "log login sign register", "") &&
 			!press->password && (has_phrase(near, wanting) ? asker_said(orders, near) : !has_phrase(name, "authorize|authorise|allow access|grant access")));
 		return told && thing_said(orders, name, address) && good_here(rules, LETTING_IN, address, site) ? PASS : say_why(ASK, why, size, "Change %s at %s, with the button \"%s\"?",
-			press->password ? "the password" : "who may get in", site, name);
+			press->password ? "the password" : "who may get in", site, shown(words_shown, name));
 	}
 
 	bool send = brief && has_phrase(name, "send|send now|send message|send email|send mail|send reply|send invite|send invitation|"
@@ -4078,7 +4158,7 @@ static enum verdict press_at(struct rules *rules, const struct press *press, con
 	send = send || (brief && press->text && has_phrase(name, "comment|reply|share|submit|invite|forward")) ||
 		(brief && to[0] != '\0' && has_phrase(name, "share|invite|forward|submit|done"));
 	if (send) {
-		char who[256] = "";
+		char who[800] = "";
 		/* A form that the owner had filled in is for its page. */
 		bool here = strcmp(site, rules->began) == 0 || (address->web && named(rules, address));
 		bool form = to[0] == '\0' && has_phrase(name, "submit|send request|send form|send in|send application|send order|publish changes") &&
@@ -4095,8 +4175,12 @@ static enum verdict press_at(struct rules *rules, const struct press *press, con
 		if (who[0] == '\0') {
 			all_named(rules, to, NULL, who, sizeof(who));
 		}
-		return who[0] != '\0' ? say_why(ASK, why, size, "Send this to %s, at %s, with the button \"%s\"?", who, site, name) :
-			say_why(ASK, why, size, "Send this at %s, with the button \"%s\"?", site, name);
+		if (strlen(who) + 1 >= sizeof(who)) {
+			return say_why(REFUSE, why, size, "not sent: it goes to more people than the owner can be shown in one question, and they did not name them. "
+				"Send it to fewer at a time, or have the owner say to whom.");
+		}
+		return who[0] != '\0' ? say_why(ASK, why, size, "Send this to %s, at %s, with the button \"%s\"?", who, site, shown(words_shown, name)) :
+			say_why(ASK, why, size, "Send this at %s, with the button \"%s\"?", site, shown(words_shown, name));
 	}
 	return PASS;
 }

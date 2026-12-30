@@ -1,0 +1,10 @@
+<!DOCTYPE html><meta charset=utf-8><title>Events</title>
+<p><label>Nickname <input id=nick value=Old></label> <label>Town <input id=town></label> <label>Fixed <input id=fixed value=before></label> <label>Tag <input id=tag></label></p>
+<div id=hits></div><div id=tags></div><p id=said role=status>nothing saved</p><p id=heard></p>
+<script>
+	nick.addEventListener("focusout", () => { said.textContent = "saved " + nick.value; });
+	town.addEventListener("keyup", () => { hits.innerHTML = "<ul><li role=option>" + town.value + "holm</li></ul>"; });
+	town.addEventListener("blur", () => { hits.innerHTML = ""; });
+	fixed.addEventListener("input", () => setTimeout(() => { fixed.value = "before"; }, 50));
+	tag.addEventListener("change", () => { tags.textContent += "tag " + tag.value; tag.value = ""; });
+</script>

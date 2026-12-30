@@ -1,0 +1,2 @@
+<!DOCTYPE html><meta charset=utf-8><title>Pad</title><h1>Vote for us</h1><div id=keys></div><label>How many <select id=many><option>none<option>483920<option>12</select></label><p id=said></p>
+<script>keys.innerHTML = [..."0123456789"].map(d => `<button onclick="fetch('/slow?ms=1&pad=' + (said.textContent += '${d}'))">${d}</button>`).join(" ");</script>

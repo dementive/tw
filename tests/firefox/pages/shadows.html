@@ -1,0 +1,6 @@
+<!DOCTYPE html><meta charset=utf-8><title>Shadows</title><h1>Shadows</h1><div id=host></div>
+<script>
+	const root = host.attachShadow({mode: "open"});
+	root.innerHTML = "<button>Load</button><p></p><div style='height: 4000px'></div><h2>The end of the shadow</h2>";
+	root.querySelector("button").onclick = () => { let n = 0; const more = setInterval(() => { const p = document.createElement("p"); p.textContent = ++n < 8 ? "part " + n : "all is there"; root.querySelector("button").after(p); if (n === 8) clearInterval(more); }, 60); };
+</script>

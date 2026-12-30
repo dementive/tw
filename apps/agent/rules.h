@@ -73,12 +73,13 @@ enum verdict rules_write(struct rules *rules, const char *where, bool password, 
 enum verdict rules_tap(struct rules *rules, const char *where, const char *name, const char *link, char *why, size_t size);
 /* A command, or text typed into a terminal. */
 enum verdict rules_command(struct rules *rules, const char *command, char *why, size_t size);
-/* A file handed to the page at `where`. */
-enum verdict rules_file(struct rules *rules, const char *where, const char *path, char *why, size_t size);
+/* A file handed to the page at `where`. `real`: which one it is behind all links, or NULL. */
+enum verdict rules_file(struct rules *rules, const char *where, const char *given, const char *real, char *why, size_t size);
 
 /* What a page says about a button, or about what the key Return would press.
  * Any of them may be NULL. */
 struct press {
+	const char *sum; /* where the sum stands, if not in `near`; or NULL */
 	const char *where;     /* the page's address */
 	const char *name;      /* what the button is called */
 	const char *near;      /* the words of the dialog or form it is in */

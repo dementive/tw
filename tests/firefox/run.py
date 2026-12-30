@@ -2,9 +2,9 @@
 """tw-agent and its add-on in the Firefox installed, against pages made up for it: not in
 the suite, which has no Firefox and no time for one.
 
-	tests/firefox/run.py [--build DIR] [--tw FILE] [--firefox DIR] [--keep] [TEST...]
+	tests/firefox/run.py [--build DIR] [--tw FILE] [--firefox DIR] [--scale N] [--keep] [TEST...]
 
-It starts a tw without a screen, Firefox with an empty profile in it, and plays the app. Nothing of
+All of it at scale 1, and what points at something at 1.25 and 1.5 too. It starts a tw without a screen, Firefox with an empty profile in it, and plays the app. Nothing of
 this machine is touched: a runtime directory, home and network of its own (127.0.0.1 and nothing
 else), drawing without the graphics card, and a copy of /usr/lib/firefox, as the add-on is
 installed among its files. The copy is kept in the build directory for the next time.
@@ -28,6 +28,12 @@ def dies_with_parent():
 
 
 build = option("--build", source + "/build")
+# How large everything is drawn: places are counted in other pixels by the page, by Firefox and by tw then.
+scales = [1, 1.25, 1.5]
+if "--scale" in sys.argv:
+	at = sys.argv.index("--scale")
+	scales = [float(sys.argv.pop(at + 1))]
+	sys.argv.pop(at)
 if "TW_TEST_INSIDE" not in os.environ:
 	# A network with nothing in it, and processes of its own: whatever is started here, by whomever, ends with the
 	# first of them, and that with this one, however it ends.
@@ -39,7 +45,7 @@ if "TW_TEST_INSIDE" not in os.environ:
 	inside = None
 	try:
 		inside = subprocess.Popen(["unshare", "--map-current-user", "--net", "--pid", "--fork", "--kill-child", "--mount-proc", "--keep-caps",
-			sys.executable, *sys.argv, "--build", build], env=dict(os.environ, TW_TEST_INSIDE=run_dir), preexec_fn=dies_with_parent)
+			sys.executable, *sys.argv, "--build", build, *(["--scale", str(scales[0])] if len(scales) == 1 else [])], env=dict(os.environ, TW_TEST_INSIDE=run_dir), preexec_fn=dies_with_parent)
 		sys.exit(inside.wait())
 	finally:
 		if inside:
@@ -97,6 +103,8 @@ class Pages(http.server.BaseHTTPRequestHandler):
 			kind, body = "application/pdf", b"%PDF-1.4\n" + b"".join(b"%d 0 obj%s endobj\n" % (i + 1, part) for i, part in enumerate(parts)) + b"trailer<</Root 1 0 R/Size 6>>\n"
 		elif re.fullmatch(r"/[a-z]+\.html", path) and os.path.exists(file):
 			body = open(file, "rb").read().replace(b"PORT", str(port).encode())
+			if path == "/bank.html":
+				extra = {"Set-Cookie": "JSESSIONID=0123456789abcdef0123456789; HttpOnly"}
 			if path == "/mail.html":
 				extra = {"Set-Cookie": "session=0123456789abcdef0123456789; HttpOnly"}
 		self.send_response(200)
@@ -277,10 +285,10 @@ def look(**more):
 	return answer
 
 
-def act(*steps, whole=True, **more):
+def act(*steps, whole=True, of=None, **more):
 	"""Does steps, all of which have to work."""
 	global view
-	answer = app.do("act", view=view, steps=list(steps), **more)
+	answer = app.do("act", view=of or view, steps=list(steps), **more)
 	view = answer["view"]
 	if whole:
 		assert answer["done"] == len(steps) and "stopped" not in answer, answer
@@ -322,9 +330,19 @@ def main():
 	app = App(fds[0])
 	failed = 0
 	tests = [(name[5:], test) for name, test in globals().items() if name.startswith("test_")]
-	for name, test in tests:
+	for scale, (name, test) in [(scale, test) for scale in scales for test in tests]:
 		if wanted and name not in wanted and name != "opens":
 			continue
+		# These take long and point at nothing, or end Firefox.
+		if len(scales) > 1 and ((scale > 1 and name in ("endless", "waits", "barred", "left", "keyed", "forgets")) or (name == "restarted" and scale != scales[-1])):
+			continue
+		if name == "opens" and scale != 1:
+			# The screen has as many pixels as before, so less of a page is seen.
+			print(f"--- at scale {scale}", flush=True)
+			open(run_dir + "/config/tw-monitors", "w").write(f"HEADLESS-1\ton\t1280x720@0\t{scale:.2f}\t0,0\n")
+			subprocess.run([build + "/tw-monitors", "--apply"], env=environment, check=True)
+			time.sleep(0.5)
+			open(run_dir + "/owner.log", "w")
 		began = time.monotonic()
 		app.yes = None
 		app.events.clear()

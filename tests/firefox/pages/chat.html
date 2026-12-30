@@ -1,0 +1,2 @@
+<!DOCTYPE html><meta charset=utf-8><title>Chat</title><h1>Knut Hansen</h1><div contenteditable role=textbox aria-label="Type a message" id=e style="border: 1px solid; min-height: 40px"></div><p id=said role=status></p>
+<script>e.onkeydown = event => { if (event.key === "Enter") { event.preventDefault(); said.textContent = "sent " + e.textContent; } };</script>

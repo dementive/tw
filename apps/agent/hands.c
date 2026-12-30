@@ -22,6 +22,7 @@
 
 enum {
 	hold_kept = 30000,  /* ms a window stays held after the last use */
+	marks_kept = 180000, /* and one with something marked in it: the marks go with it */
 	copied_most = 1024 * 1024,
 };
 
@@ -142,7 +143,10 @@ static void on_active(void *data, struct tw_windows_v1 *object, const char *moni
 static void on_identifier(void *data, struct tw_windows_v1 *object, uint32_t id, const char *identifier) {
 }
 
+static bool was_locked; /* and may be still: tw does not say when that ends */
+
 static void on_locked(void *data, struct tw_windows_v1 *object) {
+	was_locked = true;
 }
 
 static void on_colors(void *data, struct tw_windows_v1 *object, const char *monitor) {
@@ -394,7 +398,7 @@ int hold_expire(void) {
 		for (struct answer *answer = answers; answer != NULL; answer = answer->next) {
 			waited = waited || answer->object == id_of(held);
 		}
-		long long left = held->used + hold_kept - now;
+		long long left = held->used + (held->marked ? marks_kept : hold_kept) - now;
 		if (left <= 0 && !waited && held->sized) {
 			hold_drop(held, GONE);
 		} else {
@@ -604,6 +608,11 @@ enum status hand_still(uint32_t id) {
 	return end(&answer, input_limit);
 }
 
+bool hands_locked(uint32_t id) {
+	was_locked = was_locked && hand_still(id) == LOCKED;
+	return was_locked;
+}
+
 enum status hand_paste(uint32_t id, const char *text) {
 	size_t length = strlen(text);
 	int memory = memfd_create("paste", MFD_CLOEXEC);
@@ -665,9 +674,20 @@ enum status hand_mark(uint32_t id, unsigned number, double x, double y, double w
 	if (held == NULL) {
 		return GONE;
 	}
+	held->marked = true;
 	tw_agent_window_v1_mark(held->object, number, (int32_t)floor(x), (int32_t)floor(y), (int32_t)ceil(width), (int32_t)ceil(height));
 	main_again();
 	return DONE;
+}
+
+void hands_unmark(uint32_t id) {
+	for (struct held *held = all_held; held != NULL; held = held->next) {
+		for (unsigned i = 0; held->marked && i < marks_most && (id == 0 || held->id == id); i++) {
+			tw_agent_window_v1_mark(held->object, i, 0, 0, 0, 0);
+		}
+		held->marked = held->marked && id != 0 && held->id != id;
+	}
+	main_again();
 }
 
 /* --- The desktop --------------------------------------------------------------------------------- */

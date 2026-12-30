@@ -1,4 +1,4 @@
-<!DOCTYPE html><meta charset=utf-8><title>Desk</title><script>document.title += location.search; let times = 0</script>
+<!DOCTYPE html><meta charset=utf-8><title>Desk</title><script>document.title += location.search; let times = 0; addEventListener('message', () => { focus(); f.focus() }); addEventListener('input', () => { fetch('/slow?ms=1&typed=' + encodeURIComponent(f.value)) })</script>
 <p><label>A field <input id=f autofocus></label>
 <p><div id=e contenteditable aria-label="An editor" style="border: 1px solid; min-height: 40px"></div>
 <p><button onclick="n.textContent = 'COUNTED ' + ++times" style="width: 300px; height: 80px">Count</button><p id=n role=status></p>

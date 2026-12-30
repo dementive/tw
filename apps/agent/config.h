@@ -14,6 +14,8 @@ static const char *const firefox_programs[] = {
 static const char firefox_command[] = "firefox --new-window about:blank";
 /* The app_ids of its windows. */
 static const char *const firefox_apps[] = {"firefox", "org.mozilla.firefox"};
+/* That of the window the owner speaks to the agent in, as tw has it too (agent_program). */
+static const char *const own_apps[] = {"ai-desktop"};
 /* Windows in which what is typed is a command. */
 static const char *const terminal_apps[] = {
 	"foot", "footclient", "Alacritty", "kitty", "org.wezfurlong.wezterm", "com.mitchellh.ghostty",
@@ -42,8 +44,10 @@ enum {
 	still_limit = 5000, /* for a text to come in a page in which nothing changes */
 	grow_limit = 20000, /* for a text to come by scrolling down to it */
 	dial_limit = 20000, /* for a slider to be turned to a number */
+	list_limit = 3000, /* for the entries of a list that was opened */
 	answer_limit = 10000, /* for the add-on or tw to answer at all */
 	wake_limit = 4000, /* for the add-on to come once it was called */
+	missing_kept = 30000, /* and when it did not, it is not called again for so long */
 	picture_most = 1605632, /* pixels: 2048 squares of 28 */
 	picture_unit = 28,
 	file_most = 64 * 1024 * 1024, /* bytes of a file for a page */

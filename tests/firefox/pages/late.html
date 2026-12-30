@@ -1,0 +1,4 @@
+<!DOCTYPE html><meta charset=utf-8><title>Late list</title>
+<ul role=menu><li role=menuitem tabindex=0 onclick="said.textContent = 'a new message'">New message</li></ul>
+<div id=town role=combobox tabindex=0 aria-haspopup=listbox aria-expanded=false aria-label=Town style="border: 1px solid; width: 200px">Choose</div><div id=hits></div><p id=said role=status></p>
+<script>town.onclick = () => { town.setAttribute("aria-expanded", "true"); setTimeout(() => { hits.innerHTML = "<div role=listbox>" + ["Oslo", "New York", "Bergen"].map(t => `<div role=option onclick="said.textContent = 'chose ${t}'; town.textContent = '${t}'; town.setAttribute('aria-expanded', 'false'); hits.innerHTML = ''">${t}</div>`).join("") + "</div>"; }, 600); };</script>
