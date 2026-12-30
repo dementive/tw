@@ -438,6 +438,7 @@ agent_sources = files(
 	'apps/agent/hands.c',
 	'apps/agent/page.c',
 	'apps/agent/picture.c',
+	'apps/agent/point.c',
 	'apps/agent/work.c',
 	'apps/agent/show.c',
 	'apps/agent/helper.c',
@@ -470,7 +471,8 @@ firefox_dir = get_option('firefox_dir')
 firefox_hosts_dir = '/usr/lib/mozilla/native-messaging-hosts'
 agent_addon = custom_target(
 	'tw-agent-addon',
-	input: ['apps/agent/firefox/pack.py', 'apps/agent/firefox/manifest.json', 'apps/agent/firefox/back.js', 'apps/agent/firefox/page.js', 'apps/agent/firefox/show.js'],
+	input: ['apps/agent/firefox/pack.py', 'apps/agent/firefox/manifest.json', 'apps/agent/firefox/back.js', 'apps/agent/firefox/pointing.js',
+		'apps/agent/firefox/page.js', 'apps/agent/firefox/what.js', 'apps/agent/firefox/point.js', 'apps/agent/firefox/show.js'],
 	output: 'tw-agent@tw.xpi',
 	command: [find_program('python3'), '@INPUT0@', '@OUTPUT@'],
 	build_by_default: true,

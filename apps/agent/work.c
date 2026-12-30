@@ -262,6 +262,16 @@ static void all_read(const char *where, enum privacy privacy, const char *text) 
 	}
 }
 
+void work_shown(const char *address, const char *text, bool drawn) {
+	enum privacy privacy = rules_privacy(address, false, false, true);
+	all_read(address, privacy, text != NULL ? text : "");
+	for (size_t i = 0; drawn && i < talks_kept; i++) {
+		if (talks[i] != NULL) {
+			rules_unread(talks[i]->rules, privacy);
+		}
+	}
+}
+
 /* --- Views and pages -------------------------------------------------------------------------- */
 
 static struct view *view_new(uint32_t window, double tab) {
@@ -3051,6 +3061,32 @@ static void do_mark(struct request *request) {
 	}
 }
 
+/* A picture of what is around the place, and where in that the place is. No conversation knows what stands in it. */
+static void picked_picture(uint32_t window, int x, int y, struct text *line) {
+	struct held *held = hold(window);
+	char why[why_most] = "";
+	if (held == NULL) {
+		return;
+	}
+	enum { around = 400 };
+	double part[4] = {fmax(0, x * 1000.0 / held->width - around / 2.0), fmax(0, y * 1000.0 / held->height - around / 2.0), around, around};
+	struct view *view = view_new(window, -1);
+	unsigned number = view->number;
+	struct text shown = {0};
+	if (!window_picture(view, part, &shown, why)) {
+		line_string(line, "blind", why);
+	} else if ((view = view_find(number)) != NULL) {
+		text_add(line, shown.data, shown.length);
+		text_format(line, ",\"spot\":[%.0f,%.0f]", (x - view->x) * 1000 / view->width, (y - view->y) * 1000 / view->height);
+		for (size_t i = 0; i < talks_kept; i++) {
+			if (talks[i] != NULL) {
+				rules_unread(talks[i]->rules, PRIVATE);
+			}
+		}
+	}
+	text_clear(&shown);
+}
+
 static void do_pick(struct request *request) {
 	int x, y;
 	uint32_t window = hand_pick(&x, &y);
@@ -3066,7 +3102,7 @@ static void do_pick(struct request *request) {
 	}
 	line_begin(&line, request, true);
 	text_format(&line, ",\"window\":%u,\"at\":[%.0f,%.0f]", window, x * 1000.0 / held->width, y * 1000.0 / held->height);
-	double tab;
+	double tab = -1;
 	char why[why_most];
 	struct json page;
 	if (is_firefox(window) && tab_in_front(window, &tab, why) && ask(&page, why, "\"do\":\"look\",\"tab\":%.0f,\"show\":\"none\"", tab)) {
@@ -3089,7 +3125,40 @@ static void do_pick(struct request *request) {
 		}
 		free(address);
 	}
+	/* Of a private window there is none. */
+	if (strcmp(words_of(&request->json, "show"), "picture") == 0 && tab != tab_hidden) {
+		picked_picture(window, x, y, &line);
+	}
 	text_put(&line, "}");
+	answer(request, &line);
+}
+
+/* The owner points at something in a page, in the tab that is in front: the add-on shows them what is under the pointer, and says
+ * what they click (point.c). Their page comes to the front. */
+static void do_point(struct request *request) {
+	struct json place;
+	char why[why_most] = "";
+	if (json_true(json_get(&request->json, "end"), false)) {
+		point_stop();
+		accept(request);
+		return;
+	}
+	point_begun(true);
+	if (!ask(&place, why, "\"do\":\"point\"")) {
+		point_begun(false);
+		/* Firefox has the add-on from before an update until it is started again. */
+		refuse(request, strstr(why, "is not a function") != NULL ? "Firefox still runs the add-on from before the last update: start Firefox again" : why);
+		return;
+	}
+	uint32_t window = page_window(get(&place, "window", -1));
+	double tab = get(&place, "tab", -1);
+	json_free(&place);
+	if (window != 0) {
+		hand_arrange(window, "focus", 0);
+	}
+	struct text line = {0};
+	line_begin(&line, request, true);
+	text_format(&line, ",\"tab\":%.0f,\"window\":%u}", tab, window);
 	answer(request, &line);
 }
 
@@ -3153,7 +3222,7 @@ static const struct {
 	void (*work)(struct request *request);
 } verbs[] = {
 	{"windows", do_windows}, {"tabs", do_tabs}, {"open", do_open}, {"look", do_look}, {"act", do_act},
-	{"arrange", do_arrange}, {"mark", do_mark}, {"pick", do_pick}, {"copied", do_copied},
+	{"arrange", do_arrange}, {"mark", do_mark}, {"pick", do_pick}, {"point", do_point}, {"copied", do_copied},
 	{"may", do_may}, {"stop", do_stop}, {"forget", do_stop},
 	{"note", do_shown}, {"watch", do_shown}, {"unwatch", do_shown},
 };
@@ -3375,10 +3444,12 @@ void work_stopped(void) {
 	for (struct wait_yes *question = questions; question != NULL; question = question->next) {
 		question->done = true;
 	}
+	point_stop();
 	app_event("{\"event\":\"stopped\"}");
 }
 
 void work_close(void) {
+	point_close();
 	work_page_gone();
 	for (size_t i = 0; i < talks_kept; i++) {
 		if (talks[i] != NULL) {

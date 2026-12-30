@@ -26,6 +26,9 @@ that by its two arguments, the manifest and the add-on's name: a manifest can gi
 socket in `$XDG_RUNTIME_DIR/tw-agent`. tw-agent takes a connection there only from a program whose file is its own
 (`/proc/PID/exe`, by SO_PEERPIDFD) and whose parent is Firefox.
 
+The add-on has a second key, for the owner: Ctrl+Shift+L points at something in the page (below). A page that has that key itself gets it first, and
+keeps it if it wants it. Firefox lets the owner change it under Add-ons, Manage Extension Shortcuts.
+
 tw-agent writes nothing to a disk, a log or its arguments of what it reads: what was on the screen stays in its memory.
 
 ## tw-agent and the app
@@ -39,7 +42,7 @@ what others do there go first, and a tab may be looked at meanwhile.
 words, what was read and what was sent once for each, for up to 8 of them; then the one used longest ago is dropped and wiped. A line
 without `talk` is about the talk "". Only a `job` with `new`: true begins one. It goes with `job`, `read`, `may`, `open`, `look`, `act`, `copied`, `stop` and `forget`. If tw-agent
 does not know the talk, as it was started again or has dropped it, nothing is done and nothing begun, also not by a `job` without `new`: `{"ok": false, "lost": true, "why": "..."}`. The app then tells
-the talk from its beginning, `job` lines and `read` lines, and asks once more. `windows`, `tabs` and `pick` are about no talk: what they
+the talk from its beginning, `job` lines and `read` lines, and asks once more. `windows`, `tabs`, `pick` and `point` are about no talk: what they
 show counts as read in each.
 
 | `do` | With | Answer |
@@ -52,7 +55,8 @@ show counts as read in each.
 | `act` | `view`; `steps`; `show` | `view` (a new one), `done`, `of`, `stopped`, `changed`, `rest`, `took`, `opened`, `downloads`, `note`, and what a look has |
 | `arrange` | `window`; `what`: `focus`, `workspace`, `width`, `fullscreen`, `close` or `order`; `value` as in the protocol, without which only `focus`, `close` and `fullscreen` go | refused if there is no such window, while the screen is locked and after the stop key |
 | `mark` | `window` or `view`, `at`: the number of a line or a box [x, y, width, height] in 0 to 1000 of a picture; `clear`: true takes all away, in that window or without one in every window. They go by themselves three minutes after the last | refused for a tab that is not in front |
-| `pick` | one after the other | `window`, `at` [x, y] in 0 to 1000 of it, and `tab`, `view`, `line` if it is in Firefox |
+| `pick` | one after the other | `window`, `at` [x, y] in 0 to 1000 of it, and `tab`, `view`, `line` if it is in Firefox. With `show`: `picture` also a `picture` of what is around it and `spot`, the place in that in 0 to 1000, or `blind`: why there is none |
+| `point` | `end`: true ends it | the owner points at something in the page that is in front in Firefox: `window`, `tab`. What they click comes as `pointed`, see below. Its window comes to the front |
 | `copied` | | `text`: what the agent last copied |
 | `may` | `address` | whether it may be fetched by the app itself: `ok`, or `why` not. Nothing is opened. It may first ask the owner, as below |
 | `read` | `where`: `file:/path`, `command`, an address or `window:APP`; `text`; `privacy`: `open` or `private` | the rules know of a text the model has from elsewhere |
@@ -68,10 +72,24 @@ show counts as read in each.
 |---|---|
 | `summoned` | `window` (0: none), at once. If that is one of Firefox a second `summoned` for the same window follows as soon as the add-on has answered, with `tab` and, if something is selected there, `selected`. Without the add-on none does. The rules know nothing of the text until the app tells it with `read`, behind the first `job` |
 | `stopped` | the owner pressed stop |
+| `pointed` | `tab`, `window`, `title`, `address`; `thing`: what was clicked, below; `count`: 1 for the first since it began; `more`: true if they go on; `frame`: the address of the frame it is in; `picture`, or `blind`: why there is none |
+| `point` | `is`: `asked`, with `tab`, `window`, `title`, `address`: the owner pressed the key for it in that page, and the app sends `point` if it will. `is`: `over`, with `how`: `done`, `escape`, `key`, `asked` (by `end`), `closed` (the page takes no add-on), `gone` (Firefox went away) |
 | `ask` | `talk`; `ask`: a number, `what`: a sentence. The one question there is: see below |
 | `window` | `window`, `is`: `opened`, `closed` |
 | `noted` | `step`: what the owner has just done; or `over`: `asked`, `time`, `locked`, `stopped` (the stop key) or `closed` (the app's own window), after which no step comes |
 | `watched` | `watch`, `is`: `so`, or `over` with `why`: it can no longer come. Either is the last of it |
+
+**Pointing at something in a page.** While it goes on, what is under the pointer is framed and named in the page. A click takes it and ends it, one with Shift
+takes it and goes on; ↑ and ↓ (or the wheel with Alt) go to what it is in and back, ← and → to its neighbours, Enter takes what is framed, Escape ends it. The
+wheel scrolls as always. It goes on in the tab the owner turns to and in a page loaded again. Nothing is asked in the page: what is
+typed there it could read. The page gets none of these clicks and keys, but for what it listens to at its window from before: that
+Firefox tells first. Clicks of the agent's own are the page's as ever.
+`thing` has `tag`, `id`, `classes`, `role`, `name`, `text`; `selector`, which finds this one alone (`>>>` goes into a shadow); `chain`, what it is in, from
+outside; `box` in `view`, in the page's pixels; `styles`, those that make its look, and `around`, how its parent lays it out; `rules`, the selectors that are about it, each with the
+file it is `from` if the page says so; `html`, shortened, without what a password or a hidden field holds; `components`, the names of those it is in, from inside, and `sources`,
+where it was written: `file`, `line`, `column`, `up` (how far above it: with React the second is where the component it is in is used), and `by`: `attribute`, `react`, `stack` (a place in the file as the server sent it), `preact`, `vue`, `svelte`;
+`clues`, words by which it can be found in a file. All of it is the page's own word, and may be wrong or a lie. The picture has a line around the thing.
+It counts as read in each talk before the app is told, also what else the picture shows.
 
 **The app's own window** (`own_apps` in `config.h`) is none of the agent's: what stands there is the owner's word, on which every rule below is
 built. `look`, `act`, `mark`, `pick` and `copied` are refused there, and of `arrange` all but `focus`. tw does not let it be held either.

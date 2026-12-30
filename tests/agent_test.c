@@ -383,6 +383,9 @@ static void addon_answers(const struct json *asked) {
 		text_put(&line, ",\"selected\":\"Kestrel eggs were counted twice near the lighthouse\"");
 	} else if (strcmp(verb, "what") == 0 || strcmp(verb, "focus") == 0) {
 		text_format(&line, ",\"address\":\"%s\",\"page\":%s,\"password\":false", page_address, page_focused ? "true" : "false");
+	} else if (strcmp(verb, "point") == 0) {
+		text_put(&did, json_true(json_get(asked, "end"), false) ? "pointed no more;" : "point;");
+		text_put(&line, ",\"tab\":3,\"window\":1");
 	} else if (strcmp(verb, "close") == 0) {
 		text_put(&did, "close;");
 	} else if (strcmp(verb, "set") == 0) {
@@ -404,6 +407,12 @@ static void addon_answers(const struct json *asked) {
 	uint32_t length = (uint32_t)line.length;
 	assert(write(to_helper, &length, 4) == 4 && write(to_helper, line.data, line.length) == (ssize_t)line.length);
 	text_clear(&line);
+}
+
+/* The add-on says something that nobody asked it for. */
+static void addon_says(const char *line) {
+	uint32_t length = (uint32_t)strlen(line);
+	assert(write(to_helper, &length, 4) == 4 && write(to_helper, line, length) == (ssize_t)length);
 }
 
 static long long now(void) {
@@ -857,6 +866,19 @@ static void test_firefox(void) {
 	say("{\"id\":831,\"do\":\"arrange\",\"window\":12,\"what\":\"close\"}");
 	expect(hears(3000, "\"id\":830", "\"done\":1") && !DID("arrange") && hears(2000, "\"id\":831", "\"ok\":true") && did_later("arrange 12 4"),
 		"a window is closed when what goes on in its tab has ended");
+	/* What the owner points at in a page is told unasked, and was read by every conversation then. */
+	static const char known[] = "\"do\":\"may\",\"address\":\"https://numbers.example.com/?q=9041-7765-2288\"";
+	expect(ask(known), "a number nobody has read");
+	expect(ask("\"do\":\"point\"") && DID("point;") && SAYS("\"tab\":3,\"window\":12") && did_later("arrange 12 "), "pointing in the page in front");
+	addon_says("{\"event\":\"pointed\",\"tab\":3,\"window\":1,\"title\":\"Mail\",\"address\":\"https://mail.example.org/\",\"more\":true,\"count\":1,"
+		"\"thing\":{\"tag\":\"b\",\"html\":\"<b>9041-7765-2288</b>\"},\"seen\":\"\",\"drawn\":false,\"picture\":{\"width\":1,\"height\":1,\"png\":\"no picture\"}}");
+	addon_says("{\"event\":\"else\",\"thing\":1}");
+	addon_says("{\"event\":\"point\",\"is\":\"over\",\"how\":\"escape\"}");
+	expect(hears(3000, "\"event\":\"pointed\"", "\"window\":12") && SAYS("\"thing\":{\"tag\":\"b\"") && SAYS("\"more\":true") && !SAYS("\"seen\"") &&
+		!SAYS("no picture"), "what was clicked");
+	expect(play(2000) && SAYS("{\"event\":\"point\",\"is\":\"over\",\"how\":\"escape\"}"), "and that it is over, and nothing between");
+	expect(!ask(known), "it was read");
+	expect(ask("\"do\":\"point\",\"end\":true") && did_later("pointed no more;"), "the app ends it");
 	page_button = "Pay now";
 	expect(ask("\"do\":\"look\",\"tab\":3"), "the page once more");
 	view = json_number(json_get(&answer, "view"), 0);
@@ -886,11 +908,12 @@ static void test_firefox(void) {
 	/* Firefox goes: it is said, and found again the next time. */
 	expect(ask("\"do\":\"look\",\"tab\":3"), "a last look");
 	view = json_number(json_get(&answer, "view"), 0);
+	expect(ask("\"do\":\"point\""), "pointing once more");
 	kill(helper, SIGKILL);
 	waitpid(helper, NULL, 0);
 	close(to_helper);
 	helper = 0;
-	expect(play(300) || true, "");
+	expect(hears(1000, "\"event\":\"point\"", "\"how\":\"gone\""), "the pointing is over with Firefox");
 	snprintf(line, sizeof(line), "\"do\":\"act\",\"view\":%.0f,\"steps\":[[\"click\",2]]", view);
 	expect(!ask(line) && SAYS("look again") && !DID("click"), "what was seen in the last Firefox is not in this one");
 	/* The add-on is switched off: that is waited for once. */
