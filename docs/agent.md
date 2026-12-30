@@ -60,6 +60,9 @@ show counts as read in each.
 | `forget` | | `stop`, and the talk's rules are wiped |
 | `resume` | | after the owner pressed the stop key; `stop` needs none |
 | `yes` | `ask`: the number of an `ask` event, `is` | what waited is done or refused |
+| `note` | `for`: seconds, 600 at most; 0 ends it. See *The owner shows something* | it has begun; `pages`: why nothing of pages is noted, if that is so. Refused while the screen is locked and without the app's own window |
+| `watch` | `for`: `text`, `gone`, `rest`, `end` or `change`; `window` or `tab`; more under *Waiting for something* | `watch`: its number, and `every`: how many seconds lie between two looks (0: tw says when); or `already`: true, and nothing is waited for |
+| `unwatch` | `watch` | |
 
 | `event` | |
 |---|---|
@@ -67,6 +70,8 @@ show counts as read in each.
 | `stopped` | the owner pressed stop |
 | `ask` | `talk`; `ask`: a number, `what`: a sentence. The one question there is: see below |
 | `window` | `window`, `is`: `opened`, `closed` |
+| `noted` | `step`: what the owner has just done; or `over`: `asked`, `time`, `locked`, `stopped` (the stop key) or `closed` (the app's own window), after which no step comes |
+| `watched` | `watch`, `is`: `so`, or `over` with `why`: it can no longer come. Either is the last of it |
 
 **The app's own window** (`own_apps` in `config.h`) is none of the agent's: what stands there is the owner's word, on which every rule below is
 built. `look`, `act`, `mark`, `pick` and `copied` are refused there, and of `arrange` all but `focus`. tw does not let it be held either.
@@ -128,6 +133,48 @@ says so, and whether more may come by scrolling.
 `part` is what it really shows, a little more than was asked for so that the shape is right. Every picture of a view, whole or
 a part, has the same shape: its model misplaces what it sees when a second picture has another shape than the first. At most 1,605,632 pixels, sides
 in multiples of 28.
+
+## The owner shows something
+
+After `note` the app is told what the owner does, until it is over. A step is an object: `do` is `click`, `double`, `menu` (the right button), `fill`,
+`pick`, `tick`, `untick`, `file`, `key`, `copy`, `drop`, `go`, `back`, `text` or `middle`.
+
+- **In a page** (`firefox/show.js`): `kind` and `name` as in a list, and where more are called the same `nth`, `of` and `near`, the words of its row;
+  `value`: what was filled in, picked, copied, or the names of the files; `tab`, `title` and `address`. `go` and `back` are what the owner writes where
+  addresses are written, a bookmark, and the way back: a page that came of a click is not told.
+- **In another window**: `app`, `window`, and of a click `at`, in 0 to 1000 of it. A key is one that does something (`ctrl+s`, `Return`, `Escape`, `F5`).
+  Letters are only `text`: something was written, once, and not what.
+
+`secret`: true stands where a value would: the owner fills that in. It is so for a field that is or was one for a password, that says or is called one for a
+card or a code, for a box of one letter, and for what looks like the number of a card or a key wherever it stands. Addresses come without names, keys
+and tokens.
+
+**Nothing is noted at any other time**, and it does not take tw-agent's word for that:
+
+1. tw tells what the owner does only while it draws a red frame around every screen, which it takes away with the last word. It keeps the time itself,
+   and ends it when the screen is locked, at the stop key, when the app's window is closed and when tw-agent goes. Of the app's own window, of launchers
+   and of the lock screen it tells nothing, and of letters only that there were some.
+2. The add-on puts `show.js` into pages when tw has begun, and holds a line to each. A page listens as long as its line is held; all are cut at the end, with
+   tw-agent, and when the time is up by the add-on's own clock. A private window has none. What is done in a tab that the agent has just worked in is left out.
+3. tw-agent drops what comes before tw has begun and after it has ended. What tw tells of a window of Firefox's it never passes on, since that may be a private
+   one: of Firefox there is only what the add-on tells.
+
+What is noted goes to the app and is no word of the owner's to the rules, nor anything that was read. The app says which, with `job` or `read`, before the model has it.
+
+## Waiting for something
+
+`watch` waits for one thing, up to 16 at once, without the model and without anything that was read being told: only that it is so.
+
+| `for` | | How |
+|---|---|---|
+| `text`, `gone` | `text` comes, or goes, in a page: `tab`, or `window` for the tab in front of it | the add-on looks, without bringing the tab to the front |
+| `rest` | the `window` has stood still for `quiet` seconds (10) | tw says so; a caret and a spinner do not count |
+| `end` | the `window` or `tab` is closed; in a terminal the program that runs in it now has ended and the prompt is back | tw says so; in a terminal the kernel does (`/proc/PID/stat`), which works where a window has a process of its own |
+| `change` | a place is another than before: in a page `tab` and `n`, a number of a list or of `pick`; in a window `at`, [x, y] in 0 to 1000 of it | the add-on, which finds the place again when the page was loaded anew; a small picture of it |
+
+It is looked at every five seconds, a page of another computer every thirty, less often with `every`. With `anew`: true the page is loaded again before each
+look, once a minute at most, and not while the owner has it in front of them or has written something in it. That a text is gone and that a place has changed
+counts when it is so twice. It goes on after the stop key, as it does nothing. It ends with tw-agent. A window that is waited for is held for as long, with no outline.
 
 ## Where text may go
 

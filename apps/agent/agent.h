@@ -95,6 +95,10 @@ struct held {
 	uint32_t opened[8];       /* windows that came of what the agent did; the latest */
 	unsigned opened_count;    /* how many there ever were */
 	bool marked;              /* something is shown to the owner there */
+	int pid;                  /* whose window it is, or 0 */
+	bool waited;              /* somebody waits for something there: it is kept, */
+	bool quietly;             /* and nobody works in it, so it has no outline */
+	int quiet;                /* ms it is to stand still, or 0 */
 	long long used;
 };
 
@@ -124,6 +128,11 @@ enum { marks_most = 16 }; /* in a window at once */
 void hands_unmark(uint32_t id);
 /* Whether the screen is locked; `id`: a window to ask tw with. */
 bool hands_locked(uint32_t id);
+/* Has tw say when the window has stood still for so many ms (0: never), and keeps it until it is waited for no more. */
+bool hand_wait(uint32_t id, int quiet);
+void hand_wait_end(uint32_t id);
+/* Has tw tell what the owner does, for so many seconds; 0 ends it. False if tw is too old for it, or does not. */
+bool hands_note(unsigned seconds);
 /* False if there is no such thing to do. */
 bool hand_arrange(uint32_t id, const char *what, int value);
 /* Has the owner point at something: the window, or 0. */
@@ -184,6 +193,30 @@ void work_line(const char *text, size_t length);
 /* The agent's key was pressed, with this window in front. */
 void work_summoned(uint32_t window);
 void work_stopped(void);
+
+/* --- show.c: what the owner shows, and what they wait for ------------------------------------------- */
+
+/* Each puts the members of its answer into `line`; false with `why`. */
+bool show_note(const struct json *json, struct text *line, char *why);
+bool show_watch(const struct json *json, struct text *line, char *why);
+bool show_unwatch(const struct json *json, struct text *line, char *why);
+/* What tw tells: what the owner did in a window, the end of that, and of a window that is waited for. */
+void show_did(unsigned what, uint32_t window, int x, int y, uint32_t detail, uint32_t modifiers);
+void show_over(unsigned why);
+void show_rested(uint32_t window);
+void show_closed(uint32_t window);
+/* What the add-on tells unasked, a step in a page. It is taken over. */
+void show_page(struct json *step);
+void show_page_gone(void);
+/* Looks at what is due, each in a thread of its own; ms until the next, or -1. */
+int show_turn(void);
+void show_close(void);
+/* The tab in front of a window of Firefox's: false with `why`, as for a private one. (work.c) */
+bool work_front_tab(uint32_t window, double *tab, char *why);
+bool work_is_own(uint32_t window);
+bool work_is_firefox(uint32_t window);
+/* Which app a window is of; false if it is gone. */
+bool work_app(uint32_t window, char *app, size_t size, bool *terminal);
 
 /* --- helper.c: between Firefox and tw-agent ----------------------------------------------------- */
 

@@ -124,6 +124,9 @@ static struct tw_agent_request *request_new(struct wl_resource *resource, enum t
 	request->serial = serial;
 	request->fd = -1;
 	wl_list_insert(&held->requests, &request->link);
+	if (kind != TW_AGENT_CAPTURE) {
+		agent_works(held);
+	}
 	return request;
 }
 
@@ -243,7 +246,12 @@ static void window_capture(struct wl_client *client, struct wl_resource *resourc
 
 static void window_mark(struct wl_client *client, struct wl_resource *resource, uint32_t number,
 		int32_t x, int32_t y, int32_t width, int32_t height) {
+	agent_works(wl_resource_get_user_data(resource));
 	agent_mark(wl_resource_get_user_data(resource), number, &(struct wlr_box){x, y, width, height});
+}
+
+static void window_wait(struct wl_client *client, struct wl_resource *resource, uint32_t quiet) {
+	agent_wait(wl_resource_get_user_data(resource), quiet);
 }
 
 static void resource_destroy(struct wl_client *client, struct wl_resource *resource) {
@@ -261,6 +269,7 @@ static const struct tw_agent_window_v1_interface window_impl = {
 	.settle = window_settle,
 	.capture = window_capture,
 	.mark = window_mark,
+	.wait = window_wait,
 };
 
 /* --- Windows it works in ----------------------------------------------------- */
@@ -311,6 +320,9 @@ static void held_gone(struct wl_resource *resource) {
 }
 
 void agent_window_gone(struct tw_window *window) {
+	if (window->server->agent != NULL && agent_window_own(window)) {
+		agent_note_end(window->server->agent, TW_AGENT_V1_NOTE_END_CLOSED);
+	}
 	struct tw_agent_held *held = window->held;
 	if (held != NULL) {
 		held_end(held);
@@ -321,9 +333,19 @@ void agent_window_gone(struct tw_window *window) {
 
 /* The window the user speaks to the agent in. What is written there is their
  * word, so the agent has no hands in it. */
-static bool is_own(const struct tw_window *window) {
+bool agent_window_own(const struct tw_window *window) {
 	const char *app_id = window->xdg_toplevel->app_id;
 	return app_id != NULL && strcmp(app_id, agent_program.app_id) == 0;
+}
+
+static int program_of(const struct tw_agent_held *held) {
+	pid_t pid = 0;
+	uid_t user;
+	gid_t group;
+	if (!held->x11) {
+		wl_client_get_credentials(held->client, &pid, &user, &group);
+	}
+	return pid;
 }
 
 static void agent_hold(struct wl_client *client, struct wl_resource *resource, uint32_t id,
@@ -354,7 +376,7 @@ static void agent_hold(struct wl_client *client, struct wl_resource *resource, u
 	wl_list_init(&held->watches);
 	wl_list_insert(&agent->held, &held->link);
 	wl_resource_set_implementation(held->resource, &window_impl, held, held_gone);
-	if (window == NULL || is_own(window)) {
+	if (window == NULL || agent_window_own(window)) {
 		tw_agent_window_v1_send_closed(held->resource);
 		return;
 	}
@@ -367,6 +389,9 @@ static void agent_hold(struct wl_client *client, struct wl_resource *resource, u
 		held->program_acted_ms = agent->user_acted_ms;
 		held->typed_ms = agent->user_typed == window->xdg_toplevel->base->surface ?
 			agent->user_typed_ms : 0;
+	}
+	if (wl_resource_get_version(held->resource) >= TW_AGENT_WINDOW_V1_PROGRAM_SINCE_VERSION) {
+		tw_agent_window_v1_send_program(held->resource, program_of(held));
 	}
 	if (!agent_look_begin(held)) {
 		wl_client_post_no_memory(client);
@@ -730,6 +755,7 @@ bool agent_user_key(struct tw_server *server, struct wlr_keyboard *keyboard, uin
 	if (key_acts(keyboard, sym) && calls_from(focus)) {
 		agent_user_called(server);
 	}
+	agent_note_key(agent, keyboard, sym, focus);
 	struct wl_client *client = wl_resource_get_client(focus->resource);
 	bool taken = false;
 	user_did(agent, client, true, key_acts(keyboard, sym));
@@ -754,7 +780,7 @@ bool agent_user_key(struct tw_server *server, struct wlr_keyboard *keyboard, uin
 	return taken;
 }
 
-void agent_user_button(struct tw_server *server, bool pressed) {
+void agent_user_button(struct tw_server *server, uint32_t button, bool pressed) {
 	struct tw_agent *agent = server->agent;
 	struct wlr_surface *under = server->seat->pointer_state.focused_surface;
 	if (agent == NULL || under == NULL) {
@@ -768,6 +794,7 @@ void agent_user_button(struct tw_server *server, bool pressed) {
 	if (!pressed) {
 		return;
 	}
+	agent_note_button(agent, under, button);
 	if (agent_menu_of(agent, under) == NULL && agent_menus_open(agent, client)) {
 		agent_menus_close(agent, client);
 		agent_pointer_again(agent);
@@ -853,7 +880,7 @@ static void agent_arrange(struct wl_client *client, struct wl_resource *resource
 		return;
 	}
 	/* What the user summoned comes also after they stopped the agent. */
-	bool own = is_own(window);
+	bool own = agent_window_own(window);
 	if (what == TW_AGENT_V1_ARRANGE_FOCUS ? agent->stopped && !own : agent->stopped || own) {
 		return;
 	}
@@ -892,6 +919,10 @@ static void agent_resume(struct wl_client *client, struct wl_resource *resource)
 	agent->stopped = false;
 }
 
+static void agent_note_asked(struct wl_client *client, struct wl_resource *resource, uint32_t seconds) {
+	agent_note(wl_resource_get_user_data(resource), seconds);
+}
+
 static const struct tw_agent_v1_interface agent_impl = {
 	.destroy = resource_destroy,
 	.hold = agent_hold,
@@ -899,6 +930,7 @@ static const struct tw_agent_v1_interface agent_impl = {
 	.arrange = agent_arrange,
 	.pick = agent_pick,
 	.resume = agent_resume,
+	.note = agent_note_asked,
 };
 
 /* --- The connection ------------------------------------------------------------------------------ */
@@ -912,6 +944,7 @@ static void agent_unbound(struct wl_resource *resource) {
 	struct tw_agent *agent = wl_resource_get_user_data(resource);
 	agent->resource = NULL;
 	pick_end(agent, 0, 0, 0);
+	agent_note_end(agent, TW_AGENT_V1_NOTE_END_ASKED);
 }
 
 static void agent_bind(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
@@ -982,7 +1015,8 @@ static bool agent_connect(struct tw_server *server, int fd) {
 	wl_list_init(&agent->held);
 	wl_list_init(&agent->starts);
 	wl_list_init(&agent->menus);
-	agent->global = wl_global_create(server->display, &tw_agent_v1_interface, 1, agent, agent_bind);
+	agent->global = wl_global_create(server->display, &tw_agent_v1_interface,
+		tw_agent_v1_interface.version, agent, agent_bind);
 	agent->client = agent->global != NULL ? wl_client_create(server->display, fd) : NULL;
 	if (agent->client == NULL) {
 		if (agent->global != NULL) {
@@ -1074,7 +1108,11 @@ static void run_all(struct tw_agent *agent) {
 
 void action_agent_stop(struct tw_server *server, const union tw_arg *arg) {
 	struct tw_agent *agent = server->agent;
-	if (agent == NULL || agent->stopped) {
+	if (agent == NULL) {
+		return;
+	}
+	agent_note_end(agent, TW_AGENT_V1_NOTE_END_STOPPED);
+	if (agent->stopped) {
 		return;
 	}
 	agent->stopped = true;
@@ -1097,6 +1135,7 @@ void action_agent_stop(struct tw_server *server, const union tw_arg *arg) {
 void agent_locked(struct tw_server *server) {
 	struct tw_agent *agent = server->agent;
 	if (agent != NULL) {
+		agent_note_end(agent, TW_AGENT_V1_NOTE_END_LOCKED);
 		agent_menus_close(agent, NULL);
 		agent_let_go(agent);
 		pick_end(agent, 0, 0, 0);

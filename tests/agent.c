@@ -19,6 +19,7 @@
  *   start <workspace> <command>
  *   arrange <id> <what> <value>
  *   pick | resume | focus <id> | show <monitor> <workspace> | quit
+ *   note <seconds> | wait <id> <quiet>
  *   sync    says "synced" once tw has read all before it
  *
  * What it says: "done click ok" for the click asked for, "settled quiet
@@ -133,6 +134,13 @@ static void event_settled(void *data, struct tw_agent_window_v1 *window, uint32_
 	printf("settled %s %u\n", rests[rest], took);
 }
 
+static void event_program(void *data, struct tw_agent_window_v1 *window, int32_t pid) {
+	printf("program %u %d\n", ((struct held *)data)->id, pid);
+}
+static void event_rested(void *data, struct tw_agent_window_v1 *window) {
+	printf("rested %u\n", ((struct held *)data)->id);
+}
+
 static const struct tw_agent_window_v1_listener window_listener = {
 	.size = event_size,
 	.closed = event_closed,
@@ -141,6 +149,8 @@ static const struct tw_agent_window_v1_listener window_listener = {
 	.copied = event_copied,
 	.done = event_done,
 	.settled = event_settled,
+	.program = event_program,
+	.rested = event_rested,
 };
 
 static void event_started(void *data, struct tw_agent_v1 *proxy, uint32_t which, uint32_t id) {
@@ -155,17 +165,34 @@ static void event_summoned(void *data, struct tw_agent_v1 *proxy, uint32_t id) {
 static void event_stopped(void *data, struct tw_agent_v1 *proxy) {
 	printf("stopped\n");
 }
+static void event_noted(void *data, struct tw_agent_v1 *proxy, uint32_t what, uint32_t id, int32_t x, int32_t y,
+		uint32_t detail, uint32_t modifiers) {
+	static const char *const whats[] = {"click", "key", "text"};
+	char name[64] = "";
+	if (what == TW_AGENT_V1_NOTED_KEY) {
+		xkb_keysym_get_name(detail, name, sizeof(name));
+	} else {
+		snprintf(name, sizeof(name), "%u", detail);
+	}
+	printf("noted %s %u %d,%d %s %u\n", whats[what], id, x, y, name, modifiers);
+}
+static void event_note_over(void *data, struct tw_agent_v1 *proxy, uint32_t why) {
+	static const char *const whys[] = {"asked", "time", "locked", "stopped", "closed"};
+	printf("note over %s\n", whys[why]);
+}
 static const struct tw_agent_v1_listener agent_listener = {
 	.started = event_started,
 	.picked = event_picked,
 	.summoned = event_summoned,
 	.stopped = event_stopped,
+	.noted = event_noted,
+	.note_over = event_note_over,
 };
 
 static void registry_global(void *data, struct wl_registry *registry, uint32_t name,
 		const char *interface, uint32_t version) {
 	if (strcmp(interface, tw_agent_v1_interface.name) == 0) {
-		agent = wl_registry_bind(registry, name, &tw_agent_v1_interface, 1);
+		agent = wl_registry_bind(registry, name, &tw_agent_v1_interface, 2);
 		tw_agent_v1_add_listener(agent, &agent_listener, NULL);
 	} else if (strcmp(interface, tw_windows_v1_interface.name) == 0) {
 		windows = wl_registry_bind(registry, name, &tw_windows_v1_interface, 1);
@@ -271,6 +298,9 @@ static bool obey(char *line) {
 	} else if (strcmp(what, "focus") == 0) {
 		tw_windows_v1_focus(windows, id);
 		return true;
+	} else if (strcmp(what, "note") == 0) {
+		tw_agent_v1_note(agent, id);
+		return true;
 	} else if (strcmp(what, "arrange") == 0) {
 		sscanf(rest, "%d %d", &n[0], &n[1]);
 		tw_agent_v1_arrange(agent, id, (uint32_t)n[0], n[1]);
@@ -283,6 +313,9 @@ static bool obey(char *line) {
 	if (strcmp(what, "release") == 0) {
 		tw_agent_window_v1_destroy(window);
 		of->window = NULL;
+		return true;
+	} else if (strcmp(what, "wait") == 0) {
+		tw_agent_window_v1_wait(window, (uint32_t)strtoul(rest, NULL, 10));
 		return true;
 	} else if (strcmp(what, "mark") == 0) {
 		sscanf(rest, "%d %d %d %d %d", &n[0], &n[1], &n[2], &n[3], &n[4]);

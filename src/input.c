@@ -1467,7 +1467,7 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
 	if (button_take(server, event)) {
 		return;
 	}
-	agent_user_button(server, event->state == WL_POINTER_BUTTON_STATE_PRESSED);
+	agent_user_button(server, event->button, event->state == WL_POINTER_BUTTON_STATE_PRESSED);
 	if (server->overview_open && !server->locked) {
 		struct wlr_seat *seat = server->seat;
 		double sx = 0, sy = 0;

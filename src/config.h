@@ -178,6 +178,9 @@ static const struct tw_raise agent_program = {.app_id = "ai-desktop", .command =
 static const float agent_outline_color[4] = {1.0f, 0.6f, 0.2f, 1.0f};
 static const float agent_mark_color[4] = {1.0f, 0.35f, 0.55f, 1.0f};
 static const int agent_outline_width = 2;
+/* Around every screen while what the user does is noted (agent_note.c). */
+static const float agent_note_color[4] = {1.0f, 0.3f, 0.3f, 1.0f};
+static const int agent_note_width = 3;
 /* How far a press must move to carry a window instead of clicking it. */
 static const int overview_drag_threshold = 8;
 

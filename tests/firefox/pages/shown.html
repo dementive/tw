@@ -1,0 +1,16 @@
+<!DOCTYPE html><meta charset=utf-8><title>Expenses</title>
+<style>#big { position: fixed; left: 40%; right: 0; top: 0; bottom: 0; font-size: 40px } #hand { cursor: pointer }</style>
+<form id=f onsubmit="event.preventDefault(); said.textContent = 'Sent ' + ++sent">
+<p><label>What for <input name=what autofocus></label>
+<p><label>Password <input type=password name=pass></label>
+<p><label>Card number <input name=card></label>
+<p><label>Remarks <input name=remarks></label>
+<p><label>Kind <select name=kind><option>Travel<option>Food<option>Books</select></label>
+<p><label><input type=checkbox name=paid> Paid by me</label>
+</form>
+<table><tr><td>Train <td><button onclick="said.textContent = 'gone'">Delete</button><tr><td>Lunch <td><button onclick="said.textContent = 'gone'">Delete</button></table>
+<textarea id=chat aria-label=Message onkeydown="if (event.key === 'Enter') { event.preventDefault(); this.value = ''; }"></textarea>
+<p id=said role=status></p>
+<p>Seats free: <b id=seats>0</b> <button id=more>Seats</button>
+<button id=big onclick="said.textContent = 'big'">Report</button>
+<script>let sent = 0; if (location.search) setTimeout(() => { seats.textContent = "4"; said.textContent = "A seat is free"; }, 2500);</script>

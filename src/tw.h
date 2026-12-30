@@ -1296,7 +1296,7 @@ void power_init(struct tw_server *server);
 void power_finish(struct tw_server *server);
 
 /*
- * agent.c, agent_input.c, agent_clip.c, agent_look.c: the agent, which works
+ * agent.c, agent_input.c, agent_clip.c, agent_look.c, agent_note.c: the agent, which works
  * in some of the windows while the user works in others (docs/agent.md). Each
  * of these does nothing, and says false, while there is none.
  */
@@ -1333,7 +1333,7 @@ void agent_token_used(struct tw_window *window, struct wlr_xdg_activation_token_
 /* The user presses a key that goes to a window: true if it goes no further. A
  * mouse button, down or up again, to what is under the pointer. */
 bool agent_user_key(struct tw_server *server, struct wlr_keyboard *keyboard, uint32_t keycode);
-void agent_user_button(struct tw_server *server, bool pressed);
+void agent_user_button(struct tw_server *server, uint32_t button, bool pressed);
 /* The user had a program started: the next new window is theirs. */
 void agent_user_called(struct tw_server *server);
 /* The user is to point at something, and the next press is that: true for

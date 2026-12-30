@@ -26,7 +26,7 @@ const linesMost = 300, addressMost = 4000; // some addresses are the whole page
 function connect() {
 	if (port) return;
 	port = browser.runtime.connectNative("tw_agent");
-	port.onDisconnect.addListener(() => { port = null; often("removeListener"); rare("removeListener"); clearTimeout(resting); resting = 0; browser.tabs.query({}).then(all => all.forEach(t => rested(t.id))); });
+	port.onDisconnect.addListener(() => { port = null; shown.end(); often("removeListener"); rare("removeListener"); clearTimeout(resting); resting = 0; browser.tabs.query({}).then(all => all.forEach(t => rested(t.id))); });
 	port.onMessage.addListener(async m => {
 		if (m.do === "hello") { next = Math.max(next, m.next || 1); return; }
 		let answer;
@@ -438,6 +438,101 @@ const jobs = {
 		return {png: canvas.toDataURL("image/png").slice(22)};
 	},
 };
+
+/* --- What the owner shows, and what is waited for (show.js) ----------------------------- */
+
+/* A frame opens a line and is heard as long as that is held. It is while tw-agent has it so, which is while tw draws its
+ * frame around the screen, and no longer than the time that was given; a page of a private window never is. */
+const shown = {
+	lines: new Set(), until: 0, timer: 0, pages: null,
+	files: ["/page.js", "/show.js"].map(file => ({file})),
+	hears: () => port !== null && performance.now() < shown.until,
+	begin: async seconds => {
+		shown.end();
+		shown.until = performance.now() + Math.min(seconds, 600) * 1000;
+		shown.timer = setTimeout(shown.end, Math.min(seconds, 600) * 1000);
+		browser.webNavigation.onCommitted.addListener(shown.went);
+		const pages = await browser.contentScripts.register({matches: ["<all_urls>"], js: [...shown.files, {code: "globalThis.twShow?.listen();"}], allFrames: true, matchAboutBlank: true, runAt: "document_start"});
+		if (!shown.hears()) return void pages.unregister();
+		shown.pages = pages;
+		/* As many as answer: a tab that nobody has looked at yet has no page to put it into. */
+		await Promise.race([wait(3000), Promise.all((await browser.tabs.query({})).filter(t => !t.incognito && !t.discarded).map(t => putInto(t.id, "twShow.listen()").catch(() => {})))]);
+	},
+	end: () => {
+		clearTimeout(shown.timer);
+		shown.until = 0;
+		shown.pages?.unregister();
+		shown.pages = null;
+		browser.webNavigation.onCommitted.removeListener(shown.went);
+		for (const line of shown.lines) line.disconnect();
+		shown.lines.clear();
+	},
+	/* What the owner typed as an address, or took from their bookmarks. All else comes of a click. */
+	went: async d => {
+		if (d.frameId || d.url === "about:blank") return;
+		const back = d.transitionQualifiers?.includes("forward_back");
+		if (back || /^(typed|auto_bookmark|generated|keyword)$/.test(d.transitionType)) shown.tell(d.tabId, back ? {do: "back"} : {do: "go", value: cleanAddress(d.url)});
+	},
+	tell: async (tab, step) => {
+		const t = await browser.tabs.get(tab).catch(() => null);
+		/* The agent may be at work meanwhile: what it does is no doing of the owner's. */
+		if (!t || t.incognito || !shown.hears() || performance.now() - (tabs.get(tab)?.acted ?? -Infinity) < 1500) return;
+		port.postMessage({shown: {...step, tab, title: t.title.slice(0, 120), address: cleanAddress(t.url)}});
+	},
+};
+browser.runtime.onConnect.addListener(line => {
+	const tab = line.sender?.tab;
+	if (line.name !== "show" || line.sender.id !== browser.runtime.id || !tab || tab.incognito || !shown.hears()) return void line.disconnect();
+	shown.lines.add(line);
+	line.onDisconnect.addListener(() => shown.lines.delete(line));
+	line.onMessage.addListener(step => shown.tell(tab.id, step));
+	line.postMessage({});
+});
+
+/* An address without what lets somebody in: keys and tokens stand there. */
+function cleanAddress(address) {
+	let url;
+	try { url = new URL(address); } catch { return ""; }
+	if (!/^https?:$/.test(url.protocol)) return url.protocol + "//";
+	url.username = url.password = "";
+	const secret = (k, v) => /tok|key|auth|sig|sess|sid$|code|pass|secret|jwt|ticket|otp|nonce|^state$/i.test(k) || (v.length >= 32 && !/[\s,]/.test(v));
+	for (const [k, v] of [...url.searchParams]) if (secret(k, v)) url.searchParams.delete(k);
+	if (/=/.test(url.hash) || url.hash.length > 60) url.hash = "";
+	return url.href.slice(0, 600);
+}
+
+/* Runs a line of code beside show.js, in the page and each frame of it. */
+async function putInto(tab, code, allFrames = true) {
+	const how = {allFrames, matchAboutBlank: true, runAt: "document_start"};
+	try { for (const {file} of shown.files) await browser.tabs.executeScript(tab, {...how, file}); } catch (error) { throw new Error(/Missing host permission|not be accessed|No matching message/i.test(error.message) ? closed : error.message); }
+	return browser.tabs.executeScript(tab, {...how, code});
+}
+
+Object.assign(jobs, {
+	show: async m => { if (m.seconds > 0) await shown.begin(m.seconds); else shown.end(); return {}; },
+	/* One look at what is waited for in a tab, which stays where it is: whether a text is there, or what a place says. Where
+	 * `anew` is set the page is loaded again first, if nobody is looking at it and nothing is written in it. */
+	await: async m => {
+		let t = await browser.tabs.get(m.tab);
+		if (t.incognito) throw new Error("that tab is in a private window: nothing is waited for there");
+		let anew = await reload(m.tab);
+		if (m.anew && !anew && !(t.active && (await browser.windows.get(t.windowId)).focused) && !(await putInto(m.tab, "twShow.written()")).some(Boolean)) {
+			await browser.tabs.reload(m.tab);
+			anew = true;
+			for (let i = 0, began = false; i < 300; i++) { await wait(50); const {status} = await browser.tabs.get(m.tab); began ||= status === "loading" || i > 20; if (began && status === "complete") break; }
+			await wait(1000); // many pages fetch what they show only then
+		}
+		t = await browser.tabs.get(m.tab);
+		if (t.status === "loading" && !anew) return {loading: true};
+		if (m.text !== undefined) return {has: (await putInto(m.tab, `twShow.has(${JSON.stringify(m.text)})`)).some(Boolean)};
+		const frame = m.n === undefined ? m.frame || 0 : frameOf(m.tab, m.n);
+		if (m.n !== undefined && frame) await browser.tabs.executeScript(m.tab, {file: "/show.js", frameId: frame, matchAboutBlank: true});
+		const code = {code: `twShow.place(${m.n ?? null}, ${JSON.stringify(m.path || "")})`, frameId: frame, matchAboutBlank: true};
+		await putInto(m.tab, "0", false);
+		const [place] = await browser.tabs.executeScript(m.tab, code);
+		return place ? {...place, frame} : {path: "", words: "", frame};
+	},
+});
 
 /* The frame that has the cursor, also when the owner's keyboard is in another window. */
 async function focusedFrame(tab) {

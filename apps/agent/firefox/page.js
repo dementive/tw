@@ -1250,4 +1250,7 @@ browser.runtime.onMessage.addListener(async m => {
 	if (m.visit !== visit) { visit = m.visit; known.clear(); called.clear(); numbers = new WeakMap(); }
 	try { return {is: await jobs[m.do](m)}; } catch (error) { return {why: error.message || String(error)}; }
 });
+/* For show.js, which is put beside it when that is needed. */
+globalThis.twAgent = {attribute, awake: () => ears !== null, chosen, closest, cut, deep, find, isDial, isEditor, isField, isOn, kindOf, nameOf, parentOf, placeOf, placeWith, sleep, tidy, valueOf, wake, wordsOf};
+0; // Firefox takes the last value of a script to back.js, and refuses that of the line above
 }

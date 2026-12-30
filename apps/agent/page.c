@@ -150,6 +150,7 @@ static void gone(void) {
 		question->done = true;
 	}
 	work_page_gone();
+	show_page_gone();
 }
 
 void page_close(void) {
@@ -205,6 +206,12 @@ static void on_line(const char *text, size_t length) {
 			question->answer = line;
 			question->done = true;
 			return;
+		}
+	}
+	/* What nobody asked for: the owner has done something in a page. */
+	for (size_t i = 0; i < line.count; i++) {
+		if (strcmp(line.children[i].key, "shown") == 0) {
+			show_page(&line.children[i]);
 		}
 	}
 	json_free(&line);

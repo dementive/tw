@@ -554,6 +554,27 @@ static bool app_of(uint32_t window, char *where, size_t size, bool *terminal) {
 	return there;
 }
 
+bool work_front_tab(uint32_t window, double *tab, char *why) {
+	return tab_in_front(window, tab, why);
+}
+
+bool work_is_own(uint32_t window) {
+	return is_own(window);
+}
+
+bool work_is_firefox(uint32_t window) {
+	return is_firefox(window);
+}
+
+bool work_app(uint32_t window, char *app, size_t size, bool *terminal) {
+	char where[300];
+	if (!app_of(window, where, sizeof(where), terminal)) {
+		return false;
+	}
+	snprintf(app, size, "%s", where + strlen("window:"));
+	return true;
+}
+
 /* Something to be said beside the answer, once. */
 static void note(struct text *notes, const char *words) {
 	if (words != NULL && words[0] != '\0' && (notes->data == NULL || strstr(notes->data, words) == NULL)) {
@@ -3109,6 +3130,22 @@ static void do_stop(struct request *request) {
 	accept(request);
 }
 
+/* What the owner shows and waits for (show.c), which is about no conversation. */
+static void do_shown(struct request *request) {
+	char why[why_most] = "";
+	struct text line = {0};
+	line_begin(&line, request, true);
+	bool (*does)(const struct json *json, struct text *line, char *why) = strcmp(request->verb, "note") == 0 ? show_note :
+		strcmp(request->verb, "watch") == 0 ? show_watch : show_unwatch;
+	if (does(&request->json, &line, why)) {
+		text_put(&line, "}");
+		answer(request, &line);
+	} else {
+		text_clear(&line);
+		refuse(request, why);
+	}
+}
+
 /* --- Requests ------------------------------------------------------------------------------------------ */
 
 static const struct {
@@ -3118,6 +3155,7 @@ static const struct {
 	{"windows", do_windows}, {"tabs", do_tabs}, {"open", do_open}, {"look", do_look}, {"act", do_act},
 	{"arrange", do_arrange}, {"mark", do_mark}, {"pick", do_pick}, {"copied", do_copied},
 	{"may", do_may}, {"stop", do_stop}, {"forget", do_stop},
+	{"note", do_shown}, {"watch", do_shown}, {"unwatch", do_shown},
 };
 
 /* What a request is about. A tab is in a window; only to look at one is nothing to that. */
@@ -3351,5 +3389,6 @@ void work_close(void) {
 		shell_line_clear(&typed[i].line);
 	}
 	free(clip_from.where);
+	show_close();
 	mime_close();
 }

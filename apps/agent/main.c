@@ -136,7 +136,8 @@ static bool turn(void) {
 	enum { TW, APP, AGAIN, LISTENER, FIREFOX, FIRST_PIPE };
 	struct pollfd wait[FIRST_PIPE + 2];
 	size_t count = FIRST_PIPE;
-	int limit = hold_expire();
+	int limit = hold_expire(), look = show_turn();
+	limit = look >= 0 && (limit < 0 || look < limit) ? look : limit;
 	if (!channel_flush(&app) || !hands_flush()) {
 		return false;
 	}

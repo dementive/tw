@@ -2,7 +2,7 @@
 <protocol name="tw_agent_v1">
   <!-- tw's own: how tw-agent works in the user's windows without taking their keyboard, mouse or focus. Only the
        tw-agent that tw itself started, over a connection made for it, is shown this global: docs/agent.md. -->
-  <interface name="tw_agent_v1" version="1">
+  <interface name="tw_agent_v1" version="2">
     <description summary="work in the user's windows beside the user">
       Windows are named by the ids of tw_windows_v1, which this client may also use to go to a window or a workspace
       without having the keyboard. While the session is locked nothing is sent to a window and nothing is captured:
@@ -99,9 +99,46 @@
     <request name="resume">
       <description summary="work again after stopped, because the user said so"/>
     </request>
+
+    <enum name="noted" since="2">
+      <entry name="click" value="0" summary="a button of the mouse; detail: evdev's code of it"/>
+      <entry name="key" value="1" summary="a key that does something; detail: its keysym"/>
+      <entry name="text" value="2" summary="something was written there: not what, and said once until something else is done"/>
+    </enum>
+
+    <enum name="note_end" since="2">
+      <entry name="asked" value="0"/>
+      <entry name="time" value="1" summary="the time was up"/>
+      <entry name="locked" value="2" summary="the session is locked"/>
+      <entry name="stopped" value="3" summary="the user pressed the stop key"/>
+      <entry name="closed" value="4" summary="the window the user speaks to the agent in is not there, or has gone"/>
+    </enum>
+
+    <request name="note" since="2">
+      <description summary="tell what the user does, while they show how something is done">
+        For so many seconds, 600 at most; 0 ends it. As long as it goes on a frame is drawn around every screen: tw tells
+        nothing of what the user does without it. It ends with note_over, which is also the answer where it does not begin.
+        Of the window the user speaks to the agent in, of launchers and of the lock screen nothing is told, nor any letter:
+        only keys that do something, which are those with ctrl, alt or super, Return, Escape and the function keys.
+      </description>
+      <arg name="seconds" type="uint"/>
+    </request>
+
+    <event name="noted" since="2">
+      <arg name="what" type="uint" enum="noted"/>
+      <arg name="id" type="uint" summary="the window"/>
+      <arg name="x" type="int" summary="of a click, in thousandths of the window"/>
+      <arg name="y" type="int"/>
+      <arg name="detail" type="uint"/>
+      <arg name="modifiers" type="uint" enum="tw_agent_window_v1.modifier"/>
+    </event>
+
+    <event name="note_over" since="2">
+      <arg name="why" type="uint" enum="note_end"/>
+    </event>
   </interface>
 
-  <interface name="tw_agent_window_v1" version="1">
+  <interface name="tw_agent_window_v1" version="2">
     <description summary="a window the agent works in">
       Points are in the window's own logical pixels, from the top left of its window geometry (so without a shadow).
       Every request with a serial is answered once, by done or by the event it names, in the order they were sent.
@@ -281,5 +318,23 @@
       <arg name="width" type="int"/>
       <arg name="height" type="int"/>
     </request>
+
+    <event name="program" since="2">
+      <description summary="which process the window is of, at once"/>
+      <arg name="pid" type="int" summary="0 for an X11 program, of which tw knows none"/>
+    </event>
+
+    <request name="wait" since="2">
+      <description summary="only wait for the window to come to rest">
+        Answered by rested as soon as it has stood still for quiet ms, counted from this request on, as in settle but
+        beside the other requests and with no limit; 0 waits for nothing, or no more. While nothing else is asked of the window
+        but pictures it has no outline, and one that cannot be seen draws once a second.
+      </description>
+      <arg name="quiet" type="uint" summary="ms, 600000 at most"/>
+    </request>
+
+    <event name="rested" since="2">
+      <description summary="it has stood still for that long"/>
+    </event>
   </interface>
 </protocol>

@@ -53,6 +53,8 @@ void wlr_color_transfer_function_get_default_luminance(enum wlr_color_transfer_f
 #define LIVELY_MS 3000
 /* How long after the last picture of a screen the marks are back on it. */
 #define SIGHT_MS 500
+/* And one that is only waited for. */
+#define FRAME_WAITED_MS 1000
 
 /* --- Watching ------------------------------------------------------------------ */
 
@@ -387,7 +389,8 @@ static void frames_ask(struct tw_agent_held *held) {
 	if (awaited) {
 		bool lively = held->sent_ms != 0 && now_ms() - held->sent_ms < LIVELY_MS;
 		held->frames_due = true;
-		wl_event_source_timer_update(held->frames, lively ? FRAME_MS : FRAME_SLOW_MS);
+		wl_event_source_timer_update(held->frames,
+			lively ? FRAME_MS : held->only_waited ? FRAME_WAITED_MS : FRAME_SLOW_MS);
 	}
 }
 
@@ -433,6 +436,53 @@ int agent_settle(struct tw_agent_held *held, struct tw_agent_request *request) {
 		held->drawn ? TW_AGENT_WINDOW_V1_REST_QUIET : TW_AGENT_WINDOW_V1_REST_UNCHANGED;
 	tw_agent_window_v1_send_settled(held->resource, request->serial, rest, (uint32_t)(now - since));
 	return 0;
+}
+
+static int handle_wait(void *data) {
+	struct tw_agent_held *held = data;
+	int64_t now = now_ms();
+	int64_t since = held->drawn_ms > held->wait_ms ? held->drawn_ms : held->wait_ms;
+	if (held->window == NULL || held->wait_quiet == 0) {
+		return 0;
+	}
+	if (held->agent->server->locked) {
+		/* Its windows draw nothing: what was there before counts again from then on. */
+		held->wait_ms = now;
+	} else if (now - since >= held->wait_quiet) {
+		held->wait_quiet = 0;
+		tw_agent_window_v1_send_rested(held->resource);
+		return 0;
+	}
+	since = held->drawn_ms > held->wait_ms ? held->drawn_ms : held->wait_ms;
+	wl_event_source_timer_update(held->wait_timer, (int)(since + held->wait_quiet - now) + 1);
+	return 0;
+}
+
+void agent_wait(struct tw_agent_held *held, uint32_t quiet) {
+	enum { most = 600000 };
+	if (held->window == NULL) {
+		return;
+	}
+	if (held->wait_timer == NULL) {
+		held->wait_timer = wl_event_loop_add_timer(held->agent->server->loop, handle_wait, held);
+		if (held->wait_timer == NULL) {
+			return;
+		}
+	}
+	held->wait_quiet = quiet < most ? quiet : most;
+	held->wait_ms = now_ms();
+	held->only_waited = true;
+	agent_window_drawn(held->window);
+	wl_event_source_timer_update(held->wait_timer, (int)held->wait_quiet);
+}
+
+void agent_works(struct tw_agent_held *held) {
+	if (held->only_waited) {
+		held->only_waited = false;
+		if (held->window != NULL) {
+			agent_window_drawn(held->window);
+		}
+	}
 }
 
 /* --- Pictures ------------------------------------------------------------------------- */
@@ -812,7 +862,8 @@ void agent_window_drawn(struct tw_window *window) {
 	}
 	/* A card of the overview is a small picture of the window, and marks of
 	 * the window's own size would lie across it. */
-	bool shown = window->mapped && !window->scaled && !held->agent->out_of_sight;
+	bool shown = window->mapped && !window->scaled && !held->agent->out_of_sight &&
+		!held->only_waited;
 	if (held->marks != NULL) {
 		wlr_scene_node_set_enabled(&held->marks->node, shown);
 	}
@@ -940,6 +991,10 @@ void agent_look_end(struct tw_agent_held *held) {
 	if (held->frames != NULL) {
 		wl_event_source_remove(held->frames);
 		held->frames = NULL;
+	}
+	if (held->wait_timer != NULL) {
+		wl_event_source_remove(held->wait_timer);
+		held->wait_timer = NULL;
 	}
 }
 

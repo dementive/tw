@@ -12,6 +12,7 @@
 #include <fcntl.h>
 #include <math.h>
 #include <poll.h>
+#include <pty.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -112,6 +113,9 @@ static pid_t helper;
 static int to_helper = -1, from_helper = -1;
 static const char *program;
 static int scale = 120, menus;
+static bool no_note;       /* the owner has no window to speak to the agent in */
+static pid_t terminal;     /* what the window 9 is of */
+static uint32_t colour = 0x102030;
 
 static void ignore(struct wl_client *client, struct wl_resource *resource) {
 	wl_resource_destroy(resource);
@@ -224,7 +228,7 @@ static void do_capture(struct wl_client *client, struct wl_resource *resource, u
 	uint32_t *pixels = mmap(NULL, size, PROT_WRITE, MAP_SHARED, fd, 0);
 	assert(pixels != MAP_FAILED);
 	for (size_t i = 0; i < size / 4; i++) {
-		pixels[i] = 0x102030;
+		pixels[i] = colour;
 	}
 	munmap(pixels, size);
 	close(fd);
@@ -241,13 +245,17 @@ static void do_mark(struct wl_client *client, struct wl_resource *resource, uint
 	}
 }
 
+static void do_wait(struct wl_client *client, struct wl_resource *resource, uint32_t quiet) {
+	text_format(&did, "wait %u %u;", id_of(resource), quiet);
+}
+
 static const struct tw_agent_window_v1_interface held_do = {
 	.destroy = ignore, .click = do_click, .drag = do_drag, .scroll = do_scroll, .key = do_key, .text = do_text, .paste = do_paste,
-	.settle = do_settle, .capture = do_capture, .mark = do_mark,
+	.settle = do_settle, .capture = do_capture, .mark = do_mark, .wait = do_wait,
 };
 
 static void do_hold(struct wl_client *client, struct wl_resource *resource, uint32_t new_id, uint32_t id) {
-	struct wl_resource *window = wl_resource_create(client, &tw_agent_window_v1_interface, 1, new_id);
+	struct wl_resource *window = wl_resource_create(client, &tw_agent_window_v1_interface, wl_resource_get_version(resource), new_id);
 	size_t slot = id % 8;
 	held[slot] = window;
 	held_ids[slot] = id;
@@ -256,6 +264,7 @@ static void do_hold(struct wl_client *client, struct wl_resource *resource, uint
 		tw_agent_window_v1_send_closed(window);
 		return;
 	}
+	tw_agent_window_v1_send_program(window, id == 9 ? terminal : 0);
 	tw_agent_window_v1_send_size(window, 800, 600, (uint32_t)scale);
 	if (menus > 0) {
 		tw_agent_window_v1_send_menus(window, 1, -100, 0, 900, 600);
@@ -289,11 +298,18 @@ static void do_resume(struct wl_client *client, struct wl_resource *resource) {
 	text_put(&did, "resume;");
 }
 
+static void do_note(struct wl_client *client, struct wl_resource *resource, uint32_t seconds) {
+	text_format(&did, "note %u;", seconds);
+	if (seconds == 0 || no_note) {
+		tw_agent_v1_send_note_over(resource, seconds == 0 ? TW_AGENT_V1_NOTE_END_ASKED : TW_AGENT_V1_NOTE_END_CLOSED);
+	}
+}
+
 static const struct tw_agent_v1_interface agent_do = {.destroy = ignore, .hold = do_hold, .start = do_start, .arrange = do_arrange,
-	.pick = do_pick, .resume = do_resume};
+	.pick = do_pick, .resume = do_resume, .note = do_note};
 
 static void bind_agent(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
-	agent = wl_resource_create(client, &tw_agent_v1_interface, 1, id);
+	agent = wl_resource_create(client, &tw_agent_v1_interface, (int)version, id);
 	wl_resource_set_implementation(agent, &agent_do, NULL, NULL);
 }
 
@@ -313,6 +329,7 @@ static double tab_seen;
 static const char *page_address = "https://mail.example.org/";
 static bool page_focused = true;
 static const char *page_button = "Next";
+static bool seats; /* what is waited for is there */
 
 static void helper_start(void) {
 	int in[2], out[2];
@@ -370,6 +387,11 @@ static void addon_answers(const struct json *asked) {
 		text_put(&did, "close;");
 	} else if (strcmp(verb, "set") == 0) {
 		text_format(&did, "set %s;", json_string(json_get(asked, "text"), ""));
+	} else if (strcmp(verb, "show") == 0) {
+		text_format(&did, "show %.0f;", json_number(json_get(asked, "seconds"), -1));
+	} else if (strcmp(verb, "await") == 0) {
+		text_put(&did, "await;");
+		text_format(&line, ",\"has\":%s", seats ? "true" : "false");
 	} else if (strcmp(verb, "name") == 0) {
 		/* As if the title had been marked: the list says it the next time. */
 		if (json_string(json_get(asked, "title"), "")[0] != '\0') {
@@ -886,6 +908,144 @@ static void test_firefox(void) {
 	expect(hello_next == 57, "its numbers go on where they were");
 }
 
+/* A line that nobody asked the add-on for. */
+static void addon_says(const char *line) {
+	uint32_t length = (uint32_t)strlen(line);
+	assert(write(to_helper, &length, 4) == 4 && write(to_helper, line, length) == (ssize_t)length);
+}
+
+static void test_shown(void) {
+	static const char step[] = "{\"shown\":{\"do\":\"click\",\"kind\":\"button\",\"name\":\"Send\"}}";
+	addon_says(step);
+	tw_agent_v1_send_noted(agent, TW_AGENT_V1_NOTED_CLICK, 7, 500, 250, 0x110, 0);
+	expect(!play(400), "nothing is passed on that nobody asked for");
+	no_note = true;
+	expect(!ask("\"do\":\"note\",\"for\":60") && SAYS("nothing is noted now") && !DID("show"), "it does not begin when tw does not");
+	no_note = false;
+	expect(ask("\"do\":\"note\",\"for\":5000") && DID("note 600;") && DID("show 600;") && !SAYS("pages"), "for ten minutes at most");
+	expect(!ask("\"do\":\"note\",\"for\":60") && SAYS("already"), "once at a time");
+	tw_agent_v1_send_noted(agent, TW_AGENT_V1_NOTED_CLICK, 7, 500, 250, 0x110, 0);
+	addon_says(step);
+	tw_agent_v1_send_noted(agent, TW_AGENT_V1_NOTED_KEY, 7, 0, 0, XKB_KEY_s, TW_AGENT_WINDOW_V1_MODIFIER_CTRL);
+	tw_agent_v1_send_noted(agent, TW_AGENT_V1_NOTED_CLICK, 12, 500, 250, 0x110, 0);
+	tw_agent_v1_send_noted(agent, TW_AGENT_V1_NOTED_TEXT, 9, 0, 0, 0, 0);
+	int clicks = 0, page = 0;
+	bool key = false, text = false;
+	while (!text && play(3000)) {
+		clicks += SAYS("\"do\":\"click\",\"at\":[500,250],\"window\":7,\"app\":\"org.gimp\"");
+		page += SAYS("\"name\":\"Send\"");
+		key = key || SAYS("\"do\":\"key\",\"value\":\"ctrl+s\"");
+		text = SAYS("\"do\":\"text\",\"window\":9,\"app\":\"foot\"");
+		expect(!SAYS("\"window\":12"), "what is done in a window of Firefox's comes from the page or not at all");
+	}
+	expect(clicks == 1 && page <= 1 && key && text, "what is done in windows, in its order");
+	if (page == 0) {
+		expect(play(2000) && SAYS("\"name\":\"Send\""), "and in a page");
+	}
+	tw_agent_v1_send_note_over(agent, TW_AGENT_V1_NOTE_END_STOPPED);
+	expect(play(2000) && SAYS("{\"event\":\"noted\",\"over\":\"stopped\"}") && did_later("show 0;"), "the end is told, and to the add-on");
+	addon_says(step);
+	tw_agent_v1_send_noted(agent, TW_AGENT_V1_NOTED_CLICK, 7, 500, 250, 0x110, 0);
+	expect(!play(400), "and nothing after it");
+}
+
+/* A terminal with a shell in it, in which something runs for some seconds once it is told so. */
+static int to_terminal = -1;
+
+static void terminal_start(void) {
+	int go[2];
+	assert(pipe2(go, O_CLOEXEC) == 0);
+	pid_t parent = getpid();
+	terminal = fork();
+	assert(terminal >= 0);
+	if (terminal == 0) {
+		go_with(parent);
+		int fd;
+		char bytes[256];
+		pid_t shell = forkpty(&fd, NULL, NULL, NULL);
+		if (shell == 0) {
+			setenv("ENV", "", 1);
+			execl("/bin/sh", "sh", "-i", NULL);
+			_exit(127);
+		}
+		if (read(go[0], bytes, 1) == 1 && write(fd, "sleep 4\n", 8) == 8) {
+			while (read(fd, bytes, sizeof(bytes)) > 0) {
+			}
+		}
+		_exit(0);
+	}
+	close(go[0]);
+	to_terminal = go[1];
+}
+
+static bool watched(int limit, double number, const char *is) {
+	char wanted[64];
+	snprintf(wanted, sizeof(wanted), "\"watch\":%.0f,\"is\":\"%s\"", number, is);
+	for (long long until = now() + limit; now() < until;) {
+		if (play((int)(until - now())) && SAYS(wanted)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static void test_watched(void) {
+	expect(!ask("\"do\":\"watch\",\"window\":5,\"for\":\"rest\"") && SAYS("speaks to you in"), "not in the app's own window");
+	expect(!ask("\"do\":\"watch\",\"window\":7,\"for\":\"text\",\"text\":\"done\"") && SAYS("no text can be read"), "no text in a window");
+	expect(!ask("\"do\":\"watch\",\"window\":7,\"for\":\"luck\"") && !ask("\"do\":\"watch\",\"window\":77,\"for\":\"rest\""), "nor anything else");
+	/* tw says when: nothing is looked at. */
+	expect(ask("\"do\":\"watch\",\"window\":7,\"for\":\"rest\",\"quiet\":20") && did_later("wait 7 20000;"), "a window at rest");
+	double rest = json_number(json_get(&answer, "watch"), 0);
+	expect(ask("\"do\":\"watch\",\"window\":7,\"for\":\"end\""), "and its end");
+	double end = json_number(json_get(&answer, "watch"), 0);
+	play(200);
+	long before = switches();
+	expect(!play(1500) && switches() == before, "it sleeps while it waits for what tw says");
+	tw_agent_window_v1_send_rested(held[7]);
+	expect(watched(2000, rest, "so") && did_later("wait 7 0;"), "it rests");
+	tw_agent_window_v1_send_rested(held[7]);
+	expect(!play(200), "and that is told once");
+	/* A page: at once if it is so, and looked at again after a while. */
+	seats = true;
+	expect(ask("\"do\":\"watch\",\"tab\":3,\"for\":\"text\",\"text\":\"free\"") && SAYS("\"already\":true"), "it is there already");
+	seats = false;
+	page_address = "http://localhost:3000/";
+	expect(ask("\"do\":\"watch\",\"tab\":3,\"for\":\"text\",\"text\":\"free\"") && SAYS("\"every\":5"), "a text that is to come");
+	double text = json_number(json_get(&answer, "watch"), 0);
+	page_address = "https://mail.example.org/";
+	expect(ask("\"do\":\"watch\",\"tab\":3,\"for\":\"text\",\"text\":\"free\"") && SAYS("\"every\":30"), "less often in the page of somebody else");
+	double other = json_number(json_get(&answer, "watch"), 0);
+	char line[128];
+	snprintf(line, sizeof(line), "\"do\":\"unwatch\",\"watch\":%.0f", other);
+	expect(ask(line), "no longer");
+	/* A place in a window, and a program in a terminal. */
+	expect(ask("\"do\":\"watch\",\"window\":7,\"for\":\"change\",\"at\":[500,500]"), "a place that is to change");
+	double place = json_number(json_get(&answer, "watch"), 0);
+	assert(write(to_terminal, "x", 1) == 1);
+	play(500);
+	expect(ask("\"do\":\"watch\",\"window\":9,\"for\":\"end\""), "a program in a terminal");
+	double build = json_number(json_get(&answer, "watch"), 0);
+	expect(!watched(3000, build, "so"), "nothing is so yet");
+	seats = true;
+	colour = 0x302010;
+	bool has_text = false, has_place = false, has_build = false;
+	for (long long until = now() + 15000; now() < until && !(has_text && has_place && has_build);) {
+		if (play((int)(until - now())) && SAYS("\"is\":\"so\"")) {
+			double number = strtod(strstr(app_line, "\"watch\":") + 8, NULL);
+			has_text = has_text || number == text;
+			has_place = has_place || number == place;
+			has_build = has_build || number == build;
+		}
+	}
+	expect(has_text && has_place && has_build, "the text came, the place changed and the program has ended");
+	expect(!ask("\"do\":\"watch\",\"window\":9,\"for\":\"end\"") && SAYS("no program runs"), "nothing runs in it now");
+	kill(terminal, SIGKILL);
+	waitpid(terminal, NULL, 0);
+	close(to_terminal);
+	tw_agent_window_v1_send_closed(held[7]);
+	expect(watched(2000, end, "so"), "the window is closed");
+}
+
 static void test_rest(void) {
 	/* Nobody asks: it does not wake at all. */
 	play(300);
@@ -918,8 +1078,9 @@ int main(int argc, char **argv) {
 	char *run_dir = realpath(dir, NULL);
 	setenv("XDG_RUNTIME_DIR", run_dir, 1);
 	setenv("TW_AGENT_FIREFOX", own, 1);
+	terminal_start();
 	display = wl_display_create();
-	wl_global_create(display, &tw_agent_v1_interface, 1, NULL, bind_agent);
+	wl_global_create(display, &tw_agent_v1_interface, 2, NULL, bind_agent);
 	wl_global_create(display, &tw_windows_v1_interface, 4, NULL, bind_lister);
 	int wayland[2], lines[2];
 	assert(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, wayland) == 0 && socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, lines) == 0);
@@ -949,6 +1110,8 @@ int main(int argc, char **argv) {
 	test_may();
 	test_stop();
 	test_firefox();
+	test_shown();
+	test_watched();
 	test_rest();
 	test_end();
 	wl_display_destroy_clients(display);

@@ -334,7 +334,7 @@ def main():
 		if wanted and name not in wanted and name != "opens":
 			continue
 		# These take long and point at nothing, or end Firefox.
-		if len(scales) > 1 and ((scale > 1 and name in ("endless", "waits", "barred", "left", "keyed", "forgets")) or (name == "restarted" and scale != scales[-1])):
+		if len(scales) > 1 and ((scale > 1 and name in ("endless", "waits", "barred", "left", "keyed", "forgets", "shown", "awaited")) or (name == "restarted" and scale != scales[-1])):
 			continue
 		if name == "opens" and scale != 1:
 			# The screen has as many pixels as before, so less of a page is seen.

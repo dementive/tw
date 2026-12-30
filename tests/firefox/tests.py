@@ -1066,6 +1066,100 @@ def test_asked():
 	act(["fill", n("Street"), "Torggata"])
 
 
+def noted():
+	return [e["step"] for e in app.events if e["event"] == "noted" and "step" in e]
+
+
+def owns():
+	"""The window that the owner speaks to the agent in: nothing is noted without it."""
+	if not any(w["app"] == "ai-desktop" for w in app.do("windows")["windows"]):
+		start([build + "/tw-test-client"], "talk", TW_TEST_APP_ID="ai-desktop")
+		until("the app's window", lambda: any(w["app"] == "ai-desktop" for w in app.do("windows")["windows"]))
+	time.sleep(0.5)
+
+
+def test_shown():
+	"""What the owner does in a page is told as steps while they show it: not before and not after, and nothing secret."""
+	window = go("/shown.html?token=abcdefghij&month=5")["window"]
+	owns()
+	app.do("arrange", window=window, what="focus")
+	time.sleep(1.6)  # what is done in a tab that the agent has just worked in may be the agent's
+	keys(*"early", "Tab")
+	assert not noted(), noted()
+	begun = app.do("note", **{"for": 60})
+	assert "pages" not in begun, begun
+	keys(*"hunter", "Tab", *"4111", "Tab")
+	keys(*"twotickets", "Return", "Tab", "Down", "Tab", "space", "Tab", "Tab", "space", "Tab", *"hello", "Return")
+	time.sleep(0.3)
+	keys("ctrl+a", "move:900,400:1280,720", "click")
+	try:
+		until("the last of it", lambda: any(s.get("name") == "Report" for s in noted()), 8)
+	except AssertionError:
+		raise AssertionError(app.events)
+	steps = noted()
+	said = [(s["do"], s.get("name", ""), s.get("value", "")) for s in steps]
+	assert said == [("fill", "Password", ""), ("fill", "Card number", ""), ("fill", "Remarks", "twotickets"), ("key", "", "Return"), ("pick", "Kind", "Food"),
+		("tick", "Paid by me", ""), ("click", "Delete", ""), ("fill", "Message", "hello"), ("key", "", "Return"), ("click", "Report", "")], said
+	assert steps[0]["secret"] and steps[1]["secret"] and "secret" not in steps[2], steps
+	assert "hunter" not in json.dumps(app.events) and "4111" not in json.dumps(app.events) and "early" not in json.dumps(app.events), app.events
+	delete = steps[6]
+	assert (delete["nth"], delete["of"], delete["near"]) == (2, 2, "Lunch"), delete
+	assert steps[0]["title"] == "Expenses" and steps[0]["address"].endswith("/shown.html?month=5"), steps[0]
+	# A page that comes while it is noted, and what the owner writes where addresses are written.
+	app.events.clear()
+	keys("ctrl+l", "pause:200", *[{":": "shift+semicolon", "/": "slash", ".": "period"}.get(c, c) for c in f"www.example.com:{port}/form.html"], "Return")
+	went = until("the address", noted)
+	assert went[0]["do"] == "go" and went[0]["value"].endswith("/form.html"), went
+	time.sleep(1.5)
+	keys("Tab", *"ada", "Tab")
+	until("a step in the new page", lambda: any(s.get("value") == "ada" for s in noted()))
+	# The end: whatever is done then is told to nobody, in the pages that were there and in new ones.
+	app.do("note", **{"for": 0})
+	until("the end", lambda: any(e.get("over") == "asked" for e in app.events))
+	app.events.clear()
+	keys(*"later", "Tab", "ctrl+l", "pause:200", *[{":": "shift+semicolon", "/": "slash", ".": "period"}.get(c, c) for c in f"www.example.com:{port}/shown.html"], "Return")
+	time.sleep(1.5)
+	keys(*"afterwards", "Tab", "move:900,400:1280,720", "click")
+	time.sleep(0.7)
+	assert not noted() and "later" not in json.dumps(app.events), app.events
+	return f"{len(steps)} steps"
+
+
+def test_awaited():
+	"""A text that comes and goes, a place that changes, and an end, in a tab that nobody looks at."""
+	go("/shown.html?later")
+	first = tab
+	watched = lambda n: next((e for e in app.events if e["event"] == "watched" and e["watch"] == n), None)
+	comes = app.do("watch", tab=first, text="A seat is free", **{"for": "text"})
+	assert comes["every"] == 30, comes  # the page of somebody else
+	assert app.do("watch", tab=first, text="Remarks", **{"for": "text"}).get("already")
+	try:
+		app.do("watch", tab=first, text="Nowhere to be seen", **{"for": "gone"})
+		raise AssertionError("what is not there cannot go")
+	except Refused as error:
+		assert "not there now" in str(error), error
+	app.do("unwatch", watch=comes["watch"])
+	near = f"http://127.0.0.1:{port}/shown.html"
+	app.do("job", said=f"Look at {near} please", new=True)
+	mine = app.do("open", address=near + "?later")
+	other = app.do("open", address=f"http://127.0.0.1:{port}/form.html")
+	n = number(app.do("look", tab=mine["tab"])["lines"], 'button "Seats"')
+	comes = app.do("watch", tab=mine["tab"], text="a seat is free", **{"for": "text"})
+	ends = app.do("watch", tab=mine["tab"], **{"for": "end"})
+	still = app.do("watch", tab=mine["tab"], n=n, **{"for": "change"})
+	assert comes["every"] == 5, comes
+	until("the text", lambda: watched(comes["watch"]), 25)
+	assert not watched(still["watch"]) and not watched(ends["watch"]), app.events
+	assert next(t for t in app.do("tabs")["tabs"] if t["tab"] == other["tab"])["active"], "the tab was brought to the front"
+	goes = app.do("watch", tab=mine["tab"], text="a seat is free", **{"for": "gone"})
+	view_ = app.do("look", tab=mine["tab"])
+	app.do("act", view=view_["view"], steps=[["click", number(view_["lines"], "Report")]])
+	assert until("the text to go", lambda: watched(goes["watch"]), 25)["is"] == "so"
+	app.do("act", view=view_["view"], steps=[["close"]])
+	assert until("the end of the tab", lambda: watched(ends["watch"]), 25)["is"] == "so"
+	assert until("that it cannot change", lambda: watched(still["watch"]), 25)["is"] == "over"
+
+
 def test_forgets():
 	"""A page that makes new things all the time can let them go again after it was looked at."""
 	go("/grows.html")

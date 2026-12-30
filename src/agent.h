@@ -1,7 +1,7 @@
 /*
  * The agent (docs/agent.md), between the files that make it up: agent.c has
  * the connection and what is asked of tw as a whole, agent_input.c what is
- * sent to a window, agent_clip.c what is copied and pasted, agent_look.c what
+ * sent to a window, agent_note.c what the user shows, agent_clip.c what is copied and pasted, agent_look.c what
  * the window shows. What the rest of tw calls is in tw.h.
  *
  * None of this exists while no tw-agent runs: server->agent is NULL then.
@@ -113,6 +113,13 @@ struct tw_agent {
 	struct wl_listener selection_set;
 	struct wl_listener primary_selection_set;
 
+	/* agent_note.c: what the user does is told, until the timer runs out. */
+	bool noting;
+	struct wl_event_source *note_timer;
+	struct wlr_scene_tree *note_frame; /* around every screen, for as long */
+	struct wl_listener note_layout;
+	uint32_t note_wrote; /* the window they write in: that is told once */
+
 	/* agent_look.c */
 	struct wlr_buffer *outline_colour, *mark_colour, *arrow;
 	bool recorded;     /* a screen is, as last looked at */
@@ -202,6 +209,11 @@ struct tw_agent_held {
 	struct wlr_box reach;
 	struct wl_event_source *frames; /* frame callbacks while it is not seen */
 	bool frames_due;
+	/* It is waited for until it has stood still for so many ms, since then. */
+	uint32_t wait_quiet;
+	int64_t wait_ms;
+	struct wl_event_source *wait_timer;
+	bool only_waited; /* and nothing else was asked of it since */
 
 	/* What the user sees of it: NULL while there is nothing to see. */
 	struct wlr_scene_tree *marks;
@@ -264,5 +276,18 @@ uint32_t agent_capture(struct tw_agent_held *held, const struct tw_agent_request
 void agent_mark(struct tw_agent_held *held, uint32_t number, const struct wlr_box *box);
 /* Shows the user where the agent's pointer is, in the window's pixels. */
 void agent_arrow(struct tw_agent_held *held, int x, int y);
+void agent_wait(struct tw_agent_held *held, uint32_t quiet);
+/* Something else is asked of a window that was only waited for. */
+void agent_works(struct tw_agent_held *held);
+
+/* agent_note.c */
+void agent_note(struct tw_agent *agent, uint32_t seconds);
+void agent_note_end(struct tw_agent *agent, uint32_t why);
+/* A key and a click of the user's, before they reach the window. */
+void agent_note_key(struct tw_agent *agent, struct wlr_keyboard *keyboard, xkb_keysym_t sym,
+	const struct wlr_surface *focus);
+void agent_note_button(struct tw_agent *agent, struct wlr_surface *under, uint32_t button);
+/* The window the user speaks to the agent in. */
+bool agent_window_own(const struct tw_window *window);
 
 #endif

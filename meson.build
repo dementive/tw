@@ -235,6 +235,7 @@ tw = executable(
 	'src/agent_input.c',
 	'src/agent_clip.c',
 	'src/agent_look.c',
+	'src/agent_note.c',
 	# wlroots' layer-shell header includes this generated one.
 	server_header['wlr-layer-shell-unstable-v1'],
 	server_header['tw-windows-v1'],
@@ -438,6 +439,7 @@ agent_sources = files(
 	'apps/agent/page.c',
 	'apps/agent/picture.c',
 	'apps/agent/work.c',
+	'apps/agent/show.c',
 	'apps/agent/helper.c',
 	'apps/agent/rules.c',
 	'apps/agent/shell.c',
@@ -468,7 +470,7 @@ firefox_dir = get_option('firefox_dir')
 firefox_hosts_dir = '/usr/lib/mozilla/native-messaging-hosts'
 agent_addon = custom_target(
 	'tw-agent-addon',
-	input: ['apps/agent/firefox/pack.py', 'apps/agent/firefox/manifest.json', 'apps/agent/firefox/back.js', 'apps/agent/firefox/page.js'],
+	input: ['apps/agent/firefox/pack.py', 'apps/agent/firefox/manifest.json', 'apps/agent/firefox/back.js', 'apps/agent/firefox/page.js', 'apps/agent/firefox/show.js'],
 	output: 'tw-agent@tw.xpi',
 	command: [find_program('python3'), '@INPUT0@', '@OUTPUT@'],
 	build_by_default: true,
@@ -1373,6 +1375,8 @@ headless_tests = {
 	# the agent beside the user: input to a window that has no focus, menus, the
 	# clipboard, what opens, pictures, stopping it, and what it costs
 	'agent': [tw, test_client, test_keys, test_capture, test_clip, test_agent, test_program],
+	# what the user shows the agent: told with the frame around the screen, and else never
+	'agentnote': [tw, test_client, test_keys, test_capture, test_agent, test_program],
 	# the window list and recording a window, as a screen recorder does
 	'capture': [tw, test_client, test_capture],
 	# drawing with the graphics card, where there is one: what an update of

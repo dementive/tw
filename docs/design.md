@@ -1321,6 +1321,16 @@ scene that say they are not there when the mouse asks (rectangles cannot). No pi
 a window has them, being drawn from its surfaces. While somebody records or
 photographs the screen they are switched off, and half a second later on again.
 
+**What the user shows** (`agent_note.c`). A key or click of theirs is told to the agent only by
+`say()`, and that asks `noting`, which is set where the frame is drawn and cleared where it is taken
+away. The hooks sit in `agent_user_key()` and `agent_user_button()`, behind everything that a
+shortcut of tw's or the lock takes. The frame is four rectangles a screen, above all but the lock
+screen, and one timer runs, for the end.
+
+**Waiting** (`agent_wait()`). A window that is only waited for has a timer that is set for when it would have
+stood still long enough. If it drew meanwhile the timer is set again for the rest, so a window that is
+busy for an hour costs one wakeup each `quiet`. Nobody sees it work: it gets a frame a second.
+
 Locked, or after Mod+Shift+A, all input ends where it is: the button is let go, what
 waits is answered `locked` or `stopped`, and nothing new is taken until `resume`. tw does that by
 itself, whatever the client is doing.
@@ -2837,8 +2847,8 @@ What it is for, who may use it, its lines and its limits are in
 [agent.md](agent.md). How it is made (`apps/agent/`):
 
 **One thread waits, others do.** The main thread (`main.c`) is in `poll()`
-without a time limit over tw, the app, the socket of the add-on and what is
-copied. Each request of the app gets a thread that is written as if it were
+over tw, the app, the socket of the add-on and what is copied, without a time
+limit but where something the owner waits for is to be looked at (`show.c`). Each request of the app gets a thread that is written as if it were
 alone, `click`, then `settle`, then `look`, and ends with the answer. One
 lock is held by whoever runs; a thread that waits for an answer gives it up.
 So nothing is shared by accident, two windows are worked in side by side, and
@@ -2848,7 +2858,7 @@ or tab take turns in the order they came.
 **The add-on is asleep** (`firefox/`, plain JavaScript, no build). Its
 background script is an event page: Firefox loads it when its key comes, and
 drops it half a minute after tw-agent has gone. Nothing is put into a page
-before the agent asks about that page. A key and not a socket or a timer, as an
+before the agent asks about that page, or the owner shows something. A key and not a socket or a timer, as an
 extension can listen to neither without running all day. That it runs is no
 secret from the owner: `about:addons` lists it.
 

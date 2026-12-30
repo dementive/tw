@@ -277,6 +277,7 @@ static void on_closed(void *data, struct tw_agent_window_v1 *object) {
 	held->closed = held->sized = true;
 	sizes++;
 	page_forget_window(held->id);
+	show_closed(held->id);
 	app_event("{\"event\":\"window\",\"window\":%u,\"is\":\"closed\"}", held->id);
 }
 
@@ -321,6 +322,14 @@ static void on_settled(void *data, struct tw_agent_window_v1 *object, uint32_t s
 	answered(wl_proxy_get_id((struct wl_proxy *)object), serial, rest, took);
 }
 
+static void on_program(void *data, struct tw_agent_window_v1 *object, int32_t pid) {
+	((struct held *)data)->pid = pid;
+}
+
+static void on_rested(void *data, struct tw_agent_window_v1 *object) {
+	show_rested(((struct held *)data)->id);
+}
+
 static const struct tw_agent_window_v1_listener held_events = {
 	.size = on_size,
 	.closed = on_closed,
@@ -329,6 +338,8 @@ static const struct tw_agent_window_v1_listener held_events = {
 	.copied = on_copied,
 	.done = on_done,
 	.settled = on_settled,
+	.program = on_program,
+	.rested = on_rested,
 };
 
 static struct held *held_find(uint32_t id) {
@@ -377,6 +388,7 @@ struct held *hold(uint32_t id) {
 		all_held = held;
 	}
 	held->used = now_ms();
+	held->quietly = false;
 	main_again();
 	/* It may be dropped while this waits, so it is looked up again. */
 	for (long long until = now_ms() + answer_limit; !held->sized && now_ms() < until && !halted();) {
@@ -399,7 +411,14 @@ int hold_expire(void) {
 			waited = waited || answer->object == id_of(held);
 		}
 		long long left = held->used + (held->marked ? marks_kept : hold_kept) - now;
-		if (left <= 0 && !waited && held->sized) {
+		if (left <= 0 && !waited && held->sized && held->waited) {
+			/* Nobody works in it any more, and it is waited for all the same: that costs no waking. */
+			if (!held->quietly) {
+				held->quietly = true;
+				tw_agent_window_v1_wait(held->object, (uint32_t)held->quiet);
+				wl_display_flush(display);
+			}
+		} else if (left <= 0 && !waited && held->sized) {
 			hold_drop(held, GONE);
 		} else {
 			left = left < 1000 ? 1000 : left;
@@ -690,6 +709,31 @@ void hands_unmark(uint32_t id) {
 	main_again();
 }
 
+static unsigned agent_version;
+
+bool hand_wait(uint32_t id, int quiet) {
+	struct held *held = agent_version >= 2 ? hold(id) : NULL;
+	if (held == NULL) {
+		return false;
+	}
+	held->waited = true;
+	held->quiet = quiet;
+	held->used = 0; /* it is only waited for, unless it is worked in already */
+	tw_agent_window_v1_wait(held->object, (uint32_t)quiet);
+	held->quietly = true;
+	main_again();
+	return true;
+}
+
+void hand_wait_end(uint32_t id) {
+	struct held *held = held_find(id);
+	if (held != NULL && held->waited) {
+		held->waited = held->quietly = false;
+		tw_agent_window_v1_wait(held->object, 0);
+		main_again();
+	}
+}
+
 /* --- The desktop --------------------------------------------------------------------------------- */
 
 static int picked_x, picked_y;
@@ -718,11 +762,39 @@ static void on_stopped(void *data, struct tw_agent_v1 *object) {
 	work_stopped();
 }
 
+static bool noting;
+
+static void on_noted(void *data, struct tw_agent_v1 *object, uint32_t what, uint32_t id, int32_t x, int32_t y,
+		uint32_t detail, uint32_t modifiers) {
+	show_did(what, id, x, y, detail, modifiers);
+}
+
+static void on_note_over(void *data, struct tw_agent_v1 *object, uint32_t why) {
+	noting = false;
+	show_over(why);
+}
+
+bool hands_note(unsigned seconds) {
+	struct window *windows;
+	size_t count;
+	if (agent_version < 2) {
+		return false;
+	}
+	noting = seconds > 0;
+	tw_agent_v1_note(agent, seconds);
+	/* Where it does not begin tw has said so before it answers this. */
+	bool answered = windows_now(&windows, &count);
+	windows_free(windows, count);
+	return seconds == 0 || (answered && noting);
+}
+
 static const struct tw_agent_v1_listener agent_events = {
 	.started = on_started,
 	.picked = on_picked,
 	.summoned = on_summoned,
 	.stopped = on_stopped,
+	.noted = on_noted,
+	.note_over = on_note_over,
 };
 
 uint32_t hand_start(const char *command, unsigned workspace, int limit, bool *refused) {
@@ -777,7 +849,8 @@ void hands_resume(void) {
 
 static void on_global(void *data, struct wl_registry *registry, uint32_t name, const char *interface, uint32_t version) {
 	if (strcmp(interface, tw_agent_v1_interface.name) == 0) {
-		agent = wl_registry_bind(registry, name, &tw_agent_v1_interface, 1);
+		agent_version = version < 2 ? version : 2;
+		agent = wl_registry_bind(registry, name, &tw_agent_v1_interface, agent_version);
 		tw_agent_v1_add_listener(agent, &agent_events, NULL);
 	} else if (strcmp(interface, tw_windows_v1_interface.name) == 0) {
 		lister = wl_registry_bind(registry, name, &tw_windows_v1_interface, version < 4 ? version : 4);
