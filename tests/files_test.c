@@ -2229,10 +2229,12 @@ static void programs(void) {
 	CHECK(strcmp(ran, "d") == 0 && ended == PROC_OVERDUE && strcmp(printed, "early\n") == 0);
 	CHECK(test_ms() - began < 2000);
 	/* A program left behind is not waited for. */
-	run_one("e", "sleep 20 & echo done", 5000, 63);
+	run_one("e", "sleep 20 & echo $!", 5000, 63);
 	began = test_ms();
 	proc_wait(5000);
 	CHECK(strcmp(ran, "de") == 0 && ended == PROC_OK && test_ms() - began < 2000);
+	pid_t behind = (pid_t)atoi(printed);
+	CHECK(behind > 1 && kill(behind, SIGKILL) == 0);
 
 	/* One at a time, in the order asked. */
 	memset(ran, 0, sizeof(ran));

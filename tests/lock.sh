@@ -31,8 +31,13 @@ read -r pw || true
 # "die": the process asking PAM goes without an answer, as a crash would.
 [ "$pw" != "die" ] || kill -9 "$PPID"
 # "slow": refused, after a while; "hang": no answer in any time a test waits.
+# pam_exec gives it a session of its own and no environment, so the test ends it
+# as it does the stand-ins tw starts (tests/lib.sh).
 [ "$pw" != "slow" ] || sleep 1
-[ "$pw" != "hang" ] || exec sleep 60
+[ "$pw" != "hang" ] || {
+	echo $$ >>"${0%/*}/stand-ins"
+	XDG_RUNTIME_DIR=${0%/*} exec sleep 60
+}
 [ "$pw" = "secret" ]
 EOF
 chmod +x "$check"
