@@ -40,7 +40,10 @@ static bool sends_input(const struct tw_agent_request *request) {
 	return request->kind != TW_AGENT_SETTLE && request->kind != TW_AGENT_CAPTURE;
 }
 
-static void request_free(struct tw_agent_request *request) {
+static void request_free(struct tw_agent *agent, struct tw_agent_request *request) {
+	if (agent->drag == request) {
+		agent_let_go(agent); /* it ends in the middle */
+	}
 	wl_list_remove(&request->link);
 	if (request->fd >= 0) {
 		close(request->fd);
@@ -93,7 +96,7 @@ void agent_run(struct tw_agent_held *held) {
 		struct tw_agent_request *request = wl_container_of(held->requests.prev, request, link);
 		wait = request_step(held, request);
 		if (wait == 0) {
-			request_free(request);
+			request_free(held->agent, request);
 		}
 	}
 	held->running = false;
@@ -294,7 +297,7 @@ static void held_gone(struct wl_resource *resource) {
 	bool was = held->window != NULL;
 	held_end(held);
 	wl_list_for_each_safe(request, next, &held->requests, link) {
-		request_free(request);
+		request_free(held->agent, request);
 	}
 	wl_event_source_remove(held->timer);
 	wl_list_remove(&held->link);
@@ -348,6 +351,12 @@ static void agent_hold(struct wl_client *client, struct wl_resource *resource, u
 	held->window = window;
 	held->client = wl_resource_get_client(window->xdg_toplevel->resource);
 	window->held = held;
+	if (agent->user_client == held->client) {
+		held->program_typed_ms = agent->user_typed_ms;
+		held->program_acted_ms = agent->user_acted_ms;
+		held->typed_ms = agent->user_typed == window->xdg_toplevel->base->surface ?
+			agent->user_typed_ms : 0;
+	}
 	if (!agent_look_begin(held)) {
 		wl_client_post_no_memory(client);
 		return;
@@ -645,6 +654,26 @@ static bool key_acts(const struct wlr_keyboard *keyboard, xkb_keysym_t sym) {
 		(sym >= XKB_KEY_F1 && sym <= XKB_KEY_F35);
 }
 
+/* The user did something in a program: a letter or, `acts`, what may have it
+ * open a window or copy. */
+static void user_did(struct tw_agent *agent, const struct wl_client *client, bool typed, bool acts) {
+	int64_t now = now_ms();
+	if (agent->user_client != client) {
+		agent->user_client = client;
+		agent->user_typed = NULL;
+		agent->user_typed_ms = agent->user_acted_ms = 0;
+	}
+	agent->user_typed_ms = typed ? now : agent->user_typed_ms;
+	agent->user_acted_ms = acts ? now : agent->user_acted_ms;
+	struct tw_agent_held *held;
+	wl_list_for_each(held, &agent->held, link) {
+		if (held->client == client) {
+			held->program_typed_ms = typed ? now : held->program_typed_ms;
+			held->program_acted_ms = acts ? now : held->program_acted_ms;
+		}
+	}
+}
+
 bool agent_user_key(struct tw_server *server, struct wlr_keyboard *keyboard, uint32_t keycode) {
 	struct tw_agent *agent = server->agent;
 	if (agent == NULL) {
@@ -662,16 +691,11 @@ bool agent_user_key(struct tw_server *server, struct wlr_keyboard *keyboard, uin
 	}
 	struct wl_client *client = wl_resource_get_client(focus->resource);
 	bool taken = false;
+	user_did(agent, client, true, key_acts(keyboard, sym));
+	agent->user_typed = focus;
 	struct tw_agent_held *held;
 	wl_list_for_each(held, &agent->held, link) {
-		if (held->window == NULL || held->client != client) {
-			continue;
-		}
-		held->program_typed_ms = now_ms();
-		if (key_acts(keyboard, sym)) {
-			held->program_acted_ms = held->program_typed_ms;
-		}
-		if (held->window->xdg_toplevel->base->surface == focus) {
+		if (held->window != NULL && held->window->xdg_toplevel->base->surface == focus) {
 			held->typed_ms = held->program_typed_ms;
 			/* As with a menu of theirs, Escape does no more than close it. */
 			const struct tw_agent_menu *menu;
@@ -696,12 +720,7 @@ void agent_user_button(struct tw_server *server, bool pressed) {
 		return;
 	}
 	struct wl_client *client = wl_resource_get_client(under->resource);
-	struct tw_agent_held *held;
-	wl_list_for_each(held, &agent->held, link) {
-		if (held->client == client) {
-			held->program_acted_ms = now_ms();
-		}
-	}
+	user_did(agent, client, false, true);
 	if (!pressed) {
 		return;
 	}

@@ -404,7 +404,7 @@ int agent_settle(struct tw_agent_held *held, struct tw_agent_request *request) {
 	int64_t limit = request->since + request->limit;
 	int64_t due = held->drawn ? held->drawn_ms + request->quiet : since + request->first;
 	bool locked = held->agent->server->locked;
-	if (now < due && now < limit && !locked) {
+	if (held->window != NULL && now < due && now < limit && !locked) {
 		/* A window covered or put away since its last frame gets none. */
 		frames_ask(held);
 		return (int)((due < limit ? due : limit) - now);
@@ -713,6 +713,17 @@ static struct wlr_buffer *picture_arrow(void) {
 	return &picture->base;
 }
 
+/* Locked for as long as the agent is there: the scene lets go of a buffer once
+ * a renderer has a texture of it, and the next renderer (HDR, a reset of the
+ * graphics card) makes its own. */
+static struct wlr_buffer *picture_keep(struct wlr_buffer *picture) {
+	if (picture != NULL) {
+		wlr_buffer_lock(picture);
+		wlr_buffer_drop(picture);
+	}
+	return picture;
+}
+
 static bool never(struct wlr_scene_buffer *buffer, double *sx, double *sy) {
 	return false;
 }
@@ -873,9 +884,9 @@ bool agent_look_begin(struct tw_agent_held *held) {
 	struct tw_window *window = held->window;
 	if (agent->sight_timer == NULL) {
 		agent->sight_timer = wl_event_loop_add_timer(agent->server->loop, handle_sight, agent);
-		agent->outline_colour = picture_colour(agent_outline_color);
-		agent->mark_colour = picture_colour(agent_mark_color);
-		agent->arrow = picture_arrow();
+		agent->outline_colour = picture_keep(picture_colour(agent_outline_color));
+		agent->mark_colour = picture_keep(picture_colour(agent_mark_color));
+		agent->arrow = picture_keep(picture_arrow());
 	}
 	agent_screens_taken(agent->server);
 	held->frames = wl_event_loop_add_timer(agent->server->loop, handle_frames, held);
@@ -917,13 +928,7 @@ void agent_look_finish(struct tw_agent *agent) {
 	if (agent->sight_timer != NULL) {
 		wl_event_source_remove(agent->sight_timer);
 	}
-	if (agent->outline_colour != NULL) {
-		wlr_buffer_drop(agent->outline_colour);
-	}
-	if (agent->mark_colour != NULL) {
-		wlr_buffer_drop(agent->mark_colour);
-	}
-	if (agent->arrow != NULL) {
-		wlr_buffer_drop(agent->arrow);
-	}
+	wlr_buffer_unlock(agent->outline_colour);
+	wlr_buffer_unlock(agent->mark_colour);
+	wlr_buffer_unlock(agent->arrow);
 }

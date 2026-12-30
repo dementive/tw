@@ -334,6 +334,52 @@ answered 'opened 4' "the agent to be told of the dialog"
 not_said two 'd (keyboard.*|configure.* active)' "a dialog the agent opened has the focus"
 press n
 said two 'b text n' "the user to be where they were, beside a dialog"
+# A program that is still reading what the agent gave it gets all of it, also
+# if there is something else by then.
+do_it much 1 'text/plain;charset=utf-8' 300000
+mark two
+do_it key 1 h 2
+said two 'a key ctrl\+h' "the agent to paste it"
+sleep 0.2 # it has asked for the text by then, and reads it later
+do_it paste 1 'text/plain;charset=utf-8' 'something else'
+said two 'a pasted 300000 letters' "a long text to be whole"
+# One source given twice, for the user and for the agent, and destroyed.
+mark two
+press ctrl+c
+said two 'b key ctrl\+c' "the user to copy"
+do_it key 1 e 2
+do_it key 1 v 2
+do_it key 1 k 2
+mark two
+do_it key 1 c 2
+answered 'copied text/plain;charset=utf-8 copied in a' "the agent to copy again"
+do_it key 1 j 2
+wait_until "the user to have what the agent had" said_copy 'copied in a'
+do_it paste 1 'text/plain;charset=utf-8' 'the next'
+do_it key 1 v 2
+said_copy 'copied in a' || fail "the user lost it when the agent copied something else"
+do_it key 1 k 2
+do_it key 1 v 2
+
+# What the user did just before a window is held counts as well.
+ask release 1
+mark two
+press ctrl+shift+c
+ask "hold 1
+click 1 300 200 272 1 0"
+answered 'done click ok' "the agent's first click in it"
+! answer_is 'copied .*' || fail "the user's copy went to the agent"
+wait_until "the user's copy" said_copy 'copied in b'
+ask release 1
+mark two
+press ctrl+shift+o
+ask "hold 1
+text 1 x"
+said two 'c keyboard enter 0' "the user's new window to have the focus"
+answered 'done text ok' "the agent's first text"
+press ctrl+q
+said two 'b keyboard enter 0' "the user's window again"
+
 # One the user opens has the focus, as always, also if the program takes its
 # time and the agent has something to type meanwhile.
 mark two
@@ -577,6 +623,20 @@ answered 'done drag failed' "a drag and drop to be refused"
 expect_line dragged 'drag cancelled' "the program to be told"
 ! grep -q 'drag begun' "$run_dir/dragged.log" || fail "a drag and drop began"
 
+# A program that gives up its pointer in the middle of one.
+press super+6
+program shy --shy --one
+expect_line shy 'a keyboard enter 0' "a program that wants no mouse"
+ask sync
+press super+a
+answered 'summoned [0-9]+' "its window's number"
+shy=$(since agent "$asked" | sed -n 's/^summoned //p')
+press super+1
+ask hold "$shy"
+ask drag "$shy" 10 20 600 700 272 0
+answered 'done drag failed' "the drag to end with the pointer"
+do_it click 1 300 200 272 1 0
+
 # Two drags at once: there is one pointer, and the second has it. No button
 # stays down.
 press super+5
@@ -605,6 +665,10 @@ do_it key 1 q 2
 answered 'closed 1' "the window to have gone"
 ask text 1 no
 answered 'done text gone' "text for a window that has gone"
+began=$(date +%s%3N)
+ask settle 1 4000 4000 5000
+answered 'settled gone .*' "a window that has gone to be at rest"
+[ "$(($(date +%s%3N) - began))" -lt 3000 ] || fail "a window that has gone was waited for"
 ask release 1
 ask hold 2
 answered 'size 2 .*' "another window"
