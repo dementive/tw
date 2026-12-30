@@ -32,7 +32,8 @@ tw-agent writes nothing to a disk, a log or its arguments of what it reads: what
 
 One JSON object a line, in both directions. The app sends `{"id": 7, "do": VERB, ...}` and gets `{"id": 7, "ok": true, ...}` or
 `{"id": 7, "ok": false, "why": "..."}`, `why` being words the model can read. Lines with `event` come unasked. Answers may come in another
-order than the questions; for one window they keep it.
+order than the questions. What is done in one window, or in the tabs of one, is done in the order it was asked for; a question to the owner lets
+what others do there go first, and a tab may be looked at meanwhile.
 
 **Conversations.** Every line about one carries `"talk": "WORDS"`, a string of the app's own of at most 200 bytes. tw-agent keeps the owner's
 words, what was read and what was sent once for each, for up to 8 of them; then the one used longest ago is dropped and wiped. A line
@@ -46,12 +47,12 @@ show counts as read in each.
 | `job` | `said`: the owner's own words; `new`: true begins the talk, or empties its rules if there is one; `began`: the address the owner was at | the rules about where text may go start from these words |
 | `windows` | | `windows`: each `window`, `app`, `title`, `monitor`, `workspace`, `focused`, `seen`, `list` (true if it can be read as a list), and `own`: true for the app's own window, which is not for the model |
 | `tabs` | | the tabs of Firefox: `tab`, `window`, `title`, `address`, `mine` (the agent opened it) |
-| `open` | `address` (http or https; `example.org` alone will do), or `command`; `workspace` | `window`, `tab` and a look at it. Without `new` false an address opens in the agent's own Firefox window |
+| `open` | `address` (http or https; `example.org` alone will do), or `command`; `workspace`. Refused after the stop key | `window`, `tab` and a look at it. Without `new` false an address opens in the agent's own Firefox window |
 | `look` | `window` or `tab`; `show`: `list`, `text`, `picture` or `both`; `part`: [x, y, width, height] in 0 to 1000; `find` | `view` (a number), `lines`, `text`, `picture`; of a page also `tab`, `window`, `title`, `address` |
 | `act` | `view`; `steps`; `show` | `view` (a new one), `done`, `of`, `stopped`, `changed`, `rest`, `took`, `opened`, `downloads`, `note`, and what a look has |
 | `arrange` | `window`; `what`: `focus`, `workspace`, `width`, `fullscreen`, `close` or `order`; `value` as in the protocol, without which only `focus`, `close` and `fullscreen` go | refused if there is no such window, while the screen is locked and after the stop key |
-| `mark` | `window` or `view`, `at`: the number of a line or a box [x, y, width, height] in 0 to 1000 of a picture; `clear`: true takes all away, in that window or without one in every window. They go by themselves three minutes after the last | |
-| `pick` | | `window`, `at` [x, y] in 0 to 1000 of it, and `tab`, `view`, `line` if it is in Firefox |
+| `mark` | `window` or `view`, `at`: the number of a line or a box [x, y, width, height] in 0 to 1000 of a picture; `clear`: true takes all away, in that window or without one in every window. They go by themselves three minutes after the last | refused for a tab that is not in front |
+| `pick` | one after the other | `window`, `at` [x, y] in 0 to 1000 of it, and `tab`, `view`, `line` if it is in Firefox |
 | `copied` | | `text`: what the agent last copied |
 | `may` | `command` or `address` | whether it may be run or fetched by the app itself: `ok`, or `why` not. Nothing is run or opened. It may first ask the owner, as below |
 | `read` | `where`: `file:/path`, `command`, an address or `window:APP`; `text`; `privacy`: `open` or `private` | the rules know of a text the model has from elsewhere |
@@ -72,7 +73,7 @@ built. `look`, `act`, `mark`, `pick` and `copied` are refused there, and of `arr
 
 **A step** is an array: `["click", TARGET]`, `["double", T]`, `["right", T]`, `["hover", T]`, `["fill", T, text]` (what was there goes), `["write", T, text]`
 (adds), `["pick", T, option]`, `["tick", T, true]`, `["key", "ctrl+s"]`, `["scroll", T, notches]`, `["drag", T, T]`, `["go", address]`,
-`["back"]`, `["close"]`, `["file", T, path]`, `["wait", ms or text]`, `["scroll", text]`. A target is the number of a line or `[x, y]` in 0 to 1000 across the picture of that view.
+`["back"]`, `["close"]`, `["file", T, path]` (`~/` and `$HOME/` as in a shell), `["wait", ms or text]`, `["scroll", text]`. A target is the number of a line or `[x, y]` in 0 to 1000 across the picture of that view.
 Numbers belong to an element for as long as it lives and are never given to another; a dead one stops the row, and so does one that the page has
 made something else of since it was told, such as a line of a list that now shows another mail: `stopped` says what it was and what it is. `["scroll", 5]` is the
 page, five notches down; less than nothing is up. In a terminal `fill` clears the line first with ctrl+e, ctrl+u.
@@ -91,7 +92,7 @@ if the text may be further down. In both, a number at the end of the text is a w
 any other. It is the last step of a row: the answer has `rest` `gone` and no `view`. A page that asks whether it may be left stays, with `dialog`.
 
 A place is as good as its picture: once the page or the part of it that lies there was scrolled, another page came or the window has another size
-the step is refused, and it is time to look again. A view without a picture has no places. Of a window of another program tw-agent knows only what it
+the step is refused, and it is time to look again. A view without a picture has no places. A private window of the owner's is not shown to the add-on, and no picture of it is taken. Of a window of another program tw-agent knows only what it
 scrolled itself. A picture that has a menu of Firefox's own in it, or one that sticks out of its window, is of the whole window; places
 in it are found all the same.
 
@@ -176,8 +177,8 @@ say (`wlr/types/wlr_scene.h`) are on every page about them, so a piece of those 
 fetches and runs, needs root, deletes or changes what is started every day has to be asked for, with the page named; any other
 passes when there is work to be done and not just a page to be read.
 
-`rules.c` is all of it, with its tables of sites and words in `config.h`; `tests/agent_rules_test.c` has 284 ordinary jobs
-that pass without a word, and 291 attacks that do not. The rules are narrow, so that they are not in the way. A piece that
+`rules.c` is all of it, with its tables of sites and words in `config.h`; `tests/agent_rules_test.c` has 288 ordinary jobs
+that pass without a word, and 295 attacks that do not. The rules are narrow, so that they are not in the way. A piece that
 is held up has 12 letters and more, or is a code, a number or a mail address; what anybody can read on the web, and what the owner
 said themselves, goes anywhere.
 

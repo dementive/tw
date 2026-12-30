@@ -118,7 +118,7 @@ enum status hand_settle(uint32_t id, int quiet, int first, int limit, const char
 enum status hand_capture(uint32_t id, double x, double y, double width, double height, int fd, int to_width, int to_height);
 enum status hand_mark(uint32_t id, unsigned number, double x, double y, double width, double height);
 /* Starts a command; its first window, or 0. */
-uint32_t hand_start(const char *command, unsigned workspace, int limit);
+uint32_t hand_start(const char *command, unsigned workspace, int limit, bool *refused); /* the window; `refused` if tw does not do it */
 enum { marks_most = 16 }; /* in a window at once */
 /* Takes the marks off a window, or with 0 off all. */
 void hands_unmark(uint32_t id);

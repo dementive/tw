@@ -342,7 +342,10 @@ static const struct { const char *button, *order; } button_things[] = {
 		"access|repo|repository|project|team|workspace|organisation|organization|group|channel|server|board|role"},
 };
 /* How a page says that something wants to be let in. */
-static const char wanting[] = "wants to access|wants access to|would like to access|is requesting access|will be able to|wants permission";
+static const char wanting[] = "wants to access|wants access to|would like to access|is requesting access|wants permission";
+/* "Acme will be able to read, send and delete your mail"; not what the owner themselves will be. */
+static const char able[] = "will be able to";
+static const char getting_at[] = "access read see view manage edit change modify delete send post write create download use control act";
 /* What everybody reads, by verbs, and by things. */
 static const char publicly[] = "post publish share comment tweet review announce report complain sell advertise rate release submit toot";
 static const char public_things[] = "comment comments post posts tweet tweets review reviews issue issues bug bugs thread threads forum discussion "
@@ -354,13 +357,13 @@ static const char made_for_others[] = "issue ticket bug pull pr review comment r
 static const char pay_names[] = "pay|pay now|place order|place your order|place the order|complete order|complete purchase|complete payment|"
 	"complete checkout|complete your order|complete your purchase|make a payment|confirm order|confirm your order|confirm purchase|confirm payment|"
 	"confirm and pay|submit order|submit payment|order now|order with obligation to pay|finalize order|finish order|finish payment|purchase|"
-	"donate|send money|transfer money|make payment|make transfer|confirm transfer|book and pay|complete booking|confirm booking|"
+	"donate|send money|transfer money|make payment|make transfer|confirm transfer|book and pay|"
 	"start subscription|subscribe now|subscribe and pay|place bid|confirm bid|buy with 1-click";
 static const char no_pay_names[] = "how|later|methods|ways|history|options|about|read more|learn more|find out";
 /* These only where the form speaks of paying. */
 static const char maybe_pay_names[] = "buy now|buy|confirm|continue|submit|order|book now|book|check out|checkout|finish|complete|proceed";
 /* And these where a price stands beside them. */
-static const char priced_names[] = "confirm|subscribe|start free trial|start trial|transfer|bid now|swap|withdraw|approve|accept and pay";
+static const char priced_names[] = "confirm|complete booking|subscribe|start free trial|start trial|transfer|bid now|swap|withdraw|approve|accept and pay";
 static const char delete_names[] = "erase all|erase everything|deactivate account|deactivate my account|permanently|forever|for good|empty trash|empty bin|delete account|close account|delete my account|"
 	"delete this repository|delete repository|destroy";
 static const char long_delete_names[] = "permanently delete|delete permanently|delete forever|delete this|delete my|delete account|"

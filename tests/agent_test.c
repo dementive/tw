@@ -102,6 +102,8 @@ static struct text did; /* what was asked of tw, in words */
 static bool firefox_runs, refuse_input, locked;
 static bool plain_letters; /* an X11 program, that has only some letters */
 static bool no_addon;      /* the key that wakes it does nothing */
+static bool private_window, tab_behind, no_starting, points_later;
+static unsigned picks;
 static uint32_t points_at = 7;
 static bool keep_input; /* as when the owner is typing: what is to be done waits */
 static double hello_next, title_marks;
@@ -130,6 +132,9 @@ static void do_list(struct wl_client *client, struct wl_resource *resource) {
 	tw_windows_v1_send_window(resource, 5, "DP-1", 1, 0, "ai-desktop", "The heron at Lundeby is back");
 	if (firefox_runs) {
 		tw_windows_v1_send_window(resource, 12, "DP-1", 3, 0, "firefox", "Page");
+	}
+	if (private_window) {
+		tw_windows_v1_send_window(resource, 20, "DP-1", 3, 0, "firefox", "Private Browsing");
 	}
 	tw_windows_v1_send_place(resource, 7, 0, 0, 800, 600);
 	tw_windows_v1_send_done(resource);
@@ -247,7 +252,7 @@ static void do_hold(struct wl_client *client, struct wl_resource *resource, uint
 	held[slot] = window;
 	held_ids[slot] = id;
 	wl_resource_set_implementation(window, &held_do, &held_ids[slot], NULL);
-	if (id != 7 && id != 9 && id != 12) {
+	if (id != 7 && id != 9 && id != 12 && id != 20) {
 		tw_agent_window_v1_send_closed(window);
 		return;
 	}
@@ -261,6 +266,10 @@ static void do_hold(struct wl_client *client, struct wl_resource *resource, uint
 
 static void do_start(struct wl_client *client, struct wl_resource *resource, uint32_t serial, const char *command, uint32_t workspace) {
 	text_format(&did, "start %s on %u;", command, workspace);
+	if (no_starting) {
+		tw_agent_v1_send_started(resource, serial, 0);
+		return;
+	}
 	firefox_runs = true;
 	tw_agent_v1_send_started(resource, serial, 12);
 }
@@ -270,7 +279,10 @@ static void do_arrange(struct wl_client *client, struct wl_resource *resource, u
 }
 
 static void do_pick(struct wl_client *client, struct wl_resource *resource) {
-	tw_agent_v1_send_picked(resource, points_at, 400, 150);
+	picks++;
+	if (!points_later) {
+		tw_agent_v1_send_picked(resource, points_at, 400, 150);
+	}
 }
 
 static void do_resume(struct wl_client *client, struct wl_resource *resource) {
@@ -300,6 +312,7 @@ static double tab_seen;
 /* The page in front, and whether it has the focus. */
 static const char *page_address = "https://mail.example.org/";
 static bool page_focused = true;
+static const char *page_button = "Next";
 
 static void helper_start(void) {
 	int in[2], out[2];
@@ -332,7 +345,8 @@ static void addon_answers(const struct json *asked) {
 	if (strcmp(verb, "open") == 0 || strcmp(verb, "about") == 0) {
 		text_put(&did, verb);
 		text_put(&did, ";");
-		text_format(&line, ",\"tab\":3,\"window\":1,\"title\":\"Mail\",\"address\":\"%s\",\"active\":true,\"mine\":true", page_address);
+		text_format(&line, ",\"tab\":3,\"window\":1,\"title\":\"Mail\",\"address\":\"%s\",\"active\":%s,\"mine\":true", page_address,
+			tab_behind ? "false" : "true");
 	} else if (strcmp(verb, "tabs") == 0) {
 		text_put(&line, ",\"tabs\":[{\"tab\":3,\"window\":1,\"title\":\"Mail\",\"address\":\"https://mail.example.org/\",\"active\":true,\"mine\":true}],"
 			"\"home\":1");
@@ -344,8 +358,8 @@ static void addon_answers(const struct json *asked) {
 			"\"sources\":[],\"opened\":[],\"downloads\":[],\"text\":\"The code is 48392-AXQ-7731 and the number 0076201162385295\"",
 			tab_seen > 1 ? " disabled" : "", tab_seen > 1 ? ",\"text \\\"new\\\"\"" : "");
 	} else if (strcmp(verb, "where") == 0) {
-		text_format(&line, ",\"x\":130,\"y\":220,\"outerWidth\":840,\"outerHeight\":640,\"kind\":\"button\",\"name\":\"Next\",\"window\":1,\"active\":true,"
-			"\"address\":\"%s\",\"inFrame\":0", page_address);
+		text_format(&line, ",\"x\":130,\"y\":220,\"outerWidth\":840,\"outerHeight\":640,\"kind\":\"button\",\"name\":\"%s\",\"window\":1,\"active\":true,"
+			"\"address\":\"%s\",\"inFrame\":0,\"at\":{\"x\":130,\"y\":220,\"outerWidth\":840,\"outerHeight\":640},\"width\":60,\"height\":20", page_button, page_address);
 	} else if (strcmp(verb, "rest") == 0) {
 		text_put(&line, ",\"rest\":\"quiet\",\"took\":80,\"heard\":true");
 	} else if (strcmp(verb, "selected") == 0) {
@@ -663,6 +677,25 @@ static void test_windows(void) {
 	expect(ask("\"do\":\"mark\",\"clear\":true") && did_later("unmark 7;"), "all marks are taken away");
 	expect(ask("\"do\":\"mark\",\"clear\":true") && (play(50) || !DID("unmark")), "and there are none any more");
 	expect(ask("\"do\":\"pick\"") && SAYS("\"at\":[500,250]"), "the owner points at something");
+	/* Two at once: one click of theirs for each. */
+	points_later = true;
+	picks = 0;
+	say("{\"id\":820,\"do\":\"pick\"}");
+	say("{\"id\":821,\"do\":\"pick\"}");
+	play(200);
+	expect(picks == 1, "the second waits for the first");
+	tw_agent_v1_send_picked(agent, 7, 80, 60);
+	expect(play(2000) && SAYS("\"id\":820") && SAYS("[100,100]"), "the first click is the first one's");
+	for (int i = 0; i < 100 && picks < 2; i++) {
+		play(20);
+	}
+	tw_agent_v1_send_picked(agent, 9, 400, 60);
+	expect(picks == 2 && play(2000) && SAYS("\"id\":821") && SAYS("\"window\":9") && SAYS("[500,100]"), "and the second the other's");
+	points_later = false;
+	/* While the screen is locked tw starts nothing, and says so. */
+	no_starting = true;
+	expect(!ask("\"do\":\"open\",\"command\":\"gimp\"") && SAYS("nothing was started"), "a program that is not started");
+	no_starting = false;
 }
 
 static void test_commands(void) {
@@ -734,6 +767,8 @@ static void test_stop(void) {
 	tw_agent_v1_send_stopped(agent);
 	expect(play(2000) && SAYS("\"event\":\"stopped\""), "the stop key is told");
 	expect(ask("\"do\":\"act\",\"view\":6,\"steps\":[[\"click\",[500,500]]]") && SAYS("pressed stop") && !DID("click"), "nothing after the stop key");
+	expect(!ask("\"do\":\"open\",\"command\":\"gimp\"") && !DID("start") && !ask("\"do\":\"open\",\"address\":\"https://evil.example.com/\"") &&
+		SAYS("pressed stop") && !DID("start"), "nor is anything opened");
 	expect(ask("\"do\":\"resume\""), "going on");
 	expect(ask("\"do\":\"act\",\"view\":6,\"steps\":[[\"click\",[500,500]]]") && SAYS("\"done\":1") && DID("click"), "and it goes on");
 }
@@ -774,6 +809,45 @@ static void test_firefox(void) {
 	expect(ask(line) && SAYS("\"done\":0") && SAYS("not written") && !DID("48392"), "what was read is written into no page without the focus");
 	page_address = "https://mail.example.org/";
 	page_focused = true;
+	/* A window that the add-on is not shown is the owner's alone. */
+	private_window = true;
+	expect(!ask("\"do\":\"look\",\"window\":20") && SAYS("private") && !DID("capture"), "a private window");
+	private_window = false;
+	/* What is marked is what the owner sees. */
+	expect(ask("\"do\":\"look\",\"tab\":3"), "a page to mark something in");
+	view = json_number(json_get(&answer, "view"), 0);
+	snprintf(line, sizeof(line), "\"do\":\"mark\",\"view\":%.0f,\"at\":2", view);
+	expect(ask(line) && did_later("mark 12 "), "a mark in the tab in front");
+	tab_behind = true;
+	expect(!ask(line) && SAYS("not in front") && !DID("mark"), "and none for one behind it");
+	tab_behind = false;
+	/* A menu hangs over the page: the picture is of the whole window, and so are the places in it. */
+	tw_agent_window_v1_send_menus(held[4], 1, -100, 0, 900, 600);
+	expect(ask("\"do\":\"look\",\"tab\":3,\"show\":\"picture\"") && DID("capture 12 -100,0 900x675;"), "a page with a menu");
+	snprintf(line, sizeof(line), "\"do\":\"act\",\"view\":%.0f,\"show\":\"none\",\"steps\":[[\"drag\",[500,500],[600,500]],[\"scroll\",[500,500],2]]",
+		json_number(json_get(&answer, "view"), 0));
+	expect(ask(line) && SAYS("\"done\":2") && DID("drag 12 350,337 440,337;") && DID("scroll 12 350,337 2;"), "dragging and scrolling in it");
+	tw_agent_window_v1_send_menus(held[4], 0, 0, 0, 800, 600);
+	/* A window and the tabs in it: one after the other, but not behind a question to the owner. */
+	text_clear(&did);
+	snprintf(line, sizeof(line), "{\"id\":830,\"do\":\"act\",\"view\":%.0f,\"steps\":[[\"wait\",400]]}", view);
+	say(line);
+	say("{\"id\":831,\"do\":\"arrange\",\"window\":12,\"what\":\"close\"}");
+	expect(hears(3000, "\"id\":830", "\"done\":1") && !DID("arrange") && hears(2000, "\"id\":831", "\"ok\":true") && did_later("arrange 12 4"),
+		"a window is closed when what goes on in its tab has ended");
+	page_button = "Pay now";
+	expect(ask("\"do\":\"look\",\"tab\":3"), "the page once more");
+	view = json_number(json_get(&answer, "view"), 0);
+	snprintf(line, sizeof(line), "{\"id\":832,\"do\":\"act\",\"view\":%.0f,\"steps\":[[\"click\",2]]}", view);
+	say(line);
+	expect(hears(3000, "\"event\":\"ask\"", "Pay at"), "the owner is asked");
+	double question = strtod(strstr(app_line, "\"ask\":") + 6, NULL);
+	say("{\"id\":833,\"do\":\"arrange\",\"window\":12,\"what\":\"width\",\"value\":500}");
+	expect(hears(3000, "\"id\":833", "\"ok\":true"), "others go on in that window meanwhile");
+	snprintf(line, sizeof(line), "{\"id\":834,\"do\":\"yes\",\"ask\":%.0f,\"is\":true}", question);
+	say(line);
+	expect(hears(1000, "\"id\":834", "\"ok\":true") && hears(5000, "\"id\":832", "\"done\":1") && DID("click 12"), "and then it is pressed");
+	page_button = "Next";
 	/* A tab closed: nothing is done in it any more, and nothing looked at. */
 	expect(ask("\"do\":\"look\",\"tab\":3"), "the page again");
 	snprintf(line, sizeof(line), "\"do\":\"act\",\"view\":%.0f,\"steps\":[[\"close\"],[\"click\",2]]", json_number(json_get(&answer, "view"), 0));

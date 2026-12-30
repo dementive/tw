@@ -115,8 +115,14 @@ const silent = "the page does not answer: it is busy";
 async function reload(tab) {
 	const t = await browser.tabs.get(tab);
 	if (!t.discarded) return false;
-	await browser.tabs.reload(tab);
-	for (let i = 0; i < 300; i++) { await wait(50); const now = await browser.tabs.get(tab); if (!now.discarded && now.status === "complete") break; }
+	/* reload() would leave it empty as long as nobody looks at it. */
+	await browser.tabs.update(tab, {url: t.url, loadReplace: true});
+	for (let i = 0, began = false; i < 300; i++) {
+		await wait(50);
+		const now = await browser.tabs.get(tab);
+		began = began || now.status === "loading" || i > 40;
+		if (began && now.status === "complete") break;
+	}
 	return true;
 }
 

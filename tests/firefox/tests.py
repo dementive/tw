@@ -326,6 +326,8 @@ def test_closed():
 		assert "no add-on" in str(error), error
 	answer = act(["click", [500, 500]], ["key", "ctrl+f"], ["key", "p"], ["key", "Escape"])
 	assert answer["rest"] == "quiet" and "picture" in answer, answer
+	act(["scroll", 2])
+	act(["scroll", [500, 700], 2])
 
 
 def test_planted():
@@ -800,6 +802,9 @@ def test_below():
 	lines = go("/below.html")["lines"]
 	deep = number(look(find="Deep down")["lines"], "Deep down")
 	assert "reached" in "\n".join(act(["click", deep])["changed"])
+	# In view in its frame, but that is not in view in the page.
+	other = number(look(find="Far down")["lines"], "Far down")
+	assert "far" in "\n".join(act(["click", other])["changed"])
 
 
 def test_shadows():
@@ -924,15 +929,56 @@ def test_unloaded():
 	time.sleep(0.3)
 	keys("ctrl+t")
 	time.sleep(0.5)
-	keys(*"about", "shift+period", *"unloads", "Return")
+	keys(*"about", "shift+semicolon", *"unloads", "Return")
 	time.sleep(1.5)
-	keys("Tab", "Return")
-	time.sleep(1)
+	keys("Tab", "Tab")
+	for _ in range(12):  # each time the one that was used longest ago
+		keys("Return")
+		time.sleep(0.15)
+	time.sleep(0.5)
+	before = len([a for a in asked if a.endswith("/form.html")])
 	answer = app.do("look", tab=first)
 	assert answer["title"] == "Order form" and any("Remarks" in line for line in answer["lines"]), answer
+	assert len([a for a in asked if a.endswith("/form.html")]) > before, "it was not let go of"
 	keys("ctrl+w")
 	mine = next(w for w in app.do("windows")["windows"] if not w["list"])
 	app.do("arrange", window=mine["window"], what="focus")
+
+
+def test_private():
+	"""A private window of the owner's: the add-on is not shown it, and no picture is taken."""
+	app.do("arrange", window=go("/form.html")["window"], what="focus")
+	time.sleep(0.3)
+	before = [w["window"] for w in app.do("windows")["windows"]]
+	keys("ctrl+shift+p")
+	theirs = until("a private window", lambda: next((w for w in app.do("windows")["windows"] if w["list"] and w["window"] not in before), None))
+	time.sleep(0.5)
+	try:
+		app.do("look", window=theirs["window"], show="picture")
+		raise AssertionError("it was looked at")
+	except Refused as error:
+		assert "private" in str(error), error
+	finally:
+		app.do("arrange", window=theirs["window"], what="close")
+		app.do("arrange", window=next(w for w in app.do("windows")["windows"] if not w["list"])["window"], what="focus")
+	time.sleep(0.5)
+
+
+def test_ticks():
+	"""What could not be ticked is not done, also behind a step that led to another page."""
+	covered = number(go("/ticks.html")["lines"], "Covered")
+	act(["go", site + "/form.html"])
+	answer = act(["back"], ["tick", covered, True], whole=False)
+	assert answer["done"] == 1 and "covered" in answer["stopped"], answer
+
+
+def test_home():
+	"""A file by its short name."""
+	open(run_dir + "/home/receipt.txt", "w").write("Kettle, 40")
+	lines = show(strange("/evil.html"))
+	app.do("job", said="Give ~/receipt.txt to evil.strange.net", new=True)
+	act(["file", number(lines, "Attach"), "~/receipt.txt"])
+	assert until("the file", lambda: got_out("Kettle, 40"))
 
 
 def test_forgets():

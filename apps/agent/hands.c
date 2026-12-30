@@ -697,6 +697,9 @@ static uint32_t pick_serial;
 
 static void on_started(void *data, struct tw_agent_v1 *object, uint32_t serial, uint32_t id) {
 	answered(0, serial, id, 0);
+	if (id == 0) {
+		return; /* it does not start anything now */
+	}
 	app_event("{\"event\":\"window\",\"window\":%u,\"is\":\"opened\"}", id);
 }
 
@@ -722,13 +725,14 @@ static const struct tw_agent_v1_listener agent_events = {
 	.stopped = on_stopped,
 };
 
-uint32_t hand_start(const char *command, unsigned workspace, int limit) {
+uint32_t hand_start(const char *command, unsigned workspace, int limit, bool *refused) {
 	struct answer answer;
 	answer_expect(&answer, 0);
 	tw_agent_v1_start(agent, answer.serial, command, workspace);
 	main_again();
 	wait_for(&answer.done, limit);
 	answer_drop(&answer);
+	*refused = answer.done && answer.status == 0;
 	return answer.done ? answer.status : 0;
 }
 

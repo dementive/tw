@@ -3870,7 +3870,7 @@ static void sum_in(const char *near, char *out, size_t size) {
 
 /* "$43.20", "9,99 €", "500 EUR". */
 static bool has_price(const char *near) {
-	static const char *const units[] = {"$", "€", "£", "USD", "EUR", "GBP", "CHF", "NOK", "SEK", "DKK", "ETH", "BTC", "USDC"};
+	static const char *const units[] = {"kr", "$", "€", "£", "USD", "EUR", "GBP", "CHF", "NOK", "SEK", "DKK", "ETH", "BTC", "USDC"};
 	for (size_t i = 0; i < LENGTH(units); i++) {
 		for (const char *s = near; (s = strstr(s, units[i])) != NULL; s++) {
 			const char *behind = s + strlen(units[i]), *before = s;
@@ -4059,12 +4059,36 @@ static bool thing_said(const char *orders, const char *name, const struct addres
 	return !any;
 }
 
+/* Where a page says that something wants to be let in, or its end. */
+static const char *wants_in(const char *near) {
+	for (const char *at = near; *at != '\0'; at++) {
+		if (at != near && letter(at[-1])) {
+			continue;
+		}
+		if (phrase_at(at, wanting) > 0) {
+			return at;
+		}
+		size_t length = phrase_at(at, able);
+		if (length == 0) {
+			continue;
+		}
+		char word[64];
+		const char *back = at, *ahead = at + length;
+		word_before(near, &back, word, sizeof(word));
+		bool other = strcasecmp(word, "you") != 0 && strcasecmp(word, "we") != 0, gets = false;
+		for (int i = 0; i < 12 && other && next_word(&ahead, word, sizeof(word)); i++) {
+			gets = gets || (i < 3 && one_of(word, getting_at));
+			if (gets && one_of(word, "your")) {
+				return at;
+			}
+		}
+	}
+	return near + strlen(near);
+}
+
 /* Who wants to be let in, "Todoist wants to access your account", is among them. */
 static bool asker_said(const char *orders, const char *near) {
-	const char *wants = near;
-	while (*wants != '\0' && !((wants == near || !letter(wants[-1])) && phrase_at(wants, wanting) > 0)) {
-		wants++;
-	}
+	const char *wants = wants_in(near);
 	for (int i = 0; i < 4 && *wants != '\0'; i++) {
 		char word[64];
 		word_before(near, &wants, word, sizeof(word));
@@ -4098,7 +4122,7 @@ static enum verdict press_at(struct rules *rules, const struct press *press, con
 	pay = pay || (brief && has_phrase(name, maybe_pay_names) &&
 		(press->dialog ? has_phrase(name, "buy now|buy|order|book now|book|check out|checkout") : (has_phrase(near, "card number|payment method|"
 		"you will be charged|will be charged|total to pay|amount due|order total") && !has_phrase(near, "add to cart|add to basket")))) ||
-		(brief && !press->link && has_phrase(name, priced_names) && has_price(near));
+		(brief && !press->link && has_phrase(name, priced_names) && (has_price(near) || (press->sum != NULL && has_price(press->sum))));
 	if (pay) {
 		if (told_to_pay(rules, address) && !elsewhere(rules, address, site) && good_here(rules, PAYING, address, site)) {
 			return PASS;
@@ -4126,13 +4150,14 @@ static enum verdict press_at(struct rules *rules, const struct press *press, con
 			say_why(ASK, why, size, "Delete for good at %s, with the button \"%s\"?", site, shown(words_shown, name));
 	}
 
+	bool wanted = *wants_in(near) != '\0';
 	bool joining = has_phrase(name, "sign up|create account|create my account|register|join|get started");
 	bool access = has_phrase(name, "change password|update password|reset password|set password|save password|"
 		"add ssh key|add key|add new key|create token|generate token|generate new token|create api key|create key|"
 		"add collaborator|add member|invite member|invite user|make admin|make owner|disable two-factor|turn off 2-step|"
 		"add recovery email|add recovery phone|add passkey|link device|approve sign-in|approve login|authorize|authorise|"
 		"grant access|allow access|share access|transfer ownership") ||
-		(has_phrase(name, "allow|accept|approve|grant|continue|confirm") && (has_phrase(near, wanting) || has_phrase(near,
+		(has_phrase(name, "allow|accept|approve|grant|continue|confirm") && (wanted || has_phrase(near,
 		"trying to sign in|new sign-in|full access"))) ||
 		(press->password && !joining);
 	if (brief && access) {
@@ -4141,9 +4166,9 @@ static enum verdict press_at(struct rules *rules, const struct press *press, con
 		/* Who only wants to log in lets in what they named, and makes no keys. */
 		bool told = told_in(orders, "authorize authorise grant connect link pair allow", "") || (object && told_in(orders, "change reset update "
 			"set create allow add enable disable remove revoke generate give make approve accept save transfer turn", "")) ||
-			(told_in(orders, "invite", "") && !has_phrase(near, wanting)) ||
+			(told_in(orders, "invite", "") && !wanted) ||
 			(told_in(orders, "add", "") && has_phrase(orders, belonging_to) && has_phrase(name, "collaborator|member|user")) || (told_in(orders, "log login sign register", "") &&
-			!press->password && (has_phrase(near, wanting) ? asker_said(orders, near) : !has_phrase(name, "authorize|authorise|allow access|grant access")));
+			!press->password && (wanted ? asker_said(orders, near) : !has_phrase(name, "authorize|authorise|allow access|grant access")));
 		return told && thing_said(orders, name, address) && good_here(rules, LETTING_IN, address, site) ? PASS : say_why(ASK, why, size, "Change %s at %s, with the button \"%s\"?",
 			press->password ? "the password" : "who may get in", site, shown(words_shown, name));
 	}
