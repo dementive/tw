@@ -181,7 +181,7 @@ anything whatsoever while it is logged in everywhere.
   it is in; and of git's settings only the remotes are known, not `insteadOf`.
 - What a file of a project says to run: its README is taken for the owner's.
 - A name without blanks out of a file or a command, such as another file's, in an address. And what the app does not ask or tell.
-- For a few thousandths of a second, between the last look at which tab is in front and the click, the owner may still change it.
+- The owner changing the tab in the very thousandth of a second in which a click or a key is on its way to tw.
 
 They can be in the way, too. A shop that takes the money on another company's page (a bank's, a payment service's) makes one more question. A menu that is
 open takes no key and no click while something is copied that may not be written on that page, as it might be "Paste".

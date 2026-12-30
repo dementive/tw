@@ -189,10 +189,10 @@ def test_opened():
 	n = lambda *words: number(lines, *words)
 	first = tab
 	answer = act(["click", n("In a new tab")])
-	assert answer["opened"][0]["title"] == "Order form" and answer["opened"][0]["window"], answer
+	assert answer.get("opened") and answer["opened"][0]["title"] == "Order form" and answer["opened"][0]["window"], answer
 	assert look()["tab"] == first
 	answer = act(["click", n("In a new window")])
-	assert answer["opened"][0]["title"] == "Menus" and answer["opened"][0]["window"] not in (0, answer["window"]), answer
+	assert answer.get("opened") and answer["opened"][0]["title"] == "Menus" and answer["opened"][0]["window"] not in (0, answer["window"]), answer
 	other = app.do("look", tab=answer["opened"][0]["tab"])
 	got = app.do("act", view=other["view"], steps=[["click", number(other["lines"], "More")]])
 	assert got["done"] == 1, got

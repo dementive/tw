@@ -1060,19 +1060,31 @@ static bool owner_in(uint32_t window) {
 
 static const char owner_words[] = "the owner is at work in that window of Firefox and keeps another tab in front; try again";
 
+/* `still` is when the owner was last known to be still in this window, 0 at first. True if they were from then until now, so that
+ * nothing of theirs is on its way that turns to another tab: tw would let it go first, and what comes next here would land there. */
+static bool stayed_still(struct row *row, long long *still, bool *fine, char *why) {
+	enum { at_once = 50, soon = 400 }; /* ms; tw waits until they have been still for 500 */
+	long long began = now_ms(), before = *still;
+	*fine = good(hand_still(row->window), why);
+	*still = now_ms();
+	return *fine && before > 0 && *still - began <= at_once && *still - before <= soon;
+}
+
 /* The same as page_place(), but for something that is done there: the tab is in front when the owner has been
  * still for a moment, so that what follows at once does not go to a tab of theirs. */
 static bool place_ready(struct row *row, struct target target, struct json *place, double *x, double *y, char *why) {
-	for (int tries = 0; tries < 4; tries++) {
+	long long still = 0;
+	bool fine;
+	for (int tries = 0; tries < 8; tries++) {
 		row->fronted = false;
 		if (!page_place(row, target, place, x, y, why)) {
 			return false;
 		}
-		if ((tries > 0 && !row->fronted) || !owner_in(row->window)) {
+		if (!owner_in(row->window) || (stayed_still(row, &still, &fine, why) && !row->fronted)) {
 			return true;
 		}
 		json_free(place);
-		if (!good(hand_still(row->window), why)) {
+		if (!fine) {
 			return false;
 		}
 	}
@@ -1081,7 +1093,9 @@ static bool place_ready(struct row *row, struct target target, struct json *plac
 
 /* The same for keys, which go to whatever has the cursor. */
 static bool in_front(struct row *row, char *why) {
-	for (int tries = 0; tries < 4 && row->tab >= 0; tries++) {
+	long long still = 0;
+	bool fine;
+	for (int tries = 0; tries < 8 && row->tab >= 0; tries++) {
 		struct json about;
 		if (!ask(&about, why, "\"do\":\"about\",\"tab\":%.0f", row->tab)) {
 			return false;
@@ -1101,10 +1115,10 @@ static bool in_front(struct row *row, char *why) {
 			json_free(&about);
 			hand_settle(row->window, rest_quiet, rest_first, 1500, &rest, &took);
 		}
-		if ((tries > 0 && active) || !owner_in(row->window)) {
+		if (!owner_in(row->window) || (stayed_still(row, &still, &fine, why) && active)) {
 			return true;
 		}
-		if (!good(hand_still(row->window), why)) {
+		if (!fine) {
 			return false;
 		}
 	}
@@ -1330,8 +1344,8 @@ static bool click(struct row *row, struct target target, uint32_t button, unsign
 		(count == 0 || button != left_button || press_allowed(row->tab, &place, why)) &&
 		(count == 0 || !menu_open(row->window) || paste_allowed(row, why));
 	json_free(&place);
-	/* The owner may have taken a while, and the page moved: looked at again. */
-	if (fine && now_ms() - began > 500) {
+	/* The owner may have taken a while, and the page moved or their tab come to the front: looked at again. */
+	if (fine && now_ms() - began > 20) {
 		fine = place_ready(row, target, &place, &x, &y, why);
 		if (fine) {
 			json_free(&place);
