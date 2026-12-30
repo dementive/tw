@@ -501,6 +501,9 @@ static void test_talks(void) {
 		!ask("\"do\":\"read\",\"talk\":\"a\",\"where\":\"command\",\"text\":\"x\"") && SAYS("\"lost\":true") &&
 		!ask("\"do\":\"open\",\"talk\":\"a\",\"address\":\"example.org\"") && SAYS("\"lost\":true") &&
 		!ask("\"do\":\"act\",\"talk\":\"a\",\"view\":1,\"steps\":[[\"wait\",1]]") && SAYS("\"lost\":true"), "nor anything else that is judged");
+	expect(!ask("\"do\":\"job\",\"talk\":\"a\",\"said\":\"and the weather\",\"new\":false") && SAYS("\"lost\":true") &&
+		!ask("\"do\":\"job\",\"talk\":\"a\",\"said\":\"and the weather\"") && SAYS("\"lost\":true") &&
+		!ask("\"do\":\"may\",\"talk\":\"a\",\"command\":\"ls\"") && SAYS("\"lost\":true"), "words that go on with nothing begin nothing");
 	expect(ask("\"do\":\"windows\""), "but the windows are told");
 	expect(ask("\"do\":\"job\",\"talk\":\"a\",\"said\":\"read my notes\",\"new\":true") &&
 		ask("\"do\":\"job\",\"talk\":\"b\",\"said\":\"find a hotel\",\"new\":true"), "two conversations");
@@ -512,16 +515,17 @@ static void test_talks(void) {
 	expect(ask("\"do\":\"job\",\"talk\":\"a\",\"said\":\"something else\",\"new\":true") && ask(in_a), "until it begins anew");
 	char line[512], name[300];
 	memset(name, 'n', sizeof(name));
-	snprintf(line, sizeof(line), "\"do\":\"job\",\"talk\":\"%.201s\",\"said\":\"x\"", name);
+	snprintf(line, sizeof(line), "\"do\":\"job\",\"talk\":\"%.201s\",\"said\":\"x\",\"new\":true", name);
 	expect(!ask(line), "a name that is too long");
-	snprintf(line, sizeof(line), "\"do\":\"job\",\"talk\":\"%.200s\",\"said\":\"x\"", name);
+	snprintf(line, sizeof(line), "\"do\":\"job\",\"talk\":\"%.200s\",\"said\":\"x\",\"new\":true", name);
 	expect(ask(line), "one that is just short enough");
 	expect(ask(in_b), "b is used once more");
 	for (int i = 0; i < 6; i++) {
-		snprintf(line, sizeof(line), "\"do\":\"job\",\"talk\":\"more %d\",\"said\":\"x\"", i);
+		snprintf(line, sizeof(line), "\"do\":\"job\",\"talk\":\"more %d\",\"said\":\"x\",\"new\":true", i);
 		expect(ask(line), "more of them");
 	}
 	expect(!ask(in_a) && SAYS("\"lost\":true") && ask(in_b), "the one that was used longest ago is dropped");
+	expect(!ask("\"do\":\"job\",\"talk\":\"a\",\"said\":\"go on\"") && SAYS("\"lost\":true") && ask(in_b), "and more words do not bring it back");
 	expect(ask("\"do\":\"forget\",\"talk\":\"b\"") && !ask(in_b) && SAYS("\"lost\":true") && ask("\"do\":\"forget\",\"talk\":\"b\"") &&
 		ask("\"do\":\"stop\",\"talk\":\"nobody\""), "one that is forgotten");
 	expect(ask("\"do\":\"job\",\"said\":\"look at my windows\",\"new\":true"), "the conversation without a name");

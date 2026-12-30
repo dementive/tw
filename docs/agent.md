@@ -36,14 +36,14 @@ order than the questions; for one window they keep it.
 
 **Conversations.** Every line about one carries `"talk": "WORDS"`, a string of the app's own of at most 200 bytes. tw-agent keeps the owner's
 words, what was read and what was sent once for each, for up to 8 of them; then the one used longest ago is dropped and wiped. A line
-without `talk` is about the talk "". It goes with `job`, `read`, `may`, `open`, `look`, `act`, `copied`, `stop` and `forget`. If tw-agent has
-had no `job` for a talk, as it was started again or has dropped it, nothing is done: `{"ok": false, "lost": true, "why": "..."}`. The app then tells
+without `talk` is about the talk "". Only a `job` with `new`: true begins one. It goes with `job`, `read`, `may`, `open`, `look`, `act`, `copied`, `stop` and `forget`. If tw-agent
+does not know the talk, as it was started again or has dropped it, nothing is done and nothing begun, also not by a `job` without `new`: `{"ok": false, "lost": true, "why": "..."}`. The app then tells
 the talk from its beginning, `job` lines and `read` lines, and asks once more. `windows`, `tabs` and `pick` are about no talk: what they
 show counts as read in each.
 
 | `do` | With | Answer |
 |---|---|---|
-| `job` | `said`: the owner's own words; `new`: true empties the talk's rules first; `began`: the address the owner was at | the rules about where text may go start from these words |
+| `job` | `said`: the owner's own words; `new`: true begins the talk, or empties its rules if there is one; `began`: the address the owner was at | the rules about where text may go start from these words |
 | `windows` | | `windows`: each `window`, `app`, `title`, `monitor`, `workspace`, `focused`, `seen`, `list` (true if it can be read as a list) |
 | `tabs` | | the tabs of Firefox: `tab`, `window`, `title`, `address`, `mine` (the agent opened it) |
 | `open` | `address` (http or https; `example.org` alone will do), or `command`; `workspace` | `window`, `tab` and a look at it. Without `new` false an address opens in the agent's own Firefox window |

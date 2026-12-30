@@ -2650,24 +2650,22 @@ static bool take_read(struct talk *talk, const struct json *json, char *why) {
 		fail(why, "where is \"file:\" and a path, \"window:\" and an app, \"command\", or an address");
 }
 
-/* The owner's words. The first of a conversation makes it. */
-static bool take_job(const char *name, const struct json *json, char *why) {
-	struct talk *talk = talk_find(name);
-	bool fresh = talk == NULL || json_true(json_get(json, "new"), false);
+/* The owner's words. Those that say so begin a conversation. */
+static bool take_job(struct talk *talk, const char *name, const struct json *json, char *why) {
 	if (talk == NULL && (talk = talk_new(name)) == NULL) {
 		return fail(why, "there is no memory left");
 	}
-	rules_said(talk->rules, words_of(json, "said"), fresh);
+	rules_said(talk->rules, words_of(json, "said"), json_true(json_get(json, "new"), false));
 	if (words_of(json, "began")[0] != '\0') {
 		rules_began(talk->rules, words_of(json, "began"), true);
 	}
 	return true;
 }
 
-/* What is judged by what the conversation is about: not without that. */
-static bool needs_talk(const char *verb) {
+/* What is judged by what the conversation is about, and what goes on with one: not without that. */
+static bool needs_talk(const char *verb, const struct json *json) {
 	static const char *const judged[] = {"read", "may", "open", "look", "act", "copied"};
-	return app_is(verb, judged, LENGTH(judged));
+	return app_is(verb, judged, LENGTH(judged)) || (strcmp(verb, "job") == 0 && !json_true(json_get(json, "new"), false));
 }
 
 /* Tells all that is under way for a conversation to end: nobody waits for anything any more. */
@@ -2695,10 +2693,11 @@ void work_line(const char *text, size_t length) {
 	char why[why_most] = "";
 	const char *name = words_of(json, "talk");
 	bool stop = strcmp(request->verb, "stop") == 0, forget = strcmp(request->verb, "forget") == 0;
-	struct talk *talk = needs_talk(request->verb) || stop || forget ? talk_find(name) : NULL;
+	bool job = strcmp(request->verb, "job") == 0, needs = needs_talk(request->verb, json);
+	struct talk *talk = needs || job || stop || forget ? talk_find(name) : NULL;
 	if (strlen(name) > talk_name_most) {
 		fine = fail(why, "\"talk\" has at most %d bytes", talk_name_most);
-	} else if (needs_talk(request->verb) && talk == NULL) {
+	} else if (needs && talk == NULL) {
 		struct text line = {0};
 		line_begin(&line, request, false);
 		line_string(&line, "why", "nothing was said in this conversation yet, or it is no longer remembered");
@@ -2711,8 +2710,8 @@ void work_line(const char *text, size_t length) {
 		/* There is nothing of it. */
 	} else if (strcmp(request->verb, "read") == 0) {
 		fine = take_read(talk, json, why);
-	} else if (strcmp(request->verb, "job") == 0) {
-		fine = take_job(name, json, why);
+	} else if (job) {
+		fine = take_job(talk, name, json, why);
 	} else if (strcmp(request->verb, "resume") == 0) {
 		hands_resume();
 	} else if (strcmp(request->verb, "yes") == 0) {
