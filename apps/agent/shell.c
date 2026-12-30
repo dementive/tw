@@ -163,6 +163,35 @@ static void add(struct reader *reader, char c) {
 	text_add(&reader->word, &c, 1);
 }
 
+/* What stands behind a "\\" in "$'...'": "\\x63" is a "c". How long it is. */
+static size_t escaped(struct reader *reader, const char *s, size_t length) {
+	static const char names[] = "abefnrtv", codes[] = "\a\b\033\f\n\r\t\v";
+	const char *name = length > 0 && s[0] != '\0' ? strchr(names, s[0]) : NULL;
+	bool octal = length > 0 && s[0] >= '0' && s[0] <= '7';
+	size_t most = length == 0 ? 0 : octal ? 3 : s[0] == 'x' ? 2 : s[0] == 'u' ? 4 : s[0] == 'U' ? 8 : 0;
+	size_t from = octal ? 0 : 1, n = 0;
+	unsigned long code = 0;
+	while (n < most && from + n < length) {
+		char c = s[from + n];
+		int digit = c >= '0' && c <= '9' ? c - '0' : (c | 32) >= 'a' && (c | 32) <= 'f' ? (c | 32) - 'a' + 10 : 16;
+		if (digit >= (octal ? 8 : 16)) {
+			break;
+		}
+		code = code * (octal ? 8 : 16) + (unsigned long)digit;
+		n++;
+	}
+	if (n == 0) {
+		add(reader, name != NULL ? codes[name - names] : length > 0 ? s[0] : '\\');
+		return length > 0;
+	}
+	if (code < 0x80 || octal || s[0] == 'x') {
+		add(reader, code != 0 ? (char)code : ' ');
+	} else {
+		add(reader, '?'); /* no program is called so */
+	}
+	return from + n;
+}
+
 static void read_part(struct reader *reader, const char *s, size_t length) {
 	for (size_t i = 0; i < length;) {
 		char c = s[i], next = i + 1 < length ? s[i + 1] : '\0';
@@ -171,6 +200,18 @@ static void read_part(struct reader *reader, const char *s, size_t length) {
 				add(reader, next);
 			}
 			i += 2;
+		} else if (c == '$' && next == '"') {
+			i++;
+		} else if (c == '$' && next == '\'') {
+			reader->in_word = true;
+			for (i += 2; i < length && s[i] != '\'';) {
+				if (s[i] == '\\') {
+					i += 1 + escaped(reader, s + i + 1, length - i - 1);
+				} else {
+					add(reader, s[i++]);
+				}
+			}
+			i++;
 		} else if (c == '\'') {
 			reader->in_word = true;
 			for (i++; i < length && s[i] != '\''; i++) {
