@@ -1886,7 +1886,9 @@ static bool drag_step(struct row *row, struct target from, struct target to, cha
 	if (fabs(again_x - to_x) > 2 || fabs(again_y - to_y) > 2) {
 		return fail(why, "the two are too far apart to be seen at once");
 	}
-	return good(hand_drag(row->window, x, y, to_x, to_y), why) && settle(row, false, false, why);
+	enum status status = hand_drag(row->window, x, y, to_x, to_y);
+	return (status != FAILED || fail(why, "text and pictures cannot be dragged here: copy and paste them")) && good(status, why) &&
+		settle(row, false, false, why);
 }
 
 /* An address in full: "example.org" is on the web. NULL if it is of no kind that is opened. */

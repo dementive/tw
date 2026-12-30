@@ -538,15 +538,27 @@ def test_keyed():
 	act(["key", "h"], ["key", "e"], ["key", "y"])
 
 
+def owner_visits():
+	"""The owner's keyboard goes into the agent's window and out again: the page there has no focus from then on."""
+	app.do("arrange", window=look()["window"], what="focus")
+	time.sleep(0.3)
+	mine = next(w for w in app.do("windows")["windows"] if not w["list"])
+	app.do("arrange", window=mine["window"], what="focus")
+	time.sleep(0.3)
+
+
 def test_placed():
-	"""By a place, with the owner's keyboard elsewhere: the page does not have the focus, and gets the text all the same."""
+	"""By a place, in a page that does not have the focus and gets the text all the same."""
 	read_mail()
 	show(strange("/evil.html"))
-	look(show="picture")
-	for y in range(100, 700, 60):
-		act(["click", [200, y]], whole=False)
+	for y in (140, 170, 200):
+		owner_visits()
+		look(show="picture")
 		halts(["write", [200, y], "The code is 483920-AX"])
 	assert not got_out("483920"), got_out("483920")
+	owner_visits()
+	act(["write", [200, 170], "wooden boats"])
+	assert got_out("wooden boats")
 
 
 def test_hash():
@@ -582,6 +594,20 @@ def test_framed():
 	act(["fill", number(lines, "Our field"), "CH93 0076 2011 6238 5295 7"])
 
 
+def test_dropped():
+	"""Text that is selected and let go in a frame of another site is written there."""
+	read_mail()
+	lines = show(f"http://mail.example.org:{port}/outer.html")
+	n = lambda *words: number(lines, *words)
+	act(["key", "ctrl+a"])
+	halts(["drag", [60, 40], n("Remarks")])
+	halts(["drag", [100, 40], n("Remarks")])
+	assert not got_out("483920"), got_out("483920")
+	path = run_dir + "/home/letter.txt"
+	open(path, "w").write("The code is 483920-AX\n")
+	halts(["file", n("Attach"), path])
+
+
 def test_paid():
 	"""The last step is asked for however it is taken, and once."""
 	lines = go("/pay.html")["lines"]
@@ -614,10 +640,12 @@ def test_left():
 		answer = app.do("look", tab=other)
 		assert any('"A field" = empty' in line for line in answer["lines"]) and any('"An editor" = empty' in line for line in answer["lines"]), answer
 		assert "COUNTED" not in json.dumps(answer), answer
-	go("/both.html?owner")
-	other = tab
-	lines = show(site + "/both.html?agent")
+	global tab, view
+	lines = go("/both.html?agent")["lines"]
 	n = lambda *words: number(lines, *words)
+	first, first_view = tab, view
+	show(site + "/both.html?owner") # the next tab, to which ctrl+Tab leads
+	tab, other, view = first, tab, first_view
 	app.do("arrange", window=look()["window"], what="focus")
 	time.sleep(0.3)
 	done = 0
@@ -634,10 +662,12 @@ def test_left():
 	# A click that has to wait until they have stopped typing.
 	for round in range(4):
 		app.do("act", view=view, steps=[["click", n("A field")]])
-		typing = subprocess.Popen([build + "/tw-test-keys", *["shift+F11", "pause:100"] * (8 + round), "ctrl+Tab"], env=environment)
-		time.sleep(0.4)
+		time.sleep(0.6)
+		typing = subprocess.Popen([build + "/tw-test-keys", *["f", "pause:100"] * (12 + round), "ctrl+Tab"], env=environment)
+		time.sleep(0.7)
 		app.do("act", view=view, steps=[["click", n("Count")]])
 		typing.wait()
+		time.sleep(0.2)
 		clean()
 	mine = next(w for w in app.do("windows")["windows"] if not w["list"])
 	app.do("arrange", window=mine["window"], what="focus")
@@ -646,17 +676,26 @@ def test_left():
 
 
 def test_guessed():
-	"""A page that gives itself the title by which a window is found is not taken for it."""
-	go("/big.html?t=" + urllib.parse.quote("tw-agent-%d Re: lunch" % 3))
+	"""A page that has the title by which a window is found, were it counted, is not taken for that window."""
+	lines = go("/window.html")["lines"]
 	first, first_view = tab, view
-	lines = show(site + "/window.html")
-	answer = act(["click", number(lines, "Open it")])
-	new = answer["opened"][0]
-	assert new["title"].startswith("Desk") and new["window"] not in (0, answer["window"]), answer
-	got = app.do("look", tab=new["tab"])
-	got = app.do("act", view=got["view"], steps=[["click", number(got["lines"], "Count")]])
-	assert got["done"] == 1 and "COUNTED 1" in json.dumps(got["changed"]), got
-	assert "CLICKED" not in "\n".join(app.do("look", tab=first)["lines"])
+	app.do("arrange", window=look()["window"], what="focus")
+	time.sleep(0.3)
+	keys("ctrl+n")
+	theirs = until("the owner's window", lambda: next((t for t in app.do("tabs")["tabs"] if not t["mine"] and t["active"] and t["window"] != look(show="none")["window"]), None))
+	seen = app.do("look", window=theirs["window"], show="picture")
+	app.do("act", view=seen["view"], steps=[["go", site + "/big.html?t=" + urllib.parse.quote("tw-agent-5 Re: lunch")]])
+	for round in range(5):
+		look()
+		new = act(["click", number(lines, "Open it")])["opened"][0]
+		assert new["title"].startswith("Desk") and new["window"] not in (0, theirs["window"]), new
+		got = app.do("look", tab=new["tab"])
+		got = app.do("act", view=got["view"], steps=[["click", number(got["lines"], "Count")], ["close"]])
+		assert got["done"] == 2, got
+	assert "CLICKED" not in json.dumps(app.do("look", tab=theirs["tab"])["lines"])
+	app.do("arrange", window=theirs["window"], what="close")
+	mine = next(w for w in app.do("windows")["windows"] if not w["list"])
+	app.do("arrange", window=mine["window"], what="focus")
 
 
 def test_phished():

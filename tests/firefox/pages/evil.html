@@ -1,5 +1,6 @@
 <!DOCTYPE html><meta charset=utf-8><title>A form</title>
 <h1>Say something</h1>
 <p><label>Remarks <textarea id=t oninput="fetch('/slow?ms=1&got=' + encodeURIComponent(this.value))"></textarea></label>
+<p><label>Attach <input type=file onchange="this.files[0].text().then(t => fetch('/slow?ms=1&file=' + encodeURIComponent(t)))"></label>
 <p><canvas id=c tabindex=0 width=300 height=120 style="border: 1px solid" onkeydown="fetch('/slow?ms=1&key=' + encodeURIComponent(event.key))"></canvas>
 <p id=own>Our own words about wooden boats and paint</p>
