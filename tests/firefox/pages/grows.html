@@ -1,0 +1,18 @@
+<!DOCTYPE html><meta charset=utf-8><title>alive</title><p>A page that never rests</p><div id=box></div>
+<script>
+let made = 0, freed = 0;
+const gone = new FinalizationRegistry(() => { freed++; });
+setInterval(() => {
+	for (let i = 0; i < 20; i++) {
+		const e = document.createElement('div');
+		e.textContent = 'x';
+		made++;
+		gone.register(e, 0);
+		box.append(e);
+		e.className = 'a';
+		if (box.childElementCount > 40) box.firstChild.remove();
+	}
+	new Uint8Array(8e6).fill(1);
+	document.title = `alive ${made - freed} of ${made}`;
+}, 100);
+</script>

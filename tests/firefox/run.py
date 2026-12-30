@@ -326,6 +326,9 @@ def main():
 		if wanted and name not in wanted and name != "opens":
 			continue
 		began = time.monotonic()
+		app.yes = None
+		app.events.clear()
+		asked.clear()
 		try:
 			said = test()
 			print(f"ok    {name:12} {time.monotonic() - began:5.1f} s  {said or ''}", flush=True)

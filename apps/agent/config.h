@@ -20,10 +20,9 @@ static const char *const terminal_apps[] = {
 	"org.kde.konsole", "xterm", "XTerm",
 };
 
-/* Windows of programs in which what is written may leave the computer: browsers, of whose pages nothing is
- * known, and where people talk. By the words that mean them. */
+/* Windows of programs in which what is written may leave the computer: browsers whose page the add-on does not know, and where people talk. By the words that mean them. */
 static const struct { const char *apps, *words; bool talking; } leading_out[] = {
-	{"chromium chromium-browser google-chrome Google-chrome brave-browser Brave-browser vivaldi-stable Vivaldi-stable opera Opera "
+	{"firefox org.mozilla.firefox chromium chromium-browser google-chrome Google-chrome brave-browser Brave-browser vivaldi-stable Vivaldi-stable opera Opera "
 		"microsoft-edge Microsoft-edge org.gnome.Epiphany org.qutebrowser.qutebrowser librewolf LibreWolf zen", "", false},
 	{"discord vesktop dev.vencord.Vesktop com.discordapp.Discord", "discord", true}, {"slack Slack com.slack.Slack", "slack", true},
 	{"org.telegram.desktop telegram-desktop", "telegram", true}, {"signal signal-desktop org.signal.Signal", "signal", true},

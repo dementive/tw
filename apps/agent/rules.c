@@ -228,6 +228,23 @@ static bool has_phrase(const char *text, const char *phrases) {
 	return false;
 }
 
+/* Whether the word that ends at `end` stands in an address or the name of a file, as in "shop.example/pay". */
+static bool in_name(const char *text, const char *end) {
+	const char *from = end, *to = end;
+	while (from > text && !isspace((unsigned char)from[-1])) {
+		from--;
+	}
+	while (*to != '\0' && !isspace((unsigned char)*to)) {
+		to++;
+	}
+	for (const char *s = from + 1; s + 1 < to; s++) {
+		if ((*s == '.' && letter(s[-1]) && letter(s[1])) || (*s == ':' && s[1] == '/')) {
+			return true;
+		}
+	}
+	return false;
+}
+
 /* True if these words say to do one of these things: not in a question, not with a
  * "don't", and not of a thing that is called so ("my order"). When in doubt it is
  * false: then there is one question more. `phrases`: other ways to say it, between "|". */
@@ -276,7 +293,7 @@ static bool told_in(const char *said, const char *verbs, const char *phrases) {
 			(one_of(before[1], "i we") && one_of(before[0], "will can did do already should have"));
 		bool to_owner = (one_of(next, "me us") && one_of(word, "tell send write mail email text message give ask answer "
 			"inform notify")) || (strcmp(next, "my") == 0 && one_of(after, "question questions"));
-		if (!asked && !negated && ((!thing && !own && !to_owner && is_verb(word, verbs)) ||
+		if (!asked && !negated && !in_name(said, at) && ((!thing && !own && !to_owner && is_verb(word, verbs)) ||
 				phrase_at(at - strlen(word), phrases) > 0)) {
 			return true;
 		}
@@ -1068,6 +1085,39 @@ static void token_add(struct rules *rules, struct seen *seen, const char *text, 
 	seen->count++;
 }
 
+/* A part of a secret, if it is worth something by itself. */
+static void part_add(struct rules *rules, struct seen *seen, const char *text, size_t length) {
+	size_t letters = 0, digits = 0;
+	for (size_t i = 0; i < length; i++) {
+		letters += letter(text[i]) != 0;
+		digits += isdigit((unsigned char)text[i]) != 0;
+	}
+	if (letters >= 10 || (letters >= 6 && digits >= 4)) {
+		token_add(rules, seen, text, length, true);
+	}
+}
+
+/* What opens a door, and what is left of it without its end or its beginning: "483920" of "483920-AX". */
+static void secret_add(struct rules *rules, struct seen *seen, const char *text, size_t length) {
+	token_add(rules, seen, text, length, true);
+	size_t joint = 0, six = 0, letters = 0, half = 0;
+	for (size_t i = 0; i < length; i++) {
+		if (text[i] == '-') {
+			part_add(rules, seen, text + joint, i - joint);
+			joint = i + 1;
+		}
+		letters += letter(text[i]) != 0;
+		if (letters % 6 == 0 && letter(text[i])) {
+			part_add(rules, seen, text + six, i + 1 - six);
+			six = i + 1;
+		}
+		half = i < length / 2 ? i + 1 : half;
+	}
+	part_add(rules, seen, text + joint, joint > 0 ? length - joint : 0);
+	part_add(rules, seen, text, half);
+	part_add(rules, seen, text + half, length - half);
+}
+
 /* Passes the check digit that a card's number has. */
 static bool is_card(const char *digits, size_t count) {
 	int sum = 0;
@@ -1077,6 +1127,31 @@ static bool is_card(const char *digits, size_t count) {
 		sum += digit > 9 ? digit - 9 : digit;
 	}
 	return count >= 13 && count <= 19 && sum % 10 == 0;
+}
+
+/* How long the number of an account is that stands here, "CH93 0076 2011 6238 5295 7", or 0: by its check digits. */
+static size_t iban_length(const char *s) {
+	if (!isupper((unsigned char)s[0]) || !isupper((unsigned char)s[1]) || !isdigit((unsigned char)s[2]) || !isdigit((unsigned char)s[3])) {
+		return 0;
+	}
+	unsigned rest = 0;
+	size_t count = 4;
+	for (size_t i = 4; count <= 34; i++) {
+		if (isdigit((unsigned char)s[i]) || isupper((unsigned char)s[i])) {
+			rest = isdigit((unsigned char)s[i]) ? (rest * 10 + (unsigned)(s[i] - '0')) % 97 : (rest * 100 + (unsigned)(s[i] - 'A' + 10)) % 97;
+			count++;
+			continue;
+		}
+		unsigned whole = ((rest * 100 + (unsigned)(s[0] - 'A' + 10)) % 97 * 100 + (unsigned)(s[1] - 'A' + 10)) % 97;
+		whole = (whole * 100 + (unsigned)((s[2] - '0') * 10 + s[3] - '0')) % 97;
+		if (count >= 15 && whole == 1 && !letter(s[i])) {
+			return i;
+		}
+		if (s[i] != ' ' || !letter(s[i + 1])) {
+			return 0;
+		}
+	}
+	return 0;
 }
 
 /* Drawn by lot, as "Hx81mQp0Zt" is and "tw_agent_window_v1" is not: a part of it goes
@@ -1122,6 +1197,12 @@ static void tokens_read(struct rules *rules, const char *text, const struct sour
 				letters++;
 			}
 		}
+		size_t account = s == text || !letter(s[-1]) ? iban_length(s) : 0;
+		if (account > 0) {
+			secret_add(rules, &seen, s, account);
+			s += account;
+			continue;
+		}
 		if (length == 0) {
 			near = *s == '\n' ? near / 2 : near > 0 ? near - 1 : 0;
 			s++;
@@ -1141,8 +1222,6 @@ static void tokens_read(struct rules *rules, const char *text, const struct sour
 			date = true; /* 29.12.2026 */
 		}
 		bool price = letters == 0 && length > 3 && strchr(".,", s[length - 3]) != NULL;
-		bool iban = letters >= 2 && digits >= 10 && isalpha((unsigned char)s[0]) && isalpha((unsigned char)s[1]) &&
-			isdigit((unsigned char)s[2]) && isdigit((unsigned char)s[3]) && small == 0;
 		/* "API_KEY", "db-password". */
 		size_t last = strlen(word);
 		while (last > 0 && word[last - 1] != '_' && word[last - 1] != '-') {
@@ -1156,13 +1235,13 @@ static void tokens_read(struct rules *rules, const char *text, const struct sour
 		if (said && !(near > 0 && digits > 0)) {
 			near = 40;
 		} else if (source->door && letters + digits >= 6 && s > text && strchr("=: \t\"'", s[-1]) != NULL && strchr(text, '=') != NULL) {
-			token_add(rules, &seen, s, length, true);
+			secret_add(rules, &seen, s, length);
 		} else if (near > 0 && (letters + digits) >= enough && (code || (length >= 8 && small < letters && !strict)) &&
 				!date && !price) {
-			token_add(rules, &seen, s, length, true);
+			secret_add(rules, &seen, s, length);
 			near = 0;
-		} else if (iban || (letters == 0 && digits < sizeof(number) && is_card(number, digits))) {
-			token_add(rules, &seen, s, length, true);
+		} else if (letters == 0 && digits < sizeof(number) && is_card(number, digits)) {
+			secret_add(rules, &seen, s, length);
 		} else if (mail) {
 			token_add(rules, &seen, s, length, false);
 		} else if (letters == 0 && digits >= (privacy == PRIVATE ? 5 : 8) && !date && !price) {

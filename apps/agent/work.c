@@ -1731,7 +1731,9 @@ static bool key_step(struct row *row, const char *given, char *why) {
 			}
 		}
 	}
-	if (row->terminal ? !key_in_terminal(row, name, letter, why) : (is_paste(name) || menu_open(row->window)) ? !paste_allowed(row, why) :
+	/* In a menu any key but these may choose what pastes. */
+	bool chooses = menu_open(row->window) && strcmp(last, "Escape") != 0 && strcmp(last, "Up") != 0 && strcmp(last, "Down") != 0;
+	if (row->terminal ? !key_in_terminal(row, name, letter, why) : (is_paste(name) || chooses) ? !paste_allowed(row, why) :
 			letter[0] != '\0' && !row->stuck && !focus_allowed(row, letter, why)) {
 		return false;
 	}

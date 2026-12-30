@@ -59,9 +59,7 @@ const on = {
 	ready: d => { if (d.frameId === 0) stateOf(d.tabId).loading = false; },
 	request: d => { const t = tabs.get(d.tabId); if (t?.watching) { t.asked.add(d.requestId); t.had++; } },
 	answer: d => tabs.get(d.tabId)?.asked.delete(d.requestId),
-	/* The owner opens tabs too: those are nobody's business. */
-	created: t => { if (mine.has(t.openerTabId) || t.windowId === home) mine.add(t.id); if (mine.has(t.id) || lately(t.openerTabId)) came(t.id); },
-	/* A window that a page opens does not say in its tab which page that was. */
+	/* What a page opened. The owner opens tabs too, also beside the agent's: those are nobody's business. */
 	target: d => { if (mine.has(d.sourceTabId)) mine.add(d.tabId); if (mine.has(d.sourceTabId) || lately(d.sourceTabId)) came(d.tabId); },
 	/* A page that comes back out of the memory is not loaded, and says only this. */
 	updated: (id, what) => { if (what.status === "complete" && tabs.has(id)) stateOf(id).loading = false; },
@@ -82,7 +80,6 @@ function listen(how) {
 	web.onBeforeRequest[how](on.request, ...(adding ? [filter] : []));
 	web.onCompleted[how](on.answer, ...(adding ? [filter] : []));
 	web.onErrorOccurred[how](on.answer, ...(adding ? [filter] : []));
-	browser.tabs.onCreated[how](on.created);
 	browser.tabs.onUpdated[how](on.updated);
 	browser.tabs.onRemoved[how](on.removed);
 	browser.windows.onRemoved[how](on.window);
