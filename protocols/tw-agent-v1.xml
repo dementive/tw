@@ -30,6 +30,7 @@
         While held, the window is not suspended and gets the frame callbacks it asks for also when it cannot be seen, and windows
         its program opens because of the agent's input come up beside it, without the focus and without moving what
         the user looks at. The outline that shows the user where the agent works is drawn around it.
+        The window the user speaks to the agent in cannot be held: it is closed at once, as one that is not there.
       </description>
       <arg name="held" type="new_id" interface="tw_agent_window_v1"/>
       <arg name="id" type="uint" summary="of tw_windows_v1"/>
@@ -60,7 +61,9 @@
     </enum>
 
     <request name="arrange">
-      <description summary="arrange the user's desktop"/>
+      <description summary="arrange the user's desktop">
+        The window the user speaks to the agent in can only be given the focus, and that also after stopped.
+      </description>
       <arg name="id" type="uint"/>
       <arg name="what" type="uint" enum="arrange"/>
       <arg name="value" type="int"/>
@@ -69,8 +72,8 @@
     <request name="pick">
       <description summary="have the user point at something">
         The cursor becomes a cross, and the next click names a place instead of going to the window under it. Answered
-        by picked, with the window 0 if the user pressed Escape, clicked where no window is, or the session was
-        locked, or after stopped.
+        by picked, with the window 0 if the user pressed Escape or the stop key, clicked where no window is, or the
+        session was locked. It is the user's own act, so it works also after stopped.
       </description>
     </request>
 

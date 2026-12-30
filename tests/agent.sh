@@ -395,11 +395,12 @@ ask release "$kit"
 
 # A window the user has a key of tw's open, in a program the agent works in.
 press super+1
-printf '#!/bin/sh\necho none >"%s/calls"\n' "$run_dir" >"$bin_dir/footclient"
+printf '#!/bin/sh\nPATH=%s\nsleep 1.5\necho none >"%s/calls"\n' "$PATH" "$run_dir" >"$bin_dir/footclient"
 chmod +x "$bin_dir/footclient"
 do_it click 1 300 200 272 1 0
 mark two
 press super+t
+do_it click 1 300 200 272 1 0 # it takes its time, and the agent goes on
 said two 'c keyboard enter 0' "the window of the user's key to have the focus"
 press ctrl+q
 said two 'b keyboard enter 0' "the user's window again"
@@ -624,8 +625,12 @@ ask text 1 no
 answered 'done text stopped' "text after the stop key"
 ask click 1 10 10 272 1 0
 answered 'done click stopped' "a click after the stop key"
-ask pick
-answered 'picked 0 0,0' "nothing to point at after the stop key"
+ask pick # the user's own act
+ask sync
+answered synced "the pick to have begun"
+pointer_to 330 240
+click
+answered 'picked [1-9][0-9]* .*' "the user to point at something after the stop key"
 ask resume
 kill "$vm"
 wait_until "the user's window again" last_line_matches two 'b keyboard' enter
@@ -679,6 +684,32 @@ ask hold "$shy"
 ask drag "$shy" 10 20 600 700 272 0
 answered 'done drag failed' "the drag to end with the pointer"
 do_it click 1 300 200 272 1 0
+
+# The window the user speaks to the agent in: what is written there is their
+# word. The agent has no hands in it, and brings it forward even when stopped.
+press super+7
+program app --app --one
+app_pid=$last_client_pid
+expect_line app 'a keyboard enter 0' "the window the user speaks in"
+ask sync
+press super+a
+answered 'summoned [0-9]+' "its window's number"
+app=$(since agent "$asked" | sed -n 's/^summoned //p')
+ask hold "$app"
+answered "closed $app" "no hold on the window the user speaks in"
+ask arrange "$app" 4 0
+press super+1
+press super+shift+a
+answered stopped "the stop key"
+mark app
+ask arrange "$app" 0 0
+said app 'a keyboard enter 0' "it to come forward after the stop key"
+ask arrange 1 0 0
+ask sync
+answered synced "tw to have read all"
+last_line_matches app 'a keyboard' enter || fail "another window came forward after the stop key"
+ask resume
+kill "$app_pid" # or the agent's key would only bring it forward later on
 
 # Two drags at once: there is one pointer, and the second has it. No button
 # stays down.
