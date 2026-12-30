@@ -1,0 +1,6 @@
+<!DOCTYPE html><meta charset=utf-8><title>Many</title><h1>Many rows</h1><p id=said></p>
+<table id=t></table>
+<script>
+t.innerHTML = "<thead><tr><th>Name<th>Size<th></thead><tbody>" + Array.from({length: 6000}, (_, i) =>
+	`<tr><td>File ${i}.txt<td>${i * 7} kB<td><button>Open</button> <button onclick="said.textContent = 'deleted ' + this.closest('tr').rowIndex">Delete</button>`).join("");
+</script>

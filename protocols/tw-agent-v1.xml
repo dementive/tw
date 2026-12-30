@@ -27,9 +27,10 @@
 
     <request name="hold">
       <description summary="begin to work in a window">
-        While held, the window is not suspended and gets frame callbacks also when it cannot be seen, and windows
+        While held, the window is not suspended and gets the frame callbacks it asks for also when it cannot be seen, and windows
         its program opens because of the agent's input come up beside it, without the focus and without moving what
         the user looks at. The outline that shows the user where the agent works is drawn around it.
+        The window the user speaks to the agent in cannot be held: it is closed at once, as one that is not there.
       </description>
       <arg name="held" type="new_id" interface="tw_agent_window_v1"/>
       <arg name="id" type="uint" summary="of tw_windows_v1"/>
@@ -47,7 +48,7 @@
     <event name="started">
       <description summary="a window of a program that start began"/>
       <arg name="serial" type="uint"/>
-      <arg name="id" type="uint"/>
+      <arg name="id" type="uint" summary="0: it was not started, as the screen is locked or the agent stopped"/>
     </event>
 
     <enum name="arrange">
@@ -60,7 +61,9 @@
     </enum>
 
     <request name="arrange">
-      <description summary="arrange the user's desktop"/>
+      <description summary="arrange the user's desktop">
+        The window the user speaks to the agent in can only be given the focus, and that also after stopped.
+      </description>
       <arg name="id" type="uint"/>
       <arg name="what" type="uint" enum="arrange"/>
       <arg name="value" type="int"/>
@@ -69,7 +72,8 @@
     <request name="pick">
       <description summary="have the user point at something">
         The cursor becomes a cross, and the next click names a place instead of going to the window under it. Answered
-        by picked, with the window 0 if the user pressed Escape, clicked where no window is, or the session was locked.
+        by picked, with the window 0 if the user pressed Escape or the stop key, clicked where no window is, or the
+        session was locked. It is the user's own act, so it works also after stopped.
       </description>
     </request>
 
@@ -149,7 +153,8 @@
         It does not take the keyboard from another window of the same program. Any click may open a menu, and in some
         toolkits (GTK 4, Qt 6) that takes the keys of all of the program's windows. So while the user types in another window
         of the program a click goes right behind a key of theirs; with the right button, or while a menu is open, it waits
-        until they have been still for half a second. A menu the agent opened closes with a click beside it, which then
+        until they have been still for half a second. As all input it waits for half a second after the user pressed a
+        shortcut, Return or a button in that program, and is answered busy after five seconds. A menu the agent opened closes with a click beside it, which then
         arrives, with the key Escape, and as soon as the user types or clicks in that program.
       </description>
       <arg name="serial" type="uint"/>

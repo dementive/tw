@@ -14,6 +14,7 @@
 #define _GNU_SOURCE /* pipe2(), memfd_create() */
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/input-event-codes.h>
 #include <poll.h>
 #include <stdlib.h>
 #include <string.h>
@@ -166,6 +167,24 @@ static void offer_both(struct tw_server *server, struct wlr_seat_client *client,
 
 /* --- What the agent has ----------------------------------------------------------- */
 
+static void handle_lent_gone(struct wl_listener *listener, void *data) {
+	struct tw_agent *agent = wl_container_of(listener, agent, lent_gone);
+	wl_list_remove(&agent->lent_gone.link);
+	agent->lent = NULL;
+}
+
+/* The program that was last offered what the agent has now; NULL: none was. */
+static void lent_set(struct tw_agent *agent, struct wl_client *client) {
+	if (agent->lent != NULL) {
+		handle_lent_gone(&agent->lent_gone, NULL);
+	}
+	agent->lent = client;
+	if (client != NULL) {
+		agent->lent_gone.notify = handle_lent_gone;
+		wl_client_add_destroy_listener(client, &agent->lent_gone);
+	}
+}
+
 static void handle_copied_destroy(struct wl_listener *listener, void *data) {
 	struct tw_agent *agent = wl_container_of(listener, agent, copied_destroy);
 	wl_list_remove(&agent->copied_destroy.link);
@@ -187,7 +206,7 @@ static void copied_set(struct tw_agent *agent, struct wlr_data_source *source,
 		wl_signal_add(&source->events.destroy, &agent->copied_destroy);
 	}
 	/* No program has been told of this one yet. */
-	agent->lent = NULL;
+	lent_set(agent, NULL);
 }
 
 static void handle_selected_destroy(struct wl_listener *listener, void *data) {
@@ -209,18 +228,41 @@ static void selected_set(struct tw_agent *agent, struct wlr_primary_selection_so
 		agent->selected_destroy.notify = handle_selected_destroy;
 		wl_signal_add(&source->events.destroy, &agent->selected_destroy);
 	}
-	agent->lent = NULL;
+	lent_set(agent, NULL);
+}
+
+int agent_clip_ready(struct tw_agent_held *held, const struct tw_agent_request *request) {
+	struct tw_agent *agent = held->agent;
+	const struct wlr_seat *seat = agent->server->seat;
+	struct wlr_seat_client *client = wlr_seat_client_for_wl_client(agent->server->seat, held->client);
+	bool key = request->kind == TW_AGENT_KEY;
+	bool insert = key && (request->sym == XKB_KEY_Insert || request->sym == XKB_KEY_KP_Insert);
+	bool middle = request->kind == TW_AGENT_CLICK && request->count > 0 && request->button == BTN_MIDDLE;
+	/* A copy was made with a serial of an event that its program was sent. tw
+	 * keeps none of a selection, and taking it away would unmark it. */
+	if ((middle || insert) && seat->primary_selection_source != NULL && agent->selected_by != held->client &&
+			wlr_seat_client_validate_event_serial(client, seat->primary_selection_serial)) {
+		return -1;
+	}
+	if (seat->selection_source == NULL || agent->copied_by == held->client ||
+			!wlr_seat_client_validate_event_serial(client, seat->selection_serial)) {
+		return 0;
+	}
+	int taken = clipboard_take(agent->server);
+	bool pastes = insert || middle || (key && (request->sym == XKB_KEY_XF86Paste ||
+		(request->modifiers & (TW_AGENT_WINDOW_V1_MODIFIER_CTRL | TW_AGENT_WINDOW_V1_MODIFIER_SUPER)) != 0));
+	return taken > 0 || !pastes ? 0 : taken < 0 ? -1 : 20;
 }
 
 void agent_clip_lend(struct tw_agent *agent, struct wlr_seat_client *client) {
 	if (agent->lent != client->client) {
-		agent->lent = client->client;
+		lent_set(agent, client->client);
 		offer_both(agent->server, client, agent->copied, agent->selected);
 	}
+	agent->deprived = agent->deprived || client == agent->server->seat->keyboard_state.focused_client;
 }
 
 void agent_clip_return(struct tw_agent *agent, struct wl_client *client) {
-	bool lent = agent->lent == client;
 	/* A program that takes the clipboard for its own does not look at what it
 	 * is offered (GTK): it is told that it is not. */
 	if (agent->copied != NULL && agent->copied_by == client) {
@@ -229,16 +271,56 @@ void agent_clip_return(struct tw_agent *agent, struct wl_client *client) {
 	if (agent->selected != NULL && agent->selected_by == client) {
 		selected_set(agent, NULL, NULL);
 	}
-	if (!lent) {
-		return;
+	if (agent->lent == client) {
+		lent_set(agent, NULL);
 	}
-	agent->lent = NULL;
 	/* One without the keyboard is told by wlroots as it gets that. */
 	struct wlr_seat *seat = agent->server->seat;
 	struct wlr_seat_client *focused = seat->keyboard_state.focused_client;
-	if (focused != NULL && focused->client == client) {
+	if (agent->deprived && focused != NULL && focused->client == client) {
+		agent->deprived = false;
 		offer_both(agent->server, focused, seat->selection_source, seat->primary_selection_source);
 	}
+}
+
+/* wlroots has just told the program with the keyboard of the user's new copy,
+ * or selection: one that has the agent's keeps that. */
+static void lent_again(struct tw_agent *agent) {
+	struct wlr_seat_client *focused = agent->server->seat->keyboard_state.focused_client;
+	if (focused != NULL && agent->deprived) {
+		offer_both(agent->server, focused, agent->copied, agent->selected);
+	}
+}
+
+static void handle_selection_set(struct wl_listener *listener, void *data) {
+	struct tw_agent *agent = wl_container_of(listener, agent, selection_set);
+	lent_again(agent);
+}
+
+static void handle_primary_selection_set(struct wl_listener *listener, void *data) {
+	struct tw_agent *agent = wl_container_of(listener, agent, primary_selection_set);
+	lent_again(agent);
+}
+
+/* wlroots has just told the program that gets the keyboard of the user's. */
+static void handle_keyboard_focus(struct wl_listener *listener, void *data) {
+	struct tw_agent *agent = wl_container_of(listener, agent, keyboard_focus);
+	const struct wlr_seat_client *focused = agent->server->seat->keyboard_state.focused_client;
+	agent->deprived = false;
+	if (focused != NULL && agent->lent == focused->client) {
+		lent_set(agent, NULL);
+	}
+}
+
+void agent_clip_init(struct tw_agent *agent) {
+	struct wlr_seat *seat = agent->server->seat;
+	wl_list_init(&agent->writers);
+	agent->selection_set.notify = handle_selection_set;
+	wl_signal_add(&seat->events.set_selection, &agent->selection_set);
+	agent->primary_selection_set.notify = handle_primary_selection_set;
+	wl_signal_add(&seat->events.set_primary_selection, &agent->primary_selection_set);
+	agent->keyboard_focus.notify = handle_keyboard_focus;
+	wl_signal_add(&seat->keyboard_state.events.focus_change, &agent->keyboard_focus);
 }
 
 /* --- Copied by a program -------------------------------------------------------------- */
@@ -280,7 +362,15 @@ bool agent_set_selection(struct tw_server *server, struct wlr_data_source *sourc
 	struct tw_agent *agent = server->agent;
 	const struct wl_client *client = agent != NULL ? agent_serial(agent, serial) : NULL;
 	if (client == NULL) {
+		if (agent != NULL && source != NULL && agent->copied == source) {
+			/* The user's from here on: a program may give one source twice. */
+			handle_copied_destroy(&agent->copied_destroy, NULL);
+			lent_set(agent, NULL);
+		}
 		return false;
+	}
+	if (source != NULL && source == server->seat->selection_source) {
+		return true; /* the user has it, and one source is in one place */
 	}
 	struct tw_agent_held *held = held_last(agent, client);
 	copied_set(agent, source, held != NULL ? held->client : NULL);
@@ -300,7 +390,14 @@ bool agent_set_primary_selection(struct tw_server *server,
 	struct tw_agent *agent = server->agent;
 	const struct wl_client *client = agent != NULL ? agent_serial(agent, serial) : NULL;
 	if (client == NULL) {
+		if (agent != NULL && source != NULL && agent->selected == source) {
+			handle_selected_destroy(&agent->selected_destroy, NULL);
+			lent_set(agent, NULL);
+		}
 		return false;
+	}
+	if (source != NULL && source == server->seat->primary_selection_source) {
+		return true;
 	}
 	/* Kept, not refused: a program takes the marking off what is selected if
 	 * its selection is not. */
@@ -311,23 +408,34 @@ bool agent_set_primary_selection(struct tw_server *server,
 
 /* --- Given by the agent ------------------------------------------------------------------ */
 
-/* The contents, as a file of the agent's to be read by whoever pastes. */
-struct pasted {
-	struct wlr_data_source base;
-	struct wl_event_loop *loop;
-	struct wl_list writers; /* writer.link */
-	char *contents;
+/* The contents, which last until nobody reads them any more. */
+struct contents {
+	unsigned users;
 	size_t size;
+	char bytes[];
 };
 
-/* One program reading; it goes on also if the contents are replaced. */
+/* A file of the agent's, to be read by whoever pastes. */
+struct pasted {
+	struct wlr_data_source base;
+	struct tw_agent *agent;
+	struct contents *contents;
+};
+
+/* One program reading; it goes on also if the agent copies something else. */
 struct writer {
-	struct wl_list link;
-	struct pasted *pasted;
+	struct wl_list link; /* tw_agent.writers */
+	struct contents *contents;
 	int fd;
 	size_t at;
 	struct wl_event_source *source;
 };
+
+static void contents_leave(struct contents *contents) {
+	if (contents != NULL && --contents->users == 0) {
+		free(contents);
+	}
+}
 
 static void writer_end(struct writer *writer) {
 	wl_list_remove(&writer->link);
@@ -335,15 +443,16 @@ static void writer_end(struct writer *writer) {
 		wl_event_source_remove(writer->source);
 	}
 	close(writer->fd);
+	contents_leave(writer->contents);
 	free(writer);
 }
 
 /* True once there is no more to do. */
 static bool writer_write(struct writer *writer) {
-	const struct pasted *pasted = writer->pasted;
-	while (writer->at < pasted->size) {
-		ssize_t wrote = write(writer->fd, pasted->contents + writer->at,
-			pasted->size - writer->at);
+	const struct contents *contents = writer->contents;
+	while (writer->at < contents->size) {
+		ssize_t wrote = write(writer->fd, contents->bytes + writer->at,
+			contents->size - writer->at);
 		if (wrote < 0 && errno == EINTR) {
 			continue;
 		}
@@ -377,14 +486,15 @@ static void pasted_send(struct wlr_data_source *source, const char *mime_type, i
 		close(fd);
 		return;
 	}
-	*writer = (struct writer){.pasted = pasted, .fd = fd};
-	wl_list_insert(&pasted->writers, &writer->link);
+	*writer = (struct writer){.contents = pasted->contents, .fd = fd};
+	pasted->contents->users++;
+	wl_list_insert(&pasted->agent->writers, &writer->link);
 	if (writer_write(writer)) {
 		writer_end(writer);
 		return;
 	}
-	writer->source = wl_event_loop_add_fd(pasted->loop, fd, WL_EVENT_WRITABLE, handle_writable,
-		writer);
+	writer->source = wl_event_loop_add_fd(pasted->agent->server->loop, fd, WL_EVENT_WRITABLE,
+		handle_writable, writer);
 	if (writer->source == NULL) {
 		writer_end(writer);
 	}
@@ -392,11 +502,7 @@ static void pasted_send(struct wlr_data_source *source, const char *mime_type, i
 
 static void pasted_destroy(struct wlr_data_source *source) {
 	struct pasted *pasted = wl_container_of(source, pasted, base);
-	struct writer *writer, *next;
-	wl_list_for_each_safe(writer, next, &pasted->writers, link) {
-		writer_end(writer);
-	}
-	free(pasted->contents);
+	contents_leave(pasted->contents);
 	free(pasted);
 }
 
@@ -431,10 +537,10 @@ bool agent_paste(struct tw_agent_held *held, struct tw_agent_request *request) {
 		return false;
 	}
 	wlr_data_source_init(&pasted->base, &pasted_impl);
-	wl_list_init(&pasted->writers);
-	pasted->loop = held->agent->server->loop;
-	pasted->contents = malloc(request->size > 0 ? request->size : 1);
-	bool ok = pasted->contents != NULL && type_add(&pasted->base, request->text);
+	pasted->agent = held->agent;
+	struct contents *contents = calloc(1, sizeof(*contents) + request->size);
+	pasted->contents = contents;
+	bool ok = contents != NULL && type_add(&pasted->base, request->text);
 	/* Programs that ask for text ask by one of several names. */
 	if (ok && strncmp(request->text, "text/plain", strlen("text/plain")) == 0) {
 		static const char *const names[] = {
@@ -444,11 +550,14 @@ bool agent_paste(struct tw_agent_held *held, struct tw_agent_request *request) {
 			ok = ok && (strcmp(names[i], request->text) == 0 || type_add(&pasted->base, names[i]));
 		}
 	}
-	while (ok && pasted->size < request->size) {
-		ssize_t got = pread(request->fd, pasted->contents + pasted->size,
-			request->size - pasted->size, (off_t)pasted->size);
+	if (contents != NULL) {
+		contents->users = 1;
+	}
+	while (ok && contents->size < request->size) {
+		ssize_t got = pread(request->fd, contents->bytes + contents->size,
+			request->size - contents->size, (off_t)contents->size);
 		ok = got > 0;
-		pasted->size += ok ? (size_t)got : 0;
+		contents->size += ok ? (size_t)got : 0;
 	}
 	if (!ok) {
 		wlr_data_source_destroy(&pasted->base);
@@ -459,9 +568,16 @@ bool agent_paste(struct tw_agent_held *held, struct tw_agent_request *request) {
 }
 
 void agent_clip_finish(struct tw_agent *agent) {
+	wl_list_remove(&agent->selection_set.link);
+	wl_list_remove(&agent->primary_selection_set.link);
+	wl_list_remove(&agent->keyboard_focus.link);
+	struct writer *writer, *next;
+	wl_list_for_each_safe(writer, next, &agent->writers, link) {
+		writer_end(writer);
+	}
 	/* A program left with the agent's clipboard has the user's again. */
 	struct wlr_seat_client *focused = agent->server->seat->keyboard_state.focused_client;
-	if (focused != NULL && agent->lent == focused->client) {
+	if (focused != NULL) {
 		agent_clip_return(agent, focused->client);
 	}
 	copied_set(agent, NULL, NULL);

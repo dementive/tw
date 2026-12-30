@@ -32,36 +32,50 @@ tw-agent writes nothing to a disk, a log or its arguments of what it reads: what
 
 One JSON object a line, in both directions. The app sends `{"id": 7, "do": VERB, ...}` and gets `{"id": 7, "ok": true, ...}` or
 `{"id": 7, "ok": false, "why": "..."}`, `why` being words the model can read. Lines with `event` come unasked. Answers may come in another
-order than the questions; for one window they keep it.
+order than the questions. What is done in one window, or in the tabs of one, is done in the order it was asked for; a question to the owner lets
+what others do there go first, and a tab may be looked at meanwhile.
+
+**Conversations.** Every line about one carries `"talk": "WORDS"`, a string of the app's own of at most 200 bytes. tw-agent keeps the owner's
+words, what was read and what was sent once for each, for up to 8 of them; then the one used longest ago is dropped and wiped. A line
+without `talk` is about the talk "". Only a `job` with `new`: true begins one. It goes with `job`, `read`, `may`, `open`, `look`, `act`, `copied`, `stop` and `forget`. If tw-agent
+does not know the talk, as it was started again or has dropped it, nothing is done and nothing begun, also not by a `job` without `new`: `{"ok": false, "lost": true, "why": "..."}`. The app then tells
+the talk from its beginning, `job` lines and `read` lines, and asks once more. `windows`, `tabs` and `pick` are about no talk: what they
+show counts as read in each.
 
 | `do` | With | Answer |
 |---|---|---|
-| `job` | `said`: the owner's own words for this job; `new`: true for another job | the rules about where text may go start from these words |
-| `windows` | | `windows`: each `window`, `app`, `title`, `monitor`, `workspace`, `focused`, `seen`, `list` (true if it can be read as a list) |
+| `job` | `said`: the owner's own words; `new`: true begins the talk, or empties its rules if there is one; `began`: the address the owner was at | the rules about where text may go start from these words |
+| `windows` | | `windows`: each `window`, `app`, `title`, `monitor`, `workspace`, `focused`, `seen`, `list` (true if it can be read as a list), and `own`: true for the app's own window, which is not for the model |
 | `tabs` | | the tabs of Firefox: `tab`, `window`, `title`, `address`, `mine` (the agent opened it) |
-| `open` | `address` (http or https; `example.org` alone will do), or `command`; `workspace` | `window`, `tab` and a look at it. Without `new` false an address opens in the agent's own Firefox window |
-| `look` | `window` or `tab`; `show`: `list`, `text`, `picture` or `both`; `part`: [x, y, width, height] in 0 to 1000; `find` | `view` (a number), `lines`, `text`, `picture`; of a page also `tab`, `window`, `title`, `address` |
+| `open` | `address` (http or https; `example.org` alone will do), or `command`; `workspace`. Refused after the stop key | `window`, `tab` and a look at it. Without `new` false an address opens in the agent's own Firefox window |
+| `look` | `window` or `tab`; `show`: `list`, `text`, `picture` or `both`; `part`: [x, y, width, height] in 0 to 1000; `find`; `from` | `view` (a number), `lines`, `text`, `picture`; of a page also `tab`, `window`, `title`, `address` |
 | `act` | `view`; `steps`; `show` | `view` (a new one), `done`, `of`, `stopped`, `changed`, `rest`, `took`, `opened`, `downloads`, `note`, and what a look has |
-| `arrange` | `window`; `what`: `focus`, `workspace`, `width`, `fullscreen`, `close` or `order`; `value` as in the protocol | |
-| `mark` | `window` or `view`, `at`: the number of a line or a box [x, y, width, height] in 0 to 1000; `clear` takes all away | |
-| `pick` | | `window`, `at` [x, y] in 0 to 1000 of it, and `tab`, `view`, `line` if it is in Firefox |
+| `arrange` | `window`; `what`: `focus`, `workspace`, `width`, `fullscreen`, `close` or `order`; `value` as in the protocol, without which only `focus`, `close` and `fullscreen` go | refused if there is no such window, while the screen is locked and after the stop key |
+| `mark` | `window` or `view`, `at`: the number of a line or a box [x, y, width, height] in 0 to 1000 of a picture; `clear`: true takes all away, in that window or without one in every window. They go by themselves three minutes after the last | refused for a tab that is not in front |
+| `pick` | one after the other | `window`, `at` [x, y] in 0 to 1000 of it, and `tab`, `view`, `line` if it is in Firefox |
 | `copied` | | `text`: what the agent last copied |
-| `may` | `command` or `address` | whether it may be run or fetched by the app itself: `ok`, or `why` not. Nothing is run or opened. It may first ask the owner, as below |
-| `read` | `where`: `file:/path`, `command` or an address; `text`; `privacy`: `open` or `private` | the rules know of a text the model has from elsewhere |
-| `resume` | | after the owner pressed stop |
+| `may` | `address` | whether it may be fetched by the app itself: `ok`, or `why` not. Nothing is opened. It may first ask the owner, as below |
+| `read` | `where`: `file:/path`, `command`, an address or `window:APP`; `text`; `privacy`: `open` or `private` | the rules know of a text the model has from elsewhere |
+| `stop` | | all that is under way for the talk ends at once, also between and inside steps, and an open question counts as no: each is answered `ok: false`, "the owner stopped it", then `stop` itself |
+| `forget` | | `stop`, and the talk's rules are wiped |
+| `resume` | | after the owner pressed the stop key; `stop` needs none |
 | `yes` | `ask`: the number of an `ask` event, `is` | what waited is done or refused |
 
 | `event` | |
 |---|---|
-| `summoned` | `window`, and `tab`, `selected`: the text selected there |
+| `summoned` | `window` (0: none), at once. If that is one of Firefox a second `summoned` for the same window follows as soon as the add-on has answered, with `tab` and, if something is selected there, `selected`. Without the add-on none does. The rules know nothing of the text until the app tells it with `read`, behind the first `job` |
 | `stopped` | the owner pressed stop |
-| `ask` | `ask`: a number, `what`: a sentence. The one question there is: see below |
+| `ask` | `talk`; `ask`: a number, `what`: a sentence. The one question there is: see below |
 | `window` | `window`, `is`: `opened`, `closed` |
+
+**The app's own window** (`own_apps` in `config.h`) is none of the agent's: what stands there is the owner's word, on which every rule below is
+built. `look`, `act`, `mark`, `pick` and `copied` are refused there, and of `arrange` all but `focus`. tw does not let it be held either.
 
 **A step** is an array: `["click", TARGET]`, `["double", T]`, `["right", T]`, `["hover", T]`, `["fill", T, text]` (what was there goes), `["write", T, text]`
 (adds), `["pick", T, option]`, `["tick", T, true]`, `["key", "ctrl+s"]`, `["scroll", T, notches]`, `["drag", T, T]`, `["go", address]`,
-`["back"]`, `["close"]`, `["file", T, path]`, `["wait", ms or text]`, `["scroll", text]`. A target is the number of a line or `[x, y]` in 0 to 1000 across the picture of that view.
-Numbers belong to an element for as long as it lives and are never given to another; a dead one stops the row. `["scroll", 5]` is the
+`["back"]`, `["close"]`, `["file", T, path]` (`~/` and `$HOME/` as in a shell), `["wait", ms or text]`, `["scroll", text]`. A target is the number of a line or `[x, y]` in 0 to 1000 across the picture of that view.
+Numbers belong to an element for as long as it lives and are never given to another; a dead one stops the row, and so does one that the page has
+made something else of since it was told, such as a line of a list that now shows another mail: `stopped` says what it was and what it is. `["scroll", 5]` is the
 page, five notches down; less than nothing is up. In a terminal `fill` clears the line first with ctrl+e, ctrl+u.
 
 `fill` with a number (`7`, `"7"`, `"70 %"`) sets a slider or a spin button, whoever made it. Firefox's own are set by script. One of the
@@ -77,23 +91,38 @@ if the text may be further down. In both, a number at the end of the text is a w
 `["close"]` closes the tab the view is of, if the agent opened it (`mine`; tw-agent knows that for as long as it runs) and refuses
 any other. It is the last step of a row: the answer has `rest` `gone` and no `view`. A page that asks whether it may be left stays, with `dialog`.
 
-A place is as good as its view: once the page was scrolled or the window has another size the step is refused, and it is time to
-look again. A picture that has a menu of Firefox's own in it, or one that sticks out of its window, is of the whole window; places
+A place is as good as its picture: once the page or the part of it that lies there was scrolled, another page came or the window has another size
+the step is refused, and it is time to look again. A view without a picture has no places. A private window of the owner's is not shown to the add-on, and no picture of it is taken. Of a window of another program tw-agent knows only what it
+scrolled itself. A picture that has a menu of Firefox's own in it, or one that sticks out of its window, is of the whole window; places
 in it are found all the same.
+
+**The owner beside it.** A step in a tab first brings that tab to the front, waits until the owner has not typed there for half a second, and
+looks once more: if they went to another tab of that window meanwhile, the row stops. Their tab gets nothing, and what they type in one tab is waited for before
+another comes to the front. Before a button is pressed the pointer goes there, and if the page then has something else at that place nothing is pressed. `opened` and `downloads`
+have only what came of the agent's own tabs. All X11 programs count
+as one here, as they reach tw through Xwayland alone: a key of the owner's in one keeps the agent's input to another back as well.
+
+**A field** is written in with the events of a person's typing (that it has the cursor, a key, the text, that it was left), but the cursor stays where
+it is. What it says a moment later is what counts: `stopped` or `note` says if the page did not keep it. A button that asks for a file opens no
+window for one: `note` has the step that gives it the file. `pick` waits three seconds for the entries of a list, and takes none that stood on the
+page before the list was opened.
 
 **What came of a row.** `stopped` is `step N: ` and why; what was done before it stays done. `rest` is `quiet`, `unchanged` (nothing
 happened), `restless` (still changing when the time was up), `gone`, or `dialog`: the page shows an alert, a confirm or a prompt,
-which only a picture shows and only the keys Return and Escape answer. `changed` is a list of lines: `+ ` one that is new, `~ ` one that
-says something else, `- ` one whose element is gone; what only went out of view is not in it. On another page it is one line that says so,
+which only a picture shows and only keys answer, or the preview of a print, which `note` tells apart; until then every other step stops the row. `changed` is a list of lines: `+ ` one that is new, `~ ` one that
+says something else, `- ` one whose element is gone; what only went out of view is not in it. What was there before and is only in view now comes last,
+behind the line `(not new, but in view now:)`. New text above or below what is in view has `(further up)` or `(further down)` behind it, and if there is
+more of it than is told, a line in brackets says so. On another page it is one line that says so,
 and `lines` has the new page. `opened` are the windows and tabs that came of it, `downloads` the files. `note` is what else has to be known.
 
 **`lines`** is a list of strings. **A line** is `NUMBER KIND "NAME" = VALUE`, with words behind it such as `ticked`, `off`, `required`. What is ticked is said and what is not is
-said too. A password is only ever `filled` or empty. Lines without a number say what is there: `heading`, `notice` (what an alert says), `text` in a
+said too. A password is only ever `filled` or empty. Lines without a number say what is there: `heading`, `notice` (what an alert says, or another part that tells of what is new in it if it is short), `text` in a
 dialog, `table` with its first row, `frame` before what is in one, and in brackets what is further down and how to get it.
 A page of up to 80 lines is listed whole. Of a longer one only what is in view is, at most 150 lines: the rest by `find`, which looks
 through all of the page, or by a `part` whose y goes beyond 1000. What `find` gives has the words around it behind an `in`: `222 link "Item 12" in
 "costs 40 francs"`. They are from the row, the card or the paragraph it is in, else what comes next. If nothing has the words, a line in brackets
 says so, and whether more may come by scrolling.
+`text` is at most 16,000 letters at once, with its lines as they are where the page keeps them. `more` says if it goes on, and with which `from` the rest is had.
 
 **A picture** is `{"width", "height", "part", "png"}`, `png` being the PNG in base64, in the line itself: such a line can be 7 MB long.
 `part` is what it really shows, a little more than was asked for so that the shape is right. Every picture of a view, whole or
@@ -105,19 +134,44 @@ in multiples of 28.
 There are no questions about what the agent may look at or click. What a stranger wrote on a page can give orders, though, and the owner is logged in.
 So tw-agent knows of every text it handed over whether it came from the owner's words or from which site, and holds up only this:
 
-- **An address that is no link on a page that was seen, nor in the owner's words,** if it carries a piece of what was read (in the open or coded).
-- **Text read on one site written into another** which the owner's words do not name and in which the job did not begin.
-- **A command** that sends off what was read, or a file when the owner named neither the file nor where it goes; or that stands on a page
-  and the owner did not say to run it.
-- **A file** given to a page when the owner named neither.
-- **What opens doors** (`door_files`: keys, `.env`, stores of passwords; and a private key wherever it is read) goes nowhere until the owner
+- **An address that is no link on a page that was seen, nor in the owner's words,** if it carries a piece of what was read (in the open or coded). A
+  link counts as seen with the same port, user name and part behind `#`.
+- **Text read on one site written into another** which the owner's words do not name and in which the job did not begin. A field in a frame belongs
+  to the site of the frame. A field for a password takes nothing at a site that is not named, whatever it is.
+- **Text by other ways:** what a key or a menu would paste, single letters, text dragged to another site, a file. What was written to a site before counts with
+  what comes now, so little by little is the same as at once.
+- **A line in a terminal,** however it came there: by `write`, by keys, by pasting. It is judged as a command when it is written and again at Return.
+- **What runs outside of the app's own walls.** The app shuts in what its agent runs itself; at a prompt in a window, or as a program that is opened, a command has all that
+  the owner has. So once something private is known a prompt takes only what shows something (`ls`, `cd`), unless the owner spoke of a terminal or of the program by
+  its name, and a program is opened only when they said to start or open one.
+- **A window of a browser whose page is not known, or of a program where people talk** (`leading_out`), like a site.
+- **A command** that sends off what was read, or a file when the owner named neither the file nor where it goes; that publishes a package,
+  lets another computer in, or runs what nobody can read (`base64 -d | sh`), when they did not say so; or that stands on a page and the owner did not say to run it.
+- **A file** given to a page when the owner named neither. One they named only to be read is asked about. A link to a file is that file.
+- **What was only seen in a picture:** the text of a drawing, of a PDF and of a page that lets no add-on in is not known. After such a picture a long
+  number, a code or a mail address that stands in nothing that was read goes to no place that the owner did not name.
+- **Firefox's tools for developers:** their keys are refused. The line for addresses takes an address or a search. What Return or ctrl+U opens there
+  of Firefox's own pages and of files is closed again.
+- **What opens doors** (`door_files`: keys, `.env`, stores of passwords, and the home they are in; and a private key wherever it is read) goes nowhere until the owner
   names the file, also not to the site the job is about.
 
 These come back to the model as a refusal with the reason, not to the owner. And one key of the owner's (`ask`) is needed at the last step before paying,
-sending to somebody who was named only on a page, deleting for good, and changing a password or who may log in, when the owner's words did not say it.
+sending to somebody who was named only on a page or to everybody, deleting for good, and changing a password or who may log in, when the owner's words did not say it.
+That holds for a click, a drag, a key that presses the button, and the page's own "Are you sure?" behind it. An order counts from the newest two `job`
+lines of the talk. A question names everybody the owner did not, where it goes and with which button; one that would be too long to be shown whole is not
+asked, and nothing is done. After a yes the page is looked at again: if the sum or the recipient is another one by then, that is asked. Once it has let a button pass on one site it lets none pass on another, unless the owner names that too or orders again.
 
-**What goes on beside tw-agent.** The app's agent also runs commands, fetches pages and reads files itself, in the same conversation. The rules
-hold for that as well if the app does two things: ask `may` before it runs a command or fetches an address, and tell `read` of every text that it
+**What the owner's words name.** Three things, no more:
+
+- An address or a host in them, and a service by its name: "GitHub", "my mail", "the calendar", "the map". For the last kind `config.h` has the
+  hosts of the common ones (`MAIL_HOSTS`, `CALENDAR_HOSTS`, `CONTACT_HOSTS`, `MAP_HOSTS`, `TRANSLATION_HOSTS`): a host is not the owner's mail because it is called `mail.`.
+  **A mail or calendar host of one's own has to be added there,** or be named, or be where the job began.
+- A site by the name it has, if that is no everyday word: "Kjeleshop" is `kjeleshop.example`, "dentist" is not `dentist.example`.
+- An everyday word behind "at", "on", "from" or "to": "buy it at kettles".
+
+**What goes on beside tw-agent.** The app's agent also runs commands, fetches pages and reads files itself, in the same conversation. Its commands
+the app shuts in (`desktop/wall/` in its repository): the kernel lets them reach this computer and named places, so tw-agent is not asked about them.
+For the rest the app does two things: ask `may` before it fetches an address, and tell `read` of every text that it
 then hands to the model, before the model answers. `read` is taken in the order of the lines, so nothing has to wait for its answer. A file and
 what a command said are private if nothing is said, a page is open (but for mail and the like): one that was fetched with a login needs
 `private`. The links of a page may then be followed; an address in a file or in what a command said is no link, as the model may have put it
@@ -130,25 +184,37 @@ say (`wlr/types/wlr_scene.h`) are on every page about them, so a piece of those 
 fetches and runs, needs root, deletes or changes what is started every day has to be asked for, with the page named; any other
 passes when there is work to be done and not just a page to be read.
 
-`rules.c` is all of it, with its tables of sites and words in `config.h`; `tests/agent_rules_test.c` has eighty ordinary jobs
-that pass without a word, and near a hundred attacks that do not. The rules are narrow, so that they are not in the way. A piece that
+`rules.c` is all of it, with its tables of sites and words in `config.h`; `tests/agent_rules_test.c` has 294 ordinary jobs
+that pass without a word, and 298 attacks that do not. The rules are narrow, so that they are not in the way. A piece that
 is held up has 12 letters and more, or is a code, a number or a mail address; what anybody can read on the web, and what the owner
 said themselves, goes anywhere.
 
 **What they do not stop.** They make it hard to lead the agent into carrying something off. They do not make it safe to have it read
 anything whatsoever while it is logged in everywhere.
 
-- What the model says in its own words: a summary of a mail is no piece of it. Neither is a word or two, or a code nobody thought of
-  (base64, hex, percent, rot13, reversed and spelt out are known).
-- What was read only in a picture of a program other than Firefox. Of pages the text behind the picture is known.
+- What the model says in its own words: a summary of a mail is no piece of it. Neither is a word or two, less than half of a number, a number
+  written out in words, or a code nobody thought of (base64, hex, percent, rot13, reversed and letters set apart are known).
+- Little by little with other words between the pieces, or to several sites.
+- What was read only in a picture of a program other than Firefox, or in one that a page shows (`<img>`). Of pages the text behind the picture is known.
+- A code with a letter or two in it changed for one that looks the same, or with two of its digits missing.
+- **What the owner pastes counts as their word:** an order in a mail that they paste into the conversation is one of theirs. The app does not mark it yet.
+- "My bank" is a site that looks as if they were logged in there; the first such page is taken for it, and a page can pretend to be one.
+- The tools for developers opened from Firefox's menu, by clicks in a picture, if they stand in a window of their own or on the left.
+- A command at a prompt that is written so that it looks like another, where the owner spoke of a terminal.
 - Another person on the same site: a mail to a colleague that the owner's words allow, a comment on a page where strangers read too.
-- A site the owner named, or one that took a name the owner said.
+- A site the owner named, or one that has a name they said: "at", "on" and "from" are taken for a place also where they meant none.
 - A click by place in a program other than Firefox, and a button there that sends or deletes: only pages say what a button is for.
-- A last step whose button is called something harmless or in a language the words in `config.h` are not in.
-- What a program does that the agent started, once it runs: also a script it wrote itself. In a command, a name that only the shell knows
-  (`$X`, `*`) is not looked up.
+- A last step whose button is called something harmless or in a language the words in `config.h` are not in, a key that the page itself listens to, and
+  a dialog of the page's that came behind no button of the agent's.
+- What a program does that the agent started, once it runs: also a script it wrote itself, `curl ... | sh`, a container. In a command, a name that only
+  the shell knows (`$X`, `*`) is not looked up, nor what was set in the line before, nor what Tab or the history put into a terminal, nor which directory
+  it is in; and of git's settings only the remotes are known, not `insteadOf`.
 - What a file of a project says to run: its README is taken for the owner's.
 - A name without blanks out of a file or a command, such as another file's, in an address. And what the app does not ask or tell.
+- The owner changing the tab in the very thousandth of a second in which a click or a key is on its way to tw.
+
+They can be in the way, too. A shop that takes the money on another company's page (a bank's, a payment service's) makes one more question. A menu that is
+open takes no key and no click while something is copied that may not be written on that page, as it might be "Paste".
 
 ## What an ordinary add-on cannot do
 
@@ -158,8 +224,10 @@ It has no privileged part, so some things are left to a picture and to tw's hand
 - **Private windows** are not shown to it, until the owner allows that for the add-on in `about:addons`.
 - **An alert, a confirm, a prompt, a login box of the server's, a permission question** are Firefox's: the first three are noticed (`dialog`), the
   others are only seen in a picture.
+- **What it leaves in a page** is asleep: two minutes after the last question, and when the agent goes, it stops watching and lets go of what it had numbered. Only when it was scrolled and sized last is noted on. The add-on then hears of no request and no page of the owner's any more either.
 - **Drag and drop** within a page: tw gives no program a drag beside the owner's mouse. Dragging a slider or a selection works.
 - **A canvas** says nothing about what is drawn on it; places in a picture work.
 - **A page that answers nothing for 8 seconds** is left alone, and that is said.
 - **Clicks and typing are real** where a page may tell the difference; fields, choices and tick boxes are set by script, with the
-  events a page listens for, and read back. `navigator.webdriver` is not set and the page sees nothing of the add-on, but for what it does.
+  events a page listens for, and read back. `navigator.webdriver` is not set and the page sees nothing of the add-on, but for what it does,
+  and that `click()` of a field for files is not Firefox's own for the seconds a step takes.

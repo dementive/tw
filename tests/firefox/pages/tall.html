@@ -1,0 +1,4 @@
+<!DOCTYPE html><meta charset=utf-8><title>Tall</title><h1>Tall</h1><p id=wrong></p>
+<div id=rows></div>
+<button onclick="wrong.textContent = 'The number of the house is missing'">Hand in</button>
+<script>rows.innerHTML = Array.from({length: 90}, (_, i) => `<p><button>Button ${i}</button></p>`).join("");</script>

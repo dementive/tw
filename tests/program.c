@@ -18,7 +18,12 @@
  *                 "menu open", "menu press", "menu done" when it is to close
  *   middle button pastes the selection: "a selection <text>", or "nothing"
  *   ctrl+c, ctrl+s  copies the text "copied in a"; selects "selected in a"
- *   ctrl+v        pastes: "a pasted <text>", or "nothing"
+ *   ctrl+e, ctrl+k  gives the source it copied with last once more, which no
+ *                 program should; destroys it. ctrl+j is ctrl+e with the serial
+ *                 of the last key in the window "b"
+ *   ctrl+v        pastes: "a pasted <text>", or "nothing"; a long one is
+ *                 "a pasted <number> letters"
+ *   ctrl+h        the same, but it begins to read only 400 ms later
  *   ctrl+o        opens a window "c"; ctrl+d a dialog "d" of that window
  *   ctrl+r        draws all of the window every 20 ms for 400 ms
  *   ctrl+b        draws a caret every 60 ms from then on
@@ -26,10 +31,20 @@
  *   ctrl+w        asks for the focus for the other window, with a token made
  *                 of that key
  *   ctrl+q        closes the window
+ *   with Shift too, the same 100 ms later and for the last event there was by
+ *                 then, as a program does that has much to do
+ *   Insert        pastes, as ctrl+v; so does the left button at the top, 500 or
+ *                 more from the left
  *   other keys    draw the window once
  *
  * --drag: a press begins a drag and drop: "drag cancelled", or "drag begun".
  * --one: has the window "a" alone.
+ * --toolkit: pastes what it copied itself without a look at what it is
+ * offered, as GTK and Firefox do, for as long as it is not told that it is over.
+ * --app: says that it is the window the user speaks to the agent in.
+ * --shy: gives up its pointer at the first press.
+ * --calls <pipe>: each line of it is a token of another program's, with which
+ * it opens a window "c".
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -85,7 +100,21 @@ static double pointer_x, pointer_y;
 static uint32_t held_mods;
 static char written[1024]; /* text that has not been said yet */
 static int64_t written_at, caret_at; /* when the last of it came, and when a caret was drawn last */
-static bool drags;
+static bool drags, shy, toolkit;
+static bool app;
+static const char *text_last; /* what is in source_last */
+
+static struct wl_pointer *mouse;
+static struct wl_data_source *source_last;
+static uint32_t last_serial, serial_b;
+static int calls = -1;
+
+/* A command that waits for its moment. */
+static struct {
+	struct window *window; /* or NULL */
+	xkb_keysym_t sym;
+	int64_t at;
+} later;
 
 static struct wl_data_offer *copied;
 static struct zwp_primary_selection_offer_v1 *selected;
@@ -199,6 +228,7 @@ static void window_close(struct window *window) {
 	}
 	pointed = pointed == window ? NULL : pointed;
 	typed = typed == window ? NULL : typed;
+	later.window = later.window == window ? NULL : later.window;
 	*window = (struct window){0};
 }
 
@@ -246,17 +276,18 @@ static struct window *window_free(char name, uint32_t colour, int width, int hei
 	return window;
 }
 
-static void window_open(char name, uint32_t colour, const struct window *parent) {
+static struct window *window_open(char name, uint32_t colour, const struct window *parent) {
 	struct window *window = window_free(name, colour, 300, 200);
 	char title[] = {name, '\0'};
 	window->toplevel = xdg_surface_get_toplevel(window->xdg_surface);
 	xdg_toplevel_add_listener(window->toplevel, &toplevel_listener, window);
 	xdg_toplevel_set_title(window->toplevel, title);
-	xdg_toplevel_set_app_id(window->toplevel, "tw-test-program");
+	xdg_toplevel_set_app_id(window->toplevel, app ? "ai-desktop" : "tw-test-program");
 	if (parent != NULL) {
 		xdg_toplevel_set_parent(window->toplevel, parent->toplevel);
 	}
 	wl_surface_commit(window->surface);
+	return window;
 }
 
 /* --- The menu ------------------------------------------------------------------ */
@@ -310,6 +341,7 @@ static void source_send(void *data, struct wl_data_source *source, const char *m
 }
 static void source_cancelled(void *data, struct wl_data_source *source) {
 	say("%s cancelled\n", (const char *)data);
+	source_last = source_last == source ? NULL : source_last;
 	wl_data_source_destroy(source);
 }
 static void source_nothing(void *data, struct wl_data_source *source) {
@@ -391,12 +423,17 @@ static const struct zwp_primary_selection_device_v1_listener primary_listener = 
 static struct {
 	int fd;
 	char name, what[16], text[256];
-	size_t length;
+	size_t length, much; /* kept of it, and all there was */
+	int64_t from; /* it reads then */
 } paste = {.fd = -1};
 
 static void paste_begin(const struct window *window, bool primary) {
 	int ends[2];
 	const char *what = primary ? "selection" : "pasted";
+	if (toolkit && !primary && source_last != NULL) {
+		say("%c pasted %s\n", window->name, text_last);
+		return;
+	}
 	if ((primary ? (void *)selected : (void *)copied) == NULL || pipe2(ends, O_CLOEXEC) != 0) {
 		say("%c %s nothing\n", window->name, what);
 		return;
@@ -409,17 +446,26 @@ static void paste_begin(const struct window *window, bool primary) {
 	close(ends[1]);
 	paste.fd = ends[0];
 	paste.name = window->name;
-	paste.length = 0;
+	paste.length = paste.much = 0;
+	paste.from = 0;
 	snprintf(paste.what, sizeof(paste.what), "%s", what);
 }
 
 static void paste_read(void) {
-	ssize_t got = read(paste.fd, paste.text + paste.length, sizeof(paste.text) - 1 - paste.length);
+	char bytes[4096];
+	ssize_t got = read(paste.fd, bytes, sizeof(bytes));
 	if (got > 0) {
-		paste.length += (size_t)got;
+		size_t room = sizeof(paste.text) - 1 - paste.length;
+		size_t kept = (size_t)got < room ? (size_t)got : room;
+		memcpy(paste.text + paste.length, bytes, kept);
+		paste.length += kept;
+		paste.much += (size_t)got;
 		return;
 	}
 	paste.text[paste.length] = '\0';
+	if (paste.much > paste.length) {
+		snprintf(paste.text, sizeof(paste.text), "%zu letters", paste.much);
+	}
 	say("%c %s %s\n", paste.name, paste.what, paste.length > 0 ? paste.text : "nothing");
 	close(paste.fd);
 	paste.fd = -1;
@@ -446,7 +492,21 @@ static void command(struct window *window, xkb_keysym_t sym, uint32_t serial) {
 	switch (sym) {
 	case XKB_KEY_c:
 		snprintf(texts[0][which], sizeof(texts[0][which]), "copied in %c", window->name);
-		wl_data_device_set_selection(data_device, source_new(texts[0][which]), serial);
+		text_last = texts[0][which];
+		source_last = source_new(text_last);
+		wl_data_device_set_selection(data_device, source_last, serial);
+		break;
+	case XKB_KEY_e:
+		wl_data_device_set_selection(data_device, source_last, serial);
+		break;
+	case XKB_KEY_j:
+		wl_data_device_set_selection(data_device, source_last, serial_b);
+		break;
+	case XKB_KEY_k:
+		if (source_last != NULL) {
+			wl_data_source_destroy(source_last);
+			source_last = NULL;
+		}
 		break;
 	case XKB_KEY_s:;
 		snprintf(texts[1][which], sizeof(texts[1][which]), "selected in %c", window->name);
@@ -459,6 +519,10 @@ static void command(struct window *window, xkb_keysym_t sym, uint32_t serial) {
 		break;
 	case XKB_KEY_v:
 		paste_begin(window, false);
+		break;
+	case XKB_KEY_h:
+		paste_begin(window, false);
+		paste.from = now_ms() + 400;
 		break;
 	case XKB_KEY_o:
 		window_open('c', 0x406020, NULL);
@@ -503,21 +567,25 @@ static void keyboard_keymap(void *data, struct wl_keyboard *keyboard, uint32_t f
 }
 static void keyboard_enter(void *data, struct wl_keyboard *keyboard, uint32_t serial,
 		struct wl_surface *surface, struct wl_array *keys) {
+	last_serial = serial;
 	say_written();
 	typed = window_of(surface);
 	say("%c keyboard enter %zu\n", typed != NULL ? typed->name : '?', keys->size / 4);
 }
 static void keyboard_leave(void *data, struct wl_keyboard *keyboard, uint32_t serial,
 		struct wl_surface *surface) {
+	last_serial = serial;
 	const struct window *window = window_of(surface);
 	say("%c keyboard leave\n", window != NULL ? window->name : '?');
 	typed = NULL;
 }
 static void keyboard_key(void *data, struct wl_keyboard *keyboard, uint32_t serial, uint32_t time,
 		uint32_t key, uint32_t down) {
+	last_serial = serial;
 	if (typed == NULL || !down) {
 		return;
 	}
+	serial_b = typed->name == 'b' ? serial : serial_b;
 	xkb_keysym_t sym = xkb_state_key_get_one_sym(state, key + 8);
 	char letters[16], name[64];
 	int length = xkb_state_key_get_utf8(state, key + 8, letters, sizeof(letters));
@@ -537,7 +605,13 @@ static void keyboard_key(void *data, struct wl_keyboard *keyboard, uint32_t seri
 	xkb_keysym_get_name(sym, name, sizeof(name));
 	say("%c key %s%s%s%s\n", typed->name, ctrl ? "ctrl+" : "", alt ? "alt+" : "",
 		shift ? "shift+" : "", name);
-	if (ctrl) {
+	if (ctrl && shift) {
+		later.window = typed;
+		later.sym = xkb_keysym_to_lower(sym);
+		later.at = now_ms() + 100;
+	} else if (sym == XKB_KEY_Insert) {
+		paste_begin(typed, false);
+	} else if (ctrl) {
 		command(typed, xkb_keysym_to_lower(sym), serial);
 	} else {
 		draw(typed, false);
@@ -569,12 +643,14 @@ static void pointer_at(wl_fixed_t x, wl_fixed_t y) {
 }
 static void pointer_enter(void *data, struct wl_pointer *pointer, uint32_t serial,
 		struct wl_surface *surface, wl_fixed_t x, wl_fixed_t y) {
+	last_serial = serial;
 	pointed = window_of(surface);
 	pointer_at(x, y);
 	say("%c pointer enter\n", pointed != NULL ? pointed->name : '?');
 }
 static void pointer_leave(void *data, struct wl_pointer *pointer, uint32_t serial,
 		struct wl_surface *surface) {
+	last_serial = serial;
 	const struct window *window = window_of(surface);
 	say("%c pointer leave\n", window != NULL ? window->name : '?');
 	pointed = NULL;
@@ -585,6 +661,7 @@ static void pointer_motion(void *data, struct wl_pointer *pointer, uint32_t time
 }
 static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t serial, uint32_t time,
 		uint32_t button, uint32_t down) {
+	last_serial = serial;
 	if (pointed == NULL) {
 		return;
 	}
@@ -594,6 +671,10 @@ static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t seri
 	}
 	say("%c press %u %.0f,%.0f%s\n", pointed->name, button, pointer_x, pointer_y,
 		held_mods & 4 ? " ctrl+" : "");
+	if (shy) {
+		wl_pointer_release(mouse);
+		return;
+	}
 	if (pointed->popup != NULL) {
 		return;
 	}
@@ -603,6 +684,8 @@ static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t seri
 		menu_open(pointed, serial);
 	} else if (button == BTN_MIDDLE) {
 		paste_begin(pointed, true);
+	} else if (pointer_x >= 500 && pointer_y < 40) {
+		paste_begin(pointed, false);
 	}
 }
 static void pointer_axis(void *data, struct wl_pointer *pointer, uint32_t time, uint32_t axis,
@@ -677,6 +760,16 @@ static int tick(void) {
 			wait = sooner(wait, written_at + 50);
 		}
 	}
+	if (later.window != NULL && now_ms() >= later.at) {
+		struct window *window = later.window;
+		later.window = NULL;
+		command(window, later.sym, last_serial);
+	} else if (later.window != NULL) {
+		wait = sooner(wait, later.at);
+	}
+	if (paste.fd >= 0 && paste.from > now_ms()) {
+		wait = sooner(wait, paste.from);
+	}
 	bool blinks = now_ms() - caret_at >= 60;
 	for (size_t i = 0; i < 8; i++) {
 		if (all[i].surface != NULL && all[i].restless > now_ms()) {
@@ -693,12 +786,29 @@ static int tick(void) {
 	return wait;
 }
 
+/* A token of another program's: tokens are short, and come one at a time. */
+static void called(void) {
+	char token[256];
+	ssize_t got = read(calls, token, sizeof(token) - 1);
+	if (got > 0) {
+		token[got] = '\0';
+		token[strcspn(token, "\n")] = '\0';
+		xdg_activation_v1_activate(activation, token, window_open('c', 0x406020, NULL)->surface);
+	}
+}
+
 int main(int argc, char *argv[]) {
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	bool one = false;
 	for (int i = 1; i < argc; i++) {
 		drags = drags || strcmp(argv[i], "--drag") == 0;
 		one = one || strcmp(argv[i], "--one") == 0;
+		shy = shy || strcmp(argv[i], "--shy") == 0;
+		toolkit = toolkit || strcmp(argv[i], "--toolkit") == 0;
+		app = app || strcmp(argv[i], "--app") == 0;
+		if (strcmp(argv[i], "--calls") == 0 && i + 1 < argc) {
+			calls = open(argv[++i], O_RDWR | O_CLOEXEC);
+		}
 	}
 	display = wl_display_connect(NULL);
 	if (display == NULL) {
@@ -711,7 +821,8 @@ int main(int argc, char *argv[]) {
 	wl_registry_add_listener(wl_display_get_registry(display), &registry_listener, NULL);
 	wl_display_roundtrip(display);
 	wl_keyboard_add_listener(wl_seat_get_keyboard(seat), &keyboard_listener, NULL);
-	wl_pointer_add_listener(wl_seat_get_pointer(seat), &pointer_listener, NULL);
+	mouse = wl_seat_get_pointer(seat);
+	wl_pointer_add_listener(mouse, &pointer_listener, NULL);
 	data_device = wl_data_device_manager_get_data_device(data_manager, seat);
 	wl_data_device_add_listener(data_device, &device_listener, NULL);
 	primary_device = zwp_primary_selection_device_manager_v1_get_device(primary_manager, seat);
@@ -727,13 +838,14 @@ int main(int argc, char *argv[]) {
 		wl_display_flush(display);
 		struct pollfd fds[] = {
 			{.fd = wl_display_get_fd(display), .events = POLLIN},
-			{.fd = paste.fd, .events = POLLIN},
+			{.fd = paste.from > now_ms() ? -1 : paste.fd, .events = POLLIN},
+			{.fd = calls, .events = POLLIN},
 		};
 		if (wl_display_prepare_read(display) != 0) {
 			wl_display_dispatch_pending(display);
 			continue;
 		}
-		int ready = poll(fds, 2, wait);
+		int ready = poll(fds, 3, wait);
 		if (ready > 0 && fds[0].revents != 0) {
 			if (wl_display_read_events(display) < 0) {
 				return 1;
@@ -746,6 +858,9 @@ int main(int argc, char *argv[]) {
 		}
 		if (ready > 0 && paste.fd >= 0 && fds[1].revents != 0) {
 			paste_read();
+		}
+		if (ready > 0 && fds[2].revents & POLLIN) {
+			called();
 		}
 	}
 }

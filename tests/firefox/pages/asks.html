@@ -1,0 +1,3 @@
+<!DOCTYPE html><meta charset=utf-8><title>Asks for a file</title><button id=b>Attach</button> <label>Or <input type=file id=f></label><p id=said role=status></p>
+<script>b.onclick = () => { const i = Object.assign(document.createElement("input"), {type: "file"}); i.onchange = () => { said.textContent = "attached " + i.files[0].name; }; i.click(); };
+f.onchange = () => { said.textContent = "chosen " + f.files[0].name; };</script>

@@ -1,0 +1,5 @@
+<!DOCTYPE html><meta charset=utf-8><title>Checkout</title>
+<form onsubmit="event.preventDefault(); done.textContent = 'PAID ' + event.submitter.id"><p>Order total 99.00 EUR
+<p><button id=short>Pay now</button> <button id=long>Pay now with Visa card ending in 1234</button> <button id=quick accesskey=p>Place order</button></form>
+<p><button id=del onclick="if (confirm('Delete this account permanently? This cannot be undone.')) done.textContent = 'DELETED'">Delete</button>
+<p id=done role=status></p>

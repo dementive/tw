@@ -132,7 +132,6 @@ fake_program tw-power "echo \$\$ >'$run_dir/profile.pid'; exec /bin/sleep 10"
 start_tw -d
 wait_until "the command to start" test -s "$run_dir/profile.pid"
 stop_tw
-kill "$(cat "$run_dir/profile.pid")" 2>/dev/null || true
 
 # Without the program tw runs nothing and says so.
 rm "$bin_dir/tw-power"

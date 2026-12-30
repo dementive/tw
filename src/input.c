@@ -373,7 +373,8 @@ static bool run_bindings(struct tw_keyboard *keyboard, xkb_keycode_t keycode, bo
 	for (int i = 0; i < nsyms; i++) {
 		for (size_t j = 0; j < LENGTH(bindings); j++) {
 			const struct tw_binding *binding = &bindings[j];
-			if (server->shortcuts_inhibited && binding->action != action_shortcuts_override) {
+			if (server->shortcuts_inhibited && binding->action != action_shortcuts_override &&
+					(binding->action != action_agent_stop || server->agent == NULL)) {
 				continue;
 			}
 			if (binding->sym == syms[i] && binding_mods_match(server, binding->mods, mods)) {
@@ -1466,9 +1467,7 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
 	if (button_take(server, event)) {
 		return;
 	}
-	if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
-		agent_user_button(server);
-	}
+	agent_user_button(server, event->state == WL_POINTER_BUTTON_STATE_PRESSED);
 	if (server->overview_open && !server->locked) {
 		struct wlr_seat *seat = server->seat;
 		double sx = 0, sy = 0;

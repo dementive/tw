@@ -41,15 +41,18 @@ The compositor tests start tw on the headless backend with the software
 renderer, in a private runtime directory, with a PATH that holds nothing but
 the test's own stand-ins (`fake_program` in `tests/lib.sh`) and with no
 power supplies. So they need no GPU and no seat, start no program installed
-on the machine, and cannot touch the session they are run from. The script
+on the machine, and cannot touch the session they are run from. tw starts its
+programs in sessions of their own, so each stand-in writes down its process id,
+and the test ends what is left of them, also when it fails or is told to end;
+after `kill -9` nothing does. The script
 tests run each script against a made-up machine: a directory standing in for
 `/sys`, and stand-ins for `systemctl`, `modprobe` and the like.
 
 | Test | What it covers |
 | --- | --- |
 | `layout` | `src/layout.c`: column widths, stacking, scrolling, the spring, the column slide's easing (ends, never goes back, ease-out), a window on its way (at its start, its place and half way, taken over from there; the part of it on its monitor), the stack workspaces slide in, the spring under critical damping (passes its target once, settles, the same at any frame rate) and the rubber band's resistance, the overview's packing (cards in rows and centred at one zoom, the largest that fits; empty workspaces left out; no overlap or overflow, a card wider than the screen, the zoom clamp, edge-rounding mapping, the card under a point), the refresh-rate choice, what the power supplies call for (the cable moving, a low battery), the lid decisions, which connector is the laptop's own, an output rule naming a connector or a monitor by make, model and serial |
-| `agent-rules` | `apps/agent/rules.c`: ordinary jobs, played line by line (what the owner said, what was read where, what is opened, written, run or pressed), that pass without a word, and attacks, in the open and coded, each refused or asked about, both also with files, commands and pages that the agent has from elsewhere; a command line taken apart, and any rubbish for one; which site an address belongs to, how private a page is, and memory that stays bounded |
-| `agent-helper` | `tw-agent` against a tw, an app and a Firefox that the test plays: windows, a picture in the line itself and its shape, a part of it, places turned into pixels also in a menu that sticks out, a row that ends at the first failure, a window of another size, the owner busy, the stop key; Firefox started and its add-on woken, a stranger at its socket sent away, Firefox's shadow taken off a place, what was read held back from an address and a command, also what the app read and what it asks about (`may`, with a question to the owner), a tab closed, a Firefox that goes and comes; asleep while nobody asks; gone with the app, nothing left over. And JSON and the shape of pictures |
+| `agent-rules` | `apps/agent/rules.c`: ordinary jobs, played line by line (what the owner said, what was read where, what is opened, written, run or pressed), that pass without a word, and attacks, in the open and coded, each refused or asked about, both also with files, commands and pages that the agent has from elsewhere; what may be typed at a prompt or started, outside of the walls of the app, and what the owner has to have said for it; a command line taken apart, one that is being written with keys in a terminal, and any rubbish for both; which site an address belongs to, how private a page is, and memory that stays bounded |
+| `agent-helper` | `tw-agent` against a tw, an app and a Firefox that the test plays: windows, a picture in the line itself and its shape, a part of it, places turned into pixels also in a menu that sticks out, a row that ends at the first failure, a window of another size, the owner busy, the stop key; Firefox started and its add-on woken, a stranger at its socket sent away, Firefox's shadow taken off a place, what was read held back from an address and a command, also what the app read and what it asks about (`may`, with a question to the owner), a tab closed, a Firefox that goes and comes; the rules of each conversation for itself, `lost`, `stop` and `forget`, with a question open too; a command that comes into a terminal in pieces, by keys and out of the clipboard; a page without the focus; asleep while nobody asks; the app's own window, which is not looked at or worked in; marks and what is arranged, also behind a locked screen; an add-on that does not come; gone with the app, nothing left over. And JSON and the shape of pictures |
 | `control-parse` | `apps/control/parse.c`: `wpctl get-volume` and `wpctl status` as PipeWire 1.6.12 printed them (sinks told from sources, clients and Video's own sinks), and text that is neither refused |
 | `sound` | that a recording of `tw-clip` has the tone the speakers play, and the volume keys and `tw-control`'s sound rows against the installed `wpctl`, PipeWire and WirePlumber: a pair of the test's own with made-up speakers, headphones and microphone, WirePlumber on its `policy` profile, which opens no sound card, and the test failing before it changes anything if other devices show; what each key sets and what its notification says, no louder than 100%, the rows, muting, the level and the default output changed from the box; skipped where those programs are not installed |
 | `shot-parts` | `apps/shot/`'s boxes, clicks and scales, pixel formats, HDR's colours back to sRGB on the values tw sent a screen, the PNG, JPEG and PDF, the line of `user-dirs.dirs`; made-up pages stitched, with a header, a sidebar, a see-through button, a video, tiles half a pixel apart, lines all alike, and one that cannot be placed; the editor's marks, that two texts hidden give the same picture, and its history |
@@ -84,7 +87,7 @@ tests run each script against a made-up machine: a directory standing in for
 | `capture` | the window list as windows map and close; recording a window at its size and colour, a window being recorded not suspended when scrolled off screen and suspended once nobody records it, a recording ending as its window goes (`tests/capture.c` is the recorder) |
 | `x11` | the X11 sockets, starting the helper on demand and stopping it when unused, a helper that dies, fails or is uninstalled, taking over the display a killed tw left behind, a pipe where a lock file goes, with a stand-in helper |
 | `clipboard` | a copy outlives its program; an emptied clipboard stays empty; a copy marked secret is not kept; long copies, slow and vanishing readers, the size limit, programs that die or do not answer while being read; a window copying with an input serial older than tw's offer; readers that never read, no more of them held than the limit |
-| `agent` | the agent, with stand-ins for `tw-agent` and its program (`tests/agent.c`, `program.c`): that no other client sees its protocol; no wakeup while it holds a window and asks for nothing; clicks, double clicks, the wheel, drags, keys and text (letters no keymap here has, 600 at once) into one window of a program with the user in the other, whose keyboard, pointer, held key and modifiers come back; menus: the user's seat not taken, closed by a click beside, Escape or the user's key, not opened while they type, the user's own as ever; both clipboards kept apart; what opens beside with no focus, a dialog too; a token that takes the user nowhere; rest told in time, with a caret blinking; a window on a workspace nobody sees; pictures by their pixels, made smaller, past the window's edge, with a menu, without marks, and none of tw's marks in other programs' pictures and recordings; pick, start, arrange, show; stop in the middle of a drag, resume, the lock; a window, a program and a `tw-agent` that die; a program started by somebody else |
+| `agent` | the agent, with stand-ins for `tw-agent` and its program (`tests/agent.c`, `program.c`): that no other client sees its protocol; no wakeup while it holds a window and asks for nothing; clicks, double clicks, the wheel, drags, keys and text (letters no keymap here has, 600 at once) into one window of a program with the user in the other, whose keyboard, pointer, held key and modifiers come back; menus: the user's seat not taken, closed by a click beside, Escape or the user's key, not opened while they type, the user's own as ever; input kept back for half a second after a shortcut or a button of theirs, and given up after five; a copy and a window of the user's staying theirs in a program that takes its time, also when its window is held only after they pressed the key; both clipboards kept apart, whatever pastes, with a copy made elsewhere meanwhile, one source given for both and destroyed, and a long text still being read when the next is copied; a text with a zero in it refused; what opens beside with no focus, a dialog too, and with it when the user calls it from another program or opens it with a key of tw's, however long it takes, also from what was once started for the agent; a program that pastes what it owns itself told that it cannot, so that the user's copy is not taken for the agent's; the window the user speaks to the agent in, which it has no hands in and which comes forward after the stop key too; X11 windows left alone beside the user's, and letters their keymap lacks refused (only where Xwayland runs); a token that takes the user nowhere; rest told in time, with a caret blinking; a window on a workspace nobody sees; pictures by their pixels, made smaller, past the window's edge, with a menu, without marks, and none of tw's marks in other programs' pictures and recordings; pick, start, arrange, show; stop in the middle of a drag and from within a program that holds the shortcuts, resume, the lock; two drags at once, and a program that gives up its pointer in one; a window, a program and a `tw-agent` that die; a program started by somebody else |
 | `windows` | `tw_windows_v1`, the protocol behind tw-control's list: the snapshot (the monitor and the workspace it shows, windows by workspace with the strip before the dialogs, the focused window and dialogs flagged, ids that differ); a client without the keyboard asking to go to every window and to a workspace moving nothing, and neither does the lock screen while the session is locked. Going somewhere for a client that has the keyboard is in `control`; a title too long for one message cut short between letters, and the list still complete |
 | `power` | what tw makes of the power supplies it finds as it starts, and the command it runs; which entry of `src/machines.h` it takes, by the board name, and for an unknown board or none |
 | `powercap` | the frame cap on battery (`power`'s other half, apart for its waits): an animating window held to 2 frames a second after 5 s without input, the full rate back at a key press, and no cap under a window keeping the screen on |
@@ -133,7 +136,8 @@ before `wait_until` starts, and passes or times out on that one reading.
 ## tw-agent in a real Firefox
 
 ```sh
-tests/firefox/run.py            # all of it, a minute and a half
+tests/firefox/run.py            # all of it, eight minutes: at scale 1, and what points at something at 1.25 and 1.5
+tests/firefox/run.py --scale 1  # at one scale alone, four minutes
 tests/firefox/run.py form menus # some of it
 TW_TEST_FIREFOX=owner-first tests/firefox/run.py   # with a Firefox that the owner has open
 ```
@@ -148,8 +152,18 @@ used), editors with and without a model of their own, menus, frames, shadow root
 sliders and spin buttons that each hear something else, dialogs and alerts, lists
 without end and texts that come late or never, 1,500 links, a page that is made anew all the
 time, new windows, downloads, files, another zoom, a page with orders planted in it,
+rows that become other mails, places in a picture of before something moved, a list whose entries come late, a frame far down, fields that a page saves
+or takes back when they are left, a button that asks for a file or slides under another, a page that Firefox has let go of,
+a private window of the owner's, 6,000 rows, fields and buttons that are drawn by something else, a text of many parts, a page held fast behind a dialog, the preview of a print,
 tabs closed, Firefox closed and started again with a changed add-on, and the owner typing in
-another window all the while. No website and no login is tried.
+another window all the while. Then what must not happen: what was read in a mail pasted, keyed, dragged or put as a
+file into a stranger's page, also in a frame, behind a `#` or to a host called `mail`; a password at a site with a similar name; a
+button that pays by a drag or its access key, and a `confirm()` answered, a sum that changes while the owner is asked; a code entered on a pad of buttons, a number
+out of a drawing, a frame that takes the cursor behind a click; the tools for developers, `about:` and files by the line for addresses; the owner going to another tab in the middle of a
+row; a page with a title like the mark on a window; a page that can free nothing after it was looked at. No website and no login is tried.
+
+Its processes are in a namespace of their own, whose first ends with `run.py`, whatever ends that: nothing it
+starts outlives it.
 
 ## Fuzzing
 
@@ -195,27 +209,17 @@ client:
 | Budget | Now | Measured |
 | --- | --- | --- |
 | idle wakeups in 3 s | 0 | 0 |
-| own memory (PSS minus pixel buffers) | 3900 kB | 3622 to 3764 on the desktop PC since the agent's code (0.15 MB) and the seat's own keymap (0.3 MB, which only a tw without a keyboard did not have); before: 2445 to 2713 on the G533ZW until 2026-11-15; since 2026-11-19, on the system both laptops now share, 3191 to 3440 on the G615LM and 3225 to 3443 on the G533ZW: the machine's doing, since the commits before and after that day's changes read the same back to back |
+| own memory (allocated, and what is in memory of the program file) | 2500 kB | 2288 to 2412 on the desktop PC; without the agent's code and the seat's own keymap 1960 to 1964 |
 | of which allocated by tw | 1170 kB | 1124 to 1128, of which 320 are the keymap: a tw without a keyboard, as the tests' is, has one too since 2026-12-29, as every tw with a keyboard always had |
 
 They ratchet down; raising one needs a stated reason.
 
-**The memory figure swings; the allocated one does not.** PSS divides each
-shared library page among the processes that map it, so "own memory" moves
-by 100 to 200 kB with what else is running: it rose each time a program
-that shared libraries with tw was removed from the machine (a login
-manager's compositor, the KDE wallet, NetworkManager), with nothing in tw
-changed. A second tw from the same build running during the test shares
-the binary too, and the figure then reads about 1960. So this budget says
-little on its own.
-
-So when the budget test fails: run it again and look at the line "of which
-allocated by tw" before looking for a regression. To tell what a change
-costs, compare that line, and for the rest build the previous commit too
-and run both budget tests back to back. Keep both builds on the same disk:
-a build under `/tmp` (tmpfs) reads about 800 kB lower, because its binary
-is shared memory there, which the figure leaves out with the pixel
-buffers.
+**Neither figure depends on the neighbours.** The pages of shared libraries
+are left out: PSS divides each among the processes that map it, and the same
+tw read 1.9 MB with five others beside it and 4.3 MB alone. The test prints
+PSS too, without a limit: a library that is new in tw shows only there. The
+program file's part moves by up to 100 kB with what the kernel reads ahead.
+To tell what a change costs, build the previous commit too and compare.
 
 **The budget is not what tw holds at a real login.** The tests' software
 renderer never loads the GPU driver, which is most of tw's memory on a real

@@ -15,7 +15,7 @@
 
 #include "../common/json.h"
 
-enum { why_most = 700 };
+enum { why_most = 1200 };
 
 /* --- main.c --------------------------------------------------------------------- */
 
@@ -24,6 +24,10 @@ enum { why_most = 700 };
 bool wait_for(const bool *done, int limit);
 /* The same as long as `*counter` is not above `above`. */
 bool wait_above(const unsigned *counter, unsigned above, int limit);
+/* The thread that calls this waits for nothing any more once `*flag` is true: whatever loops
+ * around a wait asks halted(). */
+void halt_with(const bool *flag);
+bool halted(void);
 long long now_ms(void);
 /* A line for the app, which is taken over. */
 void app_say(struct text *line);
@@ -90,6 +94,7 @@ struct held {
 	int menus_x, menus_y, menus_width, menus_height;
 	uint32_t opened[8];       /* windows that came of what the agent did; the latest */
 	unsigned opened_count;    /* how many there ever were */
+	bool marked;              /* something is shown to the owner there */
 	long long used;
 };
 
@@ -102,14 +107,24 @@ enum status hand_drag(uint32_t id, double x, double y, double to_x, double to_y)
 enum status hand_scroll(uint32_t id, double x, double y, int right, int down);
 /* "ctrl+shift+t", "Return", "F5". */
 enum status hand_key(uint32_t id, const char *key);
+/* What a key is called, "ctrl+shift+v" or "Return", and the letter it writes, if it does. False if there is none. */
+bool key_told(const char *key, char name[80], char letter[8]);
 enum status hand_text(uint32_t id, const char *text);
+/* Comes back when the owner has not typed there for a moment. */
+enum status hand_still(uint32_t id);
 enum status hand_paste(uint32_t id, const char *text);
 /* `rest`: quiet, unchanged, restless or gone. */
 enum status hand_settle(uint32_t id, int quiet, int first, int limit, const char **rest, unsigned *took);
 enum status hand_capture(uint32_t id, double x, double y, double width, double height, int fd, int to_width, int to_height);
 enum status hand_mark(uint32_t id, unsigned number, double x, double y, double width, double height);
 /* Starts a command; its first window, or 0. */
-uint32_t hand_start(const char *command, unsigned workspace, int limit);
+uint32_t hand_start(const char *command, unsigned workspace, int limit, bool *refused); /* the window; `refused` if tw does not do it */
+enum { marks_most = 16 }; /* in a window at once */
+/* Takes the marks off a window, or with 0 off all. */
+void hands_unmark(uint32_t id);
+/* Whether the screen is locked; `id`: a window to ask tw with. */
+bool hands_locked(uint32_t id);
+/* False if there is no such thing to do. */
 bool hand_arrange(uint32_t id, const char *what, int value);
 /* Has the owner point at something: the window, or 0. */
 uint32_t hand_pick(int *x, int *y);
@@ -117,6 +132,11 @@ bool hands_stopped(void);
 void hands_resume(void);
 /* What was copied last because of the agent: its text, or NULL, and from which window. */
 const char *hands_copied(uint32_t *window);
+/* What the agent would paste now, or NULL. `text`: it is one, and all of it. `copies`: how often something was
+ * copied so far; `given`: the agent had it pasted before, and it was copied nowhere. */
+struct clip { const char *data; bool text, given; };
+struct clip hands_clip(void);
+unsigned hands_copies(void);
 void hands_fds(struct pollfd *add, size_t *count); /* pipes to be watched */
 
 /* --- page.c: the add-on --------------------------------------------------------------- */
@@ -134,6 +154,9 @@ bool page_here(void);
 bool page_ask(struct text *line, int limit, struct json *answer, char *why);
 /* Presses the add-on's key in a window of Firefox. */
 bool page_call(char *why);
+/* It was called in the Firefox that runs, and did not come. */
+bool page_missing(void);
+void page_expect(void); /* it may well come yet: Firefox has only just started */
 /* The window of tw that a window of Firefox is, or 0. */
 uint32_t page_window(double firefox_window);
 void page_forget_window(uint32_t id);
@@ -153,8 +176,9 @@ bool picture_good(const char *base64);
 
 /* --- work.c: what the app asks for ----------------------------------------------------------- */
 
-void work_open(void);
 void work_close(void);
+/* The add-on is gone, and with it what its tabs and numbers stood for. */
+void work_page_gone(void);
 /* A line from the app. */
 void work_line(const char *text, size_t length);
 /* The agent's key was pressed, with this window in front. */

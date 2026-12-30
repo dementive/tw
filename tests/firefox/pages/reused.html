@@ -1,0 +1,13 @@
+<!DOCTYPE html><meta charset=utf-8><title>Reused</title><h1>Inbox</h1>
+<div id=list></div><button onclick="count.textContent = 'Seen ' + ++seen">Mark</button> <button id=count onclick="this.textContent = 'Seen ' + ++seen">Seen 0</button>
+<button id=follow onclick="this.textContent = this.textContent === 'Follow' ? 'Unsubscribe' : 'Follow'">Follow</button><p id=said role=status></p>
+<script>
+	/* A row is only the place in the list, and shows whatever mail is there now. */
+	let seen = 0;
+	const mails = ["Kari: the boat on Sunday", "Ola: keys for the cabin", "The bank: your statement"];
+	for (let i = 0; i < 4; i++) list.append(Object.assign(document.createElement("div"), {className: "row", innerHTML: "<span></span> <button class=open></button> <button>Archive</button>"}));
+	const draw = () => [...list.children].forEach((row, i) => { row.hidden = !mails[i]; if (mails[i]) { const [from, about] = mails[i].split(": "); row.children[0].textContent = from; row.children[1].textContent = about; } });
+	list.onclick = event => { if (event.target.localName === "button") said.textContent = `${event.target.className ? "opened" : "archived"} ${mails[[...list.children].indexOf(event.target.closest(".row"))]}`; };
+	draw();
+	if (location.search) setTimeout(() => { mails.unshift("Casino: win big today"); draw(); }, 1500);
+</script>

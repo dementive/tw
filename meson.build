@@ -1384,7 +1384,7 @@ headless_tests = {
 	# and the frame cap on battery (a test of its own: the two wait on timers)
 	'power': [tw, test_client, test_keys],
 	'powercap': [tw, test_client, test_keys],
-	'powercap2': [tw, test_client, test_keys],
+	'powercap2': [tw, test_client, test_keys, test_agent],
 	# tw-notify on a private session bus; skipped where it is not built
 	'notify': [tw, test_client, test_keys, tw_notify],
 	# tw-launch against made-up desktop entries
@@ -1468,11 +1468,10 @@ test(
 
 # Budgets only mean something for an optimized build. Ratchet these down as
 # the numbers improve; raising one needs a reason in the commit message.
-# The PSS figure moves by 100 to 200 kB with what else runs on the machine;
-# what tw allocated does not, so that is the figure that catches a
-# regression. docs/testing.md has the measured ranges.
+# Neither memory figure depends on what else runs on the machine.
+# docs/testing.md has the measured ranges.
 budget_idle_wakeups = 0   # context switches in 3 s with idle clients mapped
-budget_own_kb = 3900      # PSS minus pixel buffers, 3 clients mapped
+budget_own_kb = 2500      # allocated, and of the program file in memory, 3 clients mapped
 budget_alloc_kb = 1170    # of which allocated by tw itself
 if get_option('buildtype') == 'release'
 	test(

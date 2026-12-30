@@ -1,0 +1,3 @@
+<!DOCTYPE html><meta charset=utf-8><title>Scrolls</title><style>body { margin: 0 } #box { height: 300px; overflow: auto; border: 1px solid } #box button { display: block; width: 300px; height: 100px }</style>
+<div id=box></div><button onclick="setTimeout(() => box.scrollTop = 200, 0)">Down</button> <a href="/pay.html">Away</a><p id=said role=status></p>
+<script>for (let i = 0; i < 20; i++) box.append(Object.assign(document.createElement("button"), {textContent: "Number " + i, onclick: () => { said.textContent = "pressed " + i; }}));</script>

@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/random.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -31,6 +32,7 @@ static const char wake_key[] = "ctrl+alt+F12"; /* as in firefox/manifest.json */
 static int listener = -1;
 static struct channel firefox = {.fd = -1};
 static bool here, waking;
+#define missing_words "the add-on in Firefox does not answer: it is not installed, or switched off"
 
 /* A question to the add-on, on the stack of the thread that asks it. */
 struct question {
@@ -42,6 +44,9 @@ struct question {
 
 static struct question *questions;
 static unsigned last_question;
+/* The next number for an element, by what the add-on has said: Firefox may be started anew, and no number is
+ * to stand for two things. */
+static double next_number = 1;
 
 /* Which window of Firefox's is which of tw's. */
 static struct { double firefox; uint32_t id; } known[32];
@@ -144,6 +149,7 @@ static void gone(void) {
 	for (struct question *question = questions; question != NULL; question = question->next) {
 		question->done = true;
 	}
+	work_page_gone();
 }
 
 void page_close(void) {
@@ -182,7 +188,7 @@ void page_accept(void) {
 	channel_open(&firefox, fd, answer_line_most);
 	here = true;
 	struct text hello = {0};
-	text_put(&hello, "{\"do\":\"hello\"}");
+	text_format(&hello, "{\"do\":\"hello\",\"next\":%.0f}", next_number);
 	channel_send(&firefox, &hello);
 	channel_flush(&firefox);
 }
@@ -192,7 +198,8 @@ static void on_line(const char *text, size_t length) {
 	if (!json_parse(text, length, &line)) {
 		return;
 	}
-	double id = json_number(json_get(&line, "id"), -1);
+	double id = json_number(json_get(&line, "id"), -1), next = json_number(json_get(&line, "next"), 1);
+	next_number = next > next_number && next < 1e15 ? next : next_number;
 	for (struct question *question = questions; question != NULL; question = question->next) {
 		if (question->id == id && !question->done) {
 			question->answer = line;
@@ -213,6 +220,32 @@ void page_ready(bool readable, bool writable) {
 
 /* Presses the add-on's key in up to three windows of Firefox, until it is here. The
  * window that the owner has in front comes last: a key lends it the focus. */
+/* When the add-on was called in vain, and in which windows: as long as one of them is there it is the same Firefox. */
+static long long missed;
+static uint32_t missed_in[8];
+
+bool page_missing(void) {
+	if (here || missed == 0) {
+		return false;
+	}
+	struct window *windows;
+	size_t count;
+	bool same = false;
+	windows_now(&windows, &count);
+	for (size_t i = 0; i < count; i++) {
+		for (size_t j = 0; j < sizeof(missed_in) / sizeof(missed_in[0]); j++) {
+			same = same || (missed_in[j] == windows[i].id && app_is(windows[i].app, firefox_apps, sizeof(firefox_apps) / sizeof(firefox_apps[0])));
+		}
+	}
+	windows_free(windows, count);
+	missed = same ? missed : 0;
+	return same;
+}
+
+void page_expect(void) {
+	missed = 0;
+}
+
 bool page_call(char *why) {
 	struct window *windows;
 	size_t count, tried = 0;
@@ -230,7 +263,14 @@ bool page_call(char *why) {
 			if (!pressed) {
 				snprintf(why, why_most, "%s", status_words(status));
 			} else if (!wait_for(&here, wake_limit)) {
-				snprintf(why, why_most, "the add-on in Firefox does not answer: it is not installed, or switched off");
+				snprintf(why, why_most, missing_words);
+				missed = now_ms();
+				memset(missed_in, 0, sizeof(missed_in));
+				for (size_t j = 0, n = 0; j < count; j++) {
+					if (n < sizeof(missed_in) / sizeof(missed_in[0]) && app_is(windows[j].app, firefox_apps, sizeof(firefox_apps) / sizeof(firefox_apps[0]))) {
+						missed_in[n++] = windows[j].id;
+					}
+				}
 			}
 		}
 	}
@@ -239,14 +279,19 @@ bool page_call(char *why) {
 }
 
 static bool wake(char *why) {
-	while (!here && waking) {
+	while (!here && waking && !halted()) {
 		wait_for(NULL, 20);
 	}
-	if (here) {
-		return true;
+	if (here || halted()) {
+		return here;
 	}
 	waking = true;
-	page_call(why);
+	/* The owner may have switched it on since: it is tried again, but not for each thing that is asked. */
+	if (page_missing() && now_ms() - missed < missing_kept) {
+		snprintf(why, why_most, missing_words);
+	} else {
+		page_call(why);
+	}
 	waking = false;
 	return here;
 }
@@ -258,7 +303,7 @@ bool page_ask(struct text *line, int limit, struct json *answer, char *why) {
 		text_clear(line);
 		return false;
 	}
-	if (!wake(why)) {
+	if (halted() || !wake(why)) {
 		text_clear(line);
 		return false;
 	}
@@ -311,9 +356,13 @@ uint32_t page_window(double window) {
 			return known[i].id;
 		}
 	}
-	static unsigned marks;
-	char mark[32], why[why_most];
-	snprintf(mark, sizeof(mark), "tw-agent-%u ", ++marks);
+	/* A page that could tell what comes would have it in its own title. */
+	char mark[48], why[why_most];
+	uint64_t chance[2];
+	if (getrandom(chance, sizeof(chance), 0) != sizeof(chance)) {
+		return 0;
+	}
+	snprintf(mark, sizeof(mark), "tw-agent-%016llx%08llx ", (unsigned long long)chance[0], (unsigned long long)chance[1] >> 32);
 	struct text line = {0};
 	struct json answer;
 	text_format(&line, "\"do\":\"name\",\"window\":%.0f,\"title\":\"%s\"", window, mark);
@@ -322,7 +371,7 @@ uint32_t page_window(double window) {
 	}
 	json_free(&answer);
 	uint32_t found = 0;
-	for (int tries = 0; tries < 60 && found == 0; tries++) {
+	for (int tries = 0; tries < 60 && found == 0 && !halted(); tries++) {
 		struct window *windows;
 		size_t count;
 		if (tries > 0) {
@@ -336,10 +385,13 @@ uint32_t page_window(double window) {
 		}
 		windows_free(windows, count);
 	}
-	text_format(&line, "\"do\":\"name\",\"window\":%.0f,\"title\":\"\"", window);
-	if (page_ask(&line, answer_limit, &answer, why)) {
-		json_free(&answer);
+	/* Taken off again, also when the owner has stopped the rest. */
+	text_format(&line, "{\"id\":0,\"do\":\"name\",\"window\":%.0f,\"title\":\"\"}", window);
+	if (here) {
+		channel_send(&firefox, &line);
+		main_again();
 	}
+	text_clear(&line);
 	if (found != 0) {
 		known[known_next % (sizeof(known) / sizeof(known[0]))].firefox = window;
 		known[known_next++ % (sizeof(known) / sizeof(known[0]))].id = found;

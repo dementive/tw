@@ -193,10 +193,8 @@ installed: a test that fails by chance holds up `pacman -Syu`. A test that
 needs more than that, or that is flaky under load, is a bug.
 
 **Budgets ratchet down.** They are the three numbers at the bottom of
-`meson.build`. Raising one needs a stated reason. The memory figure swings
-with what else runs on the machine and the allocated one does not: when the
-budget test fails, run it again and compare "of which allocated by tw"
-before looking for a regression ([docs/testing.md](docs/testing.md#the-budgets)).
+`meson.build`. Raising one needs a stated reason. They do not depend on what else runs on
+the machine ([docs/testing.md](docs/testing.md#the-budgets)).
 
 **Installed paths do not change in passing.** `meson install` does not
 remove what an earlier version put there, so a renamed unit, rule or
