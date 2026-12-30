@@ -199,7 +199,14 @@ def test_opened():
 	answer = act(["click", n("Download it")])
 	assert re.search(r"/file(\(\d+\))?\.bin$", answer["downloads"][0]["file"]), answer
 	answer = act(["click", n('"Next"')])
-	assert answer["address"].endswith("page=2") and any("Page two" in line for line in answer["changed"]), answer
+	assert answer["address"].endswith("page=2") and "Page two" in json.dumps([answer["changed"], answer.get("lines")]), answer
+	had = [line for line in look()["lines"] if re.match(r"\d+ ", line)]
+	answer = act(["key", "ctrl+r"], ["wait", "Opens things"])
+	assert "loaded again" in answer["changed"][0] and len(answer["changed"]) == 1, answer
+	now = [line for line in answer["lines"] if re.match(r"\d+ ", line)]
+	name_of = lambda line: line.split(" ", 1)[1].removesuffix(" has the cursor")
+	assert [name_of(line) for line in now] == [name_of(line) for line in had] and not {line.split()[0] for line in now} & {line.split()[0] for line in had}, (had, now)
+	lines = answer["lines"]
 	answer = act(["click", n("Same tab")])
 	assert "another page: React form" in answer["changed"][0] and any("Full name" in line for line in answer["lines"]), answer
 	answer = act(["back"])

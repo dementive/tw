@@ -1211,7 +1211,7 @@ const jobs = {
 		for (let i = 0; !document.documentElement && i < 40; i++) await wait(25);
 		const at = Date.now();
 		if (m.show !== "none") looked = {at, path: location.pathname};
-		const out = {at, address: location.href, title: document.title, scroll: [scrollX, scrollY], width: innerWidth, height: innerHeight, ...who()};
+		const out = {at, begun: performance.timeOrigin, address: location.href, title: document.title, scroll: [scrollX, scrollY], width: innerWidth, height: innerHeight, ...who()};
 		const corner = inWindow(0, 0);
 		Object.assign(out, {left: corner.x, top: corner.y, outerWidth: corner.outerWidth, outerHeight: corner.outerHeight, ratio: devicePixelRatio});
 		out.drawn = deep("canvas,embed,object").some(e => { const box = cross(e.getBoundingClientRect(), view()); return box.right - box.left > 100 && box.bottom - box.top > 60; });

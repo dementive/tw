@@ -112,7 +112,7 @@ happened), `restless` (still changing when the time was up), `gone`, or `dialog`
 which only a picture shows and only keys answer, or the preview of a print, which `note` tells apart; until then every other step stops the row. `changed` is a list of lines: `+ ` one that is new, `~ ` one that
 says something else, `- ` one whose element is gone; what only went out of view is not in it. What was there before and is only in view now comes last,
 behind the line `(not new, but in view now:)`. New text above or below what is in view has `(further up)` or `(further down)` behind it, and if there is
-more of it than is told, a line in brackets says so. On another page it is one line that says so,
+more of it than is told, a line in brackets says so. On another page, or the same one loaded again, it is one line that says so,
 and `lines` has the new page. `opened` are the windows and tabs that came of it, `downloads` the files. `note` is what else has to be known.
 
 **`lines`** is a list of strings. **A line** is `NUMBER KIND "NAME" = VALUE`, with words behind it such as `ticked`, `off`, `required`. What is ticked is said and what is not is

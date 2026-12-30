@@ -48,6 +48,7 @@ struct page {
 	double tab;
 	struct json lines;
 	char *address;
+	double begun; /* when it was loaded: the address is the same when it is loaded again */
 	enum privacy privacy;
 	uint32_t window;
 };
@@ -765,19 +766,22 @@ static bool look_at_tab(double tab, const struct json *json, struct show show, b
 	line_string(line, "address", words_of(&look, "address"));
 
 	before = page_of(tab);
+	size_t path = strcspn(words_of(&look, "address"), "?#");
+	bool same_address = before != NULL && before->lines.kind == JSON_ARRAY && strcspn(before->address, "?#") == path &&
+		strncmp(before->address, words_of(&look, "address"), path) == 0;
+	double begun = json_number(json_get(&look, "begun"), 0);
+	bool again = same_address && before->begun != begun;
 	if (show.text) {
 		line_string(line, "text", words_of(&look, "text"));
 		if (words_of(&look, "more")[0] != '\0') {
 			line_string(line, "more", words_of(&look, "more"));
 		}
-	} else if (after && before != NULL && before->lines.kind == JSON_ARRAY && strcspn(before->address, "?#") ==
-			strcspn(words_of(&look, "address"), "?#") && strncmp(before->address, words_of(&look, "address"),
-			strcspn(before->address, "?#")) == 0) {
+	} else if (after && same_address && !again) {
 		changes_put(line, &before->lines, &look);
 	} else {
 		if (after) {
 			struct text another = {0};
-			text_format(&another, "another page: %s", words_of(&look, "title"));
+			text_format(&another, "another page: %s%s", words_of(&look, "title"), again ? " (loaded again, with new numbers)" : "");
 			text_put(line, ",\"changed\":[");
 			text_json(line, another.data);
 			text_put(line, "]");
@@ -825,6 +829,7 @@ static bool look_at_tab(double tab, const struct json *json, struct show show, b
 	if (!show.text && find == NULL && !partly) {
 		struct page *page = page_new(tab);
 		page->address = strdup(words_of(&look, "address"));
+		page->begun = begun;
 		page->window = window;
 		page->privacy = privacy;
 		for (size_t i = 0; i < look.count; i++) {
