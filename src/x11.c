@@ -421,6 +421,12 @@ static void check_later(struct tw_x11 *x11) {
 	}
 }
 
+bool x11_client(const struct tw_server *server, struct wl_client *client) {
+	pid_t pid = 0;
+	wl_client_get_credentials(client, &pid, NULL, NULL);
+	return server->x11 != NULL && pid != 0 && server->x11->pid == pid;
+}
+
 void x11_window_closed(struct tw_server *server) {
 	struct tw_x11 *x11 = server->x11;
 	if (x11 != NULL && x11->pid != 0) {

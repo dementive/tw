@@ -92,7 +92,8 @@ in it are found all the same.
 
 **The owner beside it.** A step in a tab first brings that tab to the front, waits until the owner has not typed there for half a second, and
 looks once more: if they went to another tab of that window meanwhile, the row stops. Their tab gets nothing. `opened` and `downloads`
-have only what came of the agent's own tabs.
+have only what came of the agent's own tabs. All X11 programs count
+as one here, as they reach tw through Xwayland alone: a key of the owner's in one keeps the agent's input to another back as well.
 
 **What came of a row.** `stopped` is `step N: ` and why; what was done before it stays done. `rest` is `quiet`, `unchanged` (nothing
 happened), `restless` (still changing when the time was up), `gone`, or `dialog`: the page shows an alert, a confirm or a prompt,

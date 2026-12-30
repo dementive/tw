@@ -168,23 +168,27 @@ static void say_menus(struct tw_agent_held *held, bool first) {
 }
 
 struct scale_look {
+	struct wlr_box window; /* without the shadow, in the first surface's own pixels */
 	int area;
 	double scale;
 };
 
-/* The scale is that of the largest surface: a window may be a small or an empty
- * one with what it shows in another above it. */
+/* The scale is that of the surface that fills most of the window, the highest
+ * of those: what a window shows may be in one above its own. GTK draws the
+ * shadow in the window's own, which is the larger one then, and at a whole
+ * scale while Firefox's page above it has the screen's. */
 static void scale_surface(struct wlr_surface *surface, int x, int y, void *data) {
 	struct scale_look *look = data;
 	const struct wlr_surface_state *state = &surface->current;
+	struct wlr_box box = {x, y, state->width, state->height}, seen;
 	struct wlr_fbox source;
-	int area = state->width * state->height;
-	if (surface->buffer == NULL || state->width <= 0 || state->height <= 0 || area < look->area) {
+	if (surface->buffer == NULL || !wlr_box_intersection(&seen, &box, &look->window) ||
+			seen.width * seen.height < look->area) {
 		return;
 	}
 	wlr_surface_get_buffer_source_box(surface, &source);
 	bool turned = (state->transform & WL_OUTPUT_TRANSFORM_90) != 0;
-	look->area = area;
+	look->area = seen.width * seen.height;
 	look->scale = (turned ? source.height : source.width) / state->width;
 }
 
@@ -193,7 +197,7 @@ static void say_size(struct tw_agent_held *held, bool first) {
 		return;
 	}
 	struct wlr_box geometry = window_geometry(held->window);
-	struct scale_look look = {.scale = 1};
+	struct scale_look look = {.window = geometry, .scale = 1};
 	wlr_surface_for_each_surface(held->window->xdg_toplevel->base->surface, scale_surface, &look);
 	double scale = look.scale < 1 ? 1 : look.scale > 8 ? 8 : look.scale;
 	uint32_t parts = (uint32_t)lround(scale * 120);
@@ -404,7 +408,7 @@ int agent_settle(struct tw_agent_held *held, struct tw_agent_request *request) {
 	int64_t limit = request->since + request->limit;
 	int64_t due = held->drawn ? held->drawn_ms + request->quiet : since + request->first;
 	bool locked = held->agent->server->locked;
-	if (now < due && now < limit && !locked) {
+	if (held->window != NULL && now < due && now < limit && !locked) {
 		/* A window covered or put away since its last frame gets none. */
 		frames_ask(held);
 		return (int)((due < limit ? due : limit) - now);
@@ -713,6 +717,17 @@ static struct wlr_buffer *picture_arrow(void) {
 	return &picture->base;
 }
 
+/* Locked for as long as the agent is there: the scene lets go of a buffer once
+ * a renderer has a texture of it, and the next renderer (HDR, a reset of the
+ * graphics card) makes its own. */
+static struct wlr_buffer *picture_keep(struct wlr_buffer *picture) {
+	if (picture != NULL) {
+		wlr_buffer_lock(picture);
+		wlr_buffer_drop(picture);
+	}
+	return picture;
+}
+
 static bool never(struct wlr_scene_buffer *buffer, double *sx, double *sy) {
 	return false;
 }
@@ -873,9 +888,9 @@ bool agent_look_begin(struct tw_agent_held *held) {
 	struct tw_window *window = held->window;
 	if (agent->sight_timer == NULL) {
 		agent->sight_timer = wl_event_loop_add_timer(agent->server->loop, handle_sight, agent);
-		agent->outline_colour = picture_colour(agent_outline_color);
-		agent->mark_colour = picture_colour(agent_mark_color);
-		agent->arrow = picture_arrow();
+		agent->outline_colour = picture_keep(picture_colour(agent_outline_color));
+		agent->mark_colour = picture_keep(picture_colour(agent_mark_color));
+		agent->arrow = picture_keep(picture_arrow());
 	}
 	agent_screens_taken(agent->server);
 	held->frames = wl_event_loop_add_timer(agent->server->loop, handle_frames, held);
@@ -917,13 +932,7 @@ void agent_look_finish(struct tw_agent *agent) {
 	if (agent->sight_timer != NULL) {
 		wl_event_source_remove(agent->sight_timer);
 	}
-	if (agent->outline_colour != NULL) {
-		wlr_buffer_drop(agent->outline_colour);
-	}
-	if (agent->mark_colour != NULL) {
-		wlr_buffer_drop(agent->mark_colour);
-	}
-	if (agent->arrow != NULL) {
-		wlr_buffer_drop(agent->arrow);
-	}
+	wlr_buffer_unlock(agent->outline_colour);
+	wlr_buffer_unlock(agent->mark_colour);
+	wlr_buffer_unlock(agent->arrow);
 }

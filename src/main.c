@@ -242,6 +242,7 @@ void runner_finish(struct tw_runner *runner) {
 }
 
 void action_spawn(struct tw_server *server, const union tw_arg *arg) {
+	agent_user_called(server);
 	spawn(arg->s);
 }
 

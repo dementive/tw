@@ -1235,6 +1235,10 @@ void clipboard_finish(struct tw_server *server);
 /* A program asked for an empty clipboard: the copy kept so far goes too.
  * Call before the seat is told. */
 void clipboard_cleared(struct tw_server *server);
+/* tw offers the copy itself from now on, and its program hears that it is no
+ * longer the owner. 1: done, or it did already; 0: not all of it is read yet; -1: it is not kept
+ * (a password, too large). */
+int clipboard_take(struct tw_server *server);
 
 /* idle.c */
 void idle_init(struct tw_server *server);
@@ -1328,6 +1332,8 @@ void agent_token_used(struct tw_window *window, struct wlr_xdg_activation_token_
  * mouse button, down or up again, to what is under the pointer. */
 bool agent_user_key(struct tw_server *server, struct wlr_keyboard *keyboard, uint32_t keycode);
 void agent_user_button(struct tw_server *server, bool pressed);
+/* The user had a program started: the next new window is theirs. */
+void agent_user_called(struct tw_server *server);
 /* The user is to point at something, and the next press is that: true for
  * that press. */
 bool agent_picking(const struct tw_server *server);
@@ -1357,5 +1363,7 @@ void x11_init(struct tw_server *server);
 void x11_finish(struct tw_server *server);
 /* A window closed: its program may have been the last X11 application. */
 void x11_window_closed(struct tw_server *server);
+/* Whether it is the helper, through which all X11 programs come as one. */
+bool x11_client(const struct tw_server *server, struct wl_client *client);
 
 #endif

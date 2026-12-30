@@ -303,6 +303,14 @@ static bool obey(char *line) {
 		int fd = memory_file(rest + more, strlen(rest + more));
 		tw_agent_window_v1_paste(window, serial, name, fd, (uint32_t)strlen(rest + more));
 		close(fd);
+	} else if (strcmp(what, "much") == 0) { /* a text so long */
+		sscanf(rest, "%127s %d", name, &n[0]);
+		char *letters = malloc((size_t)n[0]);
+		memset(letters, 'x', (size_t)n[0]);
+		int fd = memory_file(letters, (size_t)n[0]);
+		tw_agent_window_v1_paste(window, serial, name, fd, (uint32_t)n[0]);
+		close(fd);
+		free(letters);
 	} else if (strcmp(what, "capture") == 0) {
 		sscanf(rest, "%d %d %d %d %d %d %n", &n[0], &n[1], &n[2], &n[3], &n[4], &n[5], &more);
 		size_t size = (size_t)n[4] * (size_t)n[5] * 4;

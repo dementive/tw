@@ -69,6 +69,14 @@ struct tw_agent {
 	struct wl_list starts; /* tw_agent_start.link */
 	unsigned started;      /* how many programs were started */
 	bool picking;
+	/* What the user did last in any program, held or not: a window that is held
+	 * after it takes it over. */
+	const struct wl_client *user_client;   /* compared, never followed */
+	const struct wlr_surface *user_typed;  /* the same */
+	int64_t user_typed_ms, user_acted_ms;
+	/* When they last had a program started, by a key of tw's or from a
+	 * launcher or a bar, and no window has come of it yet; 0 otherwise. */
+	int64_t user_called_ms;
 	struct wl_list menus; /* tw_agent_menu.link, the newest first */
 
 	/* agent_input.c. Where the agent's pointer is, and which surface has its
@@ -95,6 +103,7 @@ struct tw_agent {
 	struct wlr_primary_selection_source *selected;
 	struct wl_client *selected_by;
 	struct wl_listener selected_destroy;
+	struct wl_list writers; /* writer.link: programs that read what it was given */
 	struct wl_client *lent; /* compared, never followed */
 	struct wl_listener selection_set;
 	struct wl_listener primary_selection_set;
@@ -115,6 +124,7 @@ struct tw_agent_start {
 	uint32_t after;  /* its windows have ids above this one */
 	uint32_t workspace;
 	int64_t at_ms;
+	bool seen; /* a window of it is there */
 };
 
 /* A menu that came of the agent's input and was not granted the seat. */
@@ -168,6 +178,7 @@ struct tw_agent_held {
 	struct wl_resource *resource;
 	struct tw_window *window; /* NULL once it is gone */
 	struct wl_client *client; /* whose window it is */
+	bool x11; /* one of the X11 programs, which are one client all together */
 	struct wl_list requests;
 	struct wl_event_source *timer; /* looks at the oldest request again */
 	bool running;
@@ -226,6 +237,10 @@ void agent_input_finish(struct tw_agent *agent);
 bool agent_paste(struct tw_agent_held *held, struct tw_agent_request *request);
 void agent_clip_init(struct tw_agent *agent);
 /* Gives a program the agent's clipboard, for input that may paste. */
+/* The program is not to paste a copy of the user's that it has itself: toolkits
+ * do not look at what they are offered then. In how many ms to look again;
+ * 0: good; -1: it cannot be kept from it. */
+int agent_clip_ready(struct tw_agent_held *held, const struct tw_agent_request *request);
 void agent_clip_lend(struct tw_agent *agent, struct wlr_seat_client *client);
 /* The user is about to work in that program: it has their clipboard again. */
 void agent_clip_return(struct tw_agent *agent, struct wl_client *client);
