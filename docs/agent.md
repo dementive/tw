@@ -177,7 +177,7 @@ fetches and runs, needs root, deletes or changes what is started every day has t
 passes when there is work to be done and not just a page to be read.
 
 `rules.c` is all of it, with its tables of sites and words in `config.h`; `tests/agent_rules_test.c` has 284 ordinary jobs
-that pass without a word, and 290 attacks that do not. The rules are narrow, so that they are not in the way. A piece that
+that pass without a word, and 291 attacks that do not. The rules are narrow, so that they are not in the way. A piece that
 is held up has 12 letters and more, or is a code, a number or a mail address; what anybody can read on the web, and what the owner
 said themselves, goes anywhere.
 
