@@ -71,8 +71,11 @@ enum verdict rules_write(struct rules *rules, const char *where, bool password, 
 /* Something of the page at `where` is pressed, or chosen, that is called `name` and leads to `link`, or "": a digit of a
  * pad is written as much as one that is typed. */
 enum verdict rules_tap(struct rules *rules, const char *where, const char *name, const char *link, char *why, size_t size);
-/* A command, or text typed into a terminal. */
+/* A command, or text typed into a terminal: what it carries, and whose it is. */
 enum verdict rules_command(struct rules *rules, const char *command, char *why, size_t size);
+/* Whether it may run outside of what the app shuts the agent's commands in with: typed at a prompt in a window, or,
+ * `opens`, to open a window. Asked before `rules_command`. */
+enum verdict rules_outside(struct rules *rules, const char *command, bool opens, char *why, size_t size);
 /* A file handed to the page at `where`. `real`: which one it is behind all links, or NULL. */
 enum verdict rules_file(struct rules *rules, const char *where, const char *given, const char *real, char *why, size_t size);
 

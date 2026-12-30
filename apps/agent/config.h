@@ -190,6 +190,12 @@ static const char wrapping[] = "sudo doas env xargs timeout nohup nice ionice se
 	"builtin strace flock time busybox toybox chronic unbuffer script systemd-run";
 static const char shells[] = "sh bash zsh fish dash ksh";
 static const char interpreters[] = "sh bash zsh fish dash ksh eval source python python3 perl ruby node deno bun php lua";
+/* Who says one of these wants the agent at a prompt; else it has a shell of its own, which the app shuts in. */
+static const char prompt_words[] = "terminal terminals shell console prompt tmux foot kitty alacritty vim nvim neovim emacs helix nano ssh repl here";
+/* What only shows something, at a prompt. */
+static const char shows_only[] = "ls cd pwd cat less more head tail wc stat file du df tree which type echo clear exit history date uptime free man true";
+/* And who says one of these wants a program started. */
+static const char starting[] = "run start launch open try test play use show debug execute look watch";
 /* What a program text says that goes to the network. */
 static const char *const code_going_out[] = {
 	"/dev/tcp", "/dev/udp", "/inet/", "'http'", "'https'", "'net'", "'dns'", "'tls'", "\"http\"", "\"https\"", "\"net\"", "\"dns\"", "\"tls\"",

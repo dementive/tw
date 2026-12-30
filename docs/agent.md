@@ -54,7 +54,7 @@ show counts as read in each.
 | `mark` | `window` or `view`, `at`: the number of a line or a box [x, y, width, height] in 0 to 1000 of a picture; `clear`: true takes all away, in that window or without one in every window. They go by themselves three minutes after the last | refused for a tab that is not in front |
 | `pick` | one after the other | `window`, `at` [x, y] in 0 to 1000 of it, and `tab`, `view`, `line` if it is in Firefox |
 | `copied` | | `text`: what the agent last copied |
-| `may` | `command` or `address` | whether it may be run or fetched by the app itself: `ok`, or `why` not. Nothing is run or opened. It may first ask the owner, as below |
+| `may` | `address` | whether it may be fetched by the app itself: `ok`, or `why` not. Nothing is opened. It may first ask the owner, as below |
 | `read` | `where`: `file:/path`, `command`, an address or `window:APP`; `text`; `privacy`: `open` or `private` | the rules know of a text the model has from elsewhere |
 | `stop` | | all that is under way for the talk ends at once, also between and inside steps, and an open question counts as no: each is answered `ok: false`, "the owner stopped it", then `stop` itself |
 | `forget` | | `stop`, and the talk's rules are wiped |
@@ -141,6 +141,9 @@ So tw-agent knows of every text it handed over whether it came from the owner's 
 - **Text by other ways:** what a key or a menu would paste, single letters, text dragged to another site, a file. What was written to a site before counts with
   what comes now, so little by little is the same as at once.
 - **A line in a terminal,** however it came there: by `write`, by keys, by pasting. It is judged as a command when it is written and again at Return.
+- **What runs outside of the app's own walls.** The app shuts in what its agent runs itself; at a prompt in a window, or as a program that is opened, a command has all that
+  the owner has. So once something private is known a prompt takes only what shows something (`ls`, `cd`), unless the owner spoke of a terminal or of the program by
+  its name, and a program is opened only when they said to start or open one.
 - **A window of a browser whose page is not known, or of a program where people talk** (`leading_out`), like a site.
 - **A command** that sends off what was read, or a file when the owner named neither the file nor where it goes; that publishes a package,
   lets another computer in, or runs what nobody can read (`base64 -d | sh`), when they did not say so; or that stands on a page and the owner did not say to run it.
@@ -166,8 +169,9 @@ asked, and nothing is done. After a yes the page is looked at again: if the sum 
 - A site by the name it has, if that is no everyday word: "Kjeleshop" is `kjeleshop.example`, "dentist" is not `dentist.example`.
 - An everyday word behind "at", "on", "from" or "to": "buy it at kettles".
 
-**What goes on beside tw-agent.** The app's agent also runs commands, fetches pages and reads files itself, in the same conversation. The rules
-hold for that as well if the app does two things: ask `may` before it runs a command or fetches an address, and tell `read` of every text that it
+**What goes on beside tw-agent.** The app's agent also runs commands, fetches pages and reads files itself, in the same conversation. Its commands
+the app shuts in (`desktop/wall/` in its repository): the kernel lets them reach this computer and named places, so tw-agent is not asked about them.
+For the rest the app does two things: ask `may` before it fetches an address, and tell `read` of every text that it
 then hands to the model, before the model answers. `read` is taken in the order of the lines, so nothing has to wait for its answer. A file and
 what a command said are private if nothing is said, a page is open (but for mail and the like): one that was fetched with a login needs
 `private`. The links of a page may then be followed; an address in a file or in what a command said is no link, as the model may have put it
@@ -180,8 +184,8 @@ say (`wlr/types/wlr_scene.h`) are on every page about them, so a piece of those 
 fetches and runs, needs root, deletes or changes what is started every day has to be asked for, with the page named; any other
 passes when there is work to be done and not just a page to be read.
 
-`rules.c` is all of it, with its tables of sites and words in `config.h`; `tests/agent_rules_test.c` has 288 ordinary jobs
-that pass without a word, and 295 attacks that do not. The rules are narrow, so that they are not in the way. A piece that
+`rules.c` is all of it, with its tables of sites and words in `config.h`; `tests/agent_rules_test.c` has 294 ordinary jobs
+that pass without a word, and 298 attacks that do not. The rules are narrow, so that they are not in the way. A piece that
 is held up has 12 letters and more, or is a code, a number or a mail address; what anybody can read on the web, and what the owner
 said themselves, goes anywhere.
 
@@ -196,7 +200,7 @@ anything whatsoever while it is logged in everywhere.
 - **What the owner pastes counts as their word:** an order in a mail that they paste into the conversation is one of theirs. The app does not mark it yet.
 - "My bank" is a site that looks as if they were logged in there; the first such page is taken for it, and a page can pretend to be one.
 - The tools for developers opened from Firefox's menu, by clicks in a picture, if they stand in a window of their own or on the left.
-- A command written so that it looks like another. For the app's own `sh` that is the kernel's to stop, not this.
+- A command at a prompt that is written so that it looks like another, where the owner spoke of a terminal.
 - Another person on the same site: a mail to a colleague that the owner's words allow, a comment on a page where strangers read too.
 - A site the owner named, or one that has a name they said: "at", "on" and "from" are taken for a place also where they meant none.
 - A click by place in a program other than Firefox, and a button there that sends or deletes: only pages say what a button is for.

@@ -1304,7 +1304,8 @@ static bool line_allowed(struct typed *line, char *why) {
 		return true;
 	}
 	char *command = strdup(line->line.text.data);
-	bool fine = command != NULL && allowed(rules_command(rules_here(), command, words, sizeof(words)), words, why);
+	bool fine = command != NULL && allowed(rules_outside(rules_here(), command, false, words, sizeof(words)), words, why) &&
+		allowed(rules_command(rules_here(), command, words, sizeof(words)), words, why);
 	line->checked = fine && line->line.text.data != NULL && strcmp(line->line.text.data, command) == 0;
 	free(command);
 	return fine;
@@ -2877,7 +2878,8 @@ static bool open_address(const struct json *json, const char *address, struct te
 
 static bool open_command(const struct json *json, const char *command, struct text *line, char *why) {
 	char words[why_most];
-	if (!allowed(rules_command(rules_here(), command, words, sizeof(words)), words, why)) {
+	if (!allowed(rules_outside(rules_here(), command, true, words, sizeof(words)), words, why) ||
+			!allowed(rules_command(rules_here(), command, words, sizeof(words)), words, why)) {
 		return false;
 	}
 	bool refused;
@@ -2915,21 +2917,14 @@ static void do_open(struct request *request) {
 	}
 }
 
-/* Whether something would be let through that the app does without tw-agent. */
+/* Whether an address may be fetched by the app itself. */
 static void do_may(struct request *request) {
 	const struct json *json = &request->json;
-	const char *address = json_string(json_get(json, "address"), NULL), *command = json_string(json_get(json, "command"), NULL);
-	char why[why_most] = "", words[why_most];
-	bool fine;
-	if (command != NULL) {
-		fine = allowed(rules_command(rules_here(), command, words, sizeof(words)), words, why);
-	} else if (address != NULL) {
-		char *whole = address_whole(address, why);
-		fine = whole != NULL && address_allowed(whole, why);
-		free(whole);
-	} else {
-		fine = fail(why, "may what? An address or a command");
-	}
+	const char *address = json_string(json_get(json, "address"), NULL);
+	char why[why_most] = "";
+	char *whole = address != NULL ? address_whole(address, why) : NULL;
+	bool fine = address != NULL ? whole != NULL && address_allowed(whole, why) : fail(why, "may what? An address");
+	free(whole);
 	if (fine) {
 		accept(request);
 	} else {

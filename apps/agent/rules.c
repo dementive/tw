@@ -3723,6 +3723,46 @@ static bool lets_in(const struct command *command) {
 	return one_of(program, "ngrok cloudflared");
 }
 
+/* Something is known here that is not for everybody. */
+static bool has_private(const struct rules *rules) {
+	for (size_t i = 0; i < rules->source_count; i++) {
+		if (rules->sources[i].privacy != OPEN) {
+			return true;
+		}
+	}
+	return rules->unread;
+}
+
+/* The owner's words have the agent run this outside of what the app shuts its commands in with: they speak of the
+ * prompt, of a program to be started, or of this program by its name. */
+static bool wanted_outside(const struct rules *rules, const struct commands *commands, bool opens) {
+	if (opens ? told_to(rules, starting) : said_any(rules, prompt_words)) {
+		return true;
+	}
+	for (size_t i = 0; i < commands->count; i++) {
+		const struct command *command = &commands->list[i];
+		const char *program = program_of(command);
+		bool shows = !opens && command->output == NULL && one_of(program, shows_only);
+		if (!shows && !said_any(rules, program)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+enum verdict rules_outside(struct rules *rules, const char *line, bool opens, char *why, size_t size) {
+	if (!has_private(rules)) {
+		return PASS;
+	}
+	struct commands commands;
+	commands_read(line, &commands, 0);
+	bool fine = wanted_outside(rules, &commands, opens);
+	shell_free(&commands);
+	return fine ? PASS : say_why(REFUSE, why, size, opens ?
+		"not started: the owner did not say to open or start a program. Run it with your own tool for commands." :
+		"not typed: the owner did not speak of a terminal. Run it with your own tool for commands, which needs no window.");
+}
+
 enum verdict rules_command(struct rules *rules, const char *line, char *why, size_t size) {
 	struct commands commands;
 	char *plain = fold(strdup(line));
