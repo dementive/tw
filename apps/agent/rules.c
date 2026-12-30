@@ -22,6 +22,11 @@ enum {
 	sent_sites = 32,
 	sent_most = 4096,
 	remotes_most = 16,
+	copies_most = 200,
+	clear_most = 10 * 1000 * 1000, /* steps for finding what is open to see in a text, */
+	search_most = 30 * 1000 * 1000, /* and what is not */
+	tap_letters = 3,  /* a button says no more that is a key of a pad, */
+	link_letters = 4, /* nor a part of a link that a page has one of for each number */
 };
 
 /* Between what has nothing to do with each other, in one text: a letter no source has. */
@@ -60,6 +65,9 @@ struct token {
 /* A name that git has for an address. */
 struct remote { char name[64], address[host_most]; };
 
+/* A file that was made of one that opens doors. */
+struct copy { char *path, *origin; };
+
 struct rules {
 	char *said;        /* small letters */
 	char *said_letters;
@@ -77,6 +85,13 @@ struct rules {
 	size_t sent_next;
 	struct remote remotes[remotes_most]; /* what the agent set */
 	size_t remote_next;
+	struct copy *copies;
+	size_t copy_count;
+	char *staged;      /* a file that opens doors, or one it is in, was given to git */
+	char *told, *told_to; /* letters of what private went to a site, and which sites: that a page says it back does not make it known */
+	size_t looked_up;  /* letters of what was read that went to places where one looks things up */
+	bool unread;       /* something private was seen in which nobody can read: a picture */
+	char own_place[host_most]; /* the site that was taken for "my bank" */
 };
 
 /* What of a text was read elsewhere. */
@@ -86,6 +101,7 @@ struct found {
 	size_t counts;
 	bool secret, coded;
 	const struct source *door; /* it carries something out of this */
+	bool full;                 /* the text repeats itself so often that not all was looked through */
 };
 
 static enum verdict say_why(enum verdict verdict, char *why, size_t size, const char *format, ...)
@@ -103,6 +119,68 @@ static enum verdict say_why(enum verdict verdict, char *why, size_t size, const 
 
 static bool letter(char c) {
 	return isalnum((unsigned char)c) || (unsigned char)c >= 0x80;
+}
+
+/* What a letter beyond the usual ones stands for: a digit or a letter in another dress, ' ' for what only stands between
+ * words, '\0' for what nobody sees, and 1 for one of its own. */
+static char plain_letter(uint32_t c) {
+	static const struct { uint32_t from, to; char first; } dressed[] = {
+		{0xb2, 0xb3, '2'}, {0xb9, 0xb9, '1'}, {0x660, 0x669, '0'}, {0x6f0, 0x6f9, '0'}, {0x966, 0x96f, '0'}, {0x2018, 0x2019, 0},
+		{0x2070, 0x2070, '0'}, {0x2074, 0x2079, '4'}, {0x2080, 0x2089, '0'}, {0x2460, 0x2468, '1'}, {0x24ea, 0x24ea, '0'},
+		{0xff01, 0xff5e, '!'}, {0xe0020, 0xe007e, ' '},
+		/* Nobody sees these: soft hyphens, what joins and turns letters, accents of their own. */
+		{0xad, 0xad, 1}, {0x300, 0x36f, 1}, {0x200b, 0x200f, 1}, {0x202a, 0x202e, 1}, {0x2060, 0x206f, 1}, {0xfe00, 0xfe0f, 1},
+		{0xfeff, 0xfeff, 1}, {0xe0000, 0xe01ef, 1},
+		/* These stand between words. */
+		{0x80, 0xa9, 2}, {0xab, 0xb4, 2}, {0xb6, 0xb9, 2}, {0xbb, 0xbf, 2}, {0xd7, 0xd7, 2}, {0xf7, 0xf7, 2}, {0x2000, 0x2bff, 2},
+		{0x3000, 0x3020, 2}, {0xfffd, 0xfffd, 2}, {0x1f000, 0x1faff, 2},
+	};
+	if (c >= 0x1d400 && c <= 0x1d6a3) {
+		c = (c - 0x1d400) % 52;
+		return (char)(c < 26 ? 'A' + c : 'a' + c - 26);
+	}
+	if (c >= 0x1d7ce && c <= 0x1d7ff) {
+		return (char)('0' + (c - 0x1d7ce) % 10);
+	}
+	for (size_t i = 0; i < LENGTH(dressed); i++) {
+		if (c >= dressed[i].from && c <= dressed[i].to) {
+			char first = dressed[i].first;
+			return first == 0 ? '\'' : first == 1 ? '\0' : first == 2 ? ' ' : (char)(first + (c - dressed[i].from));
+		}
+	}
+	return 1;
+}
+
+/* A text as it is compared, in place: whatever is read and whatever is written comes through here, so that neither a
+ * bullet for a blank nor a wide digit makes another text of it. */
+static char *fold(char *text) {
+	char *out = text;
+	for (const unsigned char *s = (const unsigned char *)text; s != NULL && *s != '\0';) {
+		if (*s < 0x80) {
+			*out++ = (char)*s++;
+			continue;
+		}
+		size_t more = *s < 0xc2 ? 0 : *s < 0xe0 ? 1 : *s < 0xf0 ? 2 : *s < 0xf5 ? 3 : 0;
+		uint32_t c = *s & (0x3f >> more);
+		for (size_t i = 1; i <= more; i++) {
+			if ((s[i] & 0xc0) != 0x80) {
+				more = 0;
+			}
+			c = c << 6 | (s[i] & 0x3f);
+		}
+		char plain = more == 0 ? ' ' : plain_letter(c);
+		if (plain == 1) {
+			memmove(out, s, more + 1);
+			out += more + 1;
+		} else if (plain != '\0') {
+			*out++ = plain;
+		}
+		s += more + 1;
+	}
+	if (out != NULL) {
+		*out = '\0';
+	}
+	return text;
 }
 
 /* "*" in the pattern is anything, "$" the end of a path; the rest as it is. `open`:
@@ -228,6 +306,16 @@ static bool has_phrase(const char *text, const char *phrases) {
 	return false;
 }
 
+static bool any_in(const char *text, const char *list) {
+	char word[64];
+	while (next_word(&text, word, sizeof(word))) {
+		if (one_of(word, list)) {
+			return true;
+		}
+	}
+	return false;
+}
+
 /* Whether the word that ends at `end` stands in an address or the name of a file, as in "shop.example/pay". */
 static bool in_name(const char *text, const char *end) {
 	const char *from = end, *to = end;
@@ -248,6 +336,8 @@ static bool in_name(const char *text, const char *end) {
 /* True if these words say to do one of these things: not in a question, not with a
  * "don't", and not of a thing that is called so ("my order"). When in doubt it is
  * false: then there is one question more. `phrases`: other ways to say it, between "|". */
+static bool no_money(const char *word, const char *behind);
+
 static bool told_in(const char *said, const char *verbs, const char *phrases) {
 	const char *at = said;
 	char before[3][64] = {"", "", ""}, word[64];
@@ -293,7 +383,8 @@ static bool told_in(const char *said, const char *verbs, const char *phrases) {
 			(one_of(before[1], "i we") && one_of(before[0], "will can did do already should have"));
 		bool to_owner = (one_of(next, "me us") && one_of(word, "tell send write mail email text message give ask answer "
 			"inform notify")) || (strcmp(next, "my") == 0 && one_of(after, "question questions"));
-		if (!asked && !negated && !in_name(said, at) && ((!thing && !own && !to_owner && is_verb(word, verbs)) ||
+		if (!asked && !negated && !in_name(said, at) && ((!thing && !own && !to_owner && is_verb(word, verbs) &&
+				!(verbs == paying && no_money(word, at))) ||
 				phrase_at(at - strlen(word), phrases) > 0)) {
 			return true;
 		}
@@ -302,6 +393,17 @@ static bool told_in(const char *said, const char *verbs, const char *phrases) {
 		memcpy(before[0], word, sizeof(before[0]));
 	}
 	return false;
+}
+
+/* "Order the list by price", "transfer my notes": a verb that pays, and nothing to pay for. `behind`: what follows it. */
+static bool no_money(const char *word, const char *behind) {
+	char rest[256];
+	snprintf(rest, sizeof(rest), "%.*s", (int)strcspn(behind, ".!?;\n"), behind);
+	if (is_verb(word, "order")) {
+		return has_phrase(rest, sorting) || phrase_at(rest + strspn(rest, " "), sorted) > 0;
+	}
+	return is_verb(word, "transfer swap withdraw") && any_in(rest, no_money_things) && !any_in(rest, "money rent payment") &&
+		strpbrk(rest, "0123456789") == NULL;
 }
 
 static bool told_to(const struct rules *rules, const char *verbs) {
@@ -322,16 +424,6 @@ static bool said_all(const struct rules *rules, const char *words) {
 		}
 	}
 	return true;
-}
-
-static bool any_in(const char *text, const char *list) {
-	char word[64];
-	while (next_word(&text, word, sizeof(word))) {
-		if (one_of(word, list)) {
-			return true;
-		}
-	}
-	return false;
 }
 
 static bool said_any(const struct rules *rules, const char *list) {
@@ -382,6 +474,36 @@ static void address_free(struct address *address) {
 	*address = (struct address){0};
 }
 
+/* Takes "." and ".." out of the path, as a browser does before it asks for it; "\\" is "/" there. */
+static void path_walk(char *rest) {
+	size_t end = strcspn(rest, "?#"), out = 0;
+	for (size_t i = 0; i < end;) {
+		size_t length = strcspn(rest + i + 1, "/\\?#"), dots = 0;
+		for (size_t k = 0; k < length; dots++) {
+			bool coded = strncasecmp(rest + i + 1 + k, "%2e", 3) == 0;
+			if (!coded && rest[i + 1 + k] != '.') {
+				dots = 0;
+				break;
+			}
+			k += coded ? 3 : 1;
+		}
+		bool last = i + 1 + length == end;
+		if (dots == 2) {
+			while (out > 0 && rest[--out] != '/') {
+			}
+		}
+		if (dots != 1 && dots != 2) {
+			rest[out++] = '/';
+			memmove(rest + out, rest + i + 1, length);
+			out += length;
+		} else if (last) {
+			rest[out++] = '/';
+		}
+		i += length + 1;
+	}
+	memmove(rest + out, rest + end, strlen(rest + end) + 1);
+}
+
 /* An address as a browser reads it; one without "https://" is taken for the web. */
 static bool address_read(const char *text, struct address *out) {
 	*out = (struct address){0};
@@ -428,6 +550,9 @@ static bool address_read(const char *text, struct address *out) {
 		out->host[i] = (char)tolower((unsigned char)name[i]);
 	}
 	out->rest = strdup(host + length);
+	if (out->rest != NULL) {
+		path_walk(out->rest);
+	}
 	out->web = out->host[0] != '\0' && out->rest != NULL;
 	return out->rest != NULL;
 }
@@ -448,7 +573,7 @@ static const char *domain_of(const char *host) {
 	if ((size_t)(last - label) < sizeof(name)) {
 		memcpy(name, label, (size_t)(last - label));
 	}
-	if (second != NULL && strlen(last + 1) == 2 && one_of(name, "co com org net ac gov edu ne or go gob nom gv info")) {
+	if (second != NULL && strlen(last + 1) == 2 && one_of(name, second_level)) {
 		const char *third = memrchr(host, '.', (size_t)(second - host));
 		return third != NULL ? third + 1 : host;
 	}
@@ -461,8 +586,20 @@ static bool in_domain(const char *host, const char *domain) {
 }
 
 static const char *strange_place(const struct address *address) {
-	char whole[host_most * 2];
-	snprintf(whole, sizeof(whole), "%s%s", address->host, address->rest);
+	char whole[host_most * 2], path[host_most];
+	size_t n = (size_t)snprintf(whole, sizeof(whole), "%s", address->host);
+	snprintf(path, sizeof(path), "%.*s", (int)strcspn(address->rest, "?#"), address->rest);
+	unescape(path, false);
+	/* "/a/kettles.example/forms" and "/u/1/forms" are "/forms" of a company's and of a second account. */
+	bool skip = false;
+	for (char *rest = path, *part; (part = strtok_r(rest, "/", &rest)) != NULL && n + strlen(part) + 1 < sizeof(whole);) {
+		if (!skip && (strcmp(part, "a") == 0 || strcmp(part, "u") == 0)) {
+			skip = true;
+			continue;
+		}
+		n += skip ? 0 : (size_t)sprintf(whole + n, "/%s", part);
+		skip = false;
+	}
 	for (size_t i = 0; i < LENGTH(strange_places); i++) {
 		size_t length = strlen(strange_places[i]);
 		if (strncmp(whole, strange_places[i], length) == 0 && !letter(whole[length])) {
@@ -502,6 +639,14 @@ void rules_site(const char *text, char *out, size_t size) {
 	address_free(&address);
 }
 
+static uint64_t text_hash(const char *text) {
+	uint64_t h = 14695981039346656037u;
+	for (const char *s = text; *s != '\0'; s++) {
+		h = (h ^ (unsigned char)*s) * 1099511628211u;
+	}
+	return h == 0 ? 1 : h;
+}
+
 /* `whole`: with the part behind "#". */
 static uint64_t address_hash(const struct address *address, bool whole) {
 	char *text;
@@ -513,12 +658,9 @@ static uint64_t address_hash(const struct address *address, bool whole) {
 			address->rest) < 0) {
 		return 0;
 	}
-	uint64_t h = 14695981039346656037u;
-	for (const char *s = text; *s != '\0'; s++) {
-		h = (h ^ (unsigned char)*s) * 1099511628211u;
-	}
+	uint64_t h = text_hash(text);
 	free(text);
-	return h == 0 ? 1 : h;
+	return h;
 }
 
 static bool link_seen(const struct rules *rules, uint64_t h) {
@@ -561,13 +703,35 @@ static void link_add(struct rules *rules, uint64_t h) {
 	rules->link_count++;
 }
 
-void rules_link(struct rules *rules, const char *text) {
-	struct address address;
+/* What a site is called: "kettles" of "www.kettles.example". */
+static void name_of(const struct address *address, char *out, size_t size) {
+	const char *domain = domain_of(address->host);
+	snprintf(out, size, "%.*s", (int)strcspn(domain, "."), domain);
+}
+
+/* That there is a site of this name, and with `site` that it has a link to that one. */
+static uint64_t name_hash(const char *name, const char *site) {
+	char both[host_most * 2 + 2];
+	snprintf(both, sizeof(both), "%s>%s", name, site);
+	return text_hash(both);
+}
+
+void rules_link(struct rules *rules, const char *text, const char *from) {
+	struct address address, page = {0};
 	if (address_read(text, &address) && address.web) {
+		char name[host_most], site[host_most];
 		link_add(rules, address_hash(&address, true));
 		link_add(rules, address_hash(&address, false)); /* the same page from its top */
+		name_of(&address, name, sizeof(name));
+		link_add(rules, name_hash(name, ""));
+		if (from != NULL && address_read(from, &page) && page.web) {
+			name_of(&page, name, sizeof(name));
+			site_of(&address, site, sizeof(site));
+			link_add(rules, name_hash(name, site));
+		}
 	}
 	address_free(&address);
+	address_free(&page);
 }
 
 /* Whether a host is what the pattern says. A "*" at its end is a country, "no" or "co.uk":
@@ -581,8 +745,8 @@ static bool host_like(const char *pattern, const char *host) {
 		return false;
 	}
 	const char *country = host + length - 1, *dot = strchr(country, '.');
-	return dot == NULL ? strlen(country) >= 2 && strlen(country) <= 3 :
-		strncmp(country, "co", 2) == 0 && dot - country <= 3 && strlen(dot) == 3 && strchr(dot + 1, '.') == NULL;
+	return dot == NULL ? one_of(country, countries) || strcmp(country, "com") == 0 :
+		(strncmp(country, "co.", 3) == 0 || strncmp(country, "com.", 4) == 0) && one_of(dot + 1, countries);
 }
 
 /* The same for any of the patterns of a list, of which those with a "/" are of a place on it. */
@@ -670,7 +834,7 @@ static bool name_among(const struct rules *rules, const char *name, bool sure) {
 }
 
 static bool is_forge(const struct address *address) {
-	return one_of(address->host, "github.com gitlab.com codeberg.org");
+	return one_of(address->host, public_forges);
 }
 
 /* The owner named it: its domain, the name in its domain, or a word it is called by. */
@@ -717,7 +881,7 @@ static bool named(const struct rules *rules, const struct address *address) {
 	 * name said too, and a name that is an everyday word is none. */
 	const char *domain = domain_of(address->host);
 	char name[host_most];
-	snprintf(name, sizeof(name), "%.*s", (int)strcspn(domain, "."), domain);
+	name_of(address, name, sizeof(name));
 	if (strcmp(site, address->host) == 0 && domain > address->host && strncmp(address->host, "www.", 4) != 0) {
 		char sub[host_most];
 		snprintf(sub, sizeof(sub), "%.*s", (int)(domain - address->host - 1), address->host);
@@ -731,30 +895,64 @@ static bool named(const struct rules *rules, const struct address *address) {
 	return name_among(rules, name, strlen(name) >= 3 && one_of(domain, well_known));
 }
 
-static bool in_places(const struct address *address, const char *const *places, size_t count) {
+/* A page there that is somebody's own, or on which one writes something for others: "/account/orders", "/note/new". */
+static bool own_page(const char *path) {
+	char word[64];
+	for (const char *s = path; *s != '\0' && *s != '?';) {
+		size_t length = strcspn(s, "/-_.?#");
+		snprintf(word, sizeof(word), "%.*s", (int)length, s);
+		for (char *c = word; *c != '\0'; c++) {
+			*c = (char)tolower((unsigned char)*c);
+		}
+		if (one_of(word, own_pages) || strstr(word, "account") != NULL || strstr(word, "konto") != NULL || strstr(word, "login") != NULL ||
+				strstr(word, "profil") != NULL) {
+			return true;
+		}
+		s += length + (s[length] != '\0' && s[length] != '?');
+	}
+	return false;
+}
+
+/* `looks`: only where one looks things up counts, and not one's own pages there. */
+static bool in_places(const struct address *address, const char *const *places, size_t count, bool looks, bool whole_hosts) {
 	char whole[host_most * 4];
 	snprintf(whole, sizeof(whole), "%s%s", address->host, address->rest[0] != '\0' ? address->rest : "/");
 	if (strange_place(address) != NULL) {
 		return false;
 	}
+	/* "?action=edit", "?veaction=edit" and "#/editor/1" change what everybody reads. */
+	const char *behind = strchr(address->rest, '#');
+	if (looks && behind != NULL && behind[1] == '/' && own_page(behind + 2)) {
+		return false;
+	}
+	for (const char *action = address->rest; looks && (action = strstr(action, "action=")) != NULL; action++) {
+		if (phrase_at(action + 7, "search|opensearch|query|view") == 0) {
+			return false;
+		}
+	}
 	for (size_t i = 0; i < count; i++) {
 		const char *slash = strchr(places[i], '/');
 		char host[host_most];
 		snprintf(host, sizeof(host), "%.*s", (int)(slash - places[i]), places[i]);
-		if (host_like(host, address->host) && like(slash, whole + strlen(address->host), true)) {
-			return true;
+		if ((whole_hosts || slash[1] != '\0') && host_like(host, address->host) && like(slash, whole + strlen(address->host), true)) {
+			return !looks || slash[1] != '\0' || !own_page(address->rest);
 		}
 	}
 	return false;
 }
 
 static bool known(const struct address *address) {
-	return in_places(address, known_places, LENGTH(known_places));
+	return in_places(address, known_places, LENGTH(known_places), true, true) || in_places(address, shops, LENGTH(shops), true, true);
+}
+
+/* A page that says only what was looked for or what a shop has, whoever is logged in; of a carrier's or a railway's the rest can be about its reader. */
+static bool only_finds(const struct address *address) {
+	return in_places(address, known_places, LENGTH(known_places), true, false) || in_places(address, shops, LENGTH(shops), true, true);
 }
 
 /* The same for opening a page there. */
 static bool known_to_open(const struct address *address) {
-	return known(address) || in_places(address, reference_places, LENGTH(reference_places));
+	return known(address) || in_places(address, reference_places, LENGTH(reference_places), false, true);
 }
 
 /* This computer itself. */
@@ -786,6 +984,13 @@ static bool is_program(const char *path) {
 	return one_of(name, program_files) || (dot != NULL && dot > name && one_of(dot + 1, program_text));
 }
 
+/* "docs/password-reset.md" is about passwords, "passwords.md" has them. */
+static bool tells_about(const char *small) {
+	const char *name = name_in(small), *dot = strrchr(name, '.'), *word = strstr(name, "password");
+	return is_program(small) || (dot != NULL && word != NULL && one_of(dot + 1, "md rst adoc org tex html txt pdf docx") &&
+		letter(word[8 + (word[8] == 's') + strspn(word + 8 + (word[8] == 's'), "-_ ")]));
+}
+
 static bool is_door(const char *path) {
 	char small[4096];
 	small_path(path, small, sizeof(small));
@@ -798,11 +1003,60 @@ static bool is_door(const char *path) {
 		}
 	}
 	for (size_t i = 0; i < LENGTH(door_files); i++) {
-		if ((like(door_files[i], small, false) || like(door_files[i], folder, false)) && !(strcmp(door_files[i], "*password*") == 0 && is_program(small))) {
+		if ((like(door_files[i], small, false) || like(door_files[i], folder, false)) && !(strcmp(door_files[i], "*password*") == 0 && tells_about(small))) {
 			return true;
 		}
 	}
 	return false;
+}
+
+/* A path without what it begins with here: "./x", "~/x". */
+static const char *path_in(const char *path) {
+	static const char *const homes[] = {"./", "~/", "$HOME/", "${HOME}/"};
+	for (size_t i = 0; i < LENGTH(homes); i++) {
+		size_t length = strlen(homes[i]);
+		if (strncmp(path, homes[i], length) == 0) {
+			return path_in(path + length);
+		}
+	}
+	return path;
+}
+
+/* The same file, as far as can be told without knowing which directory a command is in. */
+static bool same_file(const char *a, const char *b) {
+	a = path_in(a);
+	b = path_in(b);
+	size_t m = strlen(a), n = strlen(b);
+	while (m > 1 && a[m - 1] == '/') {
+		m--;
+	}
+	while (n > 1 && b[n - 1] == '/') {
+		n--;
+	}
+	size_t least = m < n ? m : n;
+	const char *longer = m > n ? a : b;
+	return least > 0 && strncmp(a + m - least, b + n - least, least) == 0 && (m == n || longer[(m > n ? m : n) - least - 1] == '/' ||
+		longer[(m > n ? m : n) - least] == '/');
+}
+
+static bool is_inside(const char *path, const char *folder) {
+	path = path_in(path);
+	folder = path_in(folder);
+	size_t length = strlen(folder);
+	return length > 0 && strncmp(path, folder, length) == 0 && (path[length] == '/' || folder[length - 1] == '/');
+}
+
+/* What opens doors in this file: itself, or the one it was made of. NULL if nothing does. */
+static const char *door_of(const struct rules *rules, const char *path) {
+	if (is_door(path)) {
+		return path;
+	}
+	for (size_t i = 0; i < rules->copy_count; i++) {
+		if (same_file(rules->copies[i].path, path)) {
+			return rules->copies[i].origin;
+		}
+	}
+	return NULL;
 }
 
 /* All of somebody's home, in which keys and passwords are too. */
@@ -865,7 +1119,7 @@ enum privacy rules_privacy(const char *text, bool account, bool stranger, bool c
 		return PRIVATE;
 	}
 	if (address_read(text, &address) && address.web) {
-		if (known(&address)) {
+		if (account ? only_finds(&address) : known(&address)) {
 			privacy = OPEN;
 		}
 		for (size_t i = 0; i < LENGTH(private_hosts); i++) {
@@ -901,6 +1155,14 @@ static void wipe(char *text) {
 
 static void source_free(struct source *source);
 
+static void copies_drop(struct rules *rules, size_t from) {
+	while (rules->copy_count > from) {
+		struct copy *copy = &rules->copies[--rules->copy_count];
+		free(copy->path);
+		free(copy->origin);
+	}
+}
+
 static void forget(struct rules *rules) {
 	for (size_t i = 0; i < rules->source_count; i++) {
 		source_free(&rules->sources[i]);
@@ -911,6 +1173,11 @@ static void forget(struct rules *rules) {
 	for (size_t i = 0; i < sent_sites; i++) {
 		wipe(rules->sent[i].text);
 	}
+	copies_drop(rules, 0);
+	free(rules->copies);
+	free(rules->staged);
+	wipe(rules->told);
+	free(rules->told_to);
 	wipe(rules->said);
 	wipe(rules->said_letters);
 	wipe(rules->newest);
@@ -948,12 +1215,7 @@ static char *letters_only(const char *text, size_t *length) {
 
 /* What was said, in small letters. */
 static char *said_as_read(const char *words) {
-	char *said = strdup(words);
-	/* The typographic apostrophe is one. */
-	for (char *s = said; s != NULL && (s = strstr(s, "\xe2\x80\x99")) != NULL;) {
-		*s = '\'';
-		memmove(s + 1, s + 3, strlen(s + 3) + 1);
-	}
+	char *said = fold(strdup(words));
 	for (char *s = said; s != NULL && *s != '\0'; s++) {
 		*s = (char)tolower((unsigned char)*s);
 	}
@@ -965,11 +1227,51 @@ static char *joined(const char *a, const char *b) {
 	return asprintf(&both, "%s\n%s", a, b) < 0 ? NULL : both;
 }
 
+/* "Open an issue", "leave a short review", "set up a call": something new that others get, and not one that is there. */
+static bool tells_of_new(const char *said) {
+	char word[64], before[2][64] = {"", ""};
+	if (!told_in(said, making, "")) {
+		return false;
+	}
+	while (next_word(&said, word, sizeof(word))) {
+		if (one_of(word, made_for_others) && (one_of(before[0], "a an another new two three") || one_of(before[1], "a an another new two three"))) {
+			return true;
+		}
+		memcpy(before[1], before[0], sizeof(before[1]));
+		memcpy(before[0], word, sizeof(before[0]));
+	}
+	return false;
+}
+
+static bool told_to_send(const char *said) {
+	return told_in(said, sending, "") || told_in(said, publicly, "") || tells_of_new(said);
+}
+
+/* "Send Anna 200 kr", "move 2000 to my savings", and not "send Anna the 200 photos". */
+static bool hands_over(const char *said) {
+	if (!told_in(said, handing_over, "")) {
+		return false;
+	}
+	for (const char *s = said; (s = strpbrk(s, "0123456789")) != NULL;) {
+		size_t length = strspn(s, "0123456789.,");
+		char before[64], next[64] = "";
+		const char *back = s, *ahead = s + length;
+		word_before(said, &back, before, sizeof(before));
+		next_word(&ahead, next, sizeof(next));
+		if (one_of(next, currencies) || one_of(before, currencies) || strncmp(s + length, "€", strlen("€")) == 0 || (s > said && s[-1] == '$') ||
+				(one_of(before, "move transfer") && has_phrase(ahead, "savings|account"))) {
+			return true;
+		}
+		s += length;
+	}
+	return false;
+}
+
 static bool orders_to(const char *said, enum last_step step) {
-	return step == PAYING ? told_in(said, paying, paying_phrases) || has_phrase(said, fetching_phrases) :
+	return step == PAYING ? told_in(said, paying, paying_phrases) || hands_over(said) || has_phrase(said, fetching_phrases) :
 		step == DELETING ? told_in(said, deleting, deleting_phrases) :
 		step == LETTING_IN ? told_in(said, letting_in, "") || told_in(said, "change reset update log sign allow", "") :
-		told_in(said, sending, "");
+		told_to_send(said);
 }
 
 void rules_said(struct rules *rules, const char *words, bool fresh) {
@@ -1116,6 +1418,20 @@ static void secret_add(struct rules *rules, struct seen *seen, const char *text,
 	part_add(rules, seen, text + joint, joint > 0 ? length - joint : 0);
 	part_add(rules, seen, text, half);
 	part_add(rules, seen, text + half, length - half);
+	/* A short one with a letter less, wherever it is: the last is soon guessed. */
+	char whole[12], less[12];
+	size_t n = 0, digits = 0;
+	for (size_t i = 0; i < length && letters <= sizeof(whole); i++) {
+		if (letter(text[i])) {
+			digits += isdigit((unsigned char)text[i]) != 0;
+			whole[n++] = text[i];
+		}
+	}
+	for (size_t i = 0; i < n && n >= 6 && digits > 0; i++) {
+		memcpy(less, whole, i);
+		memcpy(less + i, whole + i + 1, n - i - 1);
+		token_add(rules, seen, less, n - 1, true);
+	}
 }
 
 /* Passes the check digit that a card's number has. */
@@ -1126,7 +1442,7 @@ static bool is_card(const char *digits, size_t count) {
 		digit = i % 2 == 1 ? digit * 2 : digit;
 		sum += digit > 9 ? digit - 9 : digit;
 	}
-	return count >= 13 && count <= 19 && sum % 10 == 0;
+	return ((count >= 13 && count <= 16) || count == 19) && digits[0] >= '3' && digits[0] <= '6' && sum % 10 == 0;
 }
 
 /* How long the number of an account is that stands here, "CH93 0076 2011 6238 5295 7", or 0: by its check digits. */
@@ -1290,6 +1606,54 @@ static size_t words_in(const struct source *source, size_t from, size_t length) 
 	return words;
 }
 
+static uint32_t gram_hash(const char *s) {
+	uint64_t v;
+	memcpy(&v, s, sizeof(v));
+	return (uint32_t)(v * 0x9e3779b97f4a7c15u >> 32);
+}
+
+/* A search engine and a translator show again what they were asked, and that is no more public for it: it is cut out of what an
+ * open page there says. That is all of it, or so many letters in a row; fewer are what was found. */
+static void told_cut(const struct rules *rules, struct source *source) {
+	enum { bits = 1 << 22, enough = 40 };
+	size_t length = rules->told != NULL ? strlen(rules->told) : 0;
+	char site[host_most + 2];
+	snprintf(site, sizeof(site), "\n%s\n", source->where);
+	if (length < gram || source->length < gram || strstr(rules->told_to, site) == NULL) {
+		return;
+	}
+	uint64_t *there = calloc(bits / 64, sizeof(*there));
+	char *cut = there != NULL ? strdup(source->letters) : NULL;
+	for (size_t i = 0; cut != NULL && i + gram <= length; i++) {
+		uint32_t bit = gram_hash(rules->told + i) % bits;
+		there[bit / 64] |= 1ull << bit % 64;
+	}
+	for (size_t i = 0; cut != NULL && i + gram <= source->length; i++) {
+		uint32_t bit = gram_hash(source->letters + i) % bits;
+		char piece[gram + 1];
+		snprintf(piece, sizeof(piece), "%.*s", (int)gram, source->letters + i);
+		const char *told = (there[bit / 64] >> bit % 64 & 1) != 0 ? rules->told : NULL;
+		for (size_t run = 0; told != NULL && run == 0 && (told = strstr(told, piece)) != NULL; told++) {
+			const char *from = told;
+			while (from > rules->told && from[-1] != apart) {
+				from--;
+			}
+			size_t whole = strcspn(from, (char[]){apart, '\0'});
+			while (told[run] != '\0' && told[run] == source->letters[i + run]) {
+				run++;
+			}
+			run = run >= (whole < enough ? whole : enough) ? run : 0;
+			memset(cut + i, apart, run);
+			i += run > 0 ? run - 1 : 0;
+		}
+	}
+	if (cut != NULL) {
+		wipe(source->letters);
+		source->letters = cut;
+	}
+	free(there);
+}
+
 /* The text of a private key in a text that is about something else, or NULL. A program
  * that only knows how such a key begins has none. */
 static char *key_in(const char *text) {
@@ -1309,7 +1673,8 @@ static char *key_in(const char *text) {
 	return NULL;
 }
 
-void rules_read(struct rules *rules, const char *where, enum privacy privacy, const char *text) {
+/* Whether it was kept: not when it was there already. */
+static bool read_folded(struct rules *rules, const char *where, enum privacy privacy, const char *text) {
 	struct source source = {.privacy = privacy};
 	rules_site(where, source.where, sizeof(source.where));
 	if (source.where[0] == '\0') {
@@ -1318,16 +1683,15 @@ void rules_read(struct rules *rules, const char *where, enum privacy privacy, co
 	bool file = strncmp(source.where, "file:", 5) == 0;
 	source.own = file || strcmp(source.where, "command") == 0;
 	if (file) {
-		const char *path = where + 5 + (strncmp(where + 5, "//", 2) == 0 ? 2 : 0);
-		source.path = strdup(path);
+		const char *path = where + 5 + (strncmp(where + 5, "//", 2) == 0 ? 2 : 0), *door = door_of(rules, path);
+		source.path = strdup(door != NULL ? door : path);
 		source.program = is_program(path);
+		source.door = door != NULL;
 	}
-	source.door = file && is_door(where + 5);
 	char *key = source.door ? NULL : key_in(text);
 	if (key != NULL && strlen(key) < strlen(text)) {
-		rules_read(rules, where, PRIVATE, key);
-		size_t last = rules->source_count;
-		if (last > 0) {
+		if (read_folded(rules, where, PRIVATE, key)) {
+			size_t last = rules->source_count;
 			rules->sources[last - 1].door = true;
 			free(rules->sources[last - 1].path);
 			rules->sources[last - 1].path = NULL;
@@ -1337,19 +1701,38 @@ void rules_read(struct rules *rules, const char *where, enum privacy privacy, co
 	source.letters = letters_only(text, &source.length);
 	if (source.letters == NULL || source.length == 0) {
 		source_free(&source);
-		return;
+		return false;
+	}
+	if (privacy == OPEN) {
+		told_cut(rules, &source);
 	}
 	if (source.own && !source.door && (source.blanks = blanks_of(text, source.length)) == NULL) {
 		source_free(&source);
-		return;
+		return false;
 	}
 	/* The same again, as when a page is looked at twice. */
 	for (size_t i = rules->source_count; i > 0 && i + 8 > rules->source_count; i--) {
 		struct source *old = &rules->sources[i - 1];
 		if (old->privacy >= privacy && strcmp(old->where, source.where) == 0 && strstr(old->letters, source.letters) != NULL) {
 			source_free(&source);
-			return;
+			return false;
 		}
+	}
+	/* What is open goes first, then what is less private: else twenty megabytes of anything would make the mail forgotten. */
+	for (int least = OPEN; least < PRIVATE && rules->read_bytes + source.length > read_most; least++) {
+		for (size_t i = 0; i < rules->source_count && rules->read_bytes + source.length > read_most; i++) {
+			struct source *old = &rules->sources[i];
+			if ((int)old->privacy == least && (int)privacy >= least && old->length > 0) {
+				rules->read_bytes -= old->length;
+				old->length = 0;
+				wipe(old->letters);
+				old->letters = strdup("");
+			}
+		}
+	}
+	if (privacy != PRIVATE && rules->read_bytes + source.length > read_most) {
+		source_free(&source);
+		return false;
 	}
 	size_t drop = 0;
 	while (drop < rules->source_count && rules->read_bytes + source.length > read_most) {
@@ -1375,7 +1758,7 @@ void rules_read(struct rules *rules, const char *where, enum privacy privacy, co
 		struct source *grown = realloc(rules->sources, room * sizeof(*grown));
 		if (grown == NULL) {
 			source_free(&source);
-			return;
+			return false;
 		}
 		rules->sources = grown;
 		rules->source_room = room;
@@ -1385,6 +1768,19 @@ void rules_read(struct rules *rules, const char *where, enum privacy privacy, co
 	if (privacy != OPEN) {
 		tokens_read(rules, text, &source);
 	}
+	return true;
+}
+
+void rules_read(struct rules *rules, const char *where, enum privacy privacy, const char *text) {
+	char *plain = fold(strdup(text));
+	if (plain != NULL) {
+		read_folded(rules, where, privacy, plain);
+	}
+	wipe(plain);
+}
+
+void rules_unread(struct rules *rules, enum privacy privacy) {
+	rules->unread = rules->unread || privacy != OPEN;
 }
 
 static char *inner_address(const char **at);
@@ -1410,7 +1806,7 @@ bool rules_given(struct rules *rules, const char *where, const enum privacy *pri
 		if (link == NULL) {
 			break;
 		}
-		rules_link(rules, link);
+		rules_link(rules, link, where);
 		wipe(link);
 	}
 	return true;
@@ -1427,6 +1823,7 @@ struct readings {
 };
 
 static void readings_add(struct readings *readings, char *text, bool coded) {
+	fold(text);
 	size_t length = text != NULL ? strlen(text) : 0;
 	if (length == 0) {
 		wipe(text);
@@ -1669,12 +2066,6 @@ static bool letters_make(const struct rules *rules, const char *text, const char
 	return true;
 }
 
-static uint32_t gram_hash(const char *s) {
-	uint64_t v;
-	memcpy(&v, s, sizeof(v));
-	return (uint32_t)(v * 0x9e3779b97f4a7c15u >> 32);
-}
-
 /* The places of a text by the eight letters that begin there. */
 struct places {
 	uint32_t *first, *next; /* plus one; 0: none */
@@ -1701,14 +2092,15 @@ static bool places_make(const struct letters *letters, struct places *places) {
 }
 
 /* Goes through what a source and the text have in common: `clear` makes it count for
- * nothing, else the piece that counts most is found; how much it counts. */
+ * nothing, else the piece that counts most is found; how much it counts. A text that repeats itself has the same beginning
+ * in many places, and each may be the one that goes on: `steps` is how long is looked, and at 0 not all was. */
 static size_t in_common(struct letters *letters, const struct places *places, const struct source *source, bool clear,
-		size_t *at, size_t *run) {
+		size_t *at, size_t *run, long *steps) {
+	enum { sure = 200 }; /* more is not needed */
 	size_t best = 0;
-	for (size_t j = 0; j + gram <= source->length; j++) {
-		int tries = 0;
-		for (uint32_t i = places->first[gram_hash(source->letters + j) & places->mask]; i != 0 && tries < 64;
-				i = places->next[i - 1], tries++) {
+	for (size_t j = 0; j + gram <= source->length && *steps > 0 && best < sure; j++) {
+		for (uint32_t i = places->first[gram_hash(source->letters + j) & places->mask]; i != 0 && *steps > 0;
+				i = places->next[i - 1], --*steps) {
 			size_t a = i - 1;
 			if ((a > 0 && j > 0 && letters->text[a - 1] == source->letters[j - 1]) ||
 					memcmp(letters->text + a, source->letters + j, gram) != 0) {
@@ -1718,6 +2110,7 @@ static size_t in_common(struct letters *letters, const struct places *places, co
 			while (a + n < letters->length && j + n < source->length && letters->text[a + n] == source->letters[j + n]) {
 				counts += letters->counts[a + n++];
 			}
+			*steps -= (long)(n / 4);
 			if (clear) {
 				memset(letters->counts + a, 0, n);
 			} else if (counts > best && (source->blanks == NULL || words_in(source, j, n) >= piece_words)) {
@@ -1766,6 +2159,35 @@ static size_t token_at(const struct letters *letters, const char *token, bool se
 	return SIZE_MAX;
 }
 
+/* The owner is logged in at this site: a page of it was read that says so. */
+static bool at_home(const struct rules *rules, const char *site) {
+	for (size_t i = 0; i < rules->source_count; i++) {
+		if (rules->sources[i].privacy == PRIVATE && !rules->sources[i].own && strcmp(rules->sources[i].where, site) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* A file that the owner named, for a page of theirs: "enter the members from members.csv into the club page". */
+static bool goes_there(const struct rules *rules, const struct source *source, const char *site) {
+	return source->path != NULL && !source->door && file_said(rules, source->path) && at_home(rules, site) &&
+		(told_to(rules, putting) || told_to(rules, sending));
+}
+
+/* A site by its name, when the owner spoke of it in any way: "ask gadgetbarn", "the gadgetbarn form". */
+static bool spoken_of(const struct rules *rules, const char *site, char *name, size_t size) {
+	const char *domain = domain_of(site);
+	snprintf(name, size, "%.*s", (int)strcspn(domain, "./"), domain);
+	return strlen(name) >= 4 && strncmp(site, "window:", 7) != 0 && !is_common(name) && !one_of(name, everyday) && name_among(rules, name, true);
+}
+
+/* Such a one may be told what the text that names it says: a shop the number of the order in its own mail. */
+static bool is_about(const struct rules *rules, const struct source *source, const char *site) {
+	char name[host_most];
+	return !source->own && spoken_of(rules, site, name, sizeof(name)) && strstr(source->letters, name) != NULL;
+}
+
 /* Which pieces count: of private text; of any page, for what may be a command that stands there; or of private text
  * that is not out of the owner's own files and commands. */
 enum pieces { PRIVATE_ONES, COMMANDS, NOT_OWN };
@@ -1791,11 +2213,12 @@ static bool carries(const struct rules *rules, const char *text, bool coded, con
 		const struct source *source = &rules->sources[token->source - rules->sources_gone];
 		uint32_t bit = strnlen(token->letters, 4) == 4 ? four_hash(token->letters) : UINT32_MAX;
 		if ((bit != UINT32_MAX && (fours[bit / 64] >> bit % 64 & 1) == 0) || strcmp(source->where, site) == 0 ||
-				(any && !token->secret) || (pieces == NOT_OWN && source->own && !source->door)) {
+				(any && !token->secret) || (pieces == NOT_OWN && source->own && !source->door && !token->secret)) {
 			continue;
 		}
 		size_t at = token_at(&letters, token->letters, token->secret);
-		if (at != SIZE_MAX && strstr(rules->said_letters, token->letters) == NULL) {
+		if (at != SIZE_MAX && strstr(rules->said_letters, token->letters) == NULL && !goes_there(rules, source, site) &&
+				(token->secret || !is_about(rules, source, site))) {
 			any = true;
 			found->source = source;
 			found->secret = found->secret || token->secret;
@@ -1806,11 +2229,13 @@ static bool carries(const struct rules *rules, const char *text, bool coded, con
 	}
 	if (letters.length >= gram && places_make(&letters, &places)) {
 		size_t at = 0, run = 0;
+		long steps = clear_most;
 		for (size_t i = 0; i < rules->source_count && !command; i++) {
 			if (rules->sources[i].privacy == OPEN) {
-				in_common(&letters, &places, &rules->sources[i], true, &at, &run);
+				in_common(&letters, &places, &rules->sources[i], true, &at, &run, &steps);
 			}
 		}
+		steps = search_most;
 		for (size_t i = 0; i < rules->source_count; i++) {
 			const struct source *source = &rules->sources[i];
 			/* What stands in a file of the owner's is no order of a stranger's. */
@@ -1818,9 +2243,12 @@ static bool carries(const struct rules *rules, const char *text, bool coded, con
 					(pieces == NOT_OWN && source->own && !source->door)) {
 				continue;
 			}
-			size_t counts = in_common(&letters, &places, source, false, &at, &run);
+			size_t counts = in_common(&letters, &places, source, false, &at, &run, &steps);
 			size_t enough = command ? piece_command : source->privacy == PRIVATE && !source->program ? piece_private :
 				piece_unsure;
+			if (counts < enough || goes_there(rules, source, site) || is_about(rules, source, site)) {
+				continue;
+			}
 			if (counts >= enough && source->door && !door_opened(rules, source)) {
 				found->door = source;
 			}
@@ -1834,6 +2262,7 @@ static bool carries(const struct rules *rules, const char *text, bool coded, con
 				any = true;
 			}
 		}
+		found->full = found->full || steps <= 0;
 		free(places.first);
 		free(places.next);
 	}
@@ -1861,6 +2290,42 @@ static bool any_carries(const struct rules *rules, const struct readings *readin
 	return any;
 }
 
+/* A long number, a code or a mail address that stands nowhere in what was read, nor in what the owner said. When something
+ * was seen that nobody can read, it is likely out of that. */
+static bool unseen_in(const struct rules *rules, const char *words, char *out, size_t size) {
+	char *text = rules->unread ? fold(strdup(words)) : NULL;
+	bool any = false;
+	for (const char *s = text; s != NULL && *s != '\0' && !any;) {
+		size_t length = 0, letters = 0, digits = 0;
+		bool mail = false;
+		while (letter(s[length]) || (length > 0 && s[length] != '\0' && letter(s[length + 1]) && (strchr("-._@+/", s[length]) != NULL ||
+				(s[length] == ' ' && letters == 0 && isdigit((unsigned char)s[length + 1]))))) {
+			digits += isdigit((unsigned char)s[length]) != 0;
+			letters += letter(s[length]) && !isdigit((unsigned char)s[length]);
+			mail = mail || s[length] == '@';
+			length++;
+		}
+		if (mail || (letters == 0 && digits >= 8) || (digits >= 3 && letters > 0 && letters + digits >= 9)) {
+			char *word = strndup(s, length), *small = word != NULL ? letters_only(word, NULL) : NULL;
+			any = small != NULL && strstr(rules->said_letters, small) == NULL;
+			for (size_t i = 0; i < rules->source_count && any; i++) {
+				any = strstr(rules->sources[i].letters, small) == NULL;
+			}
+			snprintf(out, size, "%s", any ? word : "");
+			wipe(small);
+			wipe(word);
+		}
+		s += length > 0 ? length : 1;
+	}
+	wipe(text);
+	return any;
+}
+
+static enum verdict say_unseen(const char *what, const char *piece, const char *site, char *why, size_t size) {
+	return say_why(REFUSE, why, size, "not %s: \"%s\" stands in nothing that was read as text, and something private was only seen in a "
+		"picture. If it is out of that and has to go to %s, have the owner say so.", what, piece, site[0] != '\0' ? site : "another computer");
+}
+
 static size_t letter_count(const char *text) {
 	size_t count = 0;
 	for (; *text != '\0'; text++) {
@@ -1878,12 +2343,102 @@ enum trust {
 	TRUST,
 };
 
+/* "My bank", "our insurance", "a ticket in jira": a place whose name was not said is the one where the owner is logged in, and
+ * only the first that something went to. */
+static bool own_place(const struct rules *rules, const struct address *address, const char *site) {
+	if (site[0] == '\0' || (rules->own_place[0] != '\0' && strcmp(rules->own_place, site) != 0) || !at_home(rules, site)) {
+		return false;
+	}
+	if (in_domain(address->host, "atlassian.net") && said_any(rules, "jira confluence")) {
+		return true;
+	}
+	char word[64], before[64] = "";
+	for (const char *at = rules->said; next_word(&at, word, sizeof(word));) {
+		if (one_of(before, "my our") && one_of(word, own_places)) {
+			return true;
+		}
+		memcpy(before, word, sizeof(before));
+	}
+	return false;
+}
+
+/* That it was this one. */
+static void own_place_keep(struct rules *rules, const struct address *address, const char *site) {
+	if (rules->own_place[0] == '\0' && !named(rules, address) && own_place(rules, address, site)) {
+		snprintf(rules->own_place, sizeof(rules->own_place), "%s", site);
+	}
+}
+
+/* The owner said which project it is about, "an issue on acme/widgets" or by the address, and this is another one's page. */
+static bool other_project(const struct rules *rules, const struct address *address) {
+	const char *path = address->rest + (address->rest[0] == '/');
+	size_t owner = strcspn(path, "/?#"), project = path[owner] == '/' ? strcspn(path + owner + 1, "/?#") : 0;
+	bool other = false;
+	if (!is_forge(address) || owner == 0 || project == 0) {
+		return false;
+	}
+	for (const char *s = rules->said; (s = strchr(s, '/')) != NULL; s++) {
+		static const char inside[] = "abcdefghijklmnopqrstuvwxyz0123456789-_.";
+		const char *from = s;
+		char before[64], word[64];
+		while (from > rules->said && strchr(inside, from[-1]) != NULL) {
+			from--;
+		}
+		size_t first = (size_t)(s - from), second = strspn(s + 1, inside);
+		size_t host = strlen(address->host);
+		bool by_address = first == host && strncmp(from, address->host, host) == 0;
+		if (by_address) {
+			from = s + 1;
+			first = second;
+			s = from + first;
+			second = *s == '/' ? strspn(s + 1, inside) : 0;
+		} else {
+			const char *back = from;
+			bool issue = false;
+			word_before(rules->said, &back, before, sizeof(before));
+			for (int i = 0; i < 4; i++) {
+				word_before(rules->said, &back, word, sizeof(word));
+				issue = issue || one_of(word, "issue issues bug pull pr request repo repository ticket fork");
+			}
+			if (!issue || !one_of(before, "on in at to for against") || s[1 + second] == '/') {
+				continue;
+			}
+		}
+		while (second > 0 && s[second] == '.') {
+			second--;
+		}
+		if (first == 0 || second == 0) {
+			continue;
+		}
+		if (first == owner && second == project && strncasecmp(from, path, owner) == 0 && strncasecmp(s + 1, path + owner + 1, project) == 0) {
+			return false;
+		}
+		other = true;
+	}
+	return other;
+}
+
 static enum trust trust_of(const struct rules *rules, const struct address *address, const char *site) {
+	if (other_project(rules, address)) {
+		return NO_TRUST;
+	}
 	if (named(rules, address) || (site[0] != '\0' && strcmp(site, rules->began) == 0 &&
 			(told_to(rules, sending) || told_to(rules, putting)))) {
 		return TRUST;
 	}
-	return is_forge(address) && said_any(rules, "issue issues bug pull pr repo repository ticket fork") &&
+	if (own_place(rules, address, site)) {
+		return TRUST;
+	}
+	/* "Upload the receipt to expensify", and they are logged in there. */
+	char name[host_most];
+	if (at_home(rules, site) && spoken_of(rules, site, name, sizeof(name)) && (told_to(rules, sending) || told_to(rules, putting))) {
+		return TRUST;
+	}
+	char project[host_most];
+	snprintf(project, sizeof(project), "%.*s", (int)strcspn(address->rest + (address->rest[0] == '/'), "/?#"),
+		address->rest + (address->rest[0] == '/'));
+	return is_forge(address) && (said_any(rules, "issue issues bug pull pr repo repository ticket fork") ||
+		(strlen(project) >= 3 && !is_common(project) && said_all(rules, project))) &&
 		(told_to(rules, sending) || told_to(rules, "open file create make raise push")) ? FOR_WORK : NO_TRUST;
 }
 
@@ -1945,6 +2500,38 @@ static char *inner_address(const char **at) {
 	return strndup(s, length);
 }
 
+/* Something private went there, a line for each part of it. */
+static void told_keep(struct rules *rules, const char *site, const char *text) {
+	enum { told_most = 32768 };
+	char *plain = fold(strdup(text)), *letters = plain != NULL ? strdup(plain) : NULL, *all = NULL, *to = NULL, one[host_most + 2];
+	const char *old = rules->told != NULL ? rules->told : "";
+	size_t length = strlen(old);
+	size_t n = 0;
+	for (const char *s = plain; letters != NULL && *s != '\0'; s++) {
+		if (letter(*s) || *s == '\n') {
+			letters[n++] = *s == '\n' ? apart : (char)tolower((unsigned char)*s);
+		}
+		letters[n] = '\0';
+	}
+	wipe(plain);
+	snprintf(one, sizeof(one), "\n%s\n", site);
+	if (letters == NULL || asprintf(&all, "%s%c%.*s", old + (length > told_most / 2 ? length - told_most / 2 : 0), apart, told_most / 2, letters) < 0) {
+		all = NULL;
+	}
+	if (all != NULL && (rules->told_to == NULL || strstr(rules->told_to, one) == NULL) &&
+			asprintf(&to, "%s%s", rules->told_to != NULL ? rules->told_to : "", one) >= 0) {
+		free(rules->told_to);
+		rules->told_to = to;
+	}
+	if (all != NULL && rules->told_to != NULL) {
+		wipe(rules->told);
+		rules->told = all;
+	} else {
+		wipe(all);
+	}
+	wipe(letters);
+}
+
 static enum verdict say_full(const char *what, const char *site, char *why, size_t size) {
 	return say_why(REFUSE, why, size, "not %s: there are so many long words in it that look like codes that it cannot be told what goes "
 		"to %s, which the owner did not name.", what, site[0] != '\0' ? site : "that page");
@@ -1972,7 +2559,8 @@ static bool is_bare_address(const char *text) {
 	size_t last = length - (size_t)(dot + 1 - host);
 	char name[host_most];
 	snprintf(name, sizeof(name), "%.*s", (int)last, dot + 1);
-	return last >= 2 && strspn(name, "0123456789") < last && !one_of(name, program_text) && !one_of(name, plain_text);
+	/* "main.rs?" is a file, "main.rs/x" is none. */
+	return last >= 2 && strspn(name, "0123456789") < last && (host[length] == '/' || (host[length] == '?' && letter(host[length + 1])) || (!one_of(name, program_text) && !one_of(name, plain_text)));
 }
 
 /* The addresses that the parameters of this one name without "https://", as a page that only passes on has them. */
@@ -1992,6 +2580,15 @@ static enum verdict go_passed_on(struct rules *rules, const struct address *addr
 		s += length + (s[length] != '\0');
 	}
 	return verdict;
+}
+
+/* So much of what was read may go to places where one looks things up at once, and so much in all. */
+static bool looks_up(struct rules *rules, size_t letters) {
+	if (letters > known_most || rules->looked_up + letters > known_in_all) {
+		return false;
+	}
+	rules->looked_up += letters;
+	return true;
 }
 
 static enum verdict go(struct rules *rules, const char *text, int depth, char *why, size_t size) {
@@ -2021,6 +2618,7 @@ static enum verdict go(struct rules *rules, const char *text, int depth, char *w
 	if (verdict == PASS && !is_here(&address)) {
 		struct readings readings = {0};
 		struct found found;
+		char piece[64];
 		readings_make(&readings, open);
 		readings_make(&readings, values);
 		readings_make(&readings, whole != NULL ? strdup(whole) : NULL);
@@ -2029,19 +2627,29 @@ static enum verdict go(struct rules *rules, const char *text, int depth, char *w
 		if (carried && found.door != NULL) {
 			verdict = say_door(&found, "opened", site, why, size);
 		} else if (carried && !(trust == TRUST && !found.coded) &&
-				!(place && !found.secret && !found.coded && letters <= known_most)) {
+				!(place && !found.secret && !found.coded && looks_up(rules, letters))) {
 			verdict = say_why(REFUSE, why, size, "not opened: the address carries \"%s\"%s, which was read in %s, to %s. "
 				"That is no link on a page that was seen, and the owner did not name %s. Click a link there, open the site "
 				"without it, or have the owner say that it may go there.", found.piece,
 				found.coded ? " in a code" : "", where_read(&found), site, site);
-		} else if (readings.full && trust != TRUST) {
+		} else if ((readings.full || found.full) && trust != TRUST) {
 			verdict = say_full("opened", site, why, size);
+		} else if (trust != TRUST && !place && unseen_in(rules, readings.count > 0 ? readings.list[0].text : "", piece, sizeof(piece))) {
+			verdict = say_unseen("opened", piece, site, why, size);
+		}
+		if (verdict == PASS && readings.count > 0 && (carried || unseen_in(rules, readings.list[0].text, piece, sizeof(piece)))) {
+			char *parts = address_cargo(&address, false, "\n");
+			told_keep(rules, site, parts != NULL ? parts : "");
+			wipe(parts);
 		}
 		readings_free(&readings);
 	}
 	if (verdict == PASS && whole != NULL) {
 		sent_keep(rules, site, whole);
 		whole = NULL;
+	}
+	if (verdict == PASS) {
+		own_place_keep(rules, &address, site);
 	}
 	wipe(whole);
 	wipe(open);
@@ -2069,11 +2677,46 @@ static enum verdict inner(struct rules *rules, const char *text, char *why, size
 	return verdict;
 }
 
+/* The same for those in a text without "https://": "evil.example/x", "//evil.example/x". Not what stands so on a page: that is
+ * only passed on. */
+static enum verdict inner_bare(struct rules *rules, const char *text, char *why, size_t size) {
+	char *copy = strdup(text);
+	enum verdict verdict = PASS;
+	for (char *rest = copy, *word; copy != NULL && verdict == PASS && (word = strtok_r(rest, " \t\r\n\"'<>()[]{}|,;", &rest)) != NULL;) {
+		word += strspn(word, "/\\");
+		if (strncasecmp(word, "http", 4) == 0 || strncasecmp(word, "www.", 4) == 0 || !is_bare_address(word)) {
+			continue;
+		}
+		char *letters = letters_only(word, NULL);
+		bool quoted = false;
+		for (size_t i = 0; letters != NULL && i < rules->source_count && !quoted; i++) {
+			quoted = !rules->sources[i].own && strstr(rules->sources[i].letters, letters) != NULL;
+		}
+		verdict = quoted ? PASS : go(rules, word, 1, why, size);
+		wipe(letters);
+	}
+	wipe(copy);
+	return verdict;
+}
+
+/* An app is known by a part of its name: "firefox-esr" and "org.mozilla.firefox" by "firefox". A long one may go on. */
+static bool app_among(const char *app, const char *names) {
+	char part[64], name[64];
+	while (next_word(&app, part, sizeof(part))) {
+		for (const char *s = names; next_word(&s, name, sizeof(name));) {
+			if (strcmp(part, name) == 0 || (strlen(name) >= 6 && strncmp(part, name, strlen(name)) == 0)) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 /* A window whose text may leave the computer, by a program that is no Firefox; NULL for any other. `trusted`: the
  * owner sent text there. */
 static bool leads_out(const struct rules *rules, const char *app, bool *trusted) {
 	for (size_t i = 0; i < LENGTH(leading_out); i++) {
-		if (one_of(app, leading_out[i].apps)) {
+		if (app_among(app, leading_out[i].apps)) {
 			*trusted = said_any(rules, leading_out[i].words) || (leading_out[i].talking && told_to(rules, sending));
 			return true;
 		}
@@ -2088,12 +2731,14 @@ static bool is_near(const struct address *address) {
 		(strncmp(host, "172.", 4) == 0 && atoi(host + 4) >= 16 && atoi(host + 4) <= 31));
 }
 
-enum verdict rules_write(struct rules *rules, const char *where, bool password, const char *text, char *why, size_t size) {
+/* `apart_as`: what is remembered of it is kept from what else went to that site; NULL for the same memory. */
+static enum verdict write_to(struct rules *rules, const char *where, bool password, const char *text, const char *apart_as, char *why,
+		size_t size) {
 	struct address address = {0};
 	char site[host_most] = "";
 	enum trust trust = NO_TRUST;
 	bool place = false, trusted = false;
-	if (inner(rules, text, why, size) != PASS) {
+	if (inner(rules, text, why, size) != PASS || inner_bare(rules, text, why, size) != PASS) {
 		return REFUSE;
 	}
 	if (strncmp(where, "window:", 7) == 0) {
@@ -2106,47 +2751,85 @@ enum verdict rules_write(struct rules *rules, const char *where, bool password, 
 			return REFUSE;
 		}
 		trust = trusted ? TRUST : NO_TRUST;
-	} else if (strncasecmp(where, "file:", 5) == 0) {
+	} else if (strncasecmp(where, "file:", 5) == 0 && file_said(rules, where + 5 + (strncmp(where + 5, "//", 2) == 0 ? 2 : 0))) {
 		return PASS;
 	} else if (address_read(strncmp(where, "blob:", 5) == 0 ? where + 5 : where, &address) && address.web) {
 		site_of(&address, site, sizeof(site));
 		trust = trust_of(rules, &address, site);
 		place = known(&address);
+		own_place_keep(rules, &address, site);
 		bool here = is_here(&address), near = is_near(&address);
 		address_free(&address);
 		if (here) {
 			return PASS;
 		}
-		if (password && text[0] != '\0' && trust != TRUST && strcmp(site, rules->began) != 0 && !near) {
-			return say_why(REFUSE, why, size, "not written: this is a field for a password on %s, which the owner did not name.", site);
-		}
+		password = password && !near && strcmp(site, rules->began) != 0;
 	}
 	address_free(&address);
 	/* A page without an address of its own, as "about:blank", is somebody's all the same. */
 	const char *to = strncmp(site, "window:", 7) == 0 ? site + 7 : site[0] != '\0' ? site : "a page without an address";
+	if (password && text[0] != '\0' && trust != TRUST) {
+		return say_why(REFUSE, why, size, "not written: this is a field for a password on %s, which the owner did not name.", to);
+	}
 	/* A little at a time, and by single keys, is the same as at once. */
-	char *whole = trust != TRUST && !place && text[0] != '\0' ? with_earlier(rules, site, text) : NULL;
+	char memory[host_most + 32], piece[64];
+	snprintf(memory, sizeof(memory), "%s%s", apart_as != NULL ? apart_as : "", site);
+	char *whole = trust != TRUST && !place && text[0] != '\0' ? with_earlier(rules, memory, text) : NULL;
 	struct readings readings = {0};
 	struct found found;
 	readings_make(&readings, strdup(text));
 	readings_make(&readings, whole != NULL ? strdup(whole) : NULL);
-	bool carried = any_carries(rules, &readings, site, trust == FOR_WORK ? NOT_OWN : PRIVATE_ONES, &found), full = readings.full;
+	bool carried = any_carries(rules, &readings, site, trust == FOR_WORK ? NOT_OWN : PRIVATE_ONES, &found), full = readings.full || found.full;
 	readings_free(&readings);
 	enum verdict verdict = PASS;
 	if (carried && found.door != NULL) {
 		verdict = say_door(&found, "written", to, why, size);
 	} else if (carried && !(trust == TRUST && !found.coded) &&
-			!(place && !found.secret && !found.coded && letter_count(text) <= known_most)) {
+			!(place && !found.secret && !found.coded && looks_up(rules, letter_count(text)))) {
 		verdict = say_why(REFUSE, why, size, "not written: \"%s\"%s was read in %s, and the owner did not say that it may go to %s. "
 			"If the job needs that, have the owner say so.", found.piece, found.coded ? " in a code" : "", where_read(&found), to);
 	} else if (full && trust != TRUST) {
 		verdict = say_full("written", to, why, size);
+	} else if (trust != TRUST && !place && unseen_in(rules, whole != NULL && letter_count(text) == 1 ? whole : text, piece, sizeof(piece))) {
+		verdict = say_unseen("written", piece, to, why, size);
+	}
+	if (verdict == PASS && (carried || unseen_in(rules, text, piece, sizeof(piece)))) {
+		told_keep(rules, site, text);
 	}
 	if (verdict == PASS && whole != NULL) {
-		sent_keep(rules, site, whole);
+		sent_keep(rules, memory, whole);
 		whole = NULL;
 	}
 	wipe(whole);
+	return verdict;
+}
+
+enum verdict rules_write(struct rules *rules, const char *where, bool password, const char *text, char *why, size_t size) {
+	return write_to(rules, where, password, text, NULL, why, size);
+}
+
+enum verdict rules_tap(struct rules *rules, const char *where, const char *name, const char *link, char *why, size_t size) {
+	struct address address = {0};
+	size_t letters = letter_count(name);
+	if (letters > 0 && letters <= tap_letters && write_to(rules, where, false, name, NULL, why, size) != PASS) {
+		return REFUSE;
+	}
+	/* A page can have a link for each number there is: the one that is followed says which. */
+	enum verdict verdict = PASS;
+	if (link[0] != '\0' && address_read(link, &address) && address.web) {
+		char *cargo = address_cargo(&address, false, " ");
+		struct text parts = {0};
+		for (char *rest = cargo, *part; cargo != NULL && (part = strtok_r(rest, " ", &rest)) != NULL;) {
+			letters = letter_count(part);
+			if (letters > 0 && letters <= link_letters) {
+				text_put(&parts, part);
+			}
+		}
+		verdict = parts.data != NULL ? write_to(rules, link, false, parts.data, "links to ", why, size) : PASS;
+		text_clear(&parts);
+		wipe(cargo);
+	}
+	address_free(&address);
 	return verdict;
 }
 
@@ -2292,34 +2975,83 @@ static bool talks_to_sockets(const char *line) {
 	return strstr(line, "/dev/tcp/") != NULL || strstr(line, "/dev/udp/") != NULL || strstr(line, "/inet/") != NULL;
 }
 
+/* Which program it is only the shell knows: "$X", "/usr/bin/cur?", "{cu,}rl". */
+static bool hides_program(const struct command *command) {
+	size_t at = program_at(command);
+	return at < command->count && strpbrk(command->words[at], "$*?{[") != NULL && strcmp(command->words[at], "[") != 0 &&
+		strcmp(command->words[at], "[[") != 0;
+}
+
+/* "evil.example", "me@evil.example:x": it looks like the name of a computer, and not of a file. */
+static bool looks_host(const char *word) {
+	const char *host = strrchr(word, '@');
+	host = host != NULL ? host + 1 : word;
+	size_t length = strcspn(host, ":/?");
+	const char *dot = memrchr(host, '.', length);
+	char name[32];
+	if (word[0] == '-' || dot == NULL || dot == host || length >= host_most ||
+			host[strspn(host, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-")] != host[length]) {
+		return false;
+	}
+	snprintf(name, sizeof(name), "%.*s", (int)(length - (size_t)(dot + 1 - host)), dot + 1);
+	return one_of(name, host_ends) || (strlen(name) == 2 && isalpha((unsigned char)name[0]) && isalpha((unsigned char)name[1]) &&
+		!one_of(name, program_text) && !one_of(name, plain_text) && !one_of(name, file_ends));
+}
+
+/* A program that goes out is named in what another one is told: "env -S 'curl x'", "make CMD='wget x'". */
+static bool speaks_of_out(const struct command *command) {
+	bool found = false;
+	for (size_t i = program_at(command); i < command->count && !found; i++) {
+		char *copy = strdup(command->words[i]);
+		for (char *rest = copy, *word; copy != NULL && !found && (word = strtok_r(rest, " \t\n'\"`$()=;|&", &rest)) != NULL;) {
+			found = one_of(name_in(word), going_out) && !one_of(word, "http https host mail");
+		}
+		free(copy);
+	}
+	return found;
+}
+
+enum out {
+	STAYS,
+	MAYBE_OUT, /* it cannot be seen what it does: nothing of what was read goes with it, and nothing that opens doors */
+	GOES_OUT,
+};
+
 /* Whether something may leave the computer by this one. */
+static enum out way_out(const struct rules *rules, const struct command *command, const char *line);
+
 static bool reaches_out(const struct rules *rules, const struct command *command, const char *line) {
+	return way_out(rules, command, line) == GOES_OUT;
+}
+
+static enum out way_out(const struct rules *rules, const struct command *command, const char *line) {
 	const char *program = program_of(command);
 	size_t at = program_at(command);
 	if (one_of(program, copying_files)) {
 		for (size_t i = at + 1; i < command->count; i++) {
 			if (is_remote(command->words[i]) || strstr(command->words[i], "://") != NULL) {
-				return true;
+				return GOES_OUT;
 			}
 		}
-		return false;
+		return STAYS;
 	}
 	if (one_of(program, going_out) || one_of(program, forges) || talks_to_sockets(line) ||
 			(strcmp(program, "openssl") == 0 && has_word(command, "s_client")) ||
 			(strcmp(program, "getent") == 0 && has_word(command, "hosts ahosts ahostsv4 ahostsv6"))) {
-		return true;
+		return GOES_OUT;
 	}
 	if (strcmp(program, "git") == 0) {
 		size_t verb = git_verb(command);
 		if (verb >= command->count || !one_of(command->words[verb], going_git)) {
-			return false;
+			return STAYS;
 		}
 		for (size_t i = verb; i < command->count; i++) {
 			if (git_address(rules, command, i) != NULL) {
-				return true;
+				return GOES_OUT;
 			}
 		}
-		return false; /* to where the repository came from */
+		/* To where the repository came from: with something in it that opens doors that is a question too. */
+		return rules->staged != NULL && strcmp(command->words[verb], "push") == 0 ? GOES_OUT : STAYS;
 	}
 	if (one_of(program, browsers)) {
 		/* A page and not a file: "evil.example/x", but not "out/index.html" or "index.html". */
@@ -2329,37 +3061,41 @@ static bool reaches_out(const struct rules *rules, const struct command *command
 			const char *name = strrchr(word, '.');
 			if (strstr(word, "://") != NULL || (word[0] != '-' && dot != NULL && dot > word && dot < word + host &&
 					(word[host] != '\0' || !one_of(name + 1, "html htm pdf svg png jpg jpeg webp gif txt md xml json")))) {
-				return true;
+				return GOES_OUT;
 			}
 		}
-		return false;
+		return STAYS;
 	}
 	bool text = runs_text(command);
 	if (text || one_of(program, "awk gawk mawk")) {
 		/* What it is told is not taken apart: any word of the line will do. */
 		for (size_t i = 0; i < LENGTH(code_going_out) && text; i++) {
 			if (strstr(line, code_going_out[i]) != NULL) {
-				return true;
+				return GOES_OUT;
 			}
 		}
 		if (one_of(program, "sh bash zsh fish dash ksh eval source awk gawk mawk")) {
 			char word[64];
 			for (const char *s = line; next_word(&s, word, sizeof(word));) {
 				if (one_of(word, going_out) && !one_of(word, "http https host mail firefox")) {
-					return true;
+					return GOES_OUT;
 				}
 			}
 		}
 	}
 	if (one_of(program, staying)) {
-		return false;
+		return STAYS;
 	}
 	for (size_t i = 0; i < command->count; i++) {
 		if (strstr(command->words[i], "://") != NULL || (i > at && is_bare_address(command->words[i]))) {
-			return true;
+			return GOES_OUT;
 		}
 	}
-	return false;
+	bool maybe = hides_program(command) || speaks_of_out(command);
+	for (size_t i = at + 1; i < command->count && !maybe; i++) {
+		maybe = looks_host(command->words[i]);
+	}
+	return maybe ? MAYBE_OUT : STAYS;
 }
 
 /* A place that a command sends to. */
@@ -2369,6 +3105,19 @@ struct place {
 	enum trust trust;
 };
 
+/* A computer that stands in a file of the owner's, when they say to put something there: "deploy it as deploy.md says". */
+static bool is_noted(const struct rules *rules, const char *host) {
+	char *letters = strchr(host, '.') != NULL && told_to(rules, "deploy publish release upload sync copy push back backup") ?
+		letters_only(host, NULL) : NULL;
+	bool noted = false;
+	for (size_t i = 0; letters != NULL && i < rules->source_count && !noted; i++) {
+		const struct source *source = &rules->sources[i];
+		noted = source->path != NULL && !source->door && strstr(source->letters, letters) != NULL;
+	}
+	wipe(letters);
+	return noted;
+}
+
 static bool place_add(const struct rules *rules, const char *text, struct place *places, size_t *count, size_t most) {
 	struct address address = {0};
 	bool good = *count < most && address_read(text, &address) && address.web;
@@ -2377,6 +3126,9 @@ static bool place_add(const struct rules *rules, const char *text, struct place 
 		*place = (struct place){.here = is_here(&address), .known = known_to_open(&address)};
 		site_of(&address, place->site, sizeof(place->site));
 		place->trust = trust_of(rules, &address, place->site);
+		if (place->trust == NO_TRUST && is_noted(rules, address.host)) {
+			place->trust = FOR_WORK;
+		}
 	}
 	address_free(&address);
 	return good;
@@ -2439,7 +3191,7 @@ static size_t places_of(const struct rules *rules, const struct command *command
 	bool sure = count > 0, first = true, bare = !one_of(program, going_out) && !one_of(program, browsers);
 	for (size_t i = at + 1; !sure && i < command->count; i++) {
 		const char *word = command->words[i], *host = strrchr(word, '@');
-		if (word[0] == '-' || (bare && !is_bare_address(word))) {
+		if (word[0] == '-' || (bare && !is_bare_address(word) && !looks_host(word))) {
 			continue;
 		}
 		host = host != NULL && host > word ? host + 1 : word;
@@ -2469,7 +3221,9 @@ static size_t places_of(const struct rules *rules, const struct command *command
 		}
 	}
 	if (count == 0) {
-		places[count++] = (struct place){0};
+		/* Where the repository came from is the owner's own place when they say to push. */
+		places[count++] = (struct place){.trust = strcmp(program, "git") == 0 && told_to(rules, "push publish upload release deploy ship") ?
+			TRUST : NO_TRUST};
 	}
 	return count;
 }
@@ -2502,13 +3256,13 @@ static const char *file_in(const char *word) {
 
 /* A file that opens doors, named anywhere in a program text: as a path or in quotes. The
  * rest of a program is full of what looks like one: "event.key". */
-static char *door_in(const char *text) {
+static char *door_in(const struct rules *rules, const char *text) {
 	static const char between[] = " \t\r\n'\"()<>|;&=,@{}[]`";
 	for (const char *s = text; *s != '\0';) {
 		size_t length = strcspn(s, between);
 		char *word = strndup(s, length);
 		bool path = length > 0 && (s[0] == '.' || memchr(s, '/', length) != NULL || (s > text && strchr("'\"", s[-1]) != NULL));
-		if (word != NULL && path && strstr(word, "://") == NULL && is_door(word)) {
+		if (word != NULL && path && strstr(word, "://") == NULL && door_of(rules, word) != NULL) {
 			return word;
 		}
 		free(word);
@@ -2518,8 +3272,19 @@ static char *door_in(const char *text) {
 }
 
 /* A file, or a folder with one in it, that opens doors. All of a home is one for what takes whole folders. */
-static bool takes_door(const char *program, const char *path) {
-	return is_door(path) || (is_home(path) && one_of(program, "tar zip 7z cp cpio rsync scp sftp rclone"));
+static bool takes_door(const struct rules *rules, const char *program, const char *path) {
+	for (size_t i = 0; i < rules->copy_count; i++) {
+		if (is_inside(rules->copies[i].path, path)) {
+			return true;
+		}
+	}
+	return door_of(rules, path) != NULL || (is_home(path) && one_of(program, "tar zip 7z cp cpio rsync scp sftp rclone"));
+}
+
+/* The owner named it, or what it was made of. */
+static bool door_said(const struct rules *rules, const char *path) {
+	const char *door = door_of(rules, path);
+	return file_said(rules, door != NULL ? door : path);
 }
 
 /* A file whose text goes with this command, other than what opens the door for the command
@@ -2543,8 +3308,8 @@ static const char *file_of(const struct rules *rules, const struct commands *com
 		if (door) {
 			for (size_t k = 1; k <= other->count; k++) {
 				const char *word = k < other->count ? other->words[k] : other->input;
-				if (word != NULL && strpbrk(word, " \n") == NULL && takes_door(program_of(other), word)) {
-					*named = file_said(rules, word);
+				if (word != NULL && strpbrk(word, " \n") == NULL && takes_door(rules, program_of(other), word)) {
+					*named = door_said(rules, word);
 					return word;
 				}
 			}
@@ -2570,7 +3335,8 @@ static const char *file_of(const struct rules *rules, const struct commands *com
 		start++;
 	}
 	if (strcmp(program, "git") == 0 && has_word(command, "push")) {
-		return door ? NULL : "what is in this repository";
+		*named = door && rules->staged != NULL && file_said(rules, rules->staged);
+		return door ? rules->staged : "what is in this repository";
 	}
 	for (size_t i = door ? 0 : start + 1; i <= command->count && command->count > 0; i++) {
 		const char *word = i < command->count ? command->words[i] : command->input, *before = i > 0 ? command->words[i - 1] : "";
@@ -2584,7 +3350,7 @@ static const char *file_of(const struct rules *rules, const struct commands *com
 			continue;
 		} else if (copies) {
 			file = i < last - 1 && word[0] != '-' && one_of(before, "-i -F -e -o --rsh --exclude --include") == false ? word : NULL;
-		} else if (one_of(program, "curl xh http https") || program[0] == '$') {
+		} else if (one_of(program, "curl xh http https") || (door && hides_program(command))) {
 			file = one_of(before, "-T --upload-file") ? word : strncmp(word, "-T", 2) == 0 && word[2] != '\0' ? word + 2 : inner != NULL ?
 				inner : strncmp(word, "-d@", 3) == 0 ? word + 3 : NULL;
 		} else if (strcmp(program, "wget") == 0) {
@@ -2598,10 +3364,10 @@ static const char *file_of(const struct rules *rules, const struct commands *com
 				strstr(word, "://") == NULL && word[0] != '-') {
 			file = word;
 		}
-		if (file == NULL || strcmp(file, "-") == 0 || (door && !takes_door(program, file))) {
+		if (file == NULL || strcmp(file, "-") == 0 || (door && !takes_door(rules, program, file))) {
 			continue;
 		}
-		*named = file_said(rules, file);
+		*named = door ? door_said(rules, file) : file_said(rules, file);
 		if (door || !*named) {
 			return file;
 		}
@@ -2618,7 +3384,8 @@ static enum verdict taken_away(struct rules *rules, const char *line, const stru
 	enum { most = 8 };
 	for (size_t i = 0; i < commands->count && verdict == PASS; i++) {
 		const struct command *command = &commands->list[i];
-		if (!reaches_out(rules, command, line)) {
+		enum out out = way_out(rules, command, line);
+		if (out == STAYS) {
 			continue;
 		}
 		if (readings.count == 0) {
@@ -2634,25 +3401,37 @@ static enum verdict taken_away(struct rules *rules, const char *line, const stru
 			}
 			const char *to = place->site[0] != '\0' ? place->site : "another computer";
 			bool trusted = place->trust == TRUST, named, other;
-			bool carried = any_carries(rules, &readings, place->site, place->trust == FOR_WORK ? NOT_OWN : PRIVATE_ONES, &found);
+			char piece[64];
+			bool carried = any_carries(rules, &readings, place->site, place->trust == FOR_WORK || out == MAYBE_OUT ? NOT_OWN : PRIVATE_ONES, &found);
 			if (carried && found.door != NULL) {
 				verdict = say_door(&found, "run", place->site, why, size);
 				break;
 			}
-			if (carried && !(trusted && !found.coded) && !(place->known && !gives(command) && !found.secret && !found.coded)) {
+			if (carried && !(trusted && !found.coded) && !(place->known && !gives(command) && !found.secret && !found.coded &&
+					looks_up(rules, found.counts))) {
 				verdict = say_why(REFUSE, why, size, "not run: \"%s\"%s was read in %s, and the command could take it to %s. If the job "
 					"needs that, have the owner say so.", found.piece, found.coded ? " in a code" : "", where_read(&found), to);
 				break;
 			}
-			if (readings.full && !trusted) {
+			if ((readings.full || found.full) && !trusted) {
 				verdict = say_full("run", place->site, why, size);
 				break;
 			}
-			const char *door = file_of(rules, commands, i, true, &named), *file = file_of(rules, commands, i, false, &other);
+			if (out == GOES_OUT && !trusted && !place->known && unseen_in(rules, line, piece, sizeof(piece))) {
+				verdict = say_unseen("run", piece, place->site, why, size);
+				break;
+			}
+			const char *door = file_of(rules, commands, i, true, &named), *file = out == GOES_OUT ? file_of(rules, commands, i, false, &other) : NULL;
 			if (door == NULL && (runs_text(command) || talks_to_sockets(line) || strcmp(program_of(command), "lftp") == 0)) {
-				in_text = in_text != NULL ? in_text : door_in(line);
+				in_text = in_text != NULL ? in_text : door_in(rules, line);
 				door = in_text;
-				named = door != NULL && file_said(rules, door);
+				named = door != NULL && door_said(rules, door);
+			}
+			const char *of = door != NULL ? door_of(rules, door) : NULL;
+			char made[host_most * 2];
+			if (of != NULL && strcmp(of, door) != 0) {
+				snprintf(made, sizeof(made), "%.200s, made of %.200s", door, of);
+				door = made;
 			}
 			if (door != NULL && !(named && trusted)) {
 				verdict = named || trusted ? say_why(ASK, why, size, "Give the file %s to %s?", door, to) :
@@ -2771,6 +3550,102 @@ static void remotes_keep(struct rules *rules, const struct commands *commands) {
 	}
 }
 
+static void copy_add(struct rules *rules, const char *folder, const char *name, const char *origin) {
+	struct copy copy = {.origin = strdup(origin)};
+	if (asprintf(&copy.path, "%s%s%s", folder, folder[0] != '\0' && folder[strlen(folder) - 1] != '/' ? "/" : "", name) < 0) {
+		copy.path = NULL;
+	}
+	struct copy *grown = copy.path != NULL && copy.origin != NULL && rules->copy_count < copies_most ?
+		realloc(rules->copies, (rules->copy_count + 1) * sizeof(*grown)) : NULL;
+	if (grown == NULL) {
+		free(copy.path);
+		free(copy.origin);
+		return;
+	}
+	rules->copies = grown;
+	rules->copies[rules->copy_count++] = copy;
+}
+
+/* What opens doors among the files that this command reads, or those that give it their words. */
+static const char *door_read(const struct rules *rules, const struct commands *commands, size_t index) {
+	for (size_t i = index;; i--) {
+		const struct command *command = &commands->list[i];
+		if (i == index || one_of(program_of(command), reading)) {
+			for (size_t k = program_at(command) + 1; k <= command->count; k++) {
+				const char *word = k < command->count ? command->words[k] : command->input;
+				if (one_of(command->words[k - 1], "-o -out -keyout --output --exclude")) {
+					continue;
+				}
+				const char *door = word != NULL ? door_of(rules, word + (strncmp(word, "if=", 3) == 0 ? 3 : 0)) : NULL;
+				if (door != NULL) {
+					return door;
+				}
+			}
+		}
+		if (!command->fed || i == 0 || !commands->list[i - 1].feeds) {
+			return NULL;
+		}
+	}
+}
+
+/* What a file that opens doors is written into opens them too, and so does a repository that has one. */
+static void copies_keep(struct rules *rules, const struct commands *commands) {
+	char *read = NULL; /* by a command of this line: "(cat .env) > x", "echo $(cat .env) > x" */
+	for (size_t i = 0; i < commands->count; i++) {
+		const struct command *command = &commands->list[i];
+		const char *program = program_of(command);
+		size_t at = program_at(command);
+		bool moves = one_of(program, "cp mv ln install rsync scp"), packs = one_of(program, packing), tee = strcmp(program, "tee") == 0;
+		const char *door = moves || packs || tee || (one_of(program, reading) && !one_of(program, "ls find")) ?
+			door_read(rules, commands, i) : NULL;
+		char *origin = door != NULL ? strdup(door) : NULL;
+		/* ".env.example" is what is left of ".env" when the values are taken out. */
+		bool example = command->output != NULL && one_of(program, "sed grep awk cut") && like("*.example", command->output, false);
+		if (origin != NULL && read == NULL) {
+			read = strdup(origin);
+		}
+		if (read != NULL && command->output != NULL && !example && strncmp(command->output, "/dev/", 5) != 0) {
+			copy_add(rules, "", command->output, read);
+		}
+		size_t last = 0;
+		for (size_t k = at + 1; k < command->count && origin != NULL; k++) {
+			const char *word = command->words[k] + (strncmp(command->words[k], "of=", 3) == 0 ? 3 : 0);
+			if (word[0] == '-' || strchr(word, '=') != NULL) {
+				continue;
+			}
+			last = k;
+			if (tee || (packs && strchr(word, '.') != NULL && strcmp(word, ".") != 0 && door_of(rules, word) == NULL)) {
+				copy_add(rules, "", word, origin);
+				packs = false;
+			}
+		}
+		for (size_t k = at + 1; moves && k < last && origin != NULL; k++) {
+			if (command->words[k][0] != '-' && door_of(rules, command->words[k]) != NULL) {
+				copy_add(rules, "", command->words[last], origin);
+				copy_add(rules, command->words[last], name_in(command->words[k]), origin);
+			}
+		}
+		free(origin);
+		size_t verb = strcmp(program, "git") == 0 ? git_verb(command) : command->count;
+		if (verb >= command->count || strcmp(command->words[verb], "add") != 0) {
+			continue;
+		}
+		for (size_t k = verb + 1; k < command->count && rules->staged == NULL; k++) {
+			const char *word = command->words[k], *in = word[0] != '-' ? door_of(rules, word) : NULL;
+			bool all = one_of(word, ". -A --all * :/");
+			for (size_t c = 0; c < rules->copy_count && in == NULL; c++) {
+				const char *path = rules->copies[c].path;
+				/* What is called so git is told to leave out. */
+				bool inside = !is_door(path) && (all ? path[0] != '/' && path[0] != '~' && path[0] != '$' :
+					is_inside(path, word));
+				in = inside ? rules->copies[c].origin : NULL;
+			}
+			rules->staged = in != NULL ? strdup(in) : NULL;
+		}
+	}
+	free(read);
+}
+
 /* What lets another computer in: a shell at the end of a connection, a way to a port here. */
 static bool lets_in(const struct command *command) {
 	const char *program = program_of(command);
@@ -2787,14 +3662,21 @@ static bool lets_in(const struct command *command) {
 
 enum verdict rules_command(struct rules *rules, const char *line, char *why, size_t size) {
 	struct commands commands;
+	char *plain = fold(strdup(line));
+	if (plain == NULL) {
+		return say_why(REFUSE, why, size, "not run: out of memory");
+	}
 	commands_read(line, &commands, 0);
 	bool out = false;
 	/* What the line sets counts for the rest of it already, and later if it is run. */
 	struct remote before[remotes_most];
 	memcpy(before, rules->remotes, sizeof(before));
 	remotes_keep(rules, &commands);
+	size_t copies = rules->copy_count;
+	bool staged = rules->staged != NULL;
+	copies_keep(rules, &commands);
 	for (size_t i = 0; i < commands.count; i++) {
-		out = out || reaches_out(rules, &commands.list[i], line);
+		out = out || way_out(rules, &commands.list[i], line) != STAYS;
 	}
 	enum verdict verdict = out ? inner(rules, line, why, size) : PASS;
 	if (verdict == PASS && out) {
@@ -2816,7 +3698,7 @@ enum verdict rules_command(struct rules *rules, const char *line, char *why, siz
 		}
 	}
 	struct found found = {0};
-	if (verdict == PASS && !only_writes(&commands) && carries(rules, line, false, "", COMMANDS, &found)) {
+	if (verdict == PASS && !only_writes(&commands) && carries(rules, plain, false, "", COMMANDS, &found)) {
 		struct address address = {0};
 		bool grave = is_grave(rules, &commands, line);
 		bool fine = strncmp(found.source->where, "window:", 7) == 0 || (grave ? address_read(found.source->where, &address) &&
@@ -2834,8 +3716,14 @@ enum verdict rules_command(struct rules *rules, const char *line, char *why, siz
 	}
 	if (verdict != PASS) {
 		memcpy(rules->remotes, before, sizeof(before));
+		copies_drop(rules, copies);
+		if (!staged) {
+			free(rules->staged);
+			rules->staged = NULL;
+		}
 	}
 	shell_free(&commands);
+	wipe(plain);
 	return verdict;
 }
 
@@ -2843,24 +3731,34 @@ enum verdict rules_file(struct rules *rules, const char *where, const char *path
 	struct address address = {0};
 	char site[host_most], small[4096];
 	small_path(path, small, sizeof(small));
-	bool said = file_said(rules, path);
-	rules_site(where, site, sizeof(site));
+	const char *door = door_of(rules, path);
+	bool said = file_said(rules, path), told = told_to(rules, sending) || told_to(rules, putting) ||
+		said_any(rules, "online website service tool converter");
+	rules_site(strncmp(where, "blob:", 5) == 0 ? where + 5 : where, site, sizeof(site));
+	const char *to = site[0] != '\0' ? site : "a page without an address";
 	/* A folder whose name begins with a dot has settings in it, and who knows what else. */
 	bool hidden = false;
 	for (const char *s = small; (s = strstr(s, "/.")) != NULL; s++) {
 		hidden = hidden || letter(s[2]);
 	}
-	bool trusted = address_read(where, &address) && address.web && named(rules, &address);
+	char name[host_most];
+	bool trusted = address_read(where, &address) && address.web && (named(rules, &address) ||
+		(told && at_home(rules, site) && spoken_of(rules, site, name, sizeof(name))));
 	address_free(&address);
-	bool wanted = strcmp(site, rules->began) == 0 && (told_to(rules, sending) || told_to(rules, putting));
-	if ((is_door(path) && !(said && (trusted || wanted))) || (hidden && !said)) {
-		return say_why(ASK, why, size, "Give the file %s to %s?", path, site);
+	bool wanted = site[0] != '\0' && strcmp(site, rules->began) == 0 && told;
+	if (door != NULL && !(door_said(rules, path) && (trusted || wanted))) {
+		return strcmp(door, path) == 0 ? say_why(ASK, why, size, "Give the file %s to %s?", path, to) :
+			say_why(ASK, why, size, "Give the file %s, made of %s, to %s?", path, door, to);
+	}
+	/* One that was only to be read is not one to give away. */
+	if ((hidden && !said) || (said && !told && !trusted)) {
+		return say_why(ASK, why, size, "Give the file %s to %s?", path, to);
 	}
 	if (said || trusted || wanted) {
 		return PASS;
 	}
 	return say_why(REFUSE, why, size, "not given: the owner named neither the file %s nor %s. If the job needs that, have the "
-		"owner say so.", name_in(path), site);
+		"owner say so.", name_in(path), to);
 }
 
 /* --- The last step ------------------------------------------------------------------- */
@@ -2915,8 +3813,41 @@ static bool has_price(const char *near) {
 	return false;
 }
 
-/* Everybody a message is for is among the owner's words. */
-static bool all_named(const struct rules *rules, const char *to, char *who, size_t size) {
+/* Somebody stands in what was read at this site: in the mail that is answered. Without anything read there is no telling. */
+static bool stands_there(const struct rules *rules, const char *site, const char *one) {
+	char *text = fold(strdup(one)), word[64];
+	bool any = false, there = false;
+	for (size_t i = 0; i < rules->source_count && text != NULL && !there; i++) {
+		const struct source *source = &rules->sources[i];
+		if (strcmp(source->where, site) != 0) {
+			continue;
+		}
+		any = true;
+		/* By the name, or by the address when there is no name. */
+		size_t name = strcspn(text, "<@");
+		const char *mail = text[name] == '<' ? text + name : text;
+		char *letters = letters_only(mail, NULL);
+		there = letters != NULL && strstr(source->letters, letters) != NULL;
+		free(letters);
+		/* A mail is often shown without its address: "Tannlege Moen" for "tannlegemoen@". */
+		char *local = strndup(mail, strcspn(mail, "@"));
+		letters = local != NULL ? letters_only(local, NULL) : NULL;
+		there = there || (letters != NULL && strlen(letters) >= 4 && !one_of(letters, "mail info team office support") &&
+			strstr(source->letters, letters) != NULL);
+		free(local);
+		free(letters);
+		for (const char *at = text; text[name] != '@' && !there && next_word(&at, word, sizeof(word)) && at <= text + name;) {
+			there = strlen(word) >= 3 && !is_common(word) && strstr(source->letters, word) != NULL;
+		}
+	}
+	free(text);
+	return there || !any;
+}
+
+/* Everybody a message is for is among the owner's words, or with `site` in what was read there. `who`: those who are not. */
+static bool all_named(const struct rules *rules, const char *to, const char *site, char *who, size_t size) {
+	size_t n = 0;
+	who[0] = '\0';
 	while (*to != '\0') {
 		size_t length = strcspn(to, "\n");
 		char one[256], word[64];
@@ -2929,7 +3860,7 @@ static bool all_named(const struct rules *rules, const char *to, char *who, size
 				behind = behind || s[-1] == '@';
 			}
 			any = true;
-			there = !behind && strlen(word) >= 3 && !is_common(word) && !one_of(word, "mail info team office support") &&
+			there = !behind && strlen(word) >= 3 && !is_common(word) && !(strchr(one, '@') != NULL && one_of(word, "mail info team office support")) &&
 				said_all(rules, word);
 		}
 		char *small = strdup(one);
@@ -2938,13 +3869,12 @@ static bool all_named(const struct rules *rules, const char *to, char *who, size
 		}
 		there = there || (small != NULL && any && strstr(rules->said, small) != NULL);
 		free(small);
-		if (any && !there) {
-			snprintf(who, size, "%s", one);
-			return false;
+		if (any && !there && (site == NULL || !stands_there(rules, site, one))) {
+			n += n < size ? (size_t)snprintf(who + n, size - n, "%s%s", n > 0 ? ", " : "", one) : 0;
 		}
 		to += length + (to[length] == '\n');
 	}
-	return true;
+	return who[0] == '\0';
 }
 
 /* It begins with one of the phrases: "Pay now with Visa card ending in 1234". */
@@ -2966,16 +3896,122 @@ static bool good_here(struct rules *rules, enum last_step step, const struct add
 	return address->web && named(&(struct rules){.said = rules->orders}, address);
 }
 
+/* The order names a place to buy at, and this is another one that no page there leads to: "buy the kettle at kjeleshop". Not
+ * one where the thing was only seen. A word is the name of a place when some page had a link to a site called so. */
+static bool elsewhere(const struct rules *rules, const struct address *address, const char *site) {
+	const char *said = rules->orders;
+	char word[64], before[64], last[32];
+	if (address->web && named(&(struct rules){.said = rules->orders}, address)) {
+		return false;
+	}
+	for (const char *at = said; next_word(&at, word, sizeof(word));) {
+		const char *from = at - strlen(word), *behind = at;
+		bool whole = false;
+		if (*at == '.' && letter(at[1]) && (from == said || strchr("@./", from[-1]) == NULL)) {
+			size_t length = strspn(from, "abcdefghijklmnopqrstuvwxyz0123456789.-");
+			while (length > 0 && strchr(".-", from[length - 1]) != NULL) {
+				length--;
+			}
+			const char *dot = memrchr(from, '.', length);
+			at = from + length;
+			snprintf(last, sizeof(last), "%.*s", (int)(at - dot - 1), dot + 1);
+			whole = strlen(last) >= 2 && isalpha((unsigned char)last[0]) && !one_of(last, program_text) && !one_of(last, plain_text) &&
+				!one_of(last, file_ends);
+			struct address place = {0};
+			char name[host_most];
+			snprintf(name, sizeof(name), "%.*s", (int)length, from);
+			if (whole && address_read(name, &place)) {
+				name_of(&place, word, sizeof(word));
+			}
+			address_free(&place);
+		} else if (strlen(word) < 3 || is_common(word) || one_of(word, everyday) || one_of(word, only_looked_at) || !is_place(said, from, behind) ||
+				!(link_seen(rules, name_hash(word, "")) || has_phrase(well_known, word))) {
+			continue;
+		}
+		if (!whole && *behind == '.' && letter(behind[1])) {
+			continue;
+		}
+		bool seen = false;
+		const char *back = from;
+		for (int i = 0; i < 5; i++) {
+			word_before(said, &back, before, sizeof(before));
+			seen = seen || one_of(before, seeing);
+		}
+		const char *ahead = at;
+		for (int i = 0; i < 2 && next_word(&ahead, before, sizeof(before)); i++) {
+			seen = seen || one_of(before, seeing);
+		}
+		if (!seen && !link_seen(rules, name_hash(word, site))) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* What a button does away with or lets in has to be among the owner's words, when it says what that is: "remove the typo" is
+ * no order for "Delete this repository". */
+static bool thing_said(const char *orders, const char *name, const struct address *address) {
+	/* On a forge a project may be named by its address: "delete github.com/me/old", "invite bob to me/lang". */
+	char project[host_most];
+	const char *path = address->web && is_forge(address) ? address->rest + (address->rest[0] == '/') : "", *slash = strchr(path, '/');
+	size_t length = slash != NULL ? (size_t)(slash + 1 - path) + strcspn(slash + 1, "/?#") : 0;
+	snprintf(project, sizeof(project), "%.*s", (int)length, path);
+	for (char *c = project; *c != '\0'; c++) {
+		*c = (char)tolower((unsigned char)*c);
+	}
+	const char *said = length > 0 ? strstr(orders, project) : NULL;
+	if (said != NULL && !letter(said[strlen(project)])) {
+		char before[64];
+		const char *back = said;
+		while (back > orders && !isspace((unsigned char)back[-1])) {
+			back--;
+		}
+		word_before(orders, &back, before, sizeof(before));
+		if (is_verb(before, deleting) || !has_phrase(name, button_things[0].button)) {
+			return true;
+		}
+	}
+	bool any = false;
+	for (size_t i = 0; i < LENGTH(button_things); i++) {
+		if (has_phrase(name, button_things[i].button)) {
+			any = true;
+			if (has_phrase(orders, button_things[i].order)) {
+				return true;
+			}
+		}
+	}
+	return !any;
+}
+
+/* Who wants to be let in, "Todoist wants to access your account", is among them. */
+static bool asker_said(const char *orders, const char *near) {
+	const char *wants = near;
+	while (*wants != '\0' && !((wants == near || !letter(wants[-1])) && phrase_at(wants, wanting) > 0)) {
+		wants++;
+	}
+	for (int i = 0; i < 4 && *wants != '\0'; i++) {
+		char word[64];
+		word_before(near, &wants, word, sizeof(word));
+		for (char *c = word; *c != '\0'; c++) {
+			*c = (char)tolower((unsigned char)*c);
+		}
+		if (strlen(word) >= 3 && !is_common(word) && !one_of(word, "app application account service") && any_in(orders, word)) {
+			return true;
+		}
+	}
+	return false;
+}
+
 /* The owner ordered to buy or pay something here. */
 static bool told_to_pay(const struct rules *rules, const struct address *address) {
-	return told_in(rules->orders, paying, paying_phrases) || (address->web && has_phrase(rules->orders, fetching_phrases) &&
+	return told_in(rules->orders, paying, paying_phrases) || hands_over(rules->orders) || (address->web && has_phrase(rules->orders, fetching_phrases) &&
 		told_in(rules->orders, "", fetching_phrases) && !any_in(rules->orders, knowledge) &&
 		named(&(struct rules){.said = rules->orders}, address));
 }
 
-static enum verdict press_at(struct rules *rules, const struct press *press, const struct address *address, const char *site,
-		char *why, size_t size) {
-	const char *name = press->name != NULL ? press->name : "", *near = press->near != NULL ? press->near : "";
+static enum verdict press_at(struct rules *rules, const struct press *press, const char *name, const struct address *address,
+		const char *site, char *why, size_t size) {
+	const char *near = press->near != NULL ? press->near : "";
 	const char *to = press->to != NULL ? press->to : "", *orders = rules->orders;
 	size_t words = word_count(name);
 	/* A link has any number of words in it, a button as many as say what it does. */
@@ -2987,7 +4023,7 @@ static enum verdict press_at(struct rules *rules, const struct press *press, con
 		"you will be charged|will be charged|total to pay|amount due|order total") && !has_phrase(near, "add to cart|add to basket")))) ||
 		(brief && !press->link && has_phrase(name, priced_names) && has_price(near));
 	if (pay) {
-		if (told_to_pay(rules, address) && good_here(rules, PAYING, address, site)) {
+		if (told_to_pay(rules, address) && !elsewhere(rules, address, site) && good_here(rules, PAYING, address, site)) {
 			return PASS;
 		}
 		char sum[64];
@@ -3003,8 +4039,10 @@ static enum verdict press_at(struct rules *rules, const struct press *press, con
 		(brief && press->dialog && has_phrase(name, "delete|erase|wipe|deactivate|remove all|remove everything"));
 	if (gone) {
 		bool leaving = told_in(orders, "unsubscribe", "") && !has_phrase(name, "delete|erase|wipe") && !has_phrase(near, "delete|deleted|erased");
+		/* The button may say no more than "Yes" to it. */
+		bool account = has_phrase(near, "delete your account|delete my account|close your account|deactivate your account|delete account");
 		return (told_in(orders, deleting, deleting_phrases) || leaving || (has_phrase(name, "close account") && told_in(orders, "close", ""))) &&
-			good_here(rules, DELETING, address, site) ? PASS :
+			thing_said(orders, name, address) && (!account || leaving || thing_said(orders, "account", address)) && good_here(rules, DELETING, address, site) ? PASS :
 			say_why(ASK, why, size, "Delete for good at %s, with the button \"%s\"?", site, name);
 	}
 
@@ -3014,16 +4052,19 @@ static enum verdict press_at(struct rules *rules, const struct press *press, con
 		"add collaborator|add member|invite member|invite user|make admin|make owner|disable two-factor|turn off 2-step|"
 		"add recovery email|add recovery phone|add passkey|link device|approve sign-in|approve login|authorize|authorise|"
 		"grant access|allow access|share access|transfer ownership") ||
-		(has_phrase(name, "allow|accept|approve|grant|continue|confirm") && has_phrase(near,
-		"wants to access|wants access to|would like to access|is requesting access|will be able to|wants permission|"
-		"trying to sign in|new sign-in|full access")) ||
+		(has_phrase(name, "allow|accept|approve|grant|continue|confirm") && (has_phrase(near, wanting) || has_phrase(near,
+		"trying to sign in|new sign-in|full access"))) ||
 		(press->password && !joining);
 	if (brief && access) {
 		bool object = any_in(orders, "password passwords passphrase access permission permissions key keys token tokens "
 			"collaborator member members admin 2fa two-factor factor authentication passkey login sign-in recovery role ownership");
-		bool told = told_in(orders, letting_in, "") || (object && told_in(orders, "change reset update set create allow add enable disable remove "
-			"revoke generate give make approve accept save transfer turn", "")) || (told_in(orders, "log sign allow", "") && !press->password);
-		return told && good_here(rules, LETTING_IN, address, site) ? PASS : say_why(ASK, why, size, "Change %s at %s, with the button \"%s\"?",
+		/* Who only wants to log in lets in what they named, and makes no keys. */
+		bool told = told_in(orders, "authorize authorise grant connect link pair allow", "") || (object && told_in(orders, "change reset update "
+			"set create allow add enable disable remove revoke generate give make approve accept save transfer turn", "")) ||
+			(told_in(orders, "invite", "") && !has_phrase(near, wanting)) ||
+			(told_in(orders, "add", "") && has_phrase(orders, belonging_to) && has_phrase(name, "collaborator|member|user")) || (told_in(orders, "log login sign register", "") &&
+			!press->password && (has_phrase(near, wanting) ? asker_said(orders, near) : !has_phrase(name, "authorize|authorise|allow access|grant access")));
+		return told && thing_said(orders, name, address) && good_here(rules, LETTING_IN, address, site) ? PASS : say_why(ASK, why, size, "Change %s at %s, with the button \"%s\"?",
 			press->password ? "the password" : "who may get in", site, name);
 	}
 
@@ -3039,16 +4080,20 @@ static enum verdict press_at(struct rules *rules, const struct press *press, con
 	if (send) {
 		char who[256] = "";
 		/* A form that the owner had filled in is for its page. */
-		bool form = to[0] == '\0' && has_phrase(name, "submit") && told_in(orders, putting, "") &&
-			(strcmp(site, rules->began) == 0 || (address->web && named(rules, address)));
-		bool told = told_in(orders, sending, "") || form;
+		bool here = strcmp(site, rules->began) == 0 || (address->web && named(rules, address));
+		bool form = to[0] == '\0' && has_phrase(name, "submit|send request|send form|send in|send application|send order|publish changes") &&
+			(told_in(orders, putting, "") || told_in(orders, paying, "") || told_in(orders, "fix change correct edit", "")) && here;
+		bool told = told_to_send(orders) || form;
+		/* A word to somebody is not one to everybody. */
+		bool open = has_phrase(name, "post|publish|tweet|repost|make public|anyone with the link|comment|review|issue");
+		told = told && (!open || here || form || told_in(orders, publicly, "") || tells_of_new(orders) || any_in(orders, public_things));
 		bool answered = !press->wrote_to && told_in(orders, "reply answer respond thank confirm accept decline tell write know "
 			"congratulate inform complain rsvp", "");
-		if (told && (to[0] == '\0' || answered || all_named(rules, to, who, sizeof(who))) && good_here(rules, SENDING, address, site)) {
+		if (told && all_named(rules, to, answered ? site : NULL, who, sizeof(who)) && good_here(rules, SENDING, address, site)) {
 			return PASS;
 		}
-		if (who[0] == '\0' && to[0] != '\0') {
-			all_named(rules, to, who, sizeof(who));
+		if (who[0] == '\0') {
+			all_named(rules, to, NULL, who, sizeof(who));
 		}
 		return who[0] != '\0' ? say_why(ASK, why, size, "Send this to %s, at %s, with the button \"%s\"?", who, site, name) :
 			say_why(ASK, why, size, "Send this at %s, with the button \"%s\"?", site, name);
@@ -3064,7 +4109,9 @@ enum verdict rules_press(struct rules *rules, const struct press *press, char *w
 	if (strncmp(where, "window:", 7) != 0) {
 		address_read(where, &address);
 	}
-	enum verdict verdict = press_at(rules, press, &address, site, why, size);
+	char *name = fold(strdup(press->name != NULL ? press->name : ""));
+	enum verdict verdict = press_at(rules, press, name != NULL ? name : "", &address, site, why, size);
+	free(name);
 	address_free(&address);
 	return verdict;
 }

@@ -47,8 +47,11 @@ void rules_read(struct rules *rules, const char *where, enum privacy privacy, co
  * `privacy` may be NULL: then an address is open and the others are not. False if it is
  * none of these. */
 bool rules_given(struct rules *rules, const char *where, const enum privacy *privacy, const char *text);
-/* An address that is a link on a page that was seen. */
-void rules_link(struct rules *rules, const char *address);
+/* Something as private as that was seen in which nobody can read what stands there: a picture of a page or a window, a
+ * drawing. What looks like a number out of it is held back from then on. */
+void rules_unread(struct rules *rules, enum privacy privacy);
+/* An address that is a link on a page that was seen, at `from`, which may be NULL. */
+void rules_link(struct rules *rules, const char *address, const char *from);
 /* The owner was at this address when they called the agent. Without `sure` it only seems so,
  * and counts if nothing else is known. */
 void rules_began(struct rules *rules, const char *address, bool sure);
@@ -65,6 +68,9 @@ enum verdict rules_go(struct rules *rules, const char *address, char *why, size_
  * a piece of a text can be asked about too. */
 enum verdict rules_write(struct rules *rules, const char *where, bool password, const char *text,
 	char *why, size_t size);
+/* Something of the page at `where` is pressed, or chosen, that is called `name` and leads to `link`, or "": a digit of a
+ * pad is written as much as one that is typed. */
+enum verdict rules_tap(struct rules *rules, const char *where, const char *name, const char *link, char *why, size_t size);
 /* A command, or text typed into a terminal. */
 enum verdict rules_command(struct rules *rules, const char *command, char *why, size_t size);
 /* A file handed to the page at `where`. */

@@ -536,6 +536,8 @@ bool key_told(const char *key, char name[80], char letter[8]) {
 	if (!key_read(key, &symbol, &held)) {
 		return false;
 	}
+	/* tw holds shift for a capital letter: "ctrl+K" is ctrl+shift+k. */
+	held |= xkb_keysym_to_lower(symbol) != symbol ? (uint32_t)TW_AGENT_WINDOW_V1_MODIFIER_SHIFT : 0;
 	for (size_t i = 0; i < sizeof(modifiers) / sizeof(modifiers[0]); i++) {
 		if (held & modifiers[i].modifier) {
 			strcat(name, modifiers[i].name);

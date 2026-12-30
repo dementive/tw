@@ -51,13 +51,18 @@ function letRest() {
 
 /* --- What goes on in a tab ------------------------------------------------------------ */
 
-const stateOf = tab => { if (!tabs.has(tab)) tabs.set(tab, {loading: false, moved: 0, asked: new Set(), had: 0, watching: false}); return tabs.get(tab); };
+const stateOf = tab => { if (!tabs.has(tab)) tabs.set(tab, {loading: false, moved: 0, asked: new Set(), had: 0, watching: false, went: []}); return tabs.get(tab); };
 const slow = ["main_frame", "sub_frame", "xmlhttprequest", "script", "stylesheet"];
+const originOf = address => { try { return new URL(address).origin; } catch { return "null"; } };
 
 const on = {
 	before: d => { if (d.frameId === 0) { const t = stateOf(d.tabId); t.loading = true; t.moved++; t.asked.clear(); } },
 	ready: d => { if (d.frameId === 0) stateOf(d.tabId).loading = false; },
-	request: d => { const t = tabs.get(d.tabId); if (t?.watching) { t.asked.add(d.requestId); t.had++; } },
+	request: d => {
+		const t = tabs.get(d.tabId);
+		if (t && !/^(xml|script|style)/.test(d.type)) t.went = [...t.went.slice(-20), d.url];
+		if (t?.watching && d.type !== "other") { t.asked.add(d.requestId); t.had++; }
+	},
 	answer: d => tabs.get(d.tabId)?.asked.delete(d.requestId),
 	/* What a page opened. The owner opens tabs too, also beside the agent's: those are nobody's business. */
 	target: d => { if (mine.has(d.sourceTabId)) mine.add(d.tabId); if (mine.has(d.sourceTabId) || lately(d.sourceTabId)) came(d.tabId); },
@@ -65,13 +70,21 @@ const on = {
 	updated: (id, what) => { if (what.status === "complete" && tabs.has(id)) stateOf(id).loading = false; },
 	removed: id => { mine.delete(id); tabs.delete(id); asked.delete(id); opened = opened.filter(t => t !== id); },
 	window: id => { if (id === home) home = null; },
-	download: d => { if (performance.now() - acted < 30000) downloads.push(d.id); },
+	/* Firefox does not say which tab a download is of: one that the agent has just worked in asked for that address, or it
+	 * comes from the page there. */
+	download: async d => {
+		const from = originOf(d.referrer || d.url.replace(/^blob:/, ""));
+		for (const [id, t] of tabs) if (performance.now() - (t.acted ?? -Infinity) < 30000) {
+			const page = await browser.tabs.get(id).catch(() => null);
+			if (t.went.includes(d.url) || (from !== "null" && page && originOf(page.url) === from)) return void downloads.push(d.id);
+		}
+	},
 };
 const lately = tab => performance.now() - (tabs.get(tab)?.acted ?? -Infinity) < 10000;
 const came = id => { if (!opened.includes(id)) opened.push(id); };
 
 function listen(how) {
-	const {webNavigation: nav, webRequest: web} = browser, filter = {urls: ["<all_urls>"], types: slow};
+	const {webNavigation: nav, webRequest: web} = browser, filter = {urls: ["<all_urls>"], types: [...slow, "other"]};
 	const adding = how === "addListener";
 	nav.onBeforeNavigate[how](on.before);
 	nav.onDOMContentLoaded[how](on.ready);
@@ -143,7 +156,7 @@ async function frames(m, out, frame, sources, depth) {
 			if (!more.lines.length) return [];
 			const host = new URL(inner.address, "http://x").host;
 			links.push(...more.links);
-			sources.push({address: await addressOf(m.tab, line.frame, inner.address), text: more.lines.join("\n"), account: inner.account, stranger: inner.stranger});
+			sources.push({address: await addressOf(m.tab, line.frame, inner.address), text: more.lines.join("\n"), account: inner.account, stranger: inner.stranger, drawn: inner.drawn});
 			return [`frame "${line.title || ""}"${host && host !== m.host ? " of " + host : ""}:`, ...more.lines];
 		} catch { return []; /* an advertisement that is still loading, or is gone */ }
 	}));
@@ -157,7 +170,7 @@ async function frames(m, out, frame, sources, depth) {
 async function cookies(address) {
 	try {
 		const all = await browser.cookies.getAll({url: address, firstPartyDomain: null, partitionKey: {}});
-		return all.some(c => c.httpOnly && !/^(__cf|cf_|_cfuvid|AWSALB|ak_|bm_|incap_|visid_|nlbi_|datadome|JSESSIONID$|PHPSESSID$|csrf)/i.test(c.name) && c.value.length >= 16);
+		return all.some(c => c.httpOnly && !/^(__cf|cf_|_cfuvid|AWSALB|ak_|bm_|incap_|visid_|nlbi_|datadome|csrf)/i.test(c.name) && c.value.length >= 16);
 	} catch { return false; }
 }
 
@@ -224,7 +237,7 @@ let file = [];
 const jobs = {
 	tabs: async () => ({tabs: await Promise.all((await browser.tabs.query({})).map(t => about(t.id))), home}),
 	name: m => browser.windows.update(m.window, {titlePreface: m.title}).then(() => ({})),
-	about: m => about(m.tab),
+	about: async m => { const a = await about(m.tab); return m.cookies ? {...a, cookies: await cookies(a.address)} : a; },
 
 	/* The agent's tabs live in a window of its own, made when it is first needed. */
 	open: async m => {
@@ -266,9 +279,13 @@ const jobs = {
 	look: async m => {
 		const top = await ask(m.tab, 0, m), sources = [];
 		const {lines, links} = m.show !== "list" ? {lines: [], links: []} : await frames({...m, host: new URL(top.address, "http://x").host}, top, 0, sources, 0);
-		if (m.show !== "list" && top.text !== undefined && top.text.length < 3000) {
-			for (const f of await browser.webNavigation.getAllFrames({tabId: m.tab})) if (f.frameId && f.parentFrameId === 0) {
-				try { const inner = await ask(m.tab, f.frameId, {do: "look", show: "text", find: m.find}, 1500); if (inner.text.trim().length > 40) { top.text += `\n[frame of ${new URL(inner.address, "http://x").host}]\n${inner.text}`; sources.push({address: await addressOf(m.tab, f.frameId, inner.address), text: inner.text, account: inner.account, stranger: inner.stranger}); } } catch { /* gone */ }
+		if (m.show !== "list" && top.text !== undefined) {
+			/* A short page may be all frames: theirs is told too. What a picture shows of any of them has to be known at least. */
+			const inside = (await browser.webNavigation.getAllFrames({tabId: m.tab})).filter(f => f.frameId).slice(0, 40), short = top.text.length < 3000;
+			const texts = await Promise.all(inside.map(f => ask(m.tab, f.frameId, {do: "look", show: "text", find: m.find}, short && !f.parentFrameId ? 1500 : 500).catch(() => null)));
+			for (const [i, inner] of texts.entries()) if (inner && (inner.drawn || inner.text.trim())) {
+				if (short && !inside[i].parentFrameId && inner.text.trim().length > 40) top.text += `\n[frame of ${new URL(inner.address, "http://x").host}]\n${inner.text}`;
+				sources.push({address: await addressOf(m.tab, inside[i].frameId, inner.address), text: inner.text, account: inner.account, stranger: inner.stranger, drawn: inner.drawn});
 			}
 		}
 		if (m.find && !lines.length && !top.text?.trim()) {
@@ -324,12 +341,14 @@ const jobs = {
 		const frame = await focusedFrame(m.tab), press = await ask(m.tab, frame, m);
 		return {press: press && {...press, address: await addressOf(m.tab, frame, press.address)}};
 	},
-	/* Of a page that lets no add-on in there is only the address. */
+	/* Of a page that lets no add-on in there is only the address. `inside`: the cursor is in Firefox itself, or in such a page, or
+	 * the tools for developers are open and it may be there. A window without the keyboard does not say. */
 	focus: async m => {
+		const t = await browser.tabs.get(m.tab);
 		try {
-			const frame = await focusedFrame(m.tab), at = await ask(m.tab, frame, m);
-			return {...at, address: await addressOf(m.tab, frame, at.address)};
-		} catch (error) { if (error.message !== closed) throw error; return {address: (await browser.tabs.get(m.tab)).url, page: false}; }
+			const frame = await focusedFrame(m.tab), at = await ask(m.tab, frame, m), top = frame ? await ask(m.tab, 0, m) : at;
+			return {...at, page: at.page || top.page, inside: !at.page && !top.page && (top.tools || (await browser.windows.get(t.windowId)).focused), address: await addressOf(m.tab, frame, at.address)};
+		} catch (error) { if (error.message !== closed) throw error; return {address: t.url, page: false, inside: true}; }
 	},
 	begin: async m => { await begin(m.tab, m.frame); return {}; },
 	rest,
@@ -344,7 +363,7 @@ const jobs = {
 			return {...top, changes: t.moved * 1e6 + top.changes, busy: t.asked.size > 0, has: top.has || inner.some(i => i?.has)};
 		} catch (error) { if (/gone|went away/.test(error.message)) return busy; throw error; }
 	},
-	link: async m => { for (const t of await browser.tabs.query({})) if (tabs.has(t.id)) try { if (await ask(t.id, 0, m, 1000)) return {link: true}; } catch { /* not that one */ } return {link: false}; },
+	link: async m => { for (const t of await browser.tabs.query({})) if (tabs.has(t.id)) try { if (await ask(t.id, 0, m, 1000)) return {link: true, from: t.url.slice(0, addressMost)}; } catch { /* not that one */ } return {link: false}; },
 	selected: async m => ({selected: await ask(m.tab, m.frame ?? await focusedFrame(m.tab), m)}),
 	number: async m => ({line: await ask(m.tab, 0, m)}),
 

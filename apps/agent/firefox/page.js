@@ -668,8 +668,12 @@ function enter({modified, access}) {
 	if (button) return pressOf(button, "button");
 	const near = formOf(e);
 	const send = near && [...near.querySelectorAll("button,[role=button],input[type=submit]")].find(b => /^(send|post|comment|reply|publish|submit|pay|share|tweet)\b/i.test(nameOf(b, "button")));
-	if (send && (modified || !many || /^(message|write a message|reply|chat)\b/i.test(nameOf(e, "editor")) || !tidy(attribute(e, "aria-multiline")))) return pressOf(send, "button");
-	if (many && !modified && /^(message|write a message|send a message|chat)\b/i.test(nameOf(e, "editor"))) return {...pressOf(e, "editor"), name: "Send", text: true};
+	const name = nameOf(e, "editor");
+	/* A field for a message with others beside it is a form's, where Return begins a line. */
+	const chat = /^(message|write a message|send a message|chat)\b/i.test(name) || (/^(type|write|enter|send|say) (a |an |your |some)?(message|reply|chat|thing)|^type here\b/i.test(name) &&
+		!(near && [...near.querySelectorAll("input:not([type=hidden]),textarea,select")].some(f => f !== e && f.checkVisibility() && !/^(submit|button|image|file|checkbox|search)$/.test(f.type))));
+	if (send && (modified || !many || chat || /^reply\b/i.test(name) || !tidy(attribute(e, "aria-multiline")))) return pressOf(send, "button");
+	if (many && !modified && chat) return {...pressOf(e, "editor"), name: "Send", text: true};
 	return null;
 }
 
@@ -939,6 +943,7 @@ const jobs = {
 		const out = {address: location.href, title: document.title, scroll: [scrollX, scrollY], width: innerWidth, height: innerHeight, ...who()};
 		const corner = inWindow(0, 0);
 		Object.assign(out, {left: corner.x, top: corner.y, outerWidth: corner.outerWidth, outerHeight: corner.outerHeight, ratio: devicePixelRatio});
+		out.drawn = [...document.querySelectorAll("canvas,embed,object")].some(e => { const box = cross(e.getBoundingClientRect(), view()); return box.right - box.left > 100 && box.bottom - box.top > 60; });
 		if (m.show === "list") Object.assign(out, await list(m));
 		if (m.show === "text") Object.assign(out, text(m));
 		if (m.fresh) out.fresh = fresh(); else touched = new Set();
@@ -947,7 +952,7 @@ const jobs = {
 	},
 	where, set, dial, seek, choose, options, tick, scroll, file: giveFile, selected,
 	enter, sleep,
-	what: ({n}) => { const e = find(n); return {address: location.href, password: e.type === "password"}; },
+	what: ({n}) => { const e = find(n); return {address: location.href, password: e.type === "password", name: nameOf(e, kindOf(e))}; },
 	/* Is the frame this is about what lies there, and not something over it? */
 	over: ({frame, screenX, screenY}) => { const e = elementAt(screenX - mozInnerScreenX, screenY - mozInnerScreenY); return !e ? "" : (e.localName === "iframe" || e.localName === "frame") && browser.runtime.getFrameId(e) === frame ? true : describeShort(e); },
 	begin: () => { run++; changes = 0; lastChange = performance.now(); return true; },
@@ -959,8 +964,10 @@ const jobs = {
 	has: ({text}) => ({has: !!placeWith(text), changes: everChanged, below: below() || grows()}),
 	link: ({address}) => [...document.links].some(a => a.href === address),
 	focus: () => {
-		const e = deepActive();
-		return {page: document.hasFocus(), address: location.href, password: e?.type === "password", frame: e && (e.localName === "iframe" || e.localName === "frame") ? browser.runtime.getFrameId(e) : undefined};
+		const e = deepActive(), corner = inWindow(0, 0);
+		/* What lies below the page or to the right of it, but for the shadow of the window, is the tools for developers. */
+		const below = corner.outerHeight / devicePixelRatio - corner.y / devicePixelRatio - innerHeight, right = corner.outerWidth / devicePixelRatio - corner.x / devicePixelRatio - innerWidth;
+		return {page: document.hasFocus(), tools: below > 120 || right > 200, address: location.href, password: e?.type === "password", frame: e && (e.localName === "iframe" || e.localName === "frame") ? browser.runtime.getFrameId(e) : undefined};
 	},
 	number: async ({x, y}) => { let e = elementAt(x - mozInnerScreenX, y - mozInnerScreenY); for (let at = e; at; at = parentOf(at)) if (kindOf(at)) { e = at; break; } if (!e) return null; await number([e]); const kind = kindOf(e) || "text"; return `${numbers.get(e)} ${kind} ${quote(nameOf(e, kind), nameMost)}`; },
 };

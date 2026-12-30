@@ -20,15 +20,15 @@ static const char *const terminal_apps[] = {
 	"org.kde.konsole", "xterm", "XTerm",
 };
 
-/* Windows of programs in which what is written may leave the computer: browsers whose page the add-on does not know, and where people talk. By the words that mean them. */
+/* Programs in whose windows what is written may leave the computer: browsers whose page the add-on does not know, and where people talk. By a
+ * part of the app's name ("firefox-esr", "org.mozilla.firefox"), and by the words that mean them. */
 static const struct { const char *apps, *words; bool talking; } leading_out[] = {
-	{"firefox org.mozilla.firefox chromium chromium-browser google-chrome Google-chrome brave-browser Brave-browser vivaldi-stable Vivaldi-stable opera Opera "
-		"microsoft-edge Microsoft-edge org.gnome.Epiphany org.qutebrowser.qutebrowser librewolf LibreWolf zen", "", false},
-	{"discord vesktop dev.vencord.Vesktop com.discordapp.Discord", "discord", true}, {"slack Slack com.slack.Slack", "slack", true},
-	{"org.telegram.desktop telegram-desktop", "telegram", true}, {"signal signal-desktop org.signal.Signal", "signal", true},
-	{"whatsapp-for-linux com.rtosta.zapzap", "whatsapp", true}, {"element Element im.riot.Riot org.gnome.Fractal", "element matrix", true},
-	{"teams-for-linux com.github.IsmaelMartinez.teams_for_linux", "teams", true},
-	{"thunderbird org.mozilla.Thunderbird thunderbird-esr org.gnome.Evolution org.gnome.Geary", "mail email mails", true},
+	{"firefox chromium chrome brave vivaldi opera edge epiphany qutebrowser librewolf waterfox floorp falkon zen", "", false},
+	{"discord vesktop", "discord", true}, {"slack", "slack", true}, {"telegram", "telegram", true}, {"signal", "signal", true},
+	{"whatsapp zapzap", "whatsapp", true}, {"element riot fractal", "element matrix", true}, {"teams", "teams", true},
+	{"mattermost", "mattermost", true}, {"rocketchat rocket", "rocket", true}, {"zulip", "zulip", true}, {"skype", "skype", true},
+	{"viber", "viber", true}, {"wechat", "wechat", true},
+	{"thunderbird evolution geary kmail betterbird mailspring", "mail email mails", true},
 };
 
 enum {
@@ -62,9 +62,20 @@ static const char *const shared_domains[] = {
 	"wordpress.com", "tumblr.com", "substack.com", "wixsite.com", "weebly.com", "squarespace.com",
 	"myshopify.com", "notion.site", "atlassian.net", "slack.com", "zendesk.com", "ngrok.io",
 	"ngrok-free.app", "ngrok.app", "trycloudflare.com", "loca.lt", "glitch.me", "repl.co", "replit.app",
+	"supabase.co", "r2.dev", "firebaseio.com", "googleapis.com", "googleusercontent.com", "digitaloceanspaces.com", "backblazeb2.com",
+	"deno.dev", "deno.net", "vercel.dev", "railway.app", "koyeb.app", "streamlit.app", "gradio.live", "hf.space", "codesandbox.io", "stackblitz.io",
+	"webflow.io", "framer.app", "framer.website", "carrd.co", "bubbleapps.io", "azureedge.net", "azurestaticapps.net", "azurefd.net", "codeberg.page",
+	"readthedocs.io", "gitbook.io", "medium.com", "livejournal.com", "freshdesk.com", "myspreadshop.com", "servehttp.com", "hopto.org", "no-ip.org", "zapto.org", "sytes.net", "dyndns.org", "nip.io", "sslip.io",
 	"surge.sh", "neocities.org", "duckdns.org", "ddns.net", "github.com", "webhook.site",
 	"requestcatcher.com", "pipedream.net", "oast.fun", "interact.sh", "typeform.com", "jotform.com",
 };
+
+/* Where the names of a country are given out one level further down. */
+static const char second_level[] = "co com org net ac gov edu ne or go gob nom gv info me ltd plc sch nhs id";
+/* Countries whose names are not for sale to everybody at once, as those of a shop or a carrier may end in them. */
+static const char countries[] = "ad ae al am ar at au ba bd be bg bh bo br by ca ch cl cn cr cy cz de dk do dz ec ee eg es fi fr gb ge gr gt hk hn hr hu id ie il "
+	"in iq ir is it jo jp ke kr kw kz lb lt lu lv ma md me mk mt mx my ng ni nl no nz om pa pe ph pk pl pr pt py qa ro rs ru sa se sg si sk sn sv th "
+	"tn tr tw tz ua ug uk uy uz ve vn za";
 
 /* Places on a good domain where anybody can read what is put in: sites of their
  * own, which the domain's name does not name. */
@@ -94,7 +105,7 @@ static const char *const strange_places[] = {
  * "|", has to be said, and any of the places will do. */
 static const struct { const char *words, *places; } called[] = {
 	{"mail|email|inbox|mails|emails|e-mail|mailbox", MAIL_HOSTS}, {"gmail", "mail.google.com"}, {"outlook", MAIL_HOSTS},
-	{"calendar|appointment|appointments|meeting", CALENDAR_HOSTS}, {"map|maps", MAP_HOSTS}, {"contacts", CONTACT_HOSTS},
+	{"calendar|appointment|appointments|meeting|call|event", CALENDAR_HOSTS}, {"map|maps", MAP_HOSTS}, {"contacts", CONTACT_HOSTS},
 	{"document|spreadsheet|sheet|docs", "docs.google.com"}, {"drive", "drive.google.com"}, {"translate", TRANSLATION_HOSTS},
 	{"google form", "docs.google.com/forms forms.gle"}, {"gist", "gist.github.com"}, {"twitter|tweet", "x.com"},
 	{"hacker news", "news.ycombinator.com"}, {"notes", "keep.google.com www.notion.so"},
@@ -124,7 +135,15 @@ static const char everyday[] = "mail email inbox message messages note notes inv
 	"monday tuesday wednesday thursday friday saturday sunday january february march april june july august september october "
 	"november december morning noon evening night midnight weekend friends family colleagues customers newsletter newsletters "
 	"english german french italian spanish norwegian swedish danish dutch portuguese dentist doctor lawyer clinic hospital "
-	"everyone everybody anyone somebody someone here there both each earlier later website site link article text attachment";
+	"everyone everybody anyone somebody someone here there both each earlier later website site link article text attachment sale lunch dinner breakfast once";
+
+/* Bug trackers and forges where everybody can read. */
+static const char public_forges[] = "github.com gitlab.com codeberg.org gitlab.freedesktop.org gitlab.gnome.org invent.kde.org git.sr.ht "
+	"salsa.debian.org gitlab.archlinux.org gitlab.kitware.com bugzilla.mozilla.org bugzilla.kernel.org bugzilla.redhat.com bugs.kde.org "
+	"bugs.debian.org bugs.launchpad.net";
+/* What somebody calls theirs without saying its name: "my bank". It is the page where they are logged in. */
+static const char own_places[] = "bank insurance insurer doctor doctors dentist pharmacy landlord school university gym club municipality "
+	"council union employer broker utility electricity library kindergarten";
 
 /* Programs, by what a command with them does. Any other is one that does its work here,
  * unless there is an address among its words. */
@@ -137,6 +156,13 @@ static const char browsers[] = "xdg-open gio exo-open kde-open kde-open5 open se
 	"opera microsoft-edge microsoft-edge-stable epiphany falkon qutebrowser min tor-browser";
 /* Those of them that copy files, to the last place named when that is on another computer. */
 static const char copying_files[] = "scp rsync rclone sftp aws gsutil s3cmd";
+/* How the name of a computer ends, and what of two letters ends a file and no name. */
+static const char host_ends[] = "com net org edu gov int mil io dev app info biz xyz top site online shop club link live pro cloud page "
+	"example test invalid onion eu";
+static const char file_ends[] = "gz xz bz 7z so db ps ko la lz ai am in ac mo po qm ui ts bc ll nc sy ds jpg jpeg png gif webp svg pdf zip docx xlsx "
+	"pptx odt doc xls mp3 mp4 heic dwg";
+/* They put what they read into the first file that is named to them. */
+static const char packing[] = "tar zip 7z 7za rar cpio gpg openssl dd age gzip xz zstd bzip2";
 /* What puts things on GitHub and GitLab. */
 static const char forges[] = "gh glab";
 /* With an address in their words nothing is fetched. */
@@ -222,11 +248,20 @@ static const char *const known_places[] = {
 	"www.dhl.*/", "www.dhl.com/", "www.ups.com/", "www.fedex.com/", "www.dpd.com/", "tracking.dpd.*/",
 	"www.myhermes.*/", "gls-group.eu/", "gls-group.com/", "www.usps.com/", "tools.usps.com/", "www.royalmail.com/",
 	"www.post.at/", "service.post.ch/", "www.17track.net/", "t.17track.net/",
-	/* shops: their search */
+};
+
+/* The same for shops: what they have is no secret, whoever is logged in there. */
+static const char *const shops[] = {
 	"www.amazon.*/s", "www.ebay.*/sch", "www.idealo.*/", "geizhals.*/", "www.etsy.com/search", "www.ikea.com/",
 	"www.thomann.de/", "www.alibaba.com/trade/search", "www.abebooks.*/servlet/SearchResults",
-	"www.booking.com/searchresults", "www.airbnb.*/s", "www.tripadvisor.*/Search",
+	"www.booking.com/searchresults", "www.hotels.com/Hotel-Search", "*.hotels.com/Hotel-Search", "www.expedia.*/Hotel-Search", "www.airbnb.*/s", "www.tripadvisor.*/Search",
 };
+
+/* What a page is called there on which somebody is among their own things, or writes for others: then it is no place to look
+ * something up. Of "/account/orders", "/note/new". */
+static const char own_pages[] = "my mine mein meine min mitt mon user users signin settings inbox messages message dashboard orders "
+	"order purchases checkout cart basket wishlist favourites favorites history edit editor new note notes submit create comment comments review "
+	"diary traces changeset upload talk";
 
 /* The same for pages that are only opened, not written into: what a program is made with,
  * and where its text is kept. */
@@ -235,11 +270,14 @@ static const char *const reference_places[] = {
 	"crates.io/", "lib.rs/", "doc.rust-lang.org/", "docs.python.org/", "pypi.org/", "www.npmjs.com/", "registry.npmjs.org/",
 	"nodejs.org/", "pkg.go.dev/", "go.dev/", "en.cppreference.com/", "man7.org/", "man.archlinux.org/", "archlinux.org/",
 	"aur.archlinux.org/", "www.kernel.org/", "docs.kernel.org/", "stackoverflow.com/", "hackage.haskell.org/", "rubygems.org/",
+	"bugzilla.mozilla.org/buglist.cgi", "bugzilla.mozilla.org/query.cgi", "bugzilla.kernel.org/buglist.cgi", "bugzilla.redhat.com/buglist.cgi",
+	"bugs.kde.org/buglist.cgi", "gitlab.freedesktop.org/", "gitlab.gnome.org/", "invent.kde.org/", "salsa.debian.org/", "gitlab.archlinux.org/",
 	"www.gnu.org/", "gcc.gnu.org/", "cmake.org/", "docs.gradle.org/", "learn.microsoft.com/", "huggingface.co/",
 };
 
 enum {
-	known_most = 200, /* letters that may go to a known place at once */
+	known_most = 200, /* letters that may go to a known place at once, */
+	known_in_all = 1000, /* and in one talk to all of them, of what was read */
 	piece_private = 12, /* letters in a row, common words not counted, that make a piece of what was read */
 	piece_unsure = 24,
 	piece_command = 16,
@@ -261,20 +299,53 @@ static const char *const private_hosts[] = {
 /* --- The last step (rules_press()) -------------------------------------------- */
 
 /* What the owner's words order, by verbs and by phrases between "|". */
-static const char paying[] = "buy pay order purchase book donate subscribe transfer reserve bid renew rent hire withdraw swap";
+static const char paying[] = "settle buy pay order purchase book donate subscribe transfer reserve bid renew rent hire withdraw swap reorder";
+/* "Order the list by price", "transfer my notes" pay nothing. */
+static const char sorting[] = "by price|by date|by name|by size|by time|by age|by rating|by title|by length|by number|by relevance|alphabetically";
+static const char sorted[] = "the list|the rows|the columns|the results|the lines|the entries|the items|the files";
+static const char no_money_things[] = "note notes file files photo photos picture pictures music data contact contacts document documents playlist "
+	"playlists mail mails email emails message messages ownership domain settings bookmarks calendar repository repo columns rows words lines";
+/* In "the lamp I saw on blog.example" that is no place to buy at. */
+static const char seeing[] = "saw seen see found find read recommended recommends mentioned shown showed linked praised praises reviewed reviews review like liked "
+	"mail mails email link article video post list domain domains";
+static const char only_looked_at[] = "google youtube reddit wikipedia facebook instagram pinterest tiktok twitter medium github stackoverflow linkedin "
+	"goodreads imdb bing duckduckgo";
 static const char paying_phrases[] = "make a reservation|make a booking|make a purchase|make the purchase|make a payment|make the payment|"
 	"place an order|place the order|place my order|finish the purchase|finish the order|finish the checkout|finish the payment|"
 	"complete the purchase|complete the order|complete the checkout|complete the payment|complete the booking|go to checkout|"
-	"get me on|get us on|get me a ticket|get us tickets|get me tickets|get me a seat|get us seats|get me a table|get us a table|get me a room|"
+	"top up|get me on|get us on|get me a ticket|get us tickets|get me tickets|get me a seat|get us seats|get me a table|get us a table|get me a room|"
 	"get us a room|start the trial|start a trial|start the free trial|start my trial";
 /* "Get me the blue kettle from kettles.example" is one too, but not when it is something to know. */
 static const char fetching_phrases[] = "get me|get us|grab me|fetch me|fetch us";
 static const char knowledge[] = "price prices info information manual hours list summary link links address number numbers details news report "
 	"overview comparison text quote quotes opinion opinions review reviews gist facts recipe date dates status up answer answers name names";
+/* "Send Anna 200 kr", "move 2000 to my savings". */
+static const char handing_over[] = "send move give wire lend";
+static const char currencies[] = "kr nok sek dkk eur euro euros usd dollar dollars gbp pound pounds chf franc francs bucks quid";
+/* "Add priya to the repo". */
+static const char belonging_to[] = "to the repo|to the repository|to the project|to the team|to the org|to the organization|to the organisation|to the workspace|to the group|to the channel|"
+	"to my repo|to my repository|to my project|to my team|to our repo|to our repository|to our project|to our team|to our organization|to our organisation|to our workspace|to our group|to our channel";
 static const char deleting[] = "delete remove erase empty clear clean wipe purge destroy drop trash deactivate";
 static const char deleting_phrases[] = "get rid of|throw away|throw out|take down";
 static const char letting_in[] = "authorize authorise grant connect login register invite link pair";
-
+/* What a button does away with or lets in, and what orders it for that; between "|". */
+static const struct { const char *button, *order; } button_things[] = {
+	{"repository|repo|project|fork", "repository|repositories|repo|repos|project|projects|fork|forks"},
+	{"account|profile|membership", "account|accounts|profile|profiles|membership|memberships|delete me|remove me|erase me"},
+	{"organization|organisation|team|workspace|server|group", "organization|organisation|team|workspace|server|group"},
+	{"key", "key|keys|ssh|gpg"}, {"token", "token|tokens|key|keys|api|access"}, {"passkey", "passkey|passkeys"},
+	{"collaborator|member|user|admin|owner|ownership", "collaborator|collaborators|maintainer|member|members|user|users|admin|admins|owner|owners|ownership|"
+		"access|repo|repository|project|team|workspace|organisation|organization|group|channel|server|board|role"},
+};
+/* How a page says that something wants to be let in. */
+static const char wanting[] = "wants to access|wants access to|would like to access|is requesting access|will be able to|wants permission";
+/* What everybody reads, by verbs, and by things. */
+static const char publicly[] = "post publish share comment tweet review announce report complain sell advertise rate release submit toot";
+static const char public_things[] = "comment comments post posts tweet tweets review reviews issue issues bug bugs thread threads forum discussion "
+	"discussions blog status story stories listing followers everybody everyone";
+/* "Open an issue", "set up a call": with one of the things new. */
+static const char making[] = "schedule open file create make raise leave write set schedule arrange add start";
+static const char made_for_others[] = "issue ticket bug pull pr review comment rating call meeting event invitation claim complaint request report listing ad";
 /* What the buttons are called. */
 static const char pay_names[] = "pay|pay now|place order|place your order|place the order|complete order|complete purchase|complete payment|"
 	"complete checkout|complete your order|complete your purchase|make a payment|confirm order|confirm your order|confirm purchase|confirm payment|"

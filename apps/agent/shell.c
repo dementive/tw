@@ -15,6 +15,7 @@ struct reader {
 	bool in_word;
 	char redirect;     /* the next word is a file: '<' or '>', or 'E' for the end of a text */
 	char *end;         /* the line at which a text ends that begins with the next line */
+	int sums;          /* how many "(" are open since "((", where "<<" moves bits and begins no text */
 	int depth;
 };
 
@@ -137,9 +138,11 @@ static size_t nested(struct reader *reader, const char *s, size_t length, size_t
 	return skip + n + (n < left);
 }
 
-/* Past a text that is written out below the command, up to the line that ends it. */
+/* Past a text that is written out below the command, up to the line that ends it. One without an end hides nothing: then
+ * what follows is read as commands. */
 static size_t text_below(struct reader *reader, const char *s, size_t length) {
 	size_t at = 0, name = strlen(reader->end);
+	bool ended = false;
 	while (at < length) {
 		const char *end = memchr(s + at, '\n', length - at);
 		size_t line = end != NULL ? (size_t)(end - s) - at : length - at, from = at;
@@ -148,13 +151,14 @@ static size_t text_below(struct reader *reader, const char *s, size_t length) {
 			line--;
 		}
 		at = from + line + (end != NULL);
-		if (line == name && strncmp(s + from, reader->end, name) == 0) {
+		ended = line == name && strncmp(s + from, reader->end, name) == 0;
+		if (ended) {
 			break;
 		}
 	}
 	free(reader->end);
 	reader->end = NULL;
-	return at;
+	return ended ? at : 0;
 }
 
 static void add(struct reader *reader, char c) {
@@ -246,12 +250,18 @@ static void read_part(struct reader *reader, const char *s, size_t length) {
 				text_clear(&reader->word);
 				reader->in_word = false;
 			}
+			const char *open = reader->word.data != NULL ? strrchr(reader->word.data, '[') : NULL;
+			bool bracket = open != NULL && strchr(open, ']') == NULL;
 			word_end(reader);
 			size_t same = 1;
 			while (i + same < length && s[i + same] == c) {
 				same++;
 			}
 			i += same;
+			/* "$[1<<4]" and "a[1<<4]" are sums too: `bracket`. */
+			if (c == '<' && same == 2 && (reader->sums > 0 || bracket)) {
+				continue;
+			}
 			if (c == '<' && same >= 2) {
 				reader->now.text = true;
 				reader->redirect = same == 2 ? 'E' : 0;
@@ -275,6 +285,7 @@ static void read_part(struct reader *reader, const char *s, size_t length) {
 				i++; /* "&>" is ">" */
 				continue;
 			}
+			reader->sums += c == '(' ? (reader->sums > 0 || next == '(') : c == ')' && reader->sums > 0 ? -1 : 0;
 			bool pipe = c == '|' && next != '|';
 			command_end(reader, pipe);
 			i += (c == '|' || c == '&') && (next == c || (pipe && next == '&')) ? 2 : 1;
