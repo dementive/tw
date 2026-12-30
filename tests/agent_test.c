@@ -931,12 +931,6 @@ static void test_firefox(void) {
 	expect(hello_next == 57, "its numbers go on where they were");
 }
 
-/* A line that nobody asked the add-on for. */
-static void addon_says(const char *line) {
-	uint32_t length = (uint32_t)strlen(line);
-	assert(write(to_helper, &length, 4) == 4 && write(to_helper, line, length) == (ssize_t)length);
-}
-
 static void test_shown(void) {
 	static const char step[] = "{\"shown\":{\"do\":\"click\",\"kind\":\"button\",\"name\":\"Send\"}}";
 	addon_says(step);
