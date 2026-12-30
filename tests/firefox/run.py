@@ -23,17 +23,46 @@ def option(name, fallback):
 	return fallback
 
 
-if "--inside" not in sys.argv:
-	# A network with nothing in it. The capability to switch it on is dropped below.
-	os.execvp("unshare", ["unshare", "--map-current-user", "--net", "--keep-caps", sys.executable, *sys.argv, "--inside"])
-sys.argv.remove("--inside")
-subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
-ctypes.CDLL(None).prctl(47, 4, 0, 0, 0)
+def dies_with_parent():
+	ctypes.CDLL(None).prctl(1, signal.SIGKILL, 0, 0, 0)
+
+
 build = option("--build", source + "/build")
+if "TW_TEST_INSIDE" not in os.environ:
+	# A network with nothing in it, and processes of its own: whatever is started here, by whomever, ends with the
+	# first of them, and that with this one, however it ends.
+	def stopped(number, frame):
+		sys.exit(128 + number)
+	for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+		signal.signal(number, stopped)
+	run_dir = tempfile.mkdtemp(prefix="firefox.", dir=build)
+	inside = None
+	try:
+		inside = subprocess.Popen(["unshare", "--map-current-user", "--net", "--pid", "--fork", "--kill-child", "--mount-proc", "--keep-caps",
+			sys.executable, *sys.argv, "--build", build], env=dict(os.environ, TW_TEST_INSIDE=run_dir), preexec_fn=dies_with_parent)
+		sys.exit(inside.wait())
+	finally:
+		if inside:
+			inside.kill()
+			inside.wait()
+		if "--keep" in sys.argv:
+			print("kept:", run_dir)
+		else:
+			shutil.rmtree(run_dir, ignore_errors=True)
+run_dir = os.environ.pop("TW_TEST_INSIDE")
+subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
+# The capability for that is needed no more.
+ctypes.CDLL(None).prctl(47, 4, 0, 0, 0)
+first = os.fork()
+if first:
+	# The first process buries what the others leave.
+	while True:
+		pid, status = os.wait()
+		if pid == first:
+			os._exit(os.waitstatus_to_exitcode(status) & 255)
 tw_bin = option("--tw", build + "/tw")
 original = option("--firefox", "/usr/lib/firefox")
-keep = "--keep" in sys.argv and not sys.argv.remove("--keep")
-wanted = sys.argv[1:]
+wanted = [name for name in sys.argv[1:] if name != "--keep"]
 
 firefox_dir = build + "/firefox-copy"
 if not os.path.exists(firefox_dir + "/firefox") or os.path.getmtime(firefox_dir + "/omni.ja") != os.path.getmtime(original + "/omni.ja"):
@@ -87,7 +116,6 @@ site = f"http://www.example.com:{port}"
 
 # --- The desktop --------------------------------------------------------------------------------
 
-run_dir = tempfile.mkdtemp(prefix="firefox.", dir=build)
 for name in ("home", "profile", "bin", "home/.mozilla/native-messaging-hosts", "config/mozilla/native-messaging-hosts"):
 	os.makedirs(f"{run_dir}/{name}", exist_ok=True)
 extensions = firefox_dir + "/browser/extensions"
@@ -310,19 +338,5 @@ def main():
 	return failed
 
 
-try:
-	failed = main()
-finally:
-	for child in reversed(children):
-		child.terminate()
-	time.sleep(0.5)
-	for child in children:
-		try:
-			os.killpg(child.pid, signal.SIGKILL)
-		except ProcessLookupError:
-			pass
-	if keep:
-		print("kept:", run_dir)
-	else:
-		shutil.rmtree(run_dir, ignore_errors=True)
+failed = main()
 sys.exit(failed > 0)

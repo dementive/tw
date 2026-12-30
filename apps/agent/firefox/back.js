@@ -327,7 +327,13 @@ const jobs = {
 		const frame = await focusedFrame(m.tab), press = await ask(m.tab, frame, m);
 		return {press: press && {...press, address: await addressOf(m.tab, frame, press.address)}};
 	},
-	focus: async m => { const frame = await focusedFrame(m.tab), at = await ask(m.tab, frame, m); return {...at, address: await addressOf(m.tab, frame, at.address)}; },
+	/* Of a page that lets no add-on in there is only the address. */
+	focus: async m => {
+		try {
+			const frame = await focusedFrame(m.tab), at = await ask(m.tab, frame, m);
+			return {...at, address: await addressOf(m.tab, frame, at.address)};
+		} catch (error) { if (error.message !== closed) throw error; return {address: (await browser.tabs.get(m.tab)).url, page: false}; }
+	},
 	begin: async m => { await begin(m.tab, m.frame); return {}; },
 	rest,
 	/* In the page or a frame of it; what goes on meanwhile is said too. */
