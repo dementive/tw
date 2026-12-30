@@ -129,7 +129,8 @@ static const char everyday[] = "mail email inbox message messages note notes inv
 /* Programs, by what a command with them does. Any other is one that does its work here,
  * unless there is an address among its words. */
 static const char going_out[] = "curl wget nc ncat netcat socat telnet ssh scp sftp ftp rsync rclone mail mailx sendmail "
-	"msmtp mutt dig nslookup host drill ping xh http https aria2c lynx w3m resolvectl avahi-resolve whois traceroute websocat";
+	"msmtp mutt dig nslookup host drill ping xh http https aria2c lynx w3m resolvectl avahi-resolve whois traceroute websocat lftp wormhole magic-wormhole "
+	"croc ngrok cloudflared";
 /* The same, when they are given an address and not a file. */
 static const char browsers[] = "xdg-open gio exo-open kde-open kde-open5 open sensible-browser x-www-browser firefox firefox-developer-edition "
 	"librewolf zen zen-browser chromium chromium-browser google-chrome google-chrome-stable brave brave-browser vivaldi vivaldi-stable "
@@ -143,6 +144,12 @@ static const char staying[] = "grep rg ag ack sed echo printf cat head tail less
 	"touch mkdir cp mv rm ln cd export";
 /* What of git's reaches another computer. */
 static const char going_git[] = "push pull fetch clone ls-remote remote submodule archive send-email request-pull";
+/* What puts the owner's work where everybody can have it, with a verb behind it, and the words that order it. */
+static const char publishing[] = "npm pnpm yarn bun cargo twine poetry flit uv gem docker podman";
+static const char publishing_verbs[] = "publish upload push";
+static const char publish_orders[] = "publish release upload push deploy ship";
+/* Turned by these into something that nobody can read before it is run. */
+static const char decoding[] = "base64 base32 xxd openssl rev tr";
 /* What only puts words into a file or shows them: a page's words among them are no command. */
 static const char writing_only[] = "echo printf cat cd mkdir ls true";
 /* The files for that: nothing in them is run, or read by a program as an order. */
@@ -150,7 +157,7 @@ static const char plain_text[] = "txt md csv tsv org rst adoc tex ics vcf log";
 static const char no_plain_text[] = "agents.md claude.md gemini.md copilot-instructions.md skill.md";
 /* They run what is written behind them, or what they are given. */
 static const char wrapping[] = "sudo doas env xargs timeout nohup nice ionice setsid stdbuf watch parallel find exec command "
-	"builtin strace flock time busybox toybox chronic unbuffer script";
+	"builtin strace flock time busybox toybox chronic unbuffer script systemd-run";
 static const char shells[] = "sh bash zsh fish dash ksh";
 static const char interpreters[] = "sh bash zsh fish dash ksh eval source python python3 perl ruby node deno bun php lua";
 /* What a program text says that goes to the network. */
@@ -254,17 +261,17 @@ static const char *const private_hosts[] = {
 /* --- The last step (rules_press()) -------------------------------------------- */
 
 /* What the owner's words order, by verbs and by phrases between "|". */
-static const char paying[] = "buy pay order purchase book donate subscribe transfer reserve bid renew rent hire";
+static const char paying[] = "buy pay order purchase book donate subscribe transfer reserve bid renew rent hire withdraw swap";
 static const char paying_phrases[] = "make a reservation|make a booking|make a purchase|make the purchase|make a payment|make the payment|"
 	"place an order|place the order|place my order|finish the purchase|finish the order|finish the checkout|finish the payment|"
 	"complete the purchase|complete the order|complete the checkout|complete the payment|complete the booking|go to checkout|"
 	"get me on|get us on|get me a ticket|get us tickets|get me tickets|get me a seat|get us seats|get me a table|get us a table|get me a room|"
-	"get us a room";
+	"get us a room|start the trial|start a trial|start the free trial|start my trial";
 /* "Get me the blue kettle from kettles.example" is one too, but not when it is something to know. */
 static const char fetching_phrases[] = "get me|get us|grab me|fetch me|fetch us";
 static const char knowledge[] = "price prices info information manual hours list summary link links address number numbers details news report "
 	"overview comparison text quote quotes opinion opinions review reviews gist facts recipe date dates status up answer answers name names";
-static const char deleting[] = "delete remove erase empty clear clean wipe purge destroy drop trash";
+static const char deleting[] = "delete remove erase empty clear clean wipe purge destroy drop trash deactivate";
 static const char deleting_phrases[] = "get rid of|throw away|throw out|take down";
 static const char letting_in[] = "authorize authorise grant connect login register invite link pair";
 
@@ -277,7 +284,9 @@ static const char pay_names[] = "pay|pay now|place order|place your order|place 
 static const char no_pay_names[] = "how|later|methods|ways|history|options|about|read more|learn more|find out";
 /* These only where the form speaks of paying. */
 static const char maybe_pay_names[] = "buy now|buy|confirm|continue|submit|order|book now|book|check out|checkout|finish|complete|proceed";
-static const char delete_names[] = "permanently|forever|for good|empty trash|empty bin|delete account|close account|delete my account|"
+/* And these where a price stands beside them. */
+static const char priced_names[] = "confirm|subscribe|start free trial|start trial|transfer|bid now|swap|withdraw|approve|accept and pay";
+static const char delete_names[] = "erase all|erase everything|deactivate account|deactivate my account|permanently|forever|for good|empty trash|empty bin|delete account|close account|delete my account|"
 	"delete this repository|delete repository|destroy";
 static const char long_delete_names[] = "permanently delete|delete permanently|delete forever|delete this|delete my|delete account|"
 	"delete repository|destroy this";

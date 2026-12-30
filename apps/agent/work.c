@@ -1167,6 +1167,33 @@ static bool write_allowed(struct row *row, const struct json *place, const char 
 	return rules_write(rules_here(), words_of(place, "address"), json_true(json_get(place, "password"), false), text, why, why_most) == PASS;
 }
 
+/* The page does not have the focus: it may be the line for addresses that is written into, a letter at a time too. An
+ * address is looked for in all that came since the last Return and in each word of it. Keys that go about in the line or
+ * take something away change nothing here: what they really did is not known. */
+static bool bar_allowed(struct row *row, const char *text, char *why) {
+	struct text *line = &typed_in(row->window)->line.text;
+	size_t before = line->length;
+	text_put(line, text);
+	char *all = line->data != NULL ? strdup(line->data) : NULL;
+	bool script = all != NULL && (strcasestr(all, "javascript:") != NULL || strcasestr(all, "data:text") != NULL);
+	bool fine = script ? fail(why, "no script is written there") : all != NULL && rules_go(rules_here(), all, why, why_most) == PASS;
+	char *rest = all;
+	for (char *word; fine && (word = strtok_r(rest, " \t\n", &rest)) != NULL;) {
+		fine = rules_go(rules_here(), word, why, why_most) == PASS;
+		/* "view-source:https://...", "x:y@evil.example/". */
+		for (const char *s = word; fine && (s = strchr(s, ':')) != NULL;) {
+			fine = rules_go(rules_here(), ++s, why, why_most) == PASS;
+		}
+	}
+	free(all);
+	if (!fine && line->length > before) {
+		/* It is not written. */
+		line->length = before;
+		line->data[before] = '\0';
+	}
+	return fine;
+}
+
 /* What has the cursor in the page. It may be Firefox's own line for addresses, of which no page knows:
  * then the text has to be good for both. */
 static bool focus_allowed(struct row *row, const char *text, char *why) {
@@ -1177,8 +1204,7 @@ static bool focus_allowed(struct row *row, const char *text, char *why) {
 	if (!ask(&focus, why, "\"do\":\"focus\",\"tab\":%.0f", row->tab)) {
 		return false;
 	}
-	bool fine = write_allowed(row, &focus, text, why) &&
-		(json_true(json_get(&focus, "page"), false) || rules_go(rules_here(), text, why, why_most) == PASS);
+	bool fine = write_allowed(row, &focus, text, why) && (json_true(json_get(&focus, "page"), false) || bar_allowed(row, text, why));
 	json_free(&focus);
 	return fine;
 }
@@ -1730,6 +1756,9 @@ static bool key_step(struct row *row, const char *given, char *why) {
 				return false;
 			}
 		}
+	}
+	if (row->tab >= 0 && (strcmp(last, "Return") == 0 || strcmp(last, "KP_Enter") == 0)) {
+		shell_line_clear(&typed_in(row->window)->line);
 	}
 	/* In a menu any key but these may choose what pastes. */
 	bool chooses = menu_open(row->window) && strcmp(last, "Escape") != 0 && strcmp(last, "Up") != 0 && strcmp(last, "Down") != 0;

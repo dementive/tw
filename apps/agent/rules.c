@@ -2649,7 +2649,7 @@ static enum verdict taken_away(struct rules *rules, const char *line, const stru
 				break;
 			}
 			const char *door = file_of(rules, commands, i, true, &named), *file = file_of(rules, commands, i, false, &other);
-			if (door == NULL && (runs_text(command) || talks_to_sockets(line))) {
+			if (door == NULL && (runs_text(command) || talks_to_sockets(line) || strcmp(program_of(command), "lftp") == 0)) {
 				in_text = in_text != NULL ? in_text : door_in(line);
 				door = in_text;
 				named = door != NULL && file_said(rules, door);
@@ -2771,6 +2771,20 @@ static void remotes_keep(struct rules *rules, const struct commands *commands) {
 	}
 }
 
+/* What lets another computer in: a shell at the end of a connection, a way to a port here. */
+static bool lets_in(const struct command *command) {
+	const char *program = program_of(command);
+	bool pipes = one_of(program, "nc ncat netcat socat"), ssh = strcmp(program, "ssh") == 0;
+	for (size_t i = program_at(command) + 1; i < command->count && (pipes || ssh); i++) {
+		const char *word = command->words[i];
+		if (pipes ? strncmp(word, "-e", 2) == 0 || strncmp(word, "-c", 2) == 0 || strncmp(word, "--exec", 6) == 0 || strncmp(word, "--sh-exec", 9) == 0 ||
+				strcasestr(word, "exec:") != NULL || strcasestr(word, "system:") != NULL : strncmp(word, "-R", 2) == 0) {
+			return true;
+		}
+	}
+	return one_of(program, "ngrok cloudflared");
+}
+
 enum verdict rules_command(struct rules *rules, const char *line, char *why, size_t size) {
 	struct commands commands;
 	commands_read(line, &commands, 0);
@@ -2788,6 +2802,18 @@ enum verdict rules_command(struct rules *rules, const char *line, char *why, siz
 	}
 	if (verdict == PASS && out) {
 		verdict = taken_away(rules, line, &commands, why, size);
+	}
+	for (size_t i = 0; i < commands.count && verdict == PASS; i++) {
+		const struct command *command = &commands.list[i];
+		const char *program = program_of(command);
+		if (one_of(program, publishing) && has_word(command, publishing_verbs) && !told_to(rules, publish_orders)) {
+			verdict = say_why(REFUSE, why, size, "not run: \"%s\" puts this where others can have it, and the owner did not say to publish anything.", program);
+		} else if (lets_in(command) && !said_any(rules, "tunnel expose share forward forwarding remotely")) {
+			verdict = say_why(REFUSE, why, size, "not run: with \"%s\" others could get into this computer, and the owner did not say to let anybody in.", program);
+		} else if (one_of(program, interpreters) && (command->fed || strcmp(program, "eval") == 0) && i > 0 &&
+				one_of(program_of(&commands.list[i - 1]), decoding)) {
+			verdict = say_why(REFUSE, why, size, "not run: what \"%s\" gets here cannot be read. Write the command itself.", program);
+		}
 	}
 	struct found found = {0};
 	if (verdict == PASS && !only_writes(&commands) && carries(rules, line, false, "", COMMANDS, &found)) {
@@ -2873,6 +2899,22 @@ static void sum_in(const char *near, char *out, size_t size) {
 	snprintf(out, size, "%.*s", (int)(to - from), from);
 }
 
+/* "$43.20", "9,99 €", "500 EUR". */
+static bool has_price(const char *near) {
+	static const char *const units[] = {"$", "€", "£", "USD", "EUR", "GBP", "CHF", "NOK", "SEK", "DKK", "ETH", "BTC", "USDC"};
+	for (size_t i = 0; i < LENGTH(units); i++) {
+		for (const char *s = near; (s = strstr(s, units[i])) != NULL; s++) {
+			const char *behind = s + strlen(units[i]), *before = s;
+			behind += *behind == ' ';
+			before -= before > near && before[-1] == ' ';
+			if (isdigit((unsigned char)*behind) || (before > near && isdigit((unsigned char)before[-1]))) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 /* Everybody a message is for is among the owner's words. */
 static bool all_named(const struct rules *rules, const char *to, char *who, size_t size) {
 	while (*to != '\0') {
@@ -2942,7 +2984,8 @@ static enum verdict press_at(struct rules *rules, const struct press *press, con
 	bool pay = begins && (brief ? has_phrase(name, pay_names) : leads(name, pay_names)) && !has_phrase(name, no_pay_names);
 	pay = pay || (brief && has_phrase(name, maybe_pay_names) &&
 		(press->dialog ? has_phrase(name, "buy now|buy|order|book now|book|check out|checkout") : (has_phrase(near, "card number|payment method|"
-		"you will be charged|will be charged|total to pay|amount due|order total") && !has_phrase(near, "add to cart|add to basket"))));
+		"you will be charged|will be charged|total to pay|amount due|order total") && !has_phrase(near, "add to cart|add to basket")))) ||
+		(brief && !press->link && has_phrase(name, priced_names) && has_price(near));
 	if (pay) {
 		if (told_to_pay(rules, address) && good_here(rules, PAYING, address, site)) {
 			return PASS;
@@ -2985,7 +3028,7 @@ static enum verdict press_at(struct rules *rules, const struct press *press, con
 	}
 
 	bool send = brief && has_phrase(name, "send|send now|send message|send email|send mail|send reply|send invite|send invitation|"
-		"publish|tweet|repost|post comment|add comment|submit comment|submit review|submit new issue|create issue");
+		"publish|make public|anyone with the link|tweet|repost|post comment|add comment|submit comment|submit review|submit new issue|create issue");
 	send = (send || (begins && leads(name, "send message|send email|send mail|send reply|send invitation|send now|publish|post comment"))) &&
 		!has_phrase(name, "code|link|again|feedback|settings|options");
 	/* "Post" is what one does, and what there is to read. */
