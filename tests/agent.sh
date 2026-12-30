@@ -248,6 +248,33 @@ said two 'b key ctrl\+x' "the user's shortcuts"
 ask click 1 300 200 272 1 0
 answered 'done click busy' "the agent to give up"
 wait "$typing"
+# What is only for a user who has stayed still is not sent once they did
+# something in the window, also when it would have waited for them: a shortcut
+# may have turned it to another page. Their keys in another window have not.
+do_it still 1
+press ctrl+x
+mark two
+ask if_still 1
+do_it key 1 x 0
+said two 'a text x' "a key while they are at work in the other window"
+do_it still 1
+press click
+mark two
+ask if_still 1
+ask key 1 z 0
+answered 'done key came' "a key that is for nobody any more"
+ask if_still 1
+ask click 1 300 200 272 1 0
+answered 'done click came' "a click that is not either"
+ask if_still 1
+ask text 1 zz
+answered 'done text came' "nor a text"
+do_it key 1 y 0
+said two 'a text y' "a key that does not mind"
+not_said two 'a (text z.*|press .*)' "what was only for a user who stayed still came all the same"
+do_it still 1
+ask if_still 1
+do_it key 1 z 0
 # One of the user's own holds the seat as ever.
 mark two
 press click:273

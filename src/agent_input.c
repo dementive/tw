@@ -1106,6 +1106,11 @@ int agent_input(struct tw_agent_held *held, struct tw_agent_request *request) {
 		agent_done(held, request, TW_AGENT_V1_STATUS_BUSY);
 		return 0;
 	}
+	if (request->sees) {
+		held->came = false;
+		agent_done(held, request, TW_AGENT_V1_STATUS_OK);
+		return 0;
+	}
 	agent_look_anew(held);
 	/* Any of it may paste: a button does, and in some programs a letter. */
 	if (request->kind != TW_AGENT_SCROLL && (request->kind != TW_AGENT_CLICK || request->count > 0)) {

@@ -65,7 +65,7 @@ static struct asked {
 static uint32_t serial;
 
 static const char *const statuses[] = {
-	"ok", "gone", "nothing_there", "busy", "stopped", "locked", "failed",
+	"ok", "gone", "nothing_there", "busy", "stopped", "locked", "failed", "came",
 };
 static const char *const rests[] = {"quiet", "unchanged", "restless", "gone"};
 
@@ -192,7 +192,7 @@ static const struct tw_agent_v1_listener agent_listener = {
 static void registry_global(void *data, struct wl_registry *registry, uint32_t name,
 		const char *interface, uint32_t version) {
 	if (strcmp(interface, tw_agent_v1_interface.name) == 0) {
-		agent = wl_registry_bind(registry, name, &tw_agent_v1_interface, 2);
+		agent = wl_registry_bind(registry, name, &tw_agent_v1_interface, 3);
 		tw_agent_v1_add_listener(agent, &agent_listener, NULL);
 	} else if (strcmp(interface, tw_windows_v1_interface.name) == 0) {
 		windows = wl_registry_bind(registry, name, &tw_windows_v1_interface, 1);
@@ -317,6 +317,9 @@ static bool obey(char *line) {
 	} else if (strcmp(what, "wait") == 0) {
 		tw_agent_window_v1_wait(window, (uint32_t)strtoul(rest, NULL, 10));
 		return true;
+	} else if (strcmp(what, "if_still") == 0) {
+		tw_agent_window_v1_only_if_still(window);
+		return true;
 	} else if (strcmp(what, "mark") == 0) {
 		sscanf(rest, "%d %d %d %d %d", &n[0], &n[1], &n[2], &n[3], &n[4]);
 		tw_agent_window_v1_mark(window, (uint32_t)n[0], n[1], n[2], n[3], n[4]);
@@ -324,7 +327,9 @@ static bool obey(char *line) {
 	}
 	struct asked *asks = &asked[++serial % 4096];
 	snprintf(asks->what, sizeof(asks->what), "%s", what);
-	if (strcmp(what, "text") == 0) {
+	if (strcmp(what, "still") == 0) {
+		tw_agent_window_v1_still(window, serial);
+	} else if (strcmp(what, "text") == 0) {
 		unescape(rest);
 		tw_agent_window_v1_text(window, serial, rest);
 	} else if (strcmp(what, "key") == 0) {

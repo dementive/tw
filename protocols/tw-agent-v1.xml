@@ -2,7 +2,7 @@
 <protocol name="tw_agent_v1">
   <!-- tw's own: how tw-agent works in the user's windows without taking their keyboard, mouse or focus. Only the
        tw-agent that tw itself started, over a connection made for it, is shown this global: docs/agent.md. -->
-  <interface name="tw_agent_v1" version="2">
+  <interface name="tw_agent_v1" version="3">
     <description summary="work in the user's windows beside the user">
       Windows are named by the ids of tw_windows_v1, which this client may also use to go to a window or a workspace
       without having the keyboard. While the session is locked nothing is sent to a window and nothing is captured:
@@ -19,6 +19,7 @@
       <entry name="stopped" value="4" summary="the user pressed the stop key, and resume has not been asked for since"/>
       <entry name="locked" value="5" summary="the session is locked"/>
       <entry name="failed" value="6" summary="it cannot be done: no such key, no memory, a wrong size, a drag that the program made a drag and drop of"/>
+      <entry name="came" value="7" since="3" summary="it was only to be sent if the user stayed still, and they did not: nothing was sent"/>
     </enum>
 
     <enum name="error">
@@ -138,7 +139,7 @@
     </event>
   </interface>
 
-  <interface name="tw_agent_window_v1" version="2">
+  <interface name="tw_agent_window_v1" version="3">
     <description summary="a window the agent works in">
       Points are in the window's own logical pixels, from the top left of its window geometry (so without a shadow).
       Every request with a serial is answered once, by done or by the event it names, in the order they were sent.
@@ -336,5 +337,21 @@
     <event name="rested" since="2">
       <description summary="it has stood still for that long"/>
     </event>
+
+    <request name="still" since="3">
+      <description summary="wait until the user is still">
+        Answered by done when input would be sent: they have pressed nothing here for half a second. What the window shows can be
+        looked at then, and only_if_still sees to it that what follows finds it so.
+      </description>
+      <arg name="serial" type="uint"/>
+    </request>
+
+    <request name="only_if_still" since="3">
+      <description summary="the next input goes only if the user has done nothing since">
+        Since still was last answered, that is: no key in this window or a menu of its program, no button in the program, and
+        nothing started. Else that input is answered came, or busy when a part of a text is written, and no more of it is sent. A shortcut of
+        theirs may have turned the window to another page, and tw does not know which one was meant.
+      </description>
+    </request>
   </interface>
 </protocol>

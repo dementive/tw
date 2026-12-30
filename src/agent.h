@@ -164,6 +164,8 @@ struct tw_agent_request {
 	enum tw_agent_kind kind;
 	uint32_t serial;
 	bool cancelled; /* the user pressed stop before it was its turn */
+	bool if_still;  /* not if the user came since it was seen that they are still, */
+	bool sees;      /* which is what this one is for */
 	int64_t since;  /* when its turn came; 0 before */
 	int x, y;
 	int to_x, to_y; /* also a scroll's notches */
@@ -199,6 +201,8 @@ struct tw_agent_held {
 	int64_t typed_ms; /* when the user last typed in it, */
 	int64_t program_typed_ms; /* in any window of the program, */
 	int64_t program_acted_ms; /* did something there that may open a window */
+	bool came;      /* they did any of it in this window since `still` was answered */
+	bool next_if_still;
 
 	struct wl_list watches; /* tw_agent_watch.link */
 	bool drawn;             /* anew since the last input */

@@ -61,7 +61,7 @@ bool channel_read(struct channel *channel, void (*line)(const char *text, size_t
 /* --- hands.c: tw --------------------------------------------------------------------- */
 
 /* As tw_agent_v1.status. */
-enum status { DONE, GONE, NOTHING_THERE, BUSY, STOPPED, LOCKED, FAILED, SILENT };
+enum status { DONE, GONE, NOTHING_THERE, BUSY, STOPPED, LOCKED, FAILED, CAME, SILENT };
 /* What went wrong, in words for the model. */
 const char *status_words(enum status status);
 
@@ -116,6 +116,10 @@ bool key_told(const char *key, char name[80], char letter[8]);
 enum status hand_text(uint32_t id, const char *text);
 /* Comes back when the owner has not typed there for a moment. */
 enum status hand_still(uint32_t id);
+/* The same, and from then on input to this window is not sent once they have done something there: CAME, and nothing went, or
+ * BUSY in the middle of a text. Until hand_unguard(), or until another window is guarded. */
+enum status hand_guard(uint32_t id);
+void hand_unguard(void);
 enum status hand_paste(uint32_t id, const char *text);
 /* `rest`: quiet, unchanged, restless or gone. */
 enum status hand_settle(uint32_t id, int quiet, int first, int limit, const char **rest, unsigned *took);

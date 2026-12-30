@@ -81,13 +81,15 @@ const char *status_words(enum status status) {
 	case NOTHING_THERE:
 		return "there is nothing of the window at that place";
 	case BUSY:
-		return "the owner was at work in the same program all the time; try again";
+		return "the owner was at work in the same program; of a text the first part may be written: look, and try again";
 	case STOPPED:
 		return "the owner pressed stop; nothing more is done until they say so";
 	case LOCKED:
 		return "the screen is locked, and nothing is sent or seen until the owner is back";
 	case FAILED:
 		return "it cannot be done: no such key, or no memory";
+	case CAME:
+		return "the owner did something in that window just then; nothing was sent, try again";
 	case SILENT:
 		break;
 	}
@@ -447,10 +449,17 @@ static struct held *begin(uint32_t id, struct answer *answer, enum status *statu
 	return held;
 }
 
+static uint32_t guarded; /* the window, 0: none */
+static unsigned agent_version; /* of tw's protocol */
+
 /* The same for input, of which there is none after the stop key. */
 static struct held *begin_input(uint32_t id, struct answer *answer, enum status *status) {
 	*status = STOPPED;
-	return stopped || halted() ? NULL : begin(id, answer, status);
+	struct held *held = stopped || halted() ? NULL : begin(id, answer, status);
+	if (held != NULL && id == guarded) {
+		tw_agent_window_v1_only_if_still(held->object);
+	}
+	return held;
 }
 
 static enum status end(struct answer *answer, int limit) {
@@ -469,7 +478,7 @@ static enum status end(struct answer *answer, int limit) {
 		}
 		return STOPPED;
 	}
-	return !in_time ? SILENT : answer->status > FAILED ? FAILED : (enum status)answer->status;
+	return !in_time ? SILENT : answer->status > CAME ? FAILED : (enum status)answer->status;
 }
 
 /* tw may wait for the owner to be still before it presses a button. */
@@ -627,6 +636,27 @@ enum status hand_still(uint32_t id) {
 	return end(&answer, input_limit);
 }
 
+enum status hand_guard(uint32_t id) {
+	guarded = 0;
+	if (agent_version < 3) {
+		return hand_still(id);
+	}
+	struct answer answer;
+	enum status status;
+	struct held *held = begin_input(id, &answer, &status);
+	if (held == NULL) {
+		return status;
+	}
+	tw_agent_window_v1_still(held->object, answer.serial);
+	status = end(&answer, input_limit);
+	guarded = status == DONE ? id : 0;
+	return status;
+}
+
+void hand_unguard(void) {
+	guarded = 0;
+}
+
 bool hands_locked(uint32_t id) {
 	was_locked = was_locked && hand_still(id) == LOCKED;
 	return was_locked;
@@ -709,7 +739,6 @@ void hands_unmark(uint32_t id) {
 	main_again();
 }
 
-static unsigned agent_version;
 
 bool hand_wait(uint32_t id, int quiet) {
 	struct held *held = agent_version >= 2 ? hold(id) : NULL;
@@ -849,7 +878,7 @@ void hands_resume(void) {
 
 static void on_global(void *data, struct wl_registry *registry, uint32_t name, const char *interface, uint32_t version) {
 	if (strcmp(interface, tw_agent_v1_interface.name) == 0) {
-		agent_version = version < 2 ? version : 2;
+		agent_version = version < 3 ? version : 3;
 		agent = wl_registry_bind(registry, name, &tw_agent_v1_interface, agent_version);
 		tw_agent_v1_add_listener(agent, &agent_events, NULL);
 	} else if (strcmp(interface, tw_windows_v1_interface.name) == 0) {

@@ -1250,44 +1250,30 @@ static bool window_place(struct row *row, struct target target, double *x, doubl
 
 static const char owner_words[] = "the owner is at work in that window of Firefox and keeps another tab in front; try again";
 
-/* `still` is when the owner was last known to be still in this window, 0 at first. True if they were from then until now, so that
- * nothing of theirs is on its way that turns to another tab: tw would let it go first, and what comes next here would land there. */
-static bool stayed_still(struct row *row, long long *still, bool *fine, char *why) {
-	enum { at_once = 50, soon = 400 }; /* ms; tw waits until they have been still for 500 */
-	long long began = now_ms(), before = *still;
-	*fine = good(hand_still(row->window), why);
-	*still = now_ms();
-	return *fine && before > 0 && *still - began <= at_once && *still - before <= soon;
-}
-
-/* The same as page_place(), but for something that is done there: the tab is in front when the owner has been
- * still for a moment, so that what follows at once does not go to a tab of theirs. */
+/* The same as page_place(), but for something that is done there: the tab is in front, seen when the owner had been still for a
+ * moment, and tw sends nothing of what follows once they have done something in that window. Theirs goes first, may turn to
+ * another tab, and what comes next here would land in that. */
 static bool place_ready(struct row *row, struct target target, struct json *place, double *x, double *y, char *why) {
-	long long still = 0;
-	bool fine;
 	for (int tries = 0; tries < 8; tries++) {
+		uint32_t window = row->window;
 		row->fronted = false;
-		if (!page_place(row, target, place, x, y, why)) {
+		if ((window != 0 && !good(hand_guard(window), why)) || !page_place(row, target, place, x, y, why)) {
 			return false;
 		}
-		if (!owner_in(row->window) || (stayed_still(row, &still, &fine, why) && !row->fronted)) {
+		if (row->window == window && !row->fronted) {
 			return true;
 		}
 		json_free(place);
-		if (!fine) {
-			return false;
-		}
 	}
 	return fail(why, "%s", owner_words);
 }
 
 /* The same for keys, which go to whatever has the cursor. */
 static bool in_front(struct row *row, char *why) {
-	long long still = 0;
-	bool fine;
 	for (int tries = 0; tries < 8 && row->tab >= 0; tries++) {
+		uint32_t window = row->window;
 		struct json about;
-		if (!ask(&about, why, "\"do\":\"about\",\"tab\":%.0f", row->tab)) {
+		if ((window != 0 && !good(hand_guard(window), why)) || !ask(&about, why, "\"do\":\"about\",\"tab\":%.0f", row->tab)) {
 			return false;
 		}
 		bool active = json_true(json_get(&about, "active"), false);
@@ -1295,6 +1281,9 @@ static bool in_front(struct row *row, char *why) {
 		json_free(&about);
 		if (row->window == 0) {
 			return fail(why, "tw does not show the window of this tab");
+		}
+		if (active && row->window == window) {
+			return true;
 		}
 		if (!active) {
 			const char *rest;
@@ -1305,18 +1294,21 @@ static bool in_front(struct row *row, char *why) {
 			json_free(&about);
 			hand_settle(row->window, rest_quiet, rest_first, 1500, &rest, &took);
 		}
-		if (!owner_in(row->window) || (stayed_still(row, &still, &fine, why) && active)) {
-			return true;
-		}
-		if (!fine) {
-			return false;
-		}
 	}
 	return row->tab < 0 || fail(why, "%s", owner_words);
 }
 
+enum { came_most = 5 }; /* so often something is tried again before which the owner came */
+
 static bool key(struct row *row, const char *name, char *why) {
-	return in_front(row, why) && good(hand_key(row->window, name), why);
+	enum status status = CAME;
+	for (int tries = 0; status == CAME && tries < came_most; tries++) {
+		if (!in_front(row, why)) {
+			return false;
+		}
+		status = hand_key(row->window, name);
+	}
+	return good(status, why);
 }
 
 /* --- What is written, and where ---------------------------------------------------------------- */
@@ -1643,7 +1635,7 @@ static bool click(struct row *row, struct target target, uint32_t button, unsign
 	}
 	/* Firefox takes no clicks for a page it has only just drawn, and one that closes a
 	 * list of its own is not handed on. If the page has heard nothing it is safe to try again. */
-	for (int tries = 0; fine; tries++) {
+	for (int tries = 0, came = 0; fine; tries++) {
 		row->unheard = false;
 		/* The pointer comes first, and the page says what it is over: only then something is pressed. */
 		if (count > 0 && target.number && tries == 0 && good(hand_click(row->window, x, y, button, 0, 0), why)) {
@@ -1658,7 +1650,16 @@ static bool click(struct row *row, struct target target, uint32_t button, unsign
 				}
 			}
 		}
-		if (good(hand_click(row->window, x, y, button, count, 0), why) && settle(row, quick, count > 0 && target.number, why)) {
+		enum status status = hand_click(row->window, x, y, button, count, 0);
+		if (status == CAME && came++ < came_most) {
+			fine = place_ready(row, target, &place, &x, &y, why);
+			if (fine) {
+				json_free(&place);
+			}
+			tries--;
+			continue;
+		}
+		if (good(status, why) && settle(row, quick, count > 0 && target.number, why)) {
 			return true;
 		}
 		/* Something of Firefox's own lies over it, such as the list of downloads that opens by itself. */
@@ -1679,8 +1680,16 @@ static bool click(struct row *row, struct target target, uint32_t button, unsign
  * in many an editor the key Return sends what is there. */
 static bool type_text(struct row *row, const char *text, char *why) {
 	if (strchr(text, '\n') != NULL && row->tab >= 0) {
-		return ready_to_type(row, why) && good(hand_paste(row->window, text), why);
+		enum status status = CAME;
+		for (int tries = 0; status == CAME && tries < came_most; tries++) {
+			if (!ready_to_type(row, why)) {
+				return false;
+			}
+			status = hand_paste(row->window, text);
+		}
+		return good(status, why);
 	}
+	int came = 0;
 	/* So much at a time as goes in one message to tw: the owner may turn to another tab meanwhile. */
 	while (*text != '\0') {
 		char piece[2000];
@@ -1693,6 +1702,9 @@ static bool type_text(struct row *row, const char *text, char *why) {
 			return false;
 		}
 		enum status status = hand_text(row->window, piece);
+		if (status == CAME && came++ < came_most) {
+			continue;
+		}
 		/* An X11 program that has no keys for some of the letters takes them from the clipboard. */
 		if (!good(status == FAILED ? hand_paste(row->window, piece) : status, why)) {
 			return false;
@@ -2205,7 +2217,10 @@ static bool key_step(struct row *row, const char *given, char *why) {
 		json_free(&answer);
 	}
 	bool writes = row->tab >= 0 && !row->terminal && !row->stuck && (letter[0] != '\0' || is_paste(name));
-	enum status status = (writes ? ready_to_type(row, why) : in_front(row, why)) ? hand_key(row->window, given) : SILENT;
+	enum status status = CAME;
+	for (int tries = 0; status == CAME && tries < came_most; tries++) {
+		status = (writes ? ready_to_type(row, why) : in_front(row, why)) ? hand_key(row->window, given) : SILENT;
+	}
 	row->stuck = false;
 	bool fine = (status != FAILED || fail(why, "there is no key \"%s\"", given)) && (status == SILENT ? false : good(status, why)) &&
 		settle(row, false, false, why);
@@ -2603,6 +2618,7 @@ static bool step_do(struct row *row, const struct json *step, char *why) {
 		return false;
 	}
 	row->begun = true;
+	hand_unguard();
 	if (strcmp(verb, "key") == 0) {
 		return key_step(row, json_string(json_at(step, json_count(step) - 1.0), ""), why);
 	}

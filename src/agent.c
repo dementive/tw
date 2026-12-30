@@ -72,7 +72,9 @@ static int request_step(struct tw_agent_held *held, struct tw_agent_request *req
 	}
 	uint32_t status = held->window == NULL ? TW_AGENT_V1_STATUS_GONE :
 		sends_input(request) && (request->cancelled || agent->stopped) ? TW_AGENT_V1_STATUS_STOPPED :
-		agent->server->locked ? TW_AGENT_V1_STATUS_LOCKED : TW_AGENT_V1_STATUS_OK;
+		agent->server->locked ? TW_AGENT_V1_STATUS_LOCKED :
+		request->if_still && held->came && request->steps == 0 ? (request->at > 0 ? TW_AGENT_V1_STATUS_BUSY :
+		TW_AGENT_V1_STATUS_CAME) : TW_AGENT_V1_STATUS_OK;
 	if (status == TW_AGENT_V1_STATUS_OK) {
 		switch (request->kind) {
 		case TW_AGENT_CAPTURE:
@@ -123,6 +125,10 @@ static struct tw_agent_request *request_new(struct wl_resource *resource, enum t
 	request->kind = kind;
 	request->serial = serial;
 	request->fd = -1;
+	if (sends_input(request)) {
+		request->if_still = held->next_if_still;
+		held->next_if_still = false;
+	}
 	wl_list_insert(&held->requests, &request->link);
 	if (kind != TW_AGENT_CAPTURE) {
 		agent_works(held);
@@ -258,6 +264,21 @@ static void resource_destroy(struct wl_client *client, struct wl_resource *resou
 	wl_resource_destroy(resource);
 }
 
+static void window_still(struct wl_client *client, struct wl_resource *resource, uint32_t serial) {
+	/* Nothing to write: it waits for its turn all the same. */
+	struct tw_agent_request *request = request_new(resource, TW_AGENT_TEXT, serial);
+	if (request != NULL) {
+		request->sees = true;
+		request->if_still = false;
+		agent_run(wl_resource_get_user_data(resource));
+	}
+}
+
+static void window_only_if_still(struct wl_client *client, struct wl_resource *resource) {
+	struct tw_agent_held *held = wl_resource_get_user_data(resource);
+	held->next_if_still = true;
+}
+
 static const struct tw_agent_window_v1_interface window_impl = {
 	.destroy = resource_destroy,
 	.click = window_click,
@@ -270,6 +291,8 @@ static const struct tw_agent_window_v1_interface window_impl = {
 	.capture = window_capture,
 	.mark = window_mark,
 	.wait = window_wait,
+	.still = window_still,
+	.only_if_still = window_only_if_still,
 };
 
 /* --- Windows it works in ----------------------------------------------------- */
@@ -715,6 +738,7 @@ static void user_did(struct tw_agent *agent, const struct wl_client *client, boo
 		if (held->client == client) {
 			held->program_typed_ms = typed ? now : held->program_typed_ms;
 			held->program_acted_ms = acts ? now : held->program_acted_ms;
+			held->came = held->came || !typed;
 		}
 	}
 }
@@ -729,6 +753,7 @@ void agent_user_called(struct tw_server *server) {
 	struct tw_agent_held *held;
 	wl_list_for_each(held, &agent->held, link) {
 		held->program_acted_ms = agent->user_called_ms;
+		held->came = true;
 	}
 }
 
@@ -761,7 +786,11 @@ bool agent_user_key(struct tw_server *server, struct wlr_keyboard *keyboard, uin
 	user_did(agent, client, true, key_acts(keyboard, sym));
 	agent->user_typed = focus;
 	struct tw_agent_held *held;
+	const struct wlr_xdg_toplevel *other = wlr_xdg_toplevel_try_from_wlr_surface(focus);
 	wl_list_for_each(held, &agent->held, link) {
+		/* In a menu too, which may be this window's. */
+		held->came = held->came || (held->client == client &&
+			(other == NULL || held->window == NULL || other == held->window->xdg_toplevel));
 		if (held->window != NULL && held->window->xdg_toplevel->base->surface == focus) {
 			held->typed_ms = held->program_typed_ms;
 			/* As with a menu of theirs, Escape does no more than close it. */
