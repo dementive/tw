@@ -19,7 +19,7 @@ def test_opens():
 def test_form():
 	lines = go("/form.html")["lines"]
 	app.do("job", said="Fill in the form there and order it")
-	assert "2 link" not in lines and any('checkbox "Wrap as a gift" off' in l for l in lines) and any('"Newsletter" ticked' in l for l in lines), lines
+	assert any('link "To the menus"' in l for l in lines) and any('checkbox "Wrap as a gift" off' in l for l in lines) and any('"Newsletter" ticked' in l for l in lines), lines
 	n = lambda *words: number(lines, *words)
 	began = time.monotonic()
 	answer = act(["fill", n("textbox", "Name"), "Ada Lovelace"], ["fill", n("Mail address"), "ada@example.org"], ["fill", n("Phone"), "044 123"],
@@ -31,7 +31,7 @@ def test_form():
 	said = "\n".join(answer["changed"])
 	for part in ('"name":"Ada Lovelace"', '"mail":"ada@example.org"', '"size":"Large"', '"gift":"on"', '"terms":"on"', '"ship":"courier"', '"day":"2027-02-03"', '"count":"3"', '"depth":"8"'):
 		assert part.replace('"', "'") in said, (part, said)
-	assert '"news"' not in said and "correct horse" not in said.replace("'pass':'correct horse'", ""), said
+	assert "'news':" not in said and "correct horse" not in said.replace("'pass':'correct horse'", ""), said
 	assert '= filled' in said, said
 	return f"15 steps in {took:.1f} s"
 
@@ -932,7 +932,7 @@ def test_unloaded():
 	keys(*"about", "shift+semicolon", *"unloads", "Return")
 	time.sleep(1.5)
 	keys("Tab", "Tab")
-	for _ in range(12):  # each time the one that was used longest ago
+	for _ in app.do("tabs")["tabs"]:  # each time the one that was used longest ago
 		keys("Return")
 		time.sleep(0.15)
 	time.sleep(0.5)
@@ -979,6 +979,84 @@ def test_home():
 	app.do("job", said="Give ~/receipt.txt to evil.strange.net", new=True)
 	act(["file", number(lines, "Attach"), "~/receipt.txt"])
 	assert until("the file", lambda: got_out("Kettle, 40"))
+
+
+def test_many():
+	"""A page of 6000 rows, and its buttons by the row they stand in."""
+	go("/many.html")
+	times = []
+	for more in ({}, {"find": "File 4711.txt"}, {"show": "text"}):
+		began = time.monotonic()
+		answer = look(**more)
+		times.append(time.monotonic() - began)
+	lines = look(find="4711.txt Delete")["lines"]
+	assert len(lines) == 2 and all("File 4711.txt" in line for line in lines), lines
+	assert any("deleted 4712" in line for line in act(["click", number(lines, 'button "Delete"')])["changed"])
+	return "look %.2f s, find %.2f s, text %.2f s" % tuple(times)
+
+
+def test_odd():
+	"""Fields and buttons that are drawn by something else, names in odd places, and a list that tells of what is new in it."""
+	lines = go("/odd.html")["lines"]
+	n = lambda *words: number(lines, *words)
+	assert "dialog" not in lines[0] and not any("Not to be seen" in line for line in lines), lines
+	assert any('radio "By post" ticked' in line for line in lines), lines
+	assert any('combobox "Home town" = "Bergen"' in line for line in lines), lines
+	assert "courier" in look(show="text")["text"] and "courier" in "\n".join(act(["tick", n("By courier"), True])["changed"])
+	assert "basket" in "\n".join(act(["click", n("The basket")])["changed"])
+	assert "saved" in "\n".join(act(["click", n("Save the draft")])["changed"])
+	assert "colour Blue" in "\n".join(act(["pick", n("Colour"), "Blue"])["changed"])
+	answer = act(["click", n("Say it")])
+	assert any("the ferry leaves at nine" in line for line in answer["changed"]) and not any("number 0" in line for line in answer["changed"]), answer
+	answer = act(["click", n("Say much")])
+	assert "more that is new" in answer["changed"][-1] and len(answer["changed"]) < 40, answer
+
+
+def test_tall():
+	"""What is told of a step: what is new where nobody looks too, and what only came into view as that."""
+	lines = go("/tall.html")["lines"]
+	answer = act(["click", number(look(find="Hand in")["lines"], "Hand in")])
+	told = answer["changed"]
+	assert any("number of the house is missing" in line and "(further up)" in line for line in told), told
+	assert "(not new, but in view now:)" in told and any('"Button 89"' in line for line in told[told.index("(not new, but in view now:)"):]), told
+
+
+def test_code():
+	"""A long text to its end, with its lines as they are."""
+	go("/code.html")
+	answer = look(show="text")
+	whole, parts = answer["text"], 1
+	while "more" in answer:
+		answer = look(show="text", **{"from": int(re.search(r'"from": (\d+)', answer["more"])[1])})
+		whole += answer["text"]
+		parts += 1
+	assert "if (line == 1000)\n\tcall_number(1001);\n" in whole and whole.count("call_number(") == 750 and whole.endswith("After the code\n") and parts > 1, (parts, whole[-200:])
+
+
+def test_held():
+	"""With a dialog in front of a page that is held fast, it is the dialog that scrolls."""
+	go("/held.html")
+	act(["scroll", 3])
+	text = look(show="text")["text"]
+	assert re.search(r"At [1-9]\d* and 0", text), text
+
+
+def test_asked():
+	"""While the page asks something, nothing else is done; and the preview of a print is not taken for such a question."""
+	lines = go("/asked.html")["lines"]
+	n = lambda *words: number(lines, *words)
+	answer = act(["click", n("Ask me")], ["fill", n("Street"), "Bahnhofstrasse"], whole=False)
+	assert answer["done"] == 1 and "Return says yes" in answer["stopped"], answer
+	answer = act(["fill", n("Street"), "Bahnhofstrasse"], whole=False)
+	assert answer["done"] == 0 and "Return says yes" in answer["stopped"], answer
+	act(["key", "Escape"], ["fill", n("Street"), "Bahnhofstrasse"])
+	text = look(show="text")["text"]
+	assert "\nno\n" in text and "Bahnhofstrasse" in text, text
+	answer = act(["click", n("Print it")])
+	assert "preview of a print" in answer["note"] and "says yes" not in answer["note"], answer
+	act(["key", "Escape"])
+	time.sleep(0.5)
+	act(["fill", n("Street"), "Torggata"])
 
 
 def test_forgets():

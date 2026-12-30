@@ -56,9 +56,10 @@ function wordsOf(e, most = 400) {
 		if (tag === "br") { out += " "; return; }
 		if (tag === "img") { out += " " + (node.alt || "") + " "; return; }
 		if (tag === "svg") { const t = node.querySelector("title"); out += " " + (attribute(node, "aria-label") || (t ? t.textContent : "")) + " "; return; }
-		if (node !== e && !node.checkVisibility()) return;
+		const {display} = getComputedStyle(node);
+		if (node !== e && !node.checkVisibility() && display !== "contents") return; // that has no box, but what is in it has
 		if (node !== e && node.hasAttribute("aria-label") && !tidy(node.textContent)) { out += " " + attribute(node, "aria-label") + " "; return; }
-		const inline = getComputedStyle(node).display.startsWith("inline");
+		const inline = display.startsWith("inline") || display === "contents";
 		if (!inline) out += " ";
 		const shadow = shadowOf(node);
 		for (const child of shadow ? shadow.childNodes : tag === "slot" && node.assignedNodes().length ? node.assignedNodes() : node.childNodes) add(child);
@@ -130,6 +131,11 @@ function nameOf(e, kind) {
 	let name = byIds(e, "aria-labelledby") || attribute(e, "aria-label");
 	if (name) return name;
 	const field = "value" in e && e.localName !== "button" && e.localName !== "li" || kind === "editor";
+	/* A button that stands for a field says what is chosen, and its label what for. */
+	if (e.localName === "button" && /^(combobox|checkbox|radio|switch|textbox)$/.test(kind)) for (const label of e.labels) {
+		name = tidy([...label.childNodes].map(n => n.nodeType === 3 ? n.data : n.nodeType === 1 && !n.contains(e) ? wordsOf(n) : "").join(" "));
+		if (name) return name;
+	}
 	if (field) {
 		if (e.localName === "input" && /^(submit|button|reset)$/.test(e.type)) return tidy(e.value) || attribute(e, "title") || (e.type === "submit" ? "Submit" : e.type);
 		for (const label of e.labels || []) {
@@ -201,7 +207,7 @@ function deepActive() {
 /* Where a "Delete" among many belongs: the row or card it stands in. */
 function placeOf(e, own) {
 	for (let at = parentOf(e), up = 0; at && up < 12; at = parentOf(at), up++) {
-		if (!at.matches("tr,li,article,fieldset,section,form,[role=row],[role=listitem],[role=article],[role=group],[role=gridcell]")) continue;
+		if (!at.matches("tr,li,article,fieldset,section,form,[role=row],[role=listitem],[role=article],[role=group],[role=gridcell]") || (roleOf(at) === "gridcell" && closest(at, "[role=row]"))) continue;
 		const words = tidy(wordsOf(at, 300).replace(own, " "));
 		if (words.length > 2) return words;
 	}
@@ -214,6 +220,12 @@ const lettersOf = s => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
  * from the smallest part of the page that says more than itself, else what comes next. */
 function besideOf(items, item, k) {
 	const own = item.kind ? item.name : item.text;
+	/* In a table it is the row, and not the button beside it. */
+	const row = item.kind && closest(item.e, "tr,[role=row]");
+	if (row && row !== item.e) {
+		const words = wordsOf(row, own.length + 300), rest = tidy(words.replace(own, " "));
+		if (words.length <= own.length + 300 && rest.length > 2) return rest;
+	}
 	for (let at = item.kind ? parentOf(item.e) : item.e, up = 0; at && at !== document.body && up < 8; at = parentOf(at), up++) {
 		const words = wordsOf(at, own.length + 300);
 		if (words.length > own.length + 300) break;
@@ -229,14 +241,14 @@ function besideOf(items, item, k) {
 
 const cross = (a, b) => ({left: Math.max(a.left, b.left), top: Math.max(a.top, b.top), right: Math.min(a.right, b.right), bottom: Math.min(a.bottom, b.bottom)});
 const some = r => r.right - r.left > 1 && r.bottom - r.top > 1;
+const ticks = "input[type=checkbox],input[type=radio]";
 const popups = "[role=listbox],[role=menu],[role=tooltip],[role=alertdialog],[role=dialog],dialog,[popover]";
 
-/* The dialog that keeps everything behind it from being used, if there is one. */
+/* The dialog that keeps everything behind it from being used, if there is one. What a page has moved out of the window is closed. */
 function modal() {
-	const all = deep("dialog:modal,[aria-modal=true]").filter(e => {
-		const r = e.getBoundingClientRect();
-		return e.checkVisibility({visibilityProperty: true, opacityProperty: true}) && (some(r) || e.childElementCount > 0);
-	});
+	const isSeen = e => some(cross(e.getBoundingClientRect(), view()));
+	const all = deep("dialog:modal,[aria-modal=true]").filter(e => e.checkVisibility({visibilityProperty: true, opacityProperty: true}) &&
+		(e.matches(":modal") || (some(e.getBoundingClientRect()) ? isSeen(e) : [...e.querySelectorAll("*")].slice(0, 50).some(isSeen))));
 	return all.pop() || null;
 }
 
@@ -250,11 +262,12 @@ function survey(region) {
 	const place = (box, clip) => some(cross(box, clip)) ? 0 : box.top >= clip.bottom - 1 || (box.left >= clip.right - 1 && box.bottom > clip.top) ? 1 : -1;
 	const flush = () => {
 		if (line && tidy(line.text)) {
+			if (line.kept) line.lines = line.text.replace(/[\u200b\u200e\u200f\u00ad\ufeff]/g, "").trimEnd().split("\n");
 			line.text = tidy(line.text);
 			const range = document.createRange();
 			range.selectNodeContents(line.first);
 			const box = range.getBoundingClientRect();
-			items.push({text: line.text, bare: tidy(line.bare), e: line.first.parentElement, box, where: place(box, line.clip), inner: !tidy(line.bare)});
+			items.push({text: line.text, lines: line.lines, bare: tidy(line.bare), e: line.first.parentElement, box, where: place(box, line.clip), inner: !tidy(line.bare)});
 		}
 		line = null;
 	};
@@ -269,12 +282,21 @@ function survey(region) {
 		if (style.display === "none" || style.contentVisibility === "hidden") {
 			/* Pages hide the field for a file behind a button of their own. */
 			for (const file of e.matches("input[type=file]") ? [e] : e.querySelectorAll("input[type=file]")) if (on) items.push({e: file, kind: "file", box: e.getBoundingClientRect(), where: 0, hidden: true});
+			/* And a tick box behind a drawn one, which is its label. */
+			for (const box of e.matches(ticks) ? [e] : e.querySelectorAll(ticks)) if (on) add(box, kindOf(box), clip);
 			return;
 		}
 		const tick = tag === "input" && /^(checkbox|radio|file)$/.test(e.type);
 		if (style.opacity === "0" && !tick) {
 			/* Nothing of it is seen, but a tick box may lie under a drawn one. */
-			for (const box of e.querySelectorAll("input[type=checkbox],input[type=radio],input[type=file]")) if (on) add(box, kindOf(box), clip);
+			for (const box of e.querySelectorAll(ticks + ",input[type=file]")) if (on) add(box, kindOf(box), clip);
+			/* Or a field over a drawn one: it is there if the pointer meets it. */
+			for (const box of e.matches("input,select,textarea") ? [e] : e.querySelectorAll("input,select,textarea")) if (on && !box.matches("[type=checkbox],[type=radio],[type=file]")) {
+				const r = box.getBoundingClientRect(), s = getComputedStyle(box);
+				if (!kindOf(box) || !some(r) || s.visibility !== "visible" || s.pointerEvents === "none") continue;
+				const at = elementAt((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+				if (at ? holds(box, at) : !some(cross(r, view()))) add(box, kindOf(box), clip);
+			}
 			return;
 		}
 		if (boss && !on) on = e === boss || (e.matches(popups) && !e.contains(boss));
@@ -295,6 +317,11 @@ function survey(region) {
 		}
 		if (tag === "img" || tag === "svg" || tag === "canvas") {
 			if (on && seen && tag === "canvas") { const box = e.getBoundingClientRect(); if (box.width > 100 && box.height > 60) items.push({e, canvas: true, box, where: place(box, clip)}); }
+			/* A picture with the hand as its cursor is a button, if nothing around it is. */
+			if (on && seen && tag !== "canvas" && !kind && !inner && !pointed && style.cursor === "pointer" && !closest(e, "label")) {
+				const box = e.getBoundingClientRect();
+				if (some(box) && box.height < 400) { flush(); items.push({e, kind: "button", box, where: place(box, clip), guessed: true}); }
+			}
 			return;
 		}
 		if (on && seen && !kind && tag === "table" && e.rows.length > 2) items.push({e, table: true, box: e.getBoundingClientRect(), where: place(e.getBoundingClientRect(), clip)});
@@ -311,9 +338,13 @@ function survey(region) {
 			if (child.nodeType === 1) go(child, clip, inner || mine >= 0, on, hand);
 			else if (child.nodeType === 3 && on && seen && /\S/.test(child.data)) {
 				if (!line) line = {text: "", bare: "", first: child, clip};
+				if (style.whiteSpaceCollapse !== "collapse" && child.data.includes("\n")) line.kept = true; // as in <pre>
 				line.text += child.data;
 				if (!inner && mine < 0) line.bare += child.data; // what is no name of a button in it
-			} else if (child.nodeType === 3 && line) line.text += " ";
+			} else if (child.nodeType === 3 && line) {
+				if (style.whiteSpaceCollapse === "collapse") line.text += " ";
+				else { line.text += child.data; line.kept ||= child.data.includes("\n"); }
+			}
 		}
 		if (press && !items.slice(from).some(i => i.kind)) {
 			flush();
@@ -324,7 +355,7 @@ function survey(region) {
 	};
 	const add = (e, kind, clip) => {
 		let box = e.getBoundingClientRect();
-		if (!some(box) || (e.localName === "input" && getComputedStyle(e).opacity === "0")) {
+		if (!some(box) || (e.matches(ticks + ",input[type=file]") && getComputedStyle(e).opacity === "0")) {
 			const label = e.labels && [...e.labels].find(l => some(l.getBoundingClientRect()));
 			if (label) box = label.getBoundingClientRect();
 			else if (!some(box)) {
@@ -391,6 +422,13 @@ function regionOf(part, clip) {
 }
 
 const alerts = "[role=alert],[role=status],[role=alertdialog],[aria-live=polite],[aria-live=assertive],output";
+/* What an alert says is told whole if it is short; a list of results or a chat that tells of what is new in it is like the rest of the page. */
+function alertOf(e, isLong = new Map()) {
+	const root = closest(e, alerts);
+	if (!root || root.matches("[role=alert],[role=alertdialog]")) return root;
+	if (!isLong.has(root)) isLong.set(root, wordsOf(root, 260).length > 240);
+	return isLong.get(root) ? null : root;
+}
 const say = (item, more) => `${numbers.get(item.e)} ${item.kind} ${quote(item.name, nameMost)}${item.place ? " in " + quote(item.place, item.found ? 200 : 60) : ""} ${stateOf(item.e, item.kind)}${item.hidden ? " (hidden; give it the file)" : ""}${more || ""}`.replace(/ +/g, " ").trim();
 
 function howMany(items) {
@@ -407,7 +445,7 @@ async function list({part, find, clip, frames, fresh: after}) {
 	const counts = new Map();
 	for (const i of actual) { i.name = nameOf(i.e, i.kind); const key = i.kind + "\n" + i.name; counts.set(key, (counts.get(key) || 0) + 1); }
 
-	const lines = [], links = [];
+	const lines = [], links = [], came = [];
 	const words = find ? tidy(find).toLowerCase().split(" ") : null;
 	const place = i => { if (counts.get(i.kind + "\n" + i.name) > 1 || !i.name) i.place = placeOf(i.e, i.name); };
 	const describe = i => {
@@ -420,12 +458,12 @@ async function list({part, find, clip, frames, fresh: after}) {
 		return i.line;
 	};
 	/* Besides what can be acted on: headings, what an alert or a dialog says. */
-	const told = new Set();
+	const told = new Set(), isLong = new Map();
 	const shown = items.filter(i => {
 		if (i.kind) return i.name !== undefined;
 		if (i.canvas || i.table || i.frame !== undefined) return true;
 		if (i.inner) return false;
-		const heading = closest(i.e, "h1,h2,h3,h4,h5,h6,[role=heading],legend,caption"), alert = heading ? null : closest(i.e, alerts);
+		const heading = closest(i.e, "h1,h2,h3,h4,h5,h6,[role=heading],legend,caption"), alert = heading ? null : alertOf(i.e, isLong);
 		const dialog = heading || alert ? null : closest(i.e, "dialog,[role=dialog],[role=alertdialog]");
 		const root = heading || alert;
 		if (root) {
@@ -451,8 +489,8 @@ async function list({part, find, clip, frames, fresh: after}) {
 				if (i.name !== undefined && all(`${i.kind} ${i.name} ${placeOf(i.e, i.name)} ${valueOf(i.e, i.kind)}`)) found(i, k);
 			} else if (i.text && !i.inner && all(i.text)) {
 				/* What can be pressed in it comes first, and may have said it all. */
-				const within = [];
-				for (let j = k - 1; j >= 0 && within.length < 4 && items[j].kind && i.e.contains(items[j].e); j--) if (items[j].name !== undefined) within.unshift(j);
+				const within = [], around = closest(i.e, "tr") || i.e;
+				for (let j = k - 1; j >= 0 && within.length < 4 && items[j].kind && around.contains(items[j].e); j--) if (items[j].name !== undefined) within.unshift(j);
 				for (const j of within) if (!items[j].found) found(items[j], j);
 				const letters = lettersOf(i.text);
 				if (within.some(j => { const said = lettersOf(`${items[j].name} ${items[j].place}`); return letters.split(" ").every(w => said.includes(w)); })) continue;
@@ -489,7 +527,10 @@ async function list({part, find, clip, frames, fresh: after}) {
 		const put = group => { for (const i of group) {
 			if (i.frame !== undefined && i.where) lines.push({frame: i.frame, title: i.title, clip: null});
 			else if (i.frame !== undefined) lines.push({frame: i.frame, title: i.title, clip: {left: i.clip.left - i.box.left, top: i.clip.top - i.box.top, right: i.clip.right - i.box.left, bottom: i.clip.bottom - i.box.top}});
-			else lines.push(describe(i));
+			else {
+				lines.push(describe(i));
+				if (after && touched.size < 400 && !isAmong(i.e, touched)) came.push(lines.at(-1));
+			}
 			if (i.kind === "link") links.push(i.e.href);
 		} };
 		put(here);
@@ -506,28 +547,25 @@ async function list({part, find, clip, frames, fresh: after}) {
 			if (up.length) lines.push(`(further up: ${howMany(up) || "text"}${headings(up)})`);
 		}
 	}
-	return {lines, links, ...find ? {below: below(), grows: grows()} : {}};
+	return {lines, links, came, whole: !words && !part && !clip && shown.filter(i => i.frame === undefined).length <= wholeMost, ...find ? {below: below(), grows: grows()} : {}};
 }
 
 /* The text of the page from where it is looked at. */
-function text({part, find}) {
+function text({part, find, from = 0}) {
 	const {items} = survey(regionOf(part));
-	let texts = items.filter(i => i.text), more = "";
+	let texts = items.filter(i => i.text).flatMap(i => i.lines ? i.lines.map(text => ({text, where: i.where})) : i);
 	if (find) {
 		const words = tidy(find).toLowerCase().split(" ");
 		const hit = texts.map(i => words.every(w => i.text.toLowerCase().includes(w)));
 		texts = texts.filter((_, k) => hit[k - 1] || hit[k] || hit[k + 1]);
 	} else if (part) texts = texts.filter(i => i.where === 0);
 	else texts = [...texts.filter(i => i.where >= 0), ...texts.filter(i => i.where < 0)];
-	let out = "";
-	for (const i of texts) {
-		if (out.length + i.text.length > textMost) {
-			if (out.length < textMost / 2) out += i.text.slice(0, textMost - out.length);
-			const y = Math.max(0, Math.round(i.box.top * 1000 / innerHeight));
-			more = `the text goes on: part [0, ${y}, 1000, 4000]`;
-			break;
-		}
-		out += i.text + "\n";
+	const all = texts.map(i => i.text + "\n").join("");
+	let out = all.slice(from, from + textMost), more = "";
+	if (from + textMost < all.length) {
+		const end = out.lastIndexOf("\n") + 1;
+		if (end > textMost / 2) out = out.slice(0, end);
+		more = `the text goes on, ${all.length - from - out.length} letters more: the same with "from": ${from + out.length}`;
 	}
 	return {text: out, more, ...find ? {below: below(), grows: grows()} : {}};
 }
@@ -560,6 +598,13 @@ function frozen() {
 	if (document.visibilityState !== "visible") return false;
 	if (!probe) { probe = performance.now(); setTimeout(() => { probe = 0; }, 0); }
 	return performance.now() - probe > 1;
+}
+
+/* The preview of a print is such a dialog as well, and only this tells. */
+let printed = 0;
+function printing() {
+	if (printed && !frozen() && performance.now() - printed > 200) printed = 0;
+	return printed > 0;
 }
 
 const timesOf = node => { const r = restless.get(node); return r && (r.run === run || r.times > 3) ? r.times : 0; };
@@ -618,6 +663,7 @@ function wake() {
 		addEventListener("resize", () => { resized = Date.now(); }, {passive: true});
 	}
 	addEventListener("mousemove", event => { if (event.isTrusted) hovered = event.composedPath()[0]; }, {capture: true, passive: true, signal});
+	addEventListener("beforeprint", () => { printed = performance.now(); }, {signal});
 	addEventListener("click", onFileAsked, {capture: true, signal});
 	for (const type of ["mousedown", "click", "dblclick", "contextmenu"]) addEventListener(type, onPress, {capture: true, signal});
 }
@@ -657,20 +703,30 @@ function placeWith(text) {
 		(i.kind ? `${valueOf(i.e, i.kind)} ${attribute(i.e, "aria-label")} ${attribute(i.e, "placeholder")} ${i.kind === "button" && i.e.value || ""}` : ""), wanted));
 }
 
-/* The text that came since the last look, without what a line of the list says. */
-function fresh() {
-	const out = new Set();
-	let letters = 0;
-	const all = [...touched].filter(e => e.isConnected);
+const isAmong = (e, all) => { for (let o = e; o; o = parentOf(o)) if (all.has(o)) return true; return false; };
+
+/* The text that came since the last look, without what a line of the list says: `whole` if that has all of the page. What
+ * came where nobody looks is told too, as an error above the button that was pressed is, but not much of it. */
+function fresh(whole) {
+	const out = new Map(), isLong = new Map(), mostHere = 25, mostAway = 6;
+	let letters = 0, here = 0, away = 0, more = touched.size >= 400;
+	const all = new Set([...touched].filter(e => e.isConnected));
 	touched = new Set();
-	const top = all.filter(e => !all.some(o => o !== e && o.contains(e))).slice(0, 40);
-	if (!top.length) return [];
+	if (!all.size) return [];
 	for (const i of survey(view()).items) {
-		if (!i.text || i.inner || i.where !== 0 || letters > 1500) continue;
-		if (closest(i.e, "h1,h2,h3,h4,h5,h6,[role=heading]") || closest(i.e, alerts) || closest(i.e, "dialog,[role=dialog]") || i.e.isContentEditable) continue;
-		if (top.some(e => e.contains(i.e) || holds(e, i.e))) { const t = cut(i.bare, 240); if (!out.has(t)) { out.add(t); letters += t.length; } }
+		if (!i.text || i.inner || i.e.isContentEditable || !isAmong(i.e, all)) continue;
+		const heading = closest(i.e, "h1,h2,h3,h4,h5,h6,[role=heading]"), alert = heading ? null : alertOf(i.e, isLong);
+		if ((heading || alert || closest(i.e, "dialog,[role=dialog]")) && (whole || i.where === 0)) continue;
+		/* A page that grows as one scrolls has more below all the time. */
+		if (i.where > 0 && !whole && !alert) continue;
+		const t = quote(alert ? wordsOf(alert, 300) : i.bare, 240), k = `${heading ? "heading" : alert ? "notice" : "text"} ${t}`;
+		if (out.has(k)) continue;
+		if (letters > 1500 || (i.where ? away >= mostAway : here >= mostHere)) { more = true; continue; }
+		if (i.where) away++; else here++;
+		out.set(k, i.where);
+		letters += t.length;
 	}
-	return [...out].slice(0, 25).map(t => "text " + quote(t, 240));
+	return [...[...out].map(([t, where]) => t + (where > 0 ? " (further down)" : where < 0 ? " (further up)" : "")), ...more ? ["(and more that is new: look again)"] : []];
 }
 
 /* Whether what was pressed is what was meant: the page itself says where it landed. */
@@ -1099,9 +1155,13 @@ function scrollerOf(n, right, down) {
 	while (e && !can(e, right, down)) e = parentOf(e);
 	if (!e) {
 		/* Without a target: the page, or the largest thing on it that scrolls. */
-		const page = document.scrollingElement;
-		if (page.scrollHeight > page.clientHeight + 1 || right) e = page;
-		else e = deep("*").filter(o => can(o, right, down)).sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0] || page;
+		const page = document.scrollingElement, boss = modal(), largest = all => all.filter(o => can(o, right, down)).sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0];
+		/* Behind a dialog nothing is meant to move, and a page may have been held fast. */
+		const its = getComputedStyle(document.documentElement).overflowY, held = /hidden|clip/.test(its === "visible" && document.body ? getComputedStyle(document.body).overflowY : its), inBoss = boss && largest([boss, ...boss.querySelectorAll("*")]);
+		if (inBoss) e = inBoss;
+		else if (held && !right) e = largest(deep("*")) || page;
+		else if (page.scrollHeight > page.clientHeight + 1 || right) e = page;
+		else e = largest(deep("*")) || page;
 	}
 	return e;
 }
@@ -1157,7 +1217,7 @@ const jobs = {
 		out.drawn = deep("canvas,embed,object").some(e => { const box = cross(e.getBoundingClientRect(), view()); return box.right - box.left > 100 && box.bottom - box.top > 60; });
 		if (m.show === "list") Object.assign(out, await list(m));
 		if (m.show === "text") Object.assign(out, text(m));
-		if (m.fresh) out.fresh = fresh(); else touched = new Set();
+		if (m.fresh) out.fresh = fresh(out.whole); else touched = new Set();
 		frozen();
 		return out;
 	},
@@ -1167,7 +1227,7 @@ const jobs = {
 	/* Is the frame this is about what lies there, and not something over it? */
 	over: ({frame, screenX, screenY}) => { const e = elementAt(screenX - mozInnerScreenX, screenY - mozInnerScreenY); return !e ? "" : (e.localName === "iframe" || e.localName === "frame") && browser.runtime.getFrameId(e) === frame ? true : describeShort(e); },
 	begin: () => { watchAll(); arm(); run++; changes = 0; lastChange = performance.now(); return true; },
-	state: async () => ({file: await wanted(), changes, ago: performance.now() - lastChange, heard, frozen: frozen(), loading: document.readyState === "loading"}),
+	state: async () => ({print: printing(), file: await wanted(), changes, ago: performance.now() - lastChange, heard, frozen: frozen(), loading: document.readyState === "loading"}),
 	reads: ({n, text}) => { const e = find(n), has = tidy(e.isContentEditable ? e.innerText : e.value ?? e.textContent); written.add(e); return has.replace(/ /g, "").includes(tidy(text).replace(/ /g, "")) || cut(has, 100); },
 	on: ({n}) => isOn(find(n)),
 	/* Which of these can no longer be seen by scrolling to them. */

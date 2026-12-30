@@ -420,30 +420,42 @@ static bool number_among(const struct json *numbers, double number) {
 /* "+" what is new, "~" what says something else now, "-" what is gone, and not only
  * out of view. */
 static void changes_put(struct text *line, const struct json *before, const struct json *look) {
-	const struct json *after = json_get(look, "lines"), *fresh = json_get(look, "fresh");
+	const struct json *after = json_get(look, "lines"), *fresh = json_get(look, "fresh"), *came = json_get(look, "came");
 	size_t count = 0;
+	bool told = false;
 	text_put(line, ",\"changed\":[");
-	for (int gone = 0; gone < 2; gone++) {
+	/* What is new, what is gone, and at the end what was there all along and is only in view now. */
+	for (int round = 0; round < 3; round++) {
+		bool gone = round == 1, only = round == 2;
 		const struct json *these = gone ? before : after, *those = gone ? after : before;
-		for (size_t i = 0; i < json_count(these); i++) {
-			const char *words = json_string(&these->children[i], "");
-			double number = number_of(words);
-			if (line_among(those, words, 0) || words[0] == '(' || (gone && !number_among(json_get(look, "gone"), number))) {
-				continue;
-			}
+		for (size_t i = 0; only && i < json_count(fresh); i++) {
+			const char *words = json_string(&fresh->children[i], "");
 			struct text one = {0};
-			text_format(&one, "%s %s", gone ? "-" : number != 0 && line_among(those, words, number) ? "~" : "+", words);
+			text_format(&one, "%s%s", words[0] == '(' ? "" : "+ ", words);
 			text_put(line, count++ > 0 ? "," : "");
 			text_json(line, one.data);
 			text_clear(&one);
 		}
-	}
-	for (size_t i = 0; i < json_count(fresh); i++) {
-		struct text one = {0};
-		text_format(&one, "+ %s", json_string(&fresh->children[i], ""));
-		text_put(line, count++ > 0 ? "," : "");
-		text_json(line, one.data);
-		text_clear(&one);
+		for (size_t i = 0; i < json_count(these); i++) {
+			const char *words = json_string(&these->children[i], "");
+			double number = number_of(words);
+			if (line_among(those, words, 0) || (words[0] == '(' && (gone || strstr(words, " more lines") == NULL)) || (gone && !number_among(json_get(look, "gone"), number))) {
+				continue;
+			}
+			bool in_view = !gone && (number == 0 || !line_among(those, words, number)) && line_among(came, words, 0);
+			if (!gone && in_view != only) {
+				continue;
+			}
+			if (only && !told) {
+				text_format(line, "%s\"(not new, but in view now:)\"", count++ > 0 ? "," : "");
+				told = true;
+			}
+			struct text one = {0};
+			text_format(&one, "%s%s", gone ? "- " : words[0] == '(' ? "" : number != 0 && line_among(those, words, number) ? "~ " : "+ ", words);
+			text_put(line, count++ > 0 ? "," : "");
+			text_json(line, one.data);
+			text_clear(&one);
+		}
 	}
 	text_put(line, "]");
 }
@@ -558,6 +570,11 @@ static void notes_put(struct text *line, struct text *notes) {
 
 /* What to do about a dialog that no add-on can see. */
 static const char dialog_words[] = "the page shows a dialog of its own (alert, confirm or prompt): Return says yes to it, Escape no";
+static const char print_words[] = "Firefox shows the preview of a print, which the page has asked for: Escape closes it, and Return would print";
+
+static const char *dialog_is(const struct json *json) {
+	return json_true(json_get(json, "print"), false) ? print_words : dialog_words;
+}
 
 /* --- Looking ------------------------------------------------------------------------------------------ */
 
@@ -705,6 +722,9 @@ static bool look_at_tab(double tab, const struct json *json, struct show show, b
 	if (find != NULL) {
 		line_string(&question, "find", find);
 	}
+	if (show.text) {
+		text_format(&question, ",\"from\":%.0f", fmax(0, get(json, "from", 0)));
+	}
 	const struct page *before = page_of(tab);
 	if (after && before != NULL) {
 		size_t had = 0;
@@ -790,7 +810,7 @@ static bool look_at_tab(double tab, const struct json *json, struct show show, b
 	}
 	bool dialog = json_true(json_get(&look, "dialog"), false);
 	if (dialog) {
-		note(notes, dialog_words);
+		note(notes, dialog_is(&look));
 	}
 	if (pressed_of(tab) != NULL) {
 		pressed_of(tab)->dialog = dialog;
@@ -898,6 +918,7 @@ struct row {
 	bool closed;        /* the tab is gone, as was asked */
 	bool fronted;       /* the tab was not in front, and had to be brought there */
 	bool wrote;         /* into a field, which the page may change again */
+	bool begun;         /* a step was looked at */
 	bool stuck;         /* the page shows a dialog of its own: nothing can be asked of it */
 	char judged[256];   /* the site that what is typed next was let through for */
 	struct text notes;
@@ -1054,7 +1075,7 @@ static bool settle(struct row *row, bool quick, bool clicked, char *why) {
 	bool right = true;
 	if (strcmp(row->rest, "dialog") == 0) {
 		row->stuck = true;
-		note(&row->notes, dialog_words);
+		note(&row->notes, dialog_is(&answer));
 	} else if (clicked && heard != NULL && heard->kind == JSON_STRING) {
 		right = fail(why, "the click landed on %s instead", heard->string);
 	} else if (clicked && (heard == NULL || heard->kind == JSON_NULL) && !moved && strcmp(row->rest, "unchanged") == 0) {
@@ -2511,6 +2532,22 @@ static bool wait_step(struct row *row, const struct json *what, char *why) {
 		below ? ": it may be further down, where [\"scroll\", that text] goes" : "");
 }
 
+/* With `why`, that nothing else can be done now. */
+static bool dialog_open(struct row *row, char *why) {
+	struct json about;
+	char ignored[why_most];
+	if (!ask(&about, ignored, "\"do\":\"asks\",\"tab\":%.0f", row->tab)) {
+		return false;
+	}
+	bool open = json_true(json_get(&about, "dialog"), false) && !json_true(json_get(&about, "busy"), false);
+	if (open) {
+		row->stuck = true;
+		fail(why, "not done: %s. Only \"key\" goes there", dialog_is(&about));
+	}
+	json_free(&about);
+	return open;
+}
+
 static bool step_do(struct row *row, const struct json *step, char *why) {
 	const char *verb = json_string(json_at(step, 0), "");
 	struct target target = target_of(json_at(step, 1));
@@ -2523,6 +2560,12 @@ static bool step_do(struct row *row, const struct json *step, char *why) {
 	if (!app_is(verb, known_verbs, LENGTH(known_verbs))) {
 		return fail(why, "there is no step \"%s\"", verb);
 	}
+	/* It answers all the same, but nothing it does about that happens. A place in a picture of the whole window may be a button there. */
+	bool in_picture = strcmp(verb, "click") == 0 && target.given && !target.number && row->view.whole_width > 0;
+	if (row->tab >= 0 && strcmp(verb, "key") != 0 && !in_picture && (row->stuck || !row->begun) && dialog_open(row, why)) {
+		return false;
+	}
+	row->begun = true;
 	if (strcmp(verb, "key") == 0) {
 		return key_step(row, json_string(json_at(step, json_count(step) - 1.0), ""), why);
 	}

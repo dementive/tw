@@ -48,7 +48,7 @@ show counts as read in each.
 | `windows` | | `windows`: each `window`, `app`, `title`, `monitor`, `workspace`, `focused`, `seen`, `list` (true if it can be read as a list), and `own`: true for the app's own window, which is not for the model |
 | `tabs` | | the tabs of Firefox: `tab`, `window`, `title`, `address`, `mine` (the agent opened it) |
 | `open` | `address` (http or https; `example.org` alone will do), or `command`; `workspace`. Refused after the stop key | `window`, `tab` and a look at it. Without `new` false an address opens in the agent's own Firefox window |
-| `look` | `window` or `tab`; `show`: `list`, `text`, `picture` or `both`; `part`: [x, y, width, height] in 0 to 1000; `find` | `view` (a number), `lines`, `text`, `picture`; of a page also `tab`, `window`, `title`, `address` |
+| `look` | `window` or `tab`; `show`: `list`, `text`, `picture` or `both`; `part`: [x, y, width, height] in 0 to 1000; `find`; `from` | `view` (a number), `lines`, `text`, `picture`; of a page also `tab`, `window`, `title`, `address` |
 | `act` | `view`; `steps`; `show` | `view` (a new one), `done`, `of`, `stopped`, `changed`, `rest`, `took`, `opened`, `downloads`, `note`, and what a look has |
 | `arrange` | `window`; `what`: `focus`, `workspace`, `width`, `fullscreen`, `close` or `order`; `value` as in the protocol, without which only `focus`, `close` and `fullscreen` go | refused if there is no such window, while the screen is locked and after the stop key |
 | `mark` | `window` or `view`, `at`: the number of a line or a box [x, y, width, height] in 0 to 1000 of a picture; `clear`: true takes all away, in that window or without one in every window. They go by themselves three minutes after the last | refused for a tab that is not in front |
@@ -109,17 +109,20 @@ page before the list was opened.
 
 **What came of a row.** `stopped` is `step N: ` and why; what was done before it stays done. `rest` is `quiet`, `unchanged` (nothing
 happened), `restless` (still changing when the time was up), `gone`, or `dialog`: the page shows an alert, a confirm or a prompt,
-which only a picture shows and only the keys Return and Escape answer. `changed` is a list of lines: `+ ` one that is new, `~ ` one that
-says something else, `- ` one whose element is gone; what only went out of view is not in it. On another page it is one line that says so,
+which only a picture shows and only keys answer, or the preview of a print, which `note` tells apart; until then every other step stops the row. `changed` is a list of lines: `+ ` one that is new, `~ ` one that
+says something else, `- ` one whose element is gone; what only went out of view is not in it. What was there before and is only in view now comes last,
+behind the line `(not new, but in view now:)`. New text above or below what is in view has `(further up)` or `(further down)` behind it, and if there is
+more of it than is told, a line in brackets says so. On another page it is one line that says so,
 and `lines` has the new page. `opened` are the windows and tabs that came of it, `downloads` the files. `note` is what else has to be known.
 
 **`lines`** is a list of strings. **A line** is `NUMBER KIND "NAME" = VALUE`, with words behind it such as `ticked`, `off`, `required`. What is ticked is said and what is not is
-said too. A password is only ever `filled` or empty. Lines without a number say what is there: `heading`, `notice` (what an alert says), `text` in a
+said too. A password is only ever `filled` or empty. Lines without a number say what is there: `heading`, `notice` (what an alert says, or another part that tells of what is new in it if it is short), `text` in a
 dialog, `table` with its first row, `frame` before what is in one, and in brackets what is further down and how to get it.
 A page of up to 80 lines is listed whole. Of a longer one only what is in view is, at most 150 lines: the rest by `find`, which looks
 through all of the page, or by a `part` whose y goes beyond 1000. What `find` gives has the words around it behind an `in`: `222 link "Item 12" in
 "costs 40 francs"`. They are from the row, the card or the paragraph it is in, else what comes next. If nothing has the words, a line in brackets
 says so, and whether more may come by scrolling.
+`text` is at most 16,000 letters at once, with its lines as they are where the page keeps them. `more` says if it goes on, and with which `from` the rest is had.
 
 **A picture** is `{"width", "height", "part", "png"}`, `png` being the PNG in base64, in the line itself: such a line can be 7 MB long.
 `part` is what it really shows, a little more than was asked for so that the shape is right. Every picture of a view, whole or
@@ -217,7 +220,7 @@ It has no privileged part, so some things are left to a picture and to tw's hand
 - **Private windows** are not shown to it, until the owner allows that for the add-on in `about:addons`.
 - **An alert, a confirm, a prompt, a login box of the server's, a permission question** are Firefox's: the first three are noticed (`dialog`), the
   others are only seen in a picture.
-- **What it leaves in a page** is asleep: two minutes after the last question, and when the agent goes, it stops watching and lets go of what it had numbered. Only when it was scrolled and sized last is noted on.
+- **What it leaves in a page** is asleep: two minutes after the last question, and when the agent goes, it stops watching and lets go of what it had numbered. Only when it was scrolled and sized last is noted on. The add-on then hears of no request and no page of the owner's any more either.
 - **Drag and drop** within a page: tw gives no program a drag beside the owner's mouse. Dragging a slider or a selection works.
 - **A canvas** says nothing about what is drawn on it; places in a picture work.
 - **A page that answers nothing for 8 seconds** is left alone, and that is said.

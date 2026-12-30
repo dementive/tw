@@ -1,0 +1,22 @@
+<!DOCTYPE html><meta charset=utf-8><title>Odd things</title><h1>Odd things</h1>
+<style>.drawn { position: relative; width: 200px; height: 30px; border: 1px solid } .drawn select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0 }
+.menu { opacity: 0; pointer-events: none } .away { position: fixed; top: 0; left: 0; width: 300px; height: 100%; transform: translateX(-100%) }</style>
+<p id=said></p>
+<div class=away role=dialog aria-modal=true aria-label=Drawer><button>In the drawer</button></div>
+<p><input type=radio name=way id=slow style="display: none" checked><label for=slow>By post</label> <input type=radio name=way id=fast style="display: none"><label for=fast>By courier</label></p>
+<p><img id=basket alt="The basket" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width=30 height=30 style="cursor: pointer"></p>
+<div class=drawn><span>Pick a colour</span><select id=colour aria-label=Colour><option>Red<option>Blue</select></div>
+<div class=menu><input aria-label="Not to be seen"></div>
+<p><button id=save><span style="display: contents">Save the draft</span></button></p>
+<p><label for=town>Home town</label> <button id=town role=combobox aria-expanded=false>Bergen</button></p>
+<div id=log aria-live=polite></div>
+<p><button id=say>Say it</button> <button id=many>Say much</button></p>
+<script>
+const told = (e, what) => e.addEventListener("click", () => { said.textContent = what(); });
+told(basket, () => "basket"); told(save, () => "saved"); colour.onchange = () => { said.textContent = "colour " + colour.value; };
+fast.onchange = () => { said.textContent = "courier"; };
+const add = text => { const p = document.createElement("p"); p.textContent = text; log.append(p); };
+for (let i = 0; i < 6; i++) add(`Bo: this is the line with the number ${i}, and there is a good deal of talk in it about boats`);
+say.addEventListener("click", () => { add("Anna: the ferry leaves at nine"); });
+many.addEventListener("click", () => { for (let i = 0; i < 60; i++) add(`Cy: ${i} is one more`); });
+</script>

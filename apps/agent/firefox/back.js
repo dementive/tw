@@ -26,14 +26,15 @@ const linesMost = 300, addressMost = 4000; // some addresses are the whole page
 function connect() {
 	if (port) return;
 	port = browser.runtime.connectNative("tw_agent");
-	port.onDisconnect.addListener(() => { port = null; listen("removeListener"); clearTimeout(resting); resting = 0; browser.tabs.query({}).then(all => all.forEach(t => rested(t.id))); });
+	port.onDisconnect.addListener(() => { port = null; often("removeListener"); rare("removeListener"); clearTimeout(resting); resting = 0; browser.tabs.query({}).then(all => all.forEach(t => rested(t.id))); });
 	port.onMessage.addListener(async m => {
 		if (m.do === "hello") { next = Math.max(next, m.next || 1); return; }
 		let answer;
 		try { answer = await jobs[m.do](m) || {}; } catch (error) { answer = {why: /Invalid tab ID/.test(error.message) ? "that tab is closed" : error.message || String(error)}; }
 		if (m.id) port?.postMessage({...answer, id: m.id, next});
 	});
-	listen("addListener");
+	rare("addListener");
+	often("addListener");
 }
 
 /* page.js watches a page only while somebody asks about it. */
@@ -41,12 +42,14 @@ const rested = tab => browser.tabs.sendMessage(tab, {do: "sleep"}).catch(() => {
 const asked = new Map();          // tab -> when it was last asked something
 let resting = 0;
 function askedNow(tab) {
+	often("addListener");
 	asked.set(tab, performance.now());
 	if (!resting) resting = setTimeout(letRest, idleMost);
 }
 function letRest() {
 	for (const [tab, when] of asked) if (performance.now() - when >= idleMost) { asked.delete(tab); rested(tab); }
 	resting = asked.size ? setTimeout(letRest, idleMost / 2) : 0;
+	if (!asked.size) often("removeListener");
 }
 
 /* --- What goes on in a tab ------------------------------------------------------------ */
@@ -83,19 +86,27 @@ const on = {
 const lately = tab => performance.now() - (tabs.get(tab)?.acted ?? -Infinity) < 10000;
 const came = id => { if (!opened.includes(id)) opened.push(id); };
 
-function listen(how) {
+/* What comes seldom is heard as long as tw-agent runs, and what every page of the owner's makes only while somebody asks. */
+function rare(how) {
+	browser.webNavigation.onCreatedNavigationTarget[how](on.target);
+	browser.tabs.onRemoved[how](on.removed);
+	browser.windows.onRemoved[how](on.window);
+}
+let hears = false;
+function often(how) {
 	const {webNavigation: nav, webRequest: web} = browser, filter = {urls: ["<all_urls>"], types: [...slow, "other"]};
 	const adding = how === "addListener";
+	if (adding === hears) return;
+	hears = adding;
+	/* What was under way when nobody listened has long ended, or is said by the tab itself. */
+	for (const [id, t] of tabs) { t.asked.clear(); t.loading = false; if (adding) browser.tabs.get(id).then(now => { t.loading ||= now.status === "loading"; }).catch(() => tabs.delete(id)); }
 	nav.onBeforeNavigate[how](on.before);
 	nav.onDOMContentLoaded[how](on.ready);
 	nav.onErrorOccurred[how](on.ready);
-	nav.onCreatedNavigationTarget[how](on.target);
 	web.onBeforeRequest[how](on.request, ...(adding ? [filter] : []));
 	web.onCompleted[how](on.answer, ...(adding ? [filter] : []));
 	web.onErrorOccurred[how](on.answer, ...(adding ? [filter] : []));
 	browser.tabs.onUpdated[how](on.updated);
-	browser.tabs.onRemoved[how](on.removed);
-	browser.windows.onRemoved[how](on.window);
 	browser.downloads.onCreated[how](on.download);
 }
 
@@ -218,7 +229,7 @@ async function rest({tab, frame, quiet, first, limit, load}) {
 			if (performance.now() - t.frozen < 120) { await wait(15); continue; }
 			t.watching = false;
 			t.frozen = 0;
-			return {rest: "dialog", took: took(), heard, moved: t.moved !== moved};
+			return {rest: "dialog", print: s.print, took: took(), heard, moved: t.moved !== moved};
 		}
 		t.frozen = 0;
 		if (t.asked.size === 0 && !s.loading && s.ago >= quiet) {
@@ -231,13 +242,14 @@ async function rest({tab, frame, quiet, first, limit, load}) {
 	return {rest: how, took: took(), heard, file, moved: t.moved !== moved, loading: t.loading};
 }
 
-/* Whether the page shows a dialog of its own. */
+/* Whether the page shows a dialog of its own: "busy" if it says nothing at all, "print" if it is the preview of a print. */
 async function modal(tab) {
+	let s;
 	for (let i = 0; i < 6; i++) {
-		try { if (!(await ask(tab, 0, {do: "state"}, 500)).frozen) return false; } catch { return true; }
+		try { s = await ask(tab, 0, {do: "state"}, 500); if (!s.frozen) return false; } catch { return "busy"; }
 		await wait(20);
 	}
-	return true;
+	return s.print ? "print" : "dialog";
 }
 
 async function begin(tab, frame) {
@@ -310,7 +322,8 @@ const jobs = {
 			if (m.show === "list") lines.push(nothing); else top.text = nothing;
 		}
 		const after = {};
-		if (m.show !== "none" && await modal(m.tab)) after.dialog = true;
+		const dialog = m.show !== "none" && await modal(m.tab);
+		if (dialog) Object.assign(after, {dialog: true, print: dialog === "print"});
 		if (m.after) {
 			after.opened = [];
 			for (const id of opened) if (id !== m.tab) try { after.opened.push(await about(id)); } catch { /* closed again */ }
@@ -356,7 +369,7 @@ const jobs = {
 	/* What a number stands for: whose page or frame it is in, and whether a password goes there. */
 	what: async m => { const at = await askAbout(m); return {...at, address: await addressOf(m.tab, frameOf(m.tab, m.n), at.address)}; },
 	/* Whether a dialog of the page's own is open. The first question only winds the clock. */
-	asks: async m => { try { await ask(m.tab, 0, {do: "state"}, 500); } catch (error) { return {dialog: error.message === silent}; } await wait(5); return {dialog: await modal(m.tab)}; },
+	asks: async m => { try { await ask(m.tab, 0, {do: "state"}, 500); } catch (error) { return {dialog: error.message === silent}; } await wait(5); const is = await modal(m.tab); return {dialog: !!is, print: is === "print", busy: is === "busy"}; },
 	set: async m => { await begin(m.tab, frameOf(m.tab, m.n)); return askAbout(m); },
 	choose: async m => { await begin(m.tab, frameOf(m.tab, m.n)); return askAbout(m); },
 	options: m => askAbout(m),

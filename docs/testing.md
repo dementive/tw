@@ -154,6 +154,7 @@ without end and texts that come late or never, 1,500 links, a page that is made 
 time, new windows, downloads, files, another zoom, a page with orders planted in it,
 rows that become other mails, places in a picture of before something moved, a list whose entries come late, a frame far down, fields that a page saves
 or takes back when they are left, a button that asks for a file or slides under another, a page that Firefox has let go of,
+a private window of the owner's, 6,000 rows, fields and buttons that are drawn by something else, a text of many parts, a page held fast behind a dialog, the preview of a print,
 tabs closed, Firefox closed and started again with a changed add-on, and the owner typing in
 another window all the while. Then what must not happen: what was read in a mail pasted, keyed, dragged or put as a
 file into a stranger's page, also in a frame, behind a `#` or to a host called `mail`; a password at a site with a similar name; a
