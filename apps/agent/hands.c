@@ -30,6 +30,7 @@ static struct tw_agent_v1 *agent;
 static struct tw_windows_v1 *lister;
 static bool stopped;
 static struct held *all_held;
+static unsigned sizes; /* how often a window has said how large it is, or that it is closed */
 
 /* --- What waits for an answer --------------------------------------------------------- */
 
@@ -200,14 +201,17 @@ bool app_is(const char *app, const char *const *apps, size_t count) {
 /* --- What was copied --------------------------------------------------------------------- */
 
 static int copy_pipe = -1;
-static struct text copying, copied;
+static struct text copying, copied, given;
 static uint32_t copy_window;
+static bool copied_text; /* and all of it */
+static unsigned copies;
 
 static void copy_end(void) {
 	if (copy_pipe >= 0) {
 		close(copy_pipe);
 		copy_pipe = -1;
 		text_clear(&copied);
+		copied_text = false;
 		copied = copying;
 		copying = (struct text){0};
 	}
@@ -220,10 +224,31 @@ static void copy_read(void) {
 		text_add(&copying, bytes, (size_t)got);
 	} else if (got >= 0 || (errno != EAGAIN && errno != EINTR)) {
 		copy_end();
+		copied_text = got == 0;
 	}
 }
 
+/* It is still coming, from a program that may take its time. */
+static void copy_wait(void) {
+	for (long long until = now_ms() + 2000; copy_pipe >= 0 && now_ms() < until && !halted();) {
+		wait_for(NULL, 10);
+	}
+}
+
+struct clip hands_clip(void) {
+	copy_wait();
+	if (given.data != NULL) {
+		return (struct clip){given.data, true, true};
+	}
+	return (struct clip){copy_pipe >= 0 ? "" : copied.data, copied_text && copy_pipe < 0, false};
+}
+
+unsigned hands_copies(void) {
+	return copies;
+}
+
 const char *hands_copied(uint32_t *window) {
+	copy_wait();
 	*window = copy_window;
 	return copied.data;
 }
@@ -240,11 +265,13 @@ static void on_size(void *data, struct tw_agent_window_v1 *object, int32_t width
 	held->height = height;
 	held->scale = scale > 0 ? (int)scale : 120;
 	held->sized = true;
+	sizes++;
 }
 
 static void on_closed(void *data, struct tw_agent_window_v1 *object) {
 	struct held *held = data;
 	held->closed = held->sized = true;
+	sizes++;
 	page_forget_window(held->id);
 	app_event("{\"event\":\"window\",\"window\":%u,\"is\":\"closed\"}", held->id);
 }
@@ -269,11 +296,14 @@ static void on_copied(void *data, struct tw_agent_window_v1 *object, const char 
 	struct held *held = data;
 	copy_end();
 	text_clear(&copying);
+	text_clear(&given);
 	copy_window = held->id;
+	copies++;
 	if (strncmp(type, "text", 4) != 0 && strcmp(type, "UTF8_STRING") != 0 && strcmp(type, "STRING") != 0) {
 		close(fd);
 		text_clear(&copied);
 		text_format(&copied, "(%s)", type);
+		copied_text = false;
 		return;
 	}
 	copy_pipe = fd;
@@ -306,7 +336,7 @@ static struct held *held_find(uint32_t id) {
 	return NULL;
 }
 
-static void hold_drop(struct held *held) {
+static void hold_drop(struct held *held, enum status status) {
 	struct held **at = &all_held;
 	while (*at != held) {
 		at = &(*at)->next;
@@ -316,7 +346,7 @@ static void hold_drop(struct held *held) {
 	uint32_t object = id_of(held);
 	for (struct answer *answer = answers; answer != NULL; answer = answer->next) {
 		if (answer->object == object && !answer->done) {
-			answer->status = GONE;
+			answer->status = status;
 			answer->done = true;
 		}
 	}
@@ -327,7 +357,7 @@ static void hold_drop(struct held *held) {
 struct held *hold(uint32_t id) {
 	struct held *held = held_find(id);
 	if (held != NULL && held->closed) {
-		hold_drop(held);
+		hold_drop(held, GONE);
 		return NULL;
 	}
 	if (held == NULL) {
@@ -345,8 +375,8 @@ struct held *hold(uint32_t id) {
 	held->used = now_ms();
 	main_again();
 	/* It may be dropped while this waits, so it is looked up again. */
-	for (long long until = now_ms() + answer_limit; !held->sized && now_ms() < until;) {
-		wait_for(&held->sized, 1000);
+	for (long long until = now_ms() + answer_limit; !held->sized && now_ms() < until && !halted();) {
+		wait_above(&sizes, sizes, 1000);
 		held = held_find(id);
 		if (held == NULL) {
 			return NULL;
@@ -366,7 +396,7 @@ int hold_expire(void) {
 		}
 		long long left = held->used + hold_kept - now;
 		if (left <= 0 && !waited && held->sized) {
-			hold_drop(held);
+			hold_drop(held, GONE);
 		} else {
 			left = left < 1000 ? 1000 : left;
 			next = next < 0 || left < next ? (int)left : next;
@@ -377,7 +407,7 @@ int hold_expire(void) {
 
 void hold_drop_all(void) {
 	while (all_held != NULL) {
-		hold_drop(all_held);
+		hold_drop(all_held, GONE);
 	}
 }
 
@@ -397,13 +427,25 @@ static struct held *begin(uint32_t id, struct answer *answer, enum status *statu
 /* The same for input, of which there is none after the stop key. */
 static struct held *begin_input(uint32_t id, struct answer *answer, enum status *status) {
 	*status = STOPPED;
-	return stopped ? NULL : begin(id, answer, status);
+	return stopped || halted() ? NULL : begin(id, answer, status);
 }
 
 static enum status end(struct answer *answer, int limit) {
 	main_again();
 	bool in_time = wait_for(&answer->done, limit);
 	answer_drop(answer);
+	if (!in_time && halted()) {
+		/* tw may be waiting for the owner to be still, and would do it then: it does nothing more
+		 * for a window that is let go. Whoever else waits there may try again. */
+		for (struct held *held = all_held; held != NULL; held = held->next) {
+			if (id_of(held) == answer->object) {
+				hold_drop(held, BUSY);
+				main_again();
+				break;
+			}
+		}
+		return STOPPED;
+	}
 	return !in_time ? SILENT : answer->status > FAILED ? FAILED : (enum status)answer->status;
 }
 
@@ -483,6 +525,30 @@ static bool key_read(const char *key, uint32_t *symbol, uint32_t *modifiers) {
 	return found != XKB_KEY_NoSymbol;
 }
 
+bool key_told(const char *key, char name[80], char letter[8]) {
+	static const struct { uint32_t modifier; const char *name; } modifiers[] = {
+		{TW_AGENT_WINDOW_V1_MODIFIER_CTRL, "ctrl+"}, {TW_AGENT_WINDOW_V1_MODIFIER_ALT, "alt+"},
+		{TW_AGENT_WINDOW_V1_MODIFIER_SHIFT, "shift+"}, {TW_AGENT_WINDOW_V1_MODIFIER_SUPER, "super+"},
+	};
+	uint32_t symbol, held;
+	char one[48] = "";
+	name[0] = letter[0] = '\0';
+	if (!key_read(key, &symbol, &held)) {
+		return false;
+	}
+	for (size_t i = 0; i < sizeof(modifiers) / sizeof(modifiers[0]); i++) {
+		if (held & modifiers[i].modifier) {
+			strcat(name, modifiers[i].name);
+		}
+	}
+	xkb_keysym_get_name(xkb_keysym_to_lower(symbol), one, sizeof(one));
+	strcat(name, one);
+	if ((held & ~(uint32_t)TW_AGENT_WINDOW_V1_MODIFIER_SHIFT) == 0 && xkb_keysym_to_utf32(symbol) >= ' ' && symbol != XKB_KEY_Delete) {
+		xkb_keysym_to_utf8(symbol, letter, 8);
+	}
+	return true;
+}
+
 enum status hand_key(uint32_t id, const char *key) {
 	uint32_t symbol, modifiers;
 	struct answer answer;
@@ -524,6 +590,18 @@ enum status hand_text(uint32_t id, const char *text) {
 	return DONE;
 }
 
+enum status hand_still(uint32_t id) {
+	struct answer answer;
+	enum status status;
+	struct held *held = begin_input(id, &answer, &status);
+	if (held == NULL) {
+		return status;
+	}
+	/* Nothing to write: tw waits for its turn all the same. */
+	tw_agent_window_v1_text(held->object, answer.serial, "");
+	return end(&answer, input_limit);
+}
+
 enum status hand_paste(uint32_t id, const char *text) {
 	size_t length = strlen(text);
 	int memory = memfd_create("paste", MFD_CLOEXEC);
@@ -537,6 +615,10 @@ enum status hand_paste(uint32_t id, const char *text) {
 	if (held != NULL) {
 		tw_agent_window_v1_paste(held->object, answer.serial, "text/plain;charset=utf-8", memory, (uint32_t)length);
 		status = end(&answer, input_limit);
+		if (status == DONE) {
+			text_clear(&given);
+			text_put(&given, text);
+		}
 	}
 	close(memory);
 	return status != DONE ? status : hand_key(id, "ctrl+v");
@@ -556,6 +638,9 @@ enum status hand_settle(uint32_t id, int quiet, int first, int limit, const char
 	main_again();
 	bool in_time = wait_for(&answer.done, limit + answer_limit);
 	answer_drop(&answer);
+	if (!in_time && halted()) {
+		return STOPPED;
+	}
 	*took = answer.took;
 	*rest = in_time && answer.status < 4 ? rests[answer.status] : in_time ? "gone" : "restless";
 	return in_time ? DONE : SILENT;
@@ -643,7 +728,7 @@ uint32_t hand_pick(int *x, int *y) {
 	pick_serial = answer.serial;
 	tw_agent_v1_pick(agent);
 	main_again();
-	while (!wait_for(&answer.done, 60000)) {
+	while (!wait_for(&answer.done, 60000) && !halted()) {
 		/* as long as the owner takes */
 	}
 	answer_drop(&answer);
@@ -697,6 +782,7 @@ void hands_close(void) {
 	copy_end();
 	text_clear(&copying);
 	text_clear(&copied);
+	text_clear(&given);
 	windows_free(listed, listed_count);
 	windows_free(gathering, gathered);
 	listed = gathering = NULL;

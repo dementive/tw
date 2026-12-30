@@ -1233,6 +1233,9 @@ static char *key_in(const char *text) {
 void rules_read(struct rules *rules, const char *where, enum privacy privacy, const char *text) {
 	struct source source = {.privacy = privacy};
 	rules_site(where, source.where, sizeof(source.where));
+	if (source.where[0] == '\0') {
+		snprintf(source.where, sizeof(source.where), "a page without an address");
+	}
 	bool file = strncmp(source.where, "file:", 5) == 0;
 	source.own = file || strcmp(source.where, "command") == 0;
 	if (file) {
@@ -1309,8 +1312,11 @@ static char *inner_address(const char **at);
 
 bool rules_given(struct rules *rules, const char *where, const enum privacy *privacy, const char *text) {
 	struct address address = {0};
-	bool own = (strncmp(where, "file:", 5) == 0 && where[5] != '\0') || (strncmp(where, "window:", 7) == 0 && where[7] != '\0') ||
-		strcmp(where, "command") == 0;
+	/* "about:blank" and what add-ons show have an address too, that of nobody. */
+	size_t scheme = strcspn(where, ":/? ");
+	bool web = strncasecmp(where, "http", 4) == 0;
+	bool own = strcmp(where, "command") == 0 || (!web && scheme > 0 && where[scheme] == ':' &&
+		(where[scheme + 1] != '\0' || strncmp(where, "window:", 7) == 0));
 	bool page = (strncasecmp(where, "http://", 7) == 0 || strncasecmp(where, "https://", 8) == 0) &&
 		address_read(where, &address) && address.web;
 	address_free(&address);

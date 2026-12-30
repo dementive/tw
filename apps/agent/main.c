@@ -42,12 +42,22 @@ void main_again(void) {
 	}
 }
 
+static _Thread_local const bool *halt;
+
+void halt_with(const bool *flag) {
+	halt = flag;
+}
+
+bool halted(void) {
+	return halt != NULL && *halt;
+}
+
 static bool wait_until(const bool *done, const unsigned *counter, unsigned above, int limit) {
 	long long until = now_ms() + limit;
 	struct timespec end = {until / 1000, (long)(until % 1000) * 1000000};
 	waiting++;
 	bool in_time = true;
-	while (!(done != NULL && *done) && !(counter != NULL && *counter > above) && in_time) {
+	while (!(done != NULL && *done) && !(counter != NULL && *counter > above) && in_time && !halted()) {
 		in_time = pthread_cond_timedwait(&changed, &lock, &end) != ETIMEDOUT;
 	}
 	waiting--;
@@ -201,7 +211,6 @@ int main(int argc, char **argv) {
 	again = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
 	channel_open(&app, (int)fd, app_line_most);
 	pthread_mutex_lock(&lock);
-	work_open();
 	if (again < 0 || !hands_open()) {
 		fprintf(stderr, "tw-agent: tw did not make this connection for it\n");
 		return 1;

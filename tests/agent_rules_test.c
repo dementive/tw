@@ -817,7 +817,7 @@ int main(int argc, char **argv) {
 	test_shell();
 	struct rules *given = rules_new();
 	enum privacy open = OPEN, closed = PRIVATE;
-	check(rules_given(given, "window:foot", NULL, "x") && !rules_given(given, "window:", NULL, "x") && !rules_given(given, "", NULL, "x") && !rules_given(given, "file:", NULL, "x") &&
+	check(rules_given(given, "window:foot", NULL, "x") && rules_given(given, "about:newtab", NULL, "x") && !rules_given(given, "", NULL, "x") && !rules_given(given, "file:", NULL, "x") &&
 		!rules_given(given, "ftp stuff", NULL, "x"), "given", "from nowhere");
 	rules_given(given, "command", &open, "the manual says parse statement lists slowly today");
 	check(rules_go(given, "https://a.example/?q=parse+statement+lists+slowly", why, sizeof(why)) == PASS, "given", "open, as was said");

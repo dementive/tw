@@ -10,6 +10,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include "../common/json.h"
+
 struct command {
 	char **words;      /* without their quotes; the first is the program, or what stands before it */
 	size_t count;
@@ -24,6 +26,20 @@ struct commands {
 	struct command *list;
 	size_t count, room;
 };
+
+/* The line that is being written in a terminal: what stood there before is part of a command. Only what is written
+ * with the keys here is known; what a shell fills in itself, by Tab or out of its history, is not. */
+struct shell_line {
+	struct text text, cut;
+	size_t at; /* the cursor */
+};
+
+void shell_line_write(struct shell_line *line, const char *text);
+/* A key by the name that key_told() gives it. True if the line is run by it. */
+bool shell_line_key(struct shell_line *line, const char *name);
+/* It was run: another begins, unless it goes on. */
+void shell_line_run(struct shell_line *line);
+void shell_line_clear(struct shell_line *line);
 
 void shell_read(const char *line, struct commands *out);
 void shell_free(struct commands *commands);

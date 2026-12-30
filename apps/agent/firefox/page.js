@@ -507,7 +507,8 @@ function who() {
 let lastChange = 0, changes = 0, everChanged = 0;
 let seen = 0;             // changes of any kind
 let touched = new Set();  // elements whose text is new since the page was last looked at
-let restless = new Map(); // node -> how often it changed since something was done
+let restless = new WeakMap(); // node -> how often it changed since something was done, and in which run
+let run = 0;
 let expected = null, heard = null;
 
 /* While a page shows a dialog of its own (alert, confirm, prompt) it answers, but its
@@ -519,7 +520,9 @@ function frozen() {
 	return performance.now() - probe > 1;
 }
 
-new MutationObserver(records => {
+const timesOf = node => { const r = restless.get(node); return r && (r.run === run || r.times > 3) ? r.times : 0; };
+
+const watcher = new MutationObserver(records => {
 	let real = false;
 	seen += records.length;
 	const again = new Set();
@@ -530,22 +533,42 @@ new MutationObserver(records => {
 		 * again. What only grows, an answer that is being written, is no such thing. */
 		if (r.type !== "childList" || r.removedNodes.length) {
 			again.add(r.target);
-			if (restless.get(r.target) > 3) continue;
+			if (timesOf(r.target) > 3) continue;
 		}
 		real = true;
 		if (r.type === "childList") { for (const n of r.addedNodes) if (touched.size < 400) touched.add(n.nodeType === 1 ? n : e); }
 		else if (r.type === "characterData" && touched.size < 400) touched.add(e);
 		else if (r.type === "attributes" && /^(class|style|hidden|open|aria-hidden)$/.test(r.attributeName) && touched.size < 400) touched.add(e);
 	}
-	for (const node of again) restless.set(node, (restless.get(node) || 0) + 1);
+	for (const node of again) restless.set(node, {times: timesOf(node) + 1, run});
 	if (real) { changes++; everChanged++; lastChange = performance.now(); }
-}).observe(document, {subtree: true, childList: true, attributes: true, characterData: true});
+});
+
+/* The page is watched while somebody asks about it, and else costs nothing. */
+let ears = null; // stops the listeners
+function wake() {
+	if (ears) return;
+	ears = new AbortController();
+	const {signal} = ears;
+	watcher.observe(document, {subtree: true, childList: true, attributes: true, characterData: true});
+	addEventListener("scroll", onScroll, {capture: true, passive: true, signal});
+	for (const type of ["mousedown", "click", "dblclick", "contextmenu"]) addEventListener(type, onPress, {capture: true, signal});
+}
+function sleep() {
+	ears?.abort();
+	ears = null;
+	watcher.disconnect();
+	touched = new Set();
+	restless = new WeakMap();
+	expected = heard = seekIn = null;
+	return true;
+}
 
 const pageHeight = () => Math.max(document.documentElement?.scrollHeight || 0, document.body?.scrollHeight || 0);
 const below = () => pageHeight() - scrollY - innerHeight > 2;
 /* Whether more comes as one scrolls: it has before, or what stands at the end says so. */
 let scrolledAt = 0, grew = false;
-addEventListener("scroll", () => { const height = pageHeight(); if (scrolledAt && height > scrolledAt + innerHeight / 4) grew = true; scrolledAt = height; }, {capture: true, passive: true});
+const onScroll = () => { const height = pageHeight(); if (scrolledAt && height > scrolledAt + innerHeight / 4) grew = true; scrolledAt = height; };
 function grows() {
 	if (grew || document.querySelector("[role=feed],[aria-busy=true]")) return true;
 	const last = survey(view()).items.filter(i => i.text && i.where > 0).slice(-4);
@@ -582,13 +605,13 @@ function fresh() {
 }
 
 /* Whether what was pressed is what was meant: the page itself says where it landed. */
-for (const type of ["mousedown", "click", "dblclick", "contextmenu"]) addEventListener(type, event => {
+const onPress = event => {
 	if (!event.isTrusted || !expected) return;
 	const at = event.composedPath()[0];
 	/* What is in a closed shadow is only seen as the element that has it. */
 	const right = holds(expected, at) || (shadowOf(at) && holds(at, expected)) || (at.closest?.("label")?.control === expected) || expected.contains?.(at);
 	if (heard !== true) heard = right || describeShort(at);
-}, true);
+};
 
 function describeShort(e) {
 	for (let at = e; at; at = parentOf(at)) { const kind = kindOf(at); if (kind) return `${kind} ${quote(nameOf(at, kind), 60)}`; }
@@ -611,10 +634,10 @@ function formOf(e) {
 
 function pressOf(e, kind) {
 	const form = formOf(e), to = new Set();
-	let wrote = false, text = false, password = false;
+	let wrote = false, text = false, change = false;
 	for (const f of form ? form.querySelectorAll("input,textarea,[contenteditable=''],[contenteditable=true],[role=combobox],[role=textbox]") : []) {
 		const editor = f.isContentEditable, name = nameOf(f, editor ? "editor" : kindOf(f));
-		if (f.type === "password" && f.value && (f.autocomplete === "new-password" || /new|repeat|confirm|again/i.test(name + " " + f.name))) password = true;
+		if (f.type === "password" && f.value && (f.autocomplete === "new-password" || /new|repeat|confirm|again/i.test(name + " " + f.name))) change = true;
 		if (toField.test(name) || toField.test(f.name || "") && f.type !== "hidden") {
 			wrote = wrote || written.has(f);
 			if (f.value) f.value.split(/[;,]/).forEach(v => tidy(v) && to.add(tidy(v)));
@@ -623,12 +646,20 @@ function pressOf(e, kind) {
 				if (chip.checkVisibility() && !closest(chip, "[role=listbox]")) { const mail = attribute(chip, "email") || attribute(chip, "data-email") || attribute(chip, "data-hovercard-id") || attribute(chip, "data-recipient"); to.add(tidy(wordsOf(chip, 80) + (mail ? ` <${mail}>` : ""))); }
 		} else if ((editor || f.localName === "textarea") && tidy(editor ? f.innerText : f.value)) text = true;
 	}
-	return {name: nameOf(e, kind), near: form ? wordsOf(form, 1500).slice(0, 1500) : "", to: [...to].join("\n"), wrote, text, password};
+	return {name: nameOf(e, kind), near: form ? wordsOf(form, 1500).slice(0, 1500) : "", to: [...to].join("\n"), wrote, text, change, link: leadsTo(e), address: location.href};
+}
+
+/* Where a link goes, if it goes anywhere and is no button that only looks like one. */
+function leadsTo(e) {
+	const a = closest(e, "a[href],area[href]"), bare = s => s.replace(/#.*/, "");
+	return a && /^(https?|mailto):/.test(a.href) && bare(a.href) !== bare(location.href) ? a.href : "";
 }
 
 /* What the key Return would do with the cursor where it is. */
-function enter(modified) {
+function enter({modified, access}) {
 	const e = deepActive();
+	/* A letter that a page has given to a button, with alt. */
+	if (access) { const b = [...document.querySelectorAll("[accesskey]")].find(b => attribute(b, "accesskey").toLowerCase().split(" ").includes(access)); return b ? pressOf(b, kindOf(b)) : null; }
 	if (!e) return null;
 	const many = e.localName === "textarea" || e.isContentEditable;
 	if (e.localName === "button" || e.localName === "a" || e.getAttribute("role") === "button" || (e.localName === "input" && /^(submit|button|image)$/.test(e.type))) return pressOf(e, kindOf(e));
@@ -714,8 +745,8 @@ async function where({n, x, y, aim}) {
 	expected = n === undefined || aim !== undefined ? null : e;
 	heard = null;
 	return {...inWindow(point.x, point.y), at: inWindow(point.box.left, point.box.top), width: (point.box.right - point.box.left) * devicePixelRatio, height: (point.box.bottom - point.box.top) * devicePixelRatio,
-		kind, link: kind === "link" ? e.href : "", editor: kind === "editor" || e.isContentEditable, field: isField(e), password: e.type === "password",
-		scroll: [scrollX, scrollY], address: location.href, ...pressOf(e, kind), words: describeShort(e)};
+		kind, editor: kind === "editor" || e.isContentEditable, field: isField(e), password: e.type === "password",
+		scroll: [scrollX, scrollY], ...pressOf(e, kind), words: describeShort(e)};
 }
 
 /* --- Sliders and spin buttons of the page's own making: work.c turns them, by keys and the mouse. */
@@ -915,10 +946,11 @@ const jobs = {
 		return out;
 	},
 	where, set, dial, seek, choose, options, tick, scroll, file: giveFile, selected,
-	enter: m => enter(m.modified),
+	enter, sleep,
+	what: ({n}) => { const e = find(n); return {address: location.href, password: e.type === "password"}; },
 	/* Is the frame this is about what lies there, and not something over it? */
 	over: ({frame, screenX, screenY}) => { const e = elementAt(screenX - mozInnerScreenX, screenY - mozInnerScreenY); return !e ? "" : (e.localName === "iframe" || e.localName === "frame") && browser.runtime.getFrameId(e) === frame ? true : describeShort(e); },
-	begin: () => { restless = new Map([...restless].filter(([e, times]) => times > 3 && e.isConnected)); changes = 0; lastChange = performance.now(); return true; },
+	begin: () => { run++; changes = 0; lastChange = performance.now(); return true; },
 	state: () => ({changes, ago: performance.now() - lastChange, heard, frozen: frozen(), loading: document.readyState === "loading"}),
 	reads: ({n, text}) => { const e = find(n), has = tidy(e.isContentEditable ? e.innerText : e.value ?? e.textContent); written.add(e); return has.replace(/ /g, "").includes(tidy(text).replace(/ /g, "")) || cut(has, 100); },
 	on: ({n}) => isOn(find(n)),
@@ -926,11 +958,16 @@ const jobs = {
 	gone: ({numbers}) => numbers.filter(n => { const e = known.get(n)?.deref(); return !e || !e.isConnected || !e.checkVisibility({visibilityProperty: true}); }),
 	has: ({text}) => ({has: !!placeWith(text), changes: everChanged, below: below() || grows()}),
 	link: ({address}) => [...document.links].some(a => a.href === address),
-	focus: () => ({page: document.hasFocus(), element: deepActive() ? describeShort(deepActive()) : ""}),
+	focus: () => {
+		const e = deepActive();
+		return {page: document.hasFocus(), address: location.href, password: e?.type === "password", frame: e && (e.localName === "iframe" || e.localName === "frame") ? browser.runtime.getFrameId(e) : undefined};
+	},
 	number: async ({x, y}) => { let e = elementAt(x - mozInnerScreenX, y - mozInnerScreenY); for (let at = e; at; at = parentOf(at)) if (kindOf(at)) { e = at; break; } if (!e) return null; await number([e]); const kind = kindOf(e) || "text"; return `${numbers.get(e)} ${kind} ${quote(nameOf(e, kind), nameMost)}`; },
 };
 
 browser.runtime.onMessage.addListener(async m => {
+	if (m.do === "sleep") return void sleep();
+	wake();
 	/* Another run of the background script counts from one again. */
 	if (m.visit !== visit) { visit = m.visit; known.clear(); numbers = new WeakMap(); }
 	try { return {is: await jobs[m.do](m)}; } catch (error) { return {why: error.message || String(error)}; }
