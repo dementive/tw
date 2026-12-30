@@ -338,6 +338,7 @@ static void watch_add(struct tw_agent_held *held, struct wlr_surface *surface, b
 void agent_look_anew(struct tw_agent_held *held) {
 	held->sent_ms = now_ms();
 	held->drawn = false;
+	outputs_release_frames(held->agent->server);
 	struct tw_agent_watch *watch, *next;
 	wl_list_for_each_safe(watch, next, &held->watches, link) {
 		if (watch->also) {
@@ -399,6 +400,20 @@ static int handle_frames(void *data) {
 		wlr_xdg_surface_for_each_surface(held->window->xdg_toplevel->base, frame_send, &now);
 	}
 	return 0;
+}
+
+bool agent_lively(const struct tw_server *server) {
+	const struct tw_agent_held *held;
+	if (server->agent == NULL) {
+		return false;
+	}
+	wl_list_for_each(held, &server->agent->held, link) {
+		if (held->window != NULL && held->sent_ms != 0 && now_ms() - held->sent_ms < LIVELY_MS &&
+				window_visible(held->window)) {
+			return true;
+		}
+	}
+	return false;
 }
 
 /* --- At rest ------------------------------------------------------------------------ */

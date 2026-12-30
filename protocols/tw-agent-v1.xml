@@ -48,7 +48,7 @@
     <event name="started">
       <description summary="a window of a program that start began"/>
       <arg name="serial" type="uint"/>
-      <arg name="id" type="uint"/>
+      <arg name="id" type="uint" summary="0: it was not started, as the screen is locked or the agent stopped"/>
     </event>
 
     <enum name="arrange">

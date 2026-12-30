@@ -167,6 +167,24 @@ static void offer_both(struct tw_server *server, struct wlr_seat_client *client,
 
 /* --- What the agent has ----------------------------------------------------------- */
 
+static void handle_lent_gone(struct wl_listener *listener, void *data) {
+	struct tw_agent *agent = wl_container_of(listener, agent, lent_gone);
+	wl_list_remove(&agent->lent_gone.link);
+	agent->lent = NULL;
+}
+
+/* The program that was last offered what the agent has now; NULL: none was. */
+static void lent_set(struct tw_agent *agent, struct wl_client *client) {
+	if (agent->lent != NULL) {
+		handle_lent_gone(&agent->lent_gone, NULL);
+	}
+	agent->lent = client;
+	if (client != NULL) {
+		agent->lent_gone.notify = handle_lent_gone;
+		wl_client_add_destroy_listener(client, &agent->lent_gone);
+	}
+}
+
 static void handle_copied_destroy(struct wl_listener *listener, void *data) {
 	struct tw_agent *agent = wl_container_of(listener, agent, copied_destroy);
 	wl_list_remove(&agent->copied_destroy.link);
@@ -188,7 +206,7 @@ static void copied_set(struct tw_agent *agent, struct wlr_data_source *source,
 		wl_signal_add(&source->events.destroy, &agent->copied_destroy);
 	}
 	/* No program has been told of this one yet. */
-	agent->lent = NULL;
+	lent_set(agent, NULL);
 }
 
 static void handle_selected_destroy(struct wl_listener *listener, void *data) {
@@ -210,7 +228,7 @@ static void selected_set(struct tw_agent *agent, struct wlr_primary_selection_so
 		agent->selected_destroy.notify = handle_selected_destroy;
 		wl_signal_add(&source->events.destroy, &agent->selected_destroy);
 	}
-	agent->lent = NULL;
+	lent_set(agent, NULL);
 }
 
 int agent_clip_ready(struct tw_agent_held *held, const struct tw_agent_request *request) {
@@ -238,13 +256,13 @@ int agent_clip_ready(struct tw_agent_held *held, const struct tw_agent_request *
 
 void agent_clip_lend(struct tw_agent *agent, struct wlr_seat_client *client) {
 	if (agent->lent != client->client) {
-		agent->lent = client->client;
+		lent_set(agent, client->client);
 		offer_both(agent->server, client, agent->copied, agent->selected);
 	}
+	agent->deprived = agent->deprived || client == agent->server->seat->keyboard_state.focused_client;
 }
 
 void agent_clip_return(struct tw_agent *agent, struct wl_client *client) {
-	bool lent = agent->lent == client;
 	/* A program that takes the clipboard for its own does not look at what it
 	 * is offered (GTK): it is told that it is not. */
 	if (agent->copied != NULL && agent->copied_by == client) {
@@ -253,14 +271,14 @@ void agent_clip_return(struct tw_agent *agent, struct wl_client *client) {
 	if (agent->selected != NULL && agent->selected_by == client) {
 		selected_set(agent, NULL, NULL);
 	}
-	if (!lent) {
-		return;
+	if (agent->lent == client) {
+		lent_set(agent, NULL);
 	}
-	agent->lent = NULL;
 	/* One without the keyboard is told by wlroots as it gets that. */
 	struct wlr_seat *seat = agent->server->seat;
 	struct wlr_seat_client *focused = seat->keyboard_state.focused_client;
-	if (focused != NULL && focused->client == client) {
+	if (agent->deprived && focused != NULL && focused->client == client) {
+		agent->deprived = false;
 		offer_both(agent->server, focused, seat->selection_source, seat->primary_selection_source);
 	}
 }
@@ -269,7 +287,7 @@ void agent_clip_return(struct tw_agent *agent, struct wl_client *client) {
  * or selection: one that has the agent's keeps that. */
 static void lent_again(struct tw_agent *agent) {
 	struct wlr_seat_client *focused = agent->server->seat->keyboard_state.focused_client;
-	if (focused != NULL && agent->lent == focused->client) {
+	if (focused != NULL && agent->deprived) {
 		offer_both(agent->server, focused, agent->copied, agent->selected);
 	}
 }
@@ -284,6 +302,16 @@ static void handle_primary_selection_set(struct wl_listener *listener, void *dat
 	lent_again(agent);
 }
 
+/* wlroots has just told the program that gets the keyboard of the user's. */
+static void handle_keyboard_focus(struct wl_listener *listener, void *data) {
+	struct tw_agent *agent = wl_container_of(listener, agent, keyboard_focus);
+	const struct wlr_seat_client *focused = agent->server->seat->keyboard_state.focused_client;
+	agent->deprived = false;
+	if (focused != NULL && agent->lent == focused->client) {
+		lent_set(agent, NULL);
+	}
+}
+
 void agent_clip_init(struct tw_agent *agent) {
 	struct wlr_seat *seat = agent->server->seat;
 	wl_list_init(&agent->writers);
@@ -291,6 +319,8 @@ void agent_clip_init(struct tw_agent *agent) {
 	wl_signal_add(&seat->events.set_selection, &agent->selection_set);
 	agent->primary_selection_set.notify = handle_primary_selection_set;
 	wl_signal_add(&seat->events.set_primary_selection, &agent->primary_selection_set);
+	agent->keyboard_focus.notify = handle_keyboard_focus;
+	wl_signal_add(&seat->keyboard_state.events.focus_change, &agent->keyboard_focus);
 }
 
 /* --- Copied by a program -------------------------------------------------------------- */
@@ -335,7 +365,7 @@ bool agent_set_selection(struct tw_server *server, struct wlr_data_source *sourc
 		if (agent != NULL && source != NULL && agent->copied == source) {
 			/* The user's from here on: a program may give one source twice. */
 			handle_copied_destroy(&agent->copied_destroy, NULL);
-			agent->lent = NULL;
+			lent_set(agent, NULL);
 		}
 		return false;
 	}
@@ -362,7 +392,7 @@ bool agent_set_primary_selection(struct tw_server *server,
 	if (client == NULL) {
 		if (agent != NULL && source != NULL && agent->selected == source) {
 			handle_selected_destroy(&agent->selected_destroy, NULL);
-			agent->lent = NULL;
+			lent_set(agent, NULL);
 		}
 		return false;
 	}
@@ -540,13 +570,14 @@ bool agent_paste(struct tw_agent_held *held, struct tw_agent_request *request) {
 void agent_clip_finish(struct tw_agent *agent) {
 	wl_list_remove(&agent->selection_set.link);
 	wl_list_remove(&agent->primary_selection_set.link);
+	wl_list_remove(&agent->keyboard_focus.link);
 	struct writer *writer, *next;
 	wl_list_for_each_safe(writer, next, &agent->writers, link) {
 		writer_end(writer);
 	}
 	/* A program left with the agent's clipboard has the user's again. */
 	struct wlr_seat_client *focused = agent->server->seat->keyboard_state.focused_client;
-	if (focused != NULL && agent->lent == focused->client) {
+	if (focused != NULL) {
 		agent_clip_return(agent, focused->client);
 	}
 	copied_set(agent, NULL, NULL);

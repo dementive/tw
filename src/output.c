@@ -276,7 +276,7 @@ static bool output_plays(struct wlr_scene_output *scene_output, struct tw_server
 /*
  * The frame cap on battery (battery_idle_fps): whether this output shows at
  * most that many frames a second now. Not while anything is going on that
- * wants every frame: input lately, an animation, a visible window keeping the
+ * wants every frame: input lately, also of the agent's, an animation, a visible window keeping the
  * screen on or saying it shows a video or a game, a fullscreen window, a
  * program holding the pointer, the lock screen.
  */
@@ -285,7 +285,7 @@ static bool frame_capped(const struct tw_output *output, struct wlr_scene_output
 	struct tw_server *server = output->server;
 	if (battery_idle_fps <= 0 || output->frame_timer == NULL || !server->on_battery ||
 			server->locked || server->idle_inhibited || server->active_constraint != NULL ||
-			output->animating ||
+			output->animating || agent_lively(server) ||
 			now - server->last_activity_ms < (int64_t)battery_idle_after_seconds * 1000) {
 		return false;
 	}

@@ -2,10 +2,11 @@
 # Running on battery, the frame cap for a video and a game: the rest of
 # powercap.sh, run beside it. The power supplies are made up: tw reads
 # $run_dir/sys in place of /sys (see lib.sh).
-# $3 = tw-test-keys.
+# $3 = tw-test-keys, $4 = tw-test-agent.
 set -eu
 . "$(dirname "$0")/lib.sh"
 keys_bin=$3
+agent_bin=$(cd "$(dirname "$4")" && pwd)/$(basename "$4")
 
 supplies=$run_dir/sys/class/power_supply
 
@@ -61,10 +62,30 @@ expect_state tear "fullscreen=1" "the window to be fullscreen"
 uncapped tear "on battery, a fullscreen game that asks for tearing"
 stop_tw
 
+# The agent's input is as good as the user's: what it did is drawn at once.
+mkfifo "$run_dir/orders"
+fake_program tw-agent "exec '$agent_bin' '$run_dir/orders' >>'$run_dir/agent.log' 2>&1"
+mkfifo "$run_dir/app.end"
+fake_program ai-desktop "read -r end <'$run_dir/app.end'"
+start_tw -d
+start_client worked --animate
+expect_line worked mapped "the window"
+press super+a
+has_agent() { grep -q '^summoned [0-9]' "$run_dir/agent.log"; }
+wait_until "the agent" has_agent
+echo "hold $(sed -n 's/^summoned //p' "$run_dir/agent.log" | head -n 1)" >"$run_dir/orders"
+sleep 6
+n=$(shown worked)
+[ "$n" -le 6 ] || fail "on battery, an animation got $n frames in 2 s with nobody at work"
+echo "click $(sed -n 's/^summoned //p' "$run_dir/agent.log" | head -n 1) 20 20 272 1 0" >"$run_dir/orders"
+n=$(shown worked)
+[ "$n" -ge 15 ] || fail "on battery, an animation got only $n frames in 2 s after a click of the agent's"
+stop_tw
+
 supply ADP0 type=Mains online=1
 start_tw
 start_client mains --animate
 uncapped mains "on mains"
 stop_tw
 
-echo "ok: no frame cap for a video, a fullscreen game, one that tears, nor on mains"
+echo "ok: no frame cap for a video, a fullscreen game, one that tears, after the agent, nor on mains"

@@ -1384,7 +1384,7 @@ headless_tests = {
 	# and the frame cap on battery (a test of its own: the two wait on timers)
 	'power': [tw, test_client, test_keys],
 	'powercap': [tw, test_client, test_keys],
-	'powercap2': [tw, test_client, test_keys],
+	'powercap2': [tw, test_client, test_keys, test_agent],
 	# tw-notify on a private session bus; skipped where it is not built
 	'notify': [tw, test_client, test_keys, tw_notify],
 	# tw-launch against made-up desktop entries

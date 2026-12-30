@@ -816,6 +816,7 @@ static void agent_start(struct wl_client *client, struct wl_resource *resource, 
 	struct tw_agent *agent = wl_resource_get_user_data(resource);
 	struct tw_server *server = agent->server;
 	if (server->locked || agent->stopped) {
+		tw_agent_v1_send_started(resource, serial, 0);
 		return;
 	}
 	struct tw_agent_start *start = calloc(1, sizeof(*start));

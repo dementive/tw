@@ -305,6 +305,10 @@ said two 'a pasted from the agent' "the agent not to see what the user copied me
 mark two
 press ctrl+v
 said two 'b pasted copied elsewhere' "the user to paste their own"
+do_it key 1 c 2
+mark two
+press ctrl+v
+said two 'b pasted copied elsewhere' "the user to paste their own after the agent copied there"
 press ctrl+s
 mark two
 # A program that has the selection would paste its own.
@@ -391,10 +395,21 @@ do_it key "$kit" c 2
 mark kit
 do_it key "$kit" v 2
 said kit 'a pasted copied in a' "the agent to paste what it copied there"
+# The agent goes on to another program: this one has the user's all the same.
+press super+1
+do_it key 1 v 2
+do_it key "$kit" v 2
+mark two
+press ctrl+v
+said two 'b pasted copied in b' "the user to paste theirs when the agent is in another program by then"
+do_it key 1 v 2
+do_it paste "$kit" 'text/plain;charset=utf-8' 'for the other'
+mark two
+press ctrl+v
+said two 'b pasted copied in b' "the user to paste theirs when the agent has something new"
 ask release "$kit"
 
 # A window the user has a key of tw's open, in a program the agent works in.
-press super+1
 printf '#!/bin/sh\nPATH=%s\nsleep 1.5\necho none >"%s/calls"\n' "$PATH" "$run_dir" >"$bin_dir/footclient"
 chmod +x "$bin_dir/footclient"
 do_it click 1 300 200 272 1 0

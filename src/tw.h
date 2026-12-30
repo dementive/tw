@@ -1316,6 +1316,8 @@ void agent_locked(struct tw_server *server);
 void agent_window_new(struct tw_window *window);
 void agent_window_mapped(struct tw_window *window);
 void agent_window_gone(struct tw_window *window);
+/* It was at work just now in a window that is seen, which is to draw at once. */
+bool agent_lively(const struct tw_server *server);
 /* It is kept awake, seen or not. */
 bool agent_window_wanted(const struct tw_window *window);
 /* It is drawn somewhere else, or at another size: so are its marks. */
