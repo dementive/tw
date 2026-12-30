@@ -204,27 +204,17 @@ client:
 | Budget | Now | Measured |
 | --- | --- | --- |
 | idle wakeups in 3 s | 0 | 0 |
-| own memory (PSS minus pixel buffers) | 3900 kB | 3622 to 3764 on the desktop PC since the agent's code (0.15 MB) and the seat's own keymap (0.3 MB, which only a tw without a keyboard did not have); before: 2445 to 2713 on the G533ZW until 2026-11-15; since 2026-11-19, on the system both laptops now share, 3191 to 3440 on the G615LM and 3225 to 3443 on the G533ZW: the machine's doing, since the commits before and after that day's changes read the same back to back |
+| own memory (allocated, and what is in memory of the program file) | 2500 kB | 2288 to 2412 on the desktop PC; without the agent's code and the seat's own keymap 1960 to 1964 |
 | of which allocated by tw | 1170 kB | 1124 to 1128, of which 320 are the keymap: a tw without a keyboard, as the tests' is, has one too since 2026-12-29, as every tw with a keyboard always had |
 
 They ratchet down; raising one needs a stated reason.
 
-**The memory figure swings; the allocated one does not.** PSS divides each
-shared library page among the processes that map it, so "own memory" moves
-by 100 to 200 kB with what else is running: it rose each time a program
-that shared libraries with tw was removed from the machine (a login
-manager's compositor, the KDE wallet, NetworkManager), with nothing in tw
-changed. A second tw from the same build running during the test shares
-the binary too, and the figure then reads about 1960. So this budget says
-little on its own.
-
-So when the budget test fails: run it again and look at the line "of which
-allocated by tw" before looking for a regression. To tell what a change
-costs, compare that line, and for the rest build the previous commit too
-and run both budget tests back to back. Keep both builds on the same disk:
-a build under `/tmp` (tmpfs) reads about 800 kB lower, because its binary
-is shared memory there, which the figure leaves out with the pixel
-buffers.
+**Neither figure depends on the neighbours.** The pages of shared libraries
+are left out: PSS divides each among the processes that map it, and the same
+tw read 1.9 MB with five others beside it and 4.3 MB alone. The test prints
+PSS too, without a limit: a library that is new in tw shows only there. The
+program file's part moves by up to 100 kB with what the kernel reads ahead.
+To tell what a change costs, build the previous commit too and compare.
 
 **The budget is not what tw holds at a real login.** The tests' software
 renderer never loads the GPU driver, which is most of tw's memory on a real
