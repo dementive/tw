@@ -956,7 +956,7 @@ def test_moved():
 	go("/scrolls.html", show="picture")
 	window = look()["window"]
 	seen = look(show="picture")["view"]
-	app.do("arrange", window=window, what="width", value=400)
+	app.do("arrange", window=window, what="width", value=640)  # Firefox gets no narrower than 450, which it may have already
 	time.sleep(0.5)
 	got = later(["click", [100, 60]])
 	assert "another size" in got["stopped"], got
