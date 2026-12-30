@@ -27,20 +27,36 @@ tw_pid=
 client_pids=
 
 # fake_program <name> <shell script>: what tw runs when it starts <name>.
-# The script has no PATH to speak of: builtins and absolute paths only.
+# The script has no PATH to speak of: builtins and absolute paths only. What
+# goes on running at its end is for exec: that has its process id.
 fake_program() {
-	printf '#!/bin/sh\n%s\n' "$2" >"$bin_dir/$1"
+	printf '#!/bin/sh\necho $$ >>"%s"\n%s\n' "$run_dir/stand-ins" "$2" >"$bin_dir/$1"
 	chmod +x "$bin_dir/$1"
 }
 
+# tw starts its programs in sessions of their own, so nothing else ends them
+# with the test. A number may be another program's by now, whose
+# XDG_RUNTIME_DIR is not this test's.
+end_stand_ins() {
+	[ -e "$run_dir/stand-ins" ] || return 0
+	while read -r pid; do
+		! grep -qzFx "XDG_RUNTIME_DIR=$run_dir" "/proc/$pid/environ" 2>/dev/null ||
+			kill -KILL "$pid" 2>/dev/null || true
+	done <"$run_dir/stand-ins"
+}
 cleanup() {
 	for pid in $client_pids $tw_pid; do
 		kill "$pid" 2>/dev/null || true
 	done
+	end_stand_ins # before waiting: Meson gives a test it ends one second
 	wait 2>/dev/null || true
+	end_stand_ins
 	rm -rf "$run_dir"
 }
 trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 fail() {
 	echo "FAIL: $*" >&2
