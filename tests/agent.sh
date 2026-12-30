@@ -355,9 +355,10 @@ do_it key 1 c 2
 answered 'copied text/plain;charset=utf-8 copied in a' "the agent to copy again"
 do_it key 1 j 2
 wait_until "the user to have what the agent had" said_copy 'copied in a'
+mark two
 do_it paste 1 'text/plain;charset=utf-8' 'the next'
 do_it key 1 v 2
-said_copy 'copied in a' || fail "the user lost it when the agent copied something else"
+not_said two 'copied in a cancelled' "the user's copy ended as the agent copied something else"
 do_it key 1 k 2
 do_it key 1 v 2
 
