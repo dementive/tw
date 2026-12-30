@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/random.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -42,6 +43,9 @@ struct question {
 
 static struct question *questions;
 static unsigned last_question;
+/* The next number for an element, by what the add-on has said: Firefox may be started anew, and no number is
+ * to stand for two things. */
+static double next_number = 1;
 
 /* Which window of Firefox's is which of tw's. */
 static struct { double firefox; uint32_t id; } known[32];
@@ -144,6 +148,7 @@ static void gone(void) {
 	for (struct question *question = questions; question != NULL; question = question->next) {
 		question->done = true;
 	}
+	work_page_gone();
 }
 
 void page_close(void) {
@@ -182,7 +187,7 @@ void page_accept(void) {
 	channel_open(&firefox, fd, answer_line_most);
 	here = true;
 	struct text hello = {0};
-	text_put(&hello, "{\"do\":\"hello\"}");
+	text_format(&hello, "{\"do\":\"hello\",\"next\":%.0f}", next_number);
 	channel_send(&firefox, &hello);
 	channel_flush(&firefox);
 }
@@ -192,7 +197,8 @@ static void on_line(const char *text, size_t length) {
 	if (!json_parse(text, length, &line)) {
 		return;
 	}
-	double id = json_number(json_get(&line, "id"), -1);
+	double id = json_number(json_get(&line, "id"), -1), next = json_number(json_get(&line, "next"), 1);
+	next_number = next > next_number && next < 1e15 ? next : next_number;
 	for (struct question *question = questions; question != NULL; question = question->next) {
 		if (question->id == id && !question->done) {
 			question->answer = line;
@@ -239,11 +245,11 @@ bool page_call(char *why) {
 }
 
 static bool wake(char *why) {
-	while (!here && waking) {
+	while (!here && waking && !halted()) {
 		wait_for(NULL, 20);
 	}
-	if (here) {
-		return true;
+	if (here || halted()) {
+		return here;
 	}
 	waking = true;
 	page_call(why);
@@ -258,7 +264,7 @@ bool page_ask(struct text *line, int limit, struct json *answer, char *why) {
 		text_clear(line);
 		return false;
 	}
-	if (!wake(why)) {
+	if (halted() || !wake(why)) {
 		text_clear(line);
 		return false;
 	}
@@ -311,9 +317,13 @@ uint32_t page_window(double window) {
 			return known[i].id;
 		}
 	}
-	static unsigned marks;
-	char mark[32], why[why_most];
-	snprintf(mark, sizeof(mark), "tw-agent-%u ", ++marks);
+	/* A page that could tell what comes would have it in its own title. */
+	char mark[48], why[why_most];
+	uint64_t chance[2];
+	if (getrandom(chance, sizeof(chance), 0) != sizeof(chance)) {
+		return 0;
+	}
+	snprintf(mark, sizeof(mark), "tw-agent-%016llx%08llx ", (unsigned long long)chance[0], (unsigned long long)chance[1] >> 32);
 	struct text line = {0};
 	struct json answer;
 	text_format(&line, "\"do\":\"name\",\"window\":%.0f,\"title\":\"%s\"", window, mark);
@@ -322,7 +332,7 @@ uint32_t page_window(double window) {
 	}
 	json_free(&answer);
 	uint32_t found = 0;
-	for (int tries = 0; tries < 60 && found == 0; tries++) {
+	for (int tries = 0; tries < 60 && found == 0 && !halted(); tries++) {
 		struct window *windows;
 		size_t count;
 		if (tries > 0) {
@@ -336,10 +346,13 @@ uint32_t page_window(double window) {
 		}
 		windows_free(windows, count);
 	}
-	text_format(&line, "\"do\":\"name\",\"window\":%.0f,\"title\":\"\"", window);
-	if (page_ask(&line, answer_limit, &answer, why)) {
-		json_free(&answer);
+	/* Taken off again, also when the owner has stopped the rest. */
+	text_format(&line, "{\"id\":0,\"do\":\"name\",\"window\":%.0f,\"title\":\"\"}", window);
+	if (here) {
+		channel_send(&firefox, &line);
+		main_again();
 	}
+	text_clear(&line);
 	if (found != 0) {
 		known[known_next % (sizeof(known) / sizeof(known[0]))].firefox = window;
 		known[known_next++ % (sizeof(known) / sizeof(known[0]))].id = found;

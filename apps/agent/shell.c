@@ -2,7 +2,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../common/json.h"
 #include "shell.h"
 
 enum { depth_most = 6, commands_most = 512, words_most = 4096 };
@@ -163,6 +162,35 @@ static void add(struct reader *reader, char c) {
 	text_add(&reader->word, &c, 1);
 }
 
+/* What stands behind a "\\" in "$'...'": "\\x63" is a "c". How long it is. */
+static size_t escaped(struct reader *reader, const char *s, size_t length) {
+	static const char names[] = "abefnrtv", codes[] = "\a\b\033\f\n\r\t\v";
+	const char *name = length > 0 && s[0] != '\0' ? strchr(names, s[0]) : NULL;
+	bool octal = length > 0 && s[0] >= '0' && s[0] <= '7';
+	size_t most = length == 0 ? 0 : octal ? 3 : s[0] == 'x' ? 2 : s[0] == 'u' ? 4 : s[0] == 'U' ? 8 : 0;
+	size_t from = octal ? 0 : 1, n = 0;
+	unsigned long code = 0;
+	while (n < most && from + n < length) {
+		char c = s[from + n];
+		int digit = c >= '0' && c <= '9' ? c - '0' : (c | 32) >= 'a' && (c | 32) <= 'f' ? (c | 32) - 'a' + 10 : 16;
+		if (digit >= (octal ? 8 : 16)) {
+			break;
+		}
+		code = code * (octal ? 8 : 16) + (unsigned long)digit;
+		n++;
+	}
+	if (n == 0) {
+		add(reader, name != NULL ? codes[name - names] : length > 0 ? s[0] : '\\');
+		return length > 0;
+	}
+	if (code < 0x80 || octal || s[0] == 'x') {
+		add(reader, code != 0 ? (char)code : ' ');
+	} else {
+		add(reader, '?'); /* no program is called so */
+	}
+	return from + n;
+}
+
 static void read_part(struct reader *reader, const char *s, size_t length) {
 	for (size_t i = 0; i < length;) {
 		char c = s[i], next = i + 1 < length ? s[i + 1] : '\0';
@@ -171,6 +199,18 @@ static void read_part(struct reader *reader, const char *s, size_t length) {
 				add(reader, next);
 			}
 			i += 2;
+		} else if (c == '$' && next == '"') {
+			i++;
+		} else if (c == '$' && next == '\'') {
+			reader->in_word = true;
+			for (i += 2; i < length && s[i] != '\'';) {
+				if (s[i] == '\\') {
+					i += 1 + escaped(reader, s + i + 1, length - i - 1);
+				} else {
+					add(reader, s[i++]);
+				}
+			}
+			i++;
 		} else if (c == '\'') {
 			reader->in_word = true;
 			for (i++; i < length && s[i] != '\''; i++) {
@@ -255,4 +295,124 @@ void shell_read(const char *line, struct commands *out) {
 	command_end(&reader, false);
 	command_free(&reader.now);
 	free(reader.end);
+}
+
+/* --- The line in a terminal --------------------------------------------------------- */
+
+void shell_line_clear(struct shell_line *line) {
+	text_clear(&line->text);
+	text_clear(&line->cut);
+	line->at = 0;
+}
+
+/* `length` bytes from `from` give way to `with`; with `keep` they can be put back by ctrl+y. */
+static void line_change(struct shell_line *line, size_t from, size_t length, const char *with, bool keep) {
+	struct text now = {0};
+	const char *was = line->text.data != NULL ? line->text.data : "";
+	text_add(&now, was, from);
+	text_put(&now, with);
+	line->at = now.length;
+	text_put(&now, was + from + length);
+	if (keep && length > 0) {
+		text_clear(&line->cut);
+		text_add(&line->cut, was + from, length);
+	}
+	text_clear(&line->text);
+	line->text = now;
+}
+
+void shell_line_write(struct shell_line *line, const char *text) {
+	enum { line_most = 64 * 1024 };
+	line_change(line, line->at, 0, text, false);
+	if (line->text.length > line_most) {
+		/* No command that is typed: the end of it is kept. */
+		line->at = line->at > line->text.length - line_most ? line->at - (line->text.length - line_most) : 0;
+		size_t at = line->at;
+		line_change(line, 0, line->text.length - line_most, "", false);
+		line->at = at;
+	}
+}
+
+static bool is_key(const char *name, const char *names) {
+	size_t length = strlen(name);
+	for (const char *s = names; (s = strstr(s, name)) != NULL; s++) {
+		if ((s == names || s[-1] == ' ') && (s[length] == ' ' || s[length] == '\0')) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool shell_line_key(struct shell_line *line, const char *name) {
+	const char *text = line->text.data != NULL ? line->text.data : "";
+	size_t length = line->text.length, at = line->at;
+	/* A letter may have more than one byte. */
+	size_t before = at, behind = at;
+	while (before > 0 && ((unsigned char)text[--before] & 0xc0) == 0x80) {
+	}
+	while (behind < length && ((unsigned char)text[++behind] & 0xc0) == 0x80) {
+	}
+	size_t word = at;
+	while (word > 0 && text[word - 1] == ' ') {
+		word--;
+	}
+	while (word > 0 && text[word - 1] != ' ') {
+		word--;
+	}
+	if (is_key(name, "Return KP_Enter Linefeed shift+Return ctrl+Return alt+Return ctrl+j ctrl+m ctrl+o")) {
+		return true;
+	}
+	if (is_key(name, "BackSpace ctrl+h shift+BackSpace")) {
+		line_change(line, before, at - before, "", false);
+	} else if (is_key(name, "Delete ctrl+d")) {
+		line_change(line, at, behind - at, "", false);
+	} else if (is_key(name, "Left ctrl+b")) {
+		line->at = before;
+	} else if (is_key(name, "Right ctrl+f")) {
+		line->at = behind;
+	} else if (is_key(name, "Home ctrl+a")) {
+		line->at = 0;
+	} else if (is_key(name, "End ctrl+e")) {
+		line->at = length;
+	} else if (strcmp(name, "ctrl+u") == 0) {
+		line_change(line, 0, at, "", true);
+	} else if (strcmp(name, "ctrl+k") == 0) {
+		line_change(line, at, length - at, "", true);
+		line->at = at;
+	} else if (is_key(name, "ctrl+w alt+BackSpace ctrl+BackSpace")) {
+		line_change(line, word, at - word, "", true);
+	} else if (strcmp(name, "ctrl+y") == 0) {
+		char *cut = line->cut.data != NULL ? strdup(line->cut.data) : NULL;
+		shell_line_write(line, cut != NULL ? cut : "");
+		free(cut);
+	} else if (strcmp(name, "ctrl+c") == 0) {
+		text_clear(&line->text);
+		line->at = 0;
+	}
+	return false;
+}
+
+void shell_line_run(struct shell_line *line) {
+	/* A quote that is open, and a "\\" at the end: the next line belongs to it. */
+	const char *s = line->text.data != NULL ? line->text.data : "";
+	char quote = 0;
+	bool more = false;
+	for (; *s != '\0'; s++) {
+		more = false;
+		if (*s == '\\' && quote != '\'') {
+			more = s[1] == '\0';
+			s += !more;
+		} else if (quote != 0) {
+			quote = *s == quote ? 0 : quote;
+		} else if (*s == '\'' || *s == '"') {
+			quote = *s;
+		}
+	}
+	line->at = line->text.length;
+	if (more || quote != 0) {
+		shell_line_write(line, "\n");
+	} else {
+		text_clear(&line->text);
+		line->at = 0;
+	}
 }

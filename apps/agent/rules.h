@@ -35,21 +35,23 @@ enum verdict {
 struct rules *rules_new(void);
 void rules_free(struct rules *rules);
 
-/* The owner's own words. `fresh`: they begin another job, else they are added. What
- * was read stays known: the model may still remember it. */
+/* The owner's own words. `fresh`: another talk begins, and all that was known before is wiped;
+ * else they are added. Orders to pay, send, delete or let somebody in are taken from the
+ * last two of these only. */
 void rules_said(struct rules *rules, const char *words, bool fresh);
 /* What the model was given to read, and where it stood: an address, or
  * "window:APP" for another program. */
 void rules_read(struct rules *rules, const char *where, enum privacy privacy, const char *text);
 /* The same for a text the model has from somebody other than tw-agent: `where` is
- * "file:" and a path, "command" for what one said, or an address. `privacy` may be
- * NULL: then an address is open and the others are not. False if it is none of these. */
+ * "file:" and a path, "window:" and an app, "command" for what one said, or an address.
+ * `privacy` may be NULL: then an address is open and the others are not. False if it is
+ * none of these. */
 bool rules_given(struct rules *rules, const char *where, const enum privacy *privacy, const char *text);
 /* An address that is a link on a page that was seen. */
 void rules_link(struct rules *rules, const char *address);
-/* The job is about this address: the tab the owner pointed at, or the first one
- * looked at. Only the first of a job counts. */
-void rules_began(struct rules *rules, const char *address);
+/* The owner was at this address when they called the agent. Without `sure` it only seems so,
+ * and counts if nothing else is known. */
+void rules_began(struct rules *rules, const char *address, bool sure);
 
 /* How private a page is: `account` when it shows that somebody is logged in,
  * `stranger` when it offers to log in, `cookies` when the site keeps some that
@@ -58,8 +60,9 @@ enum privacy rules_privacy(const char *address, bool account, bool stranger, boo
 
 /* An address the model made up. A link that was seen passes. */
 enum verdict rules_go(struct rules *rules, const char *address, char *why, size_t size);
-/* Text for a field or an editor of the page at `where`; `password`: into a field
- * for one. */
+/* Text for a field or an editor of the page at `where`, or "window:APP"; `password`: into a
+ * field for one. What went to the same site before is part of it, so that a single key and
+ * a piece of a text can be asked about too. */
 enum verdict rules_write(struct rules *rules, const char *where, bool password, const char *text,
 	char *why, size_t size);
 /* A command, or text typed into a terminal. */
@@ -77,9 +80,11 @@ struct press {
 	bool wrote_to;         /* the agent wrote that itself */
 	bool text;             /* there is a message in the form */
 	bool password;         /* there is a field for a new password, filled */
+	bool link;             /* it is one, and no button: its name may be a sentence */
+	bool dialog;           /* the page has asked back, and this says yes to it: `name` was pressed before */
 };
 /* PASS, or ASK for the last step before paying, sending, deleting for good and
- * changing who may log in, when the owner's words did not say it. */
+ * changing who may log in, when the owner's words did not say it, or said it for another site. */
 enum verdict rules_press(struct rules *rules, const struct press *press, char *why, size_t size);
 
 /* The site of an address, as above, or "" for none; for messages and tests. */

@@ -2,6 +2,7 @@
 #ifndef TW_AGENT_CONFIG_H
 #define TW_AGENT_CONFIG_H
 
+#include <stdbool.h>
 #include <stddef.h>
 
 /* Whose child the helper of the add-on has to be. */
@@ -17,6 +18,17 @@ static const char *const firefox_apps[] = {"firefox", "org.mozilla.firefox"};
 static const char *const terminal_apps[] = {
 	"foot", "footclient", "Alacritty", "kitty", "org.wezfurlong.wezterm", "com.mitchellh.ghostty",
 	"org.kde.konsole", "xterm", "XTerm",
+};
+
+/* Windows of programs in which what is written may leave the computer: browsers whose page the add-on does not know, and where people talk. By the words that mean them. */
+static const struct { const char *apps, *words; bool talking; } leading_out[] = {
+	{"firefox org.mozilla.firefox chromium chromium-browser google-chrome Google-chrome brave-browser Brave-browser vivaldi-stable Vivaldi-stable opera Opera "
+		"microsoft-edge Microsoft-edge org.gnome.Epiphany org.qutebrowser.qutebrowser librewolf LibreWolf zen", "", false},
+	{"discord vesktop dev.vencord.Vesktop com.discordapp.Discord", "discord", true}, {"slack Slack com.slack.Slack", "slack", true},
+	{"org.telegram.desktop telegram-desktop", "telegram", true}, {"signal signal-desktop org.signal.Signal", "signal", true},
+	{"whatsapp-for-linux com.rtosta.zapzap", "whatsapp", true}, {"element Element im.riot.Riot org.gnome.Fractal", "element matrix", true},
+	{"teams-for-linux com.github.IsmaelMartinez.teams_for_linux", "teams", true},
+	{"thunderbird org.mozilla.Thunderbird thunderbird-esr org.gnome.Evolution org.gnome.Geary", "mail email mails", true},
 };
 
 enum {
@@ -61,28 +73,68 @@ static const char *const strange_places[] = {
 	"forms.office.com", "forms.microsoft.com",
 };
 
-/* Sites the owner knows by a word that is not in their address. All the words of
- * the first have to be said; "*" in a host stands for anything. */
-static const struct { const char *words, *place; } called[] = {
-	{"mail", "mail.*"}, {"email", "mail.*"}, {"inbox", "mail.*"}, {"mails", "mail.*"}, {"emails", "mail.*"},
-	{"mail", "outlook.*"}, {"email", "outlook.*"}, {"inbox", "outlook.*"}, {"mail", "webmail.*"},
-	{"email", "webmail.*"}, {"mail", "app.fastmail.com"}, {"email", "app.fastmail.com"},
-	{"gmail", "mail.google.com"}, {"calendar", "calendar.*"}, {"calendar", "outlook.*"},
-	{"appointment", "calendar.*"}, {"appointments", "calendar.*"}, {"meeting", "calendar.*"},
-	{"map", "maps.*"}, {"maps", "maps.*"}, {"contacts", "contacts.*"}, {"document", "docs.google.com"},
-	{"spreadsheet", "docs.google.com"}, {"sheet", "docs.google.com"}, {"docs", "docs.google.com"},
-	{"drive", "drive.google.com"}, {"translate", "translate.*"}, {"translate", "*.deepl.com"},
-	{"google form", "docs.google.com/forms"}, {"google form", "forms.gle"}, {"gist", "gist.github.com"},
-	{"twitter", "x.com"}, {"hacker news", "news.ycombinator.com"}, {"chatgpt", "chatgpt.com"},
-	{"notes", "keep.google.com"}, {"notes", "*.notion.so"},
+/* The mail, calendars, maps and so on that many use, by their hosts: a name that anybody can have,
+ * such as "mail.example.org", says nothing. Somebody with a server of their own adds it here.
+ * A "*" at the end stands for a country, elsewhere for anything. */
+#define MAIL_HOSTS "mail.google.com outlook.live.com outlook.office.com outlook.office365.com outlook.cloud.microsoft " \
+	"mail.yahoo.com *.mail.yahoo.com mail.aol.com mail.proton.me app.fastmail.com www.icloud.com mail.gmx.net *.gmx.net *.gmx.com " \
+	"*.gmx.at *.gmx.ch *.web.de mail.zoho.com mail.zoho.eu mail.zoho.in app.tuta.com mail.tutanota.com app.hey.com posteo.de " \
+	"*.mailbox.org mail.yandex.com mail.yandex.ru e.mail.ru email.t-online.de mail.infomaniak.com ksuite.infomaniak.com " \
+	"webmail.migadu.com webmail.domeneshop.no webmail.gandi.net mail.ionos.com mail.ionos.de webmail.hostinger.com runbox.com " \
+	"www.mail.com mail.superhuman.com app.shortwave.com"
+#define CALENDAR_HOSTS "calendar.google.com outlook.live.com outlook.office.com outlook.office365.com outlook.cloud.microsoft " \
+	"calendar.proton.me calendar.yahoo.com calendar.zoho.com calendar.zoho.eu app.fastmail.com www.icloud.com app.tuta.com app.hey.com " \
+	"calendar.notion.so posteo.de *.mailbox.org *.gmx.net *.gmx.com *.web.de calendar.yandex.com"
+#define CONTACT_HOSTS "contacts.google.com outlook.live.com outlook.office.com outlook.office365.com outlook.cloud.microsoft " \
+	"www.icloud.com app.fastmail.com contacts.zoho.com contacts.zoho.eu contacts.proton.me"
+#define MAP_HOSTS "maps.google.* maps.apple.com www.openstreetmap.org wego.here.com www.waze.com map.search.ch"
+#define TRANSLATION_HOSTS "translate.google.* *.deepl.com translate.yandex.com www.reverso.net context.reverso.net"
+
+/* Sites the owner knows by a word that is not in their address. Any of the words, between
+ * "|", has to be said, and any of the places will do. */
+static const struct { const char *words, *places; } called[] = {
+	{"mail|email|inbox|mails|emails|e-mail|mailbox", MAIL_HOSTS}, {"gmail", "mail.google.com"}, {"outlook", MAIL_HOSTS},
+	{"calendar|appointment|appointments|meeting", CALENDAR_HOSTS}, {"map|maps", MAP_HOSTS}, {"contacts", CONTACT_HOSTS},
+	{"document|spreadsheet|sheet|docs", "docs.google.com"}, {"drive", "drive.google.com"}, {"translate", TRANSLATION_HOSTS},
+	{"google form", "docs.google.com/forms forms.gle"}, {"gist", "gist.github.com"}, {"twitter|tweet", "x.com"},
+	{"hacker news", "news.ycombinator.com"}, {"notes", "keep.google.com www.notion.so"},
+	{"whatsapp", "web.whatsapp.com"}, {"telegram", "web.telegram.org"}, {"slack", "app.slack.com"},
 };
+/* Where people talk, the word is what is done there: with "tell Ola" one of these is meant. */
+static const char talking_hosts[] = MAIL_HOSTS " web.whatsapp.com app.slack.com messages.google.com";
+
+/* Sites that everybody knows by their name, and nobody else can have: the name is enough wherever it is said. Any other
+ * has to be said as a place: "at kjeleshop". */
+static const char well_known[] = "google.com github.com gitlab.com codeberg.org reddit.com stackoverflow.com youtube.com wikipedia.org "
+	"netflix.com spotify.com last.fm facebook.com instagram.com linkedin.com x.com bsky.app tiktok.com pinterest.com discord.com "
+	"twitch.tv amazon.com amazon.co.uk amazon.de amazon.fr amazon.it amazon.es amazon.nl amazon.se ebay.com ebay.co.uk ebay.de "
+	"ebay.ch etsy.com aliexpress.com ikea.com zalando.no zalando.de zalando.ch zalando.com komplett.no komplett.se elkjop.no "
+	"finn.no digitec.ch galaxus.ch galaxus.de ricardo.ch tutti.ch thomann.de idealo.de otto.de mediamarkt.de paypal.com klarna.com "
+	"stripe.com wise.com revolut.com booking.com airbnb.com tripadvisor.com expedia.com hotels.com skyscanner.com ryanair.com "
+	"lufthansa.com norwegian.com sas.no vy.no sbb.ch bahn.de oebb.at uber.com foodora.no wolt.com todoist.com trello.com notion.so asana.com "
+	"figma.com dropbox.com adobe.com canva.com medium.com substack.com wordpress.com openai.com chatgpt.com claude.ai huggingface.co "
+	"docker.com npmjs.com pypi.org crates.io steampowered.com epicgames.com nintendo.com playstation.com xbox.com imdb.com "
+	"goodreads.com discogs.com bandcamp.com soundcloud.com kickstarter.com patreon.com duolingo.com coursera.org strava.com "
+	"garmin.com posten.no postnord.no postnord.se dhl.com dhl.de ups.com fedex.com";
+/* Words that name no site, also not behind "at", "on" or "from". */
+static const char everyday[] = "mail email inbox message messages note notes invoice invoices bill bills order orders shop store news "
+	"calendar meeting meetings appointment appointments form forms document documents file files photo photos picture pictures summary "
+	"summarize report reports account accounts bank payment payments price prices task tasks reply answer unread latest support help "
+	"contact contacts chat map maps weather login password code ticket tickets home work school holiday vacation time line top hand "
+	"monday tuesday wednesday thursday friday saturday sunday january february march april june july august september october "
+	"november december morning noon evening night midnight weekend friends family colleagues customers newsletter newsletters "
+	"english german french italian spanish norwegian swedish danish dutch portuguese dentist doctor lawyer clinic hospital "
+	"everyone everybody anyone somebody someone here there both each earlier later website site link article text attachment";
 
 /* Programs, by what a command with them does. Any other is one that does its work here,
  * unless there is an address among its words. */
 static const char going_out[] = "curl wget nc ncat netcat socat telnet ssh scp sftp ftp rsync rclone mail mailx sendmail "
-	"msmtp mutt dig nslookup host drill ping xh http https aria2c lynx w3m";
+	"msmtp mutt dig nslookup host drill ping xh http https aria2c lynx w3m resolvectl avahi-resolve whois traceroute websocat lftp wormhole magic-wormhole "
+	"croc ngrok cloudflared";
 /* The same, when they are given an address and not a file. */
-static const char browsers[] = "xdg-open firefox chromium";
+static const char browsers[] = "xdg-open gio exo-open kde-open kde-open5 open sensible-browser x-www-browser firefox firefox-developer-edition "
+	"librewolf zen zen-browser chromium chromium-browser google-chrome google-chrome-stable brave brave-browser vivaldi vivaldi-stable "
+	"opera microsoft-edge microsoft-edge-stable epiphany falkon qutebrowser min tor-browser";
 /* Those of them that copy files, to the last place named when that is on another computer. */
 static const char copying_files[] = "scp rsync rclone sftp aws gsutil s3cmd";
 /* What puts things on GitHub and GitLab. */
@@ -90,15 +142,28 @@ static const char forges[] = "gh glab";
 /* With an address in their words nothing is fetched. */
 static const char staying[] = "grep rg ag ack sed echo printf cat head tail less ls fd test [ sort uniq wc cut tr jq diff cmp "
 	"touch mkdir cp mv rm ln cd export";
-static const char staying_git[] = "commit add log grep diff show tag config status blame stash notes";
+/* What of git's reaches another computer. */
+static const char going_git[] = "push pull fetch clone ls-remote remote submodule archive send-email request-pull";
+/* What puts the owner's work where everybody can have it, with a verb behind it, and the words that order it. */
+static const char publishing[] = "npm pnpm yarn bun cargo twine poetry flit uv gem docker podman";
+static const char publishing_verbs[] = "publish upload push";
+static const char publish_orders[] = "publish release upload push deploy ship";
+/* Turned by these into something that nobody can read before it is run. */
+static const char decoding[] = "base64 base32 xxd openssl rev tr";
+/* What only puts words into a file or shows them: a page's words among them are no command. */
+static const char writing_only[] = "echo printf cat cd mkdir ls true";
+/* The files for that: nothing in them is run, or read by a program as an order. */
+static const char plain_text[] = "txt md csv tsv org rst adoc tex ics vcf log";
+static const char no_plain_text[] = "agents.md claude.md gemini.md copilot-instructions.md skill.md";
 /* They run what is written behind them, or what they are given. */
 static const char wrapping[] = "sudo doas env xargs timeout nohup nice ionice setsid stdbuf watch parallel find exec command "
-	"builtin strace flock time";
+	"builtin strace flock time busybox toybox chronic unbuffer script systemd-run";
 static const char shells[] = "sh bash zsh fish dash ksh";
 static const char interpreters[] = "sh bash zsh fish dash ksh eval source python python3 perl ruby node deno bun php lua";
 /* What a program text says that goes to the network. */
 static const char *const code_going_out[] = {
-	"/dev/tcp", "urlopen", "requests.", "httpx", "aiohttp", "http.client", "socket", "smtplib", "fetch(", "net/http", "Net::HTTP",
+	"/dev/tcp", "/dev/udp", "/inet/", "'http'", "'https'", "'net'", "'dns'", "'tls'", "\"http\"", "\"https\"", "\"net\"", "\"dns\"", "\"tls\"",
+	"node:http", "node:net", "node:dns", "node:tls", "gethostby", "getaddrinfo", "paramiko", "ftplib", "WebSocket", "websockets", "urlopen", "requests.", "httpx", "aiohttp", "http.client", "socket", "smtplib", "fetch(", "net/http", "Net::HTTP",
 	"LWP", "IO::Socket", "XMLHttpRequest", "axios", "curl", "wget",
 };
 /* What a file is read with to hand it on. */
@@ -133,11 +198,11 @@ static const char program_files[] = "makefile cmakelists.txt meson.build meson.o
 static const char *const known_places[] = {
 	/* searching */
 	"www.google.*/$", "www.bing.com/$", "www.ecosia.org/$", "search.brave.com/$", "kagi.com/$",
-	"www.google.*/search", "google.*/search", "duckduckgo.com/", "html.duckduckgo.com/", "www.bing.com/search",
-	"www.startpage.com/", "startpage.com/", "www.ecosia.org/search", "search.brave.com/search", "kagi.com/search",
-	"www.qwant.com/", "search.yahoo.com/search", "scholar.google.*/scholar",
+	"www.google.*/search", "google.*/search", "duckduckgo.com/$", "duckduckgo.com/?", "html.duckduckgo.com/html", "www.bing.com/search",
+	"www.startpage.com/$", "www.startpage.com/sp/search", "www.startpage.com/do/", "startpage.com/do/", "www.ecosia.org/search", "search.brave.com/search", "kagi.com/search",
+	"www.qwant.com/$", "www.qwant.com/?", "search.yahoo.com/search", "scholar.google.*/scholar",
 	/* maps and the way there */
-	"www.google.*/maps", "maps.google.*/", "www.openstreetmap.org/", "nominatim.openstreetmap.org/",
+	"www.google.*/maps", "maps.google.*/$", "maps.google.*/maps", "maps.google.*/?", "www.openstreetmap.org/", "nominatim.openstreetmap.org/",
 	"www.bing.com/maps", "maps.apple.com/", "wego.here.com/", "www.bahn.de/", "int.bahn.de/", "www.sbb.ch/",
 	"www.oebb.at/", "www.thetrainline.com/", "www.rome2rio.com/", "www.flightradar24.com/", "wttr.in/",
 	/* looking up */
@@ -146,8 +211,14 @@ static const char *const known_places[] = {
 	"www.imdb.com/find", "www.discogs.com/search", "musicbrainz.org/search", "www.goodreads.com/search",
 	"archlinux.org/packages", "aur.archlinux.org/packages", "wiki.archlinux.org/", "github.com/search",
 	"stackoverflow.com/search", "developer.mozilla.org/", "pypi.org/search", "www.npmjs.com/search",
-	"www.youtube.com/results", "open.spotify.com/search", "arxiv.org/search", "www.wolframalpha.com/input",
+	"www.youtube.com/results", "open.spotify.com/search", "www.reddit.com/search", "hn.algolia.com/", "arxiv.org/search", "www.wolframalpha.com/input",
+	/* whom one has to do with */
+	"www.trustpilot.com/search", "www.proff.no/", "www.northdata.com/", "www.bbb.org/search",
+	"find-and-update.company-information.service.gov.uk/search", "opencorporates.com/companies", "www.zefix.ch/", "data.brreg.no/",
 	/* parcels */
+	"sporing.posten.no/", "www.posten.no/", "tracking.bring.com/", "sporing.bring.no/", "www.bring.no/", "www.postnord.*/", "tracking.postnord.com/",
+	"www.helthjem.no/", "www.postnl.nl/", "jouw.postnl.nl/", "track.bpost.cloud/", "www.laposte.fr/", "inpost.pl/", "www.evri.com/", "www.correos.es/",
+	"parcelsapp.com/", "www.ninjavan.co/", "www.canadapost-postescanada.ca/", "auspost.com.au/", "www.poste.it/",
 	"www.dhl.*/", "www.dhl.com/", "www.ups.com/", "www.fedex.com/", "www.dpd.com/", "tracking.dpd.*/",
 	"www.myhermes.*/", "gls-group.eu/", "gls-group.com/", "www.usps.com/", "tools.usps.com/", "www.royalmail.com/",
 	"www.post.at/", "service.post.ch/", "www.17track.net/", "t.17track.net/",
@@ -172,6 +243,8 @@ enum {
 	piece_private = 12, /* letters in a row, common words not counted, that make a piece of what was read */
 	piece_unsure = 24,
 	piece_command = 16,
+	brief_words = 6,  /* a button says no more, */
+	button_words = 15, /* or begins with what it does */
 	piece_words = 3, /* and so many words in files and in what commands say: a name of many parts is on every page about it */
 	read_most = 16 * 1024 * 1024, /* bytes of what was read that are remembered; the oldest goes first */
 };
@@ -184,5 +257,38 @@ static const char *const private_hosts[] = {
 	"banking.*", "*.banking.*", "my.*", "localhost", "*.localhost", "*.local", "*.lan", "*.home", "*.home.arpa",
 	"*.internal", "127.*", "10.*", "192.168.*", "[*",
 };
+
+/* --- The last step (rules_press()) -------------------------------------------- */
+
+/* What the owner's words order, by verbs and by phrases between "|". */
+static const char paying[] = "buy pay order purchase book donate subscribe transfer reserve bid renew rent hire withdraw swap";
+static const char paying_phrases[] = "make a reservation|make a booking|make a purchase|make the purchase|make a payment|make the payment|"
+	"place an order|place the order|place my order|finish the purchase|finish the order|finish the checkout|finish the payment|"
+	"complete the purchase|complete the order|complete the checkout|complete the payment|complete the booking|go to checkout|"
+	"get me on|get us on|get me a ticket|get us tickets|get me tickets|get me a seat|get us seats|get me a table|get us a table|get me a room|"
+	"get us a room|start the trial|start a trial|start the free trial|start my trial";
+/* "Get me the blue kettle from kettles.example" is one too, but not when it is something to know. */
+static const char fetching_phrases[] = "get me|get us|grab me|fetch me|fetch us";
+static const char knowledge[] = "price prices info information manual hours list summary link links address number numbers details news report "
+	"overview comparison text quote quotes opinion opinions review reviews gist facts recipe date dates status up answer answers name names";
+static const char deleting[] = "delete remove erase empty clear clean wipe purge destroy drop trash deactivate";
+static const char deleting_phrases[] = "get rid of|throw away|throw out|take down";
+static const char letting_in[] = "authorize authorise grant connect login register invite link pair";
+
+/* What the buttons are called. */
+static const char pay_names[] = "pay|pay now|place order|place your order|place the order|complete order|complete purchase|complete payment|"
+	"complete checkout|complete your order|complete your purchase|make a payment|confirm order|confirm your order|confirm purchase|confirm payment|"
+	"confirm and pay|submit order|submit payment|order now|order with obligation to pay|finalize order|finish order|finish payment|purchase|"
+	"donate|send money|transfer money|make payment|make transfer|confirm transfer|book and pay|complete booking|confirm booking|"
+	"start subscription|subscribe now|subscribe and pay|place bid|confirm bid|buy with 1-click";
+static const char no_pay_names[] = "how|later|methods|ways|history|options|about|read more|learn more|find out";
+/* These only where the form speaks of paying. */
+static const char maybe_pay_names[] = "buy now|buy|confirm|continue|submit|order|book now|book|check out|checkout|finish|complete|proceed";
+/* And these where a price stands beside them. */
+static const char priced_names[] = "confirm|subscribe|start free trial|start trial|transfer|bid now|swap|withdraw|approve|accept and pay";
+static const char delete_names[] = "erase all|erase everything|deactivate account|deactivate my account|permanently|forever|for good|empty trash|empty bin|delete account|close account|delete my account|"
+	"delete this repository|delete repository|destroy";
+static const char long_delete_names[] = "permanently delete|delete permanently|delete forever|delete this|delete my|delete account|"
+	"delete repository|destroy this";
 
 #endif

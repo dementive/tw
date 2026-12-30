@@ -24,6 +24,10 @@ enum { why_most = 700 };
 bool wait_for(const bool *done, int limit);
 /* The same as long as `*counter` is not above `above`. */
 bool wait_above(const unsigned *counter, unsigned above, int limit);
+/* The thread that calls this waits for nothing any more once `*flag` is true: whatever loops
+ * around a wait asks halted(). */
+void halt_with(const bool *flag);
+bool halted(void);
 long long now_ms(void);
 /* A line for the app, which is taken over. */
 void app_say(struct text *line);
@@ -102,7 +106,11 @@ enum status hand_drag(uint32_t id, double x, double y, double to_x, double to_y)
 enum status hand_scroll(uint32_t id, double x, double y, int right, int down);
 /* "ctrl+shift+t", "Return", "F5". */
 enum status hand_key(uint32_t id, const char *key);
+/* What a key is called, "ctrl+shift+v" or "Return", and the letter it writes, if it does. False if there is none. */
+bool key_told(const char *key, char name[80], char letter[8]);
 enum status hand_text(uint32_t id, const char *text);
+/* Comes back when the owner has not typed there for a moment. */
+enum status hand_still(uint32_t id);
 enum status hand_paste(uint32_t id, const char *text);
 /* `rest`: quiet, unchanged, restless or gone. */
 enum status hand_settle(uint32_t id, int quiet, int first, int limit, const char **rest, unsigned *took);
@@ -117,6 +125,11 @@ bool hands_stopped(void);
 void hands_resume(void);
 /* What was copied last because of the agent: its text, or NULL, and from which window. */
 const char *hands_copied(uint32_t *window);
+/* What the agent would paste now, or NULL. `text`: it is one, and all of it. `copies`: how often something was
+ * copied so far; `given`: the agent had it pasted before, and it was copied nowhere. */
+struct clip { const char *data; bool text, given; };
+struct clip hands_clip(void);
+unsigned hands_copies(void);
 void hands_fds(struct pollfd *add, size_t *count); /* pipes to be watched */
 
 /* --- page.c: the add-on --------------------------------------------------------------- */
@@ -153,8 +166,9 @@ bool picture_good(const char *base64);
 
 /* --- work.c: what the app asks for ----------------------------------------------------------- */
 
-void work_open(void);
 void work_close(void);
+/* The add-on is gone, and with it what its tabs and numbers stood for. */
+void work_page_gone(void);
 /* A line from the app. */
 void work_line(const char *text, size_t length);
 /* The agent's key was pressed, with this window in front. */

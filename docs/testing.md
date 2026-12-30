@@ -51,8 +51,8 @@ tests run each script against a made-up machine: a directory standing in for
 | Test | What it covers |
 | --- | --- |
 | `layout` | `src/layout.c`: column widths, stacking, scrolling, the spring, the column slide's easing (ends, never goes back, ease-out), a window on its way (at its start, its place and half way, taken over from there; the part of it on its monitor), the stack workspaces slide in, the spring under critical damping (passes its target once, settles, the same at any frame rate) and the rubber band's resistance, the overview's packing (cards in rows and centred at one zoom, the largest that fits; empty workspaces left out; no overlap or overflow, a card wider than the screen, the zoom clamp, edge-rounding mapping, the card under a point), the refresh-rate choice, what the power supplies call for (the cable moving, a low battery), the lid decisions, which connector is the laptop's own, an output rule naming a connector or a monitor by make, model and serial |
-| `agent-rules` | `apps/agent/rules.c`: ordinary jobs, played line by line (what the owner said, what was read where, what is opened, written, run or pressed), that pass without a word, and attacks, in the open and coded, each refused or asked about, both also with files, commands and pages that the agent has from elsewhere; a command line taken apart, and any rubbish for one; which site an address belongs to, how private a page is, and memory that stays bounded |
-| `agent-helper` | `tw-agent` against a tw, an app and a Firefox that the test plays: windows, a picture in the line itself and its shape, a part of it, places turned into pixels also in a menu that sticks out, a row that ends at the first failure, a window of another size, the owner busy, the stop key; Firefox started and its add-on woken, a stranger at its socket sent away, Firefox's shadow taken off a place, what was read held back from an address and a command, also what the app read and what it asks about (`may`, with a question to the owner), a tab closed, a Firefox that goes and comes; asleep while nobody asks; gone with the app, nothing left over. And JSON and the shape of pictures |
+| `agent-rules` | `apps/agent/rules.c`: ordinary jobs, played line by line (what the owner said, what was read where, what is opened, written, run or pressed), that pass without a word, and attacks, in the open and coded, each refused or asked about, both also with files, commands and pages that the agent has from elsewhere; a command line taken apart, one that is being written with keys in a terminal, and any rubbish for both; which site an address belongs to, how private a page is, and memory that stays bounded |
+| `agent-helper` | `tw-agent` against a tw, an app and a Firefox that the test plays: windows, a picture in the line itself and its shape, a part of it, places turned into pixels also in a menu that sticks out, a row that ends at the first failure, a window of another size, the owner busy, the stop key; Firefox started and its add-on woken, a stranger at its socket sent away, Firefox's shadow taken off a place, what was read held back from an address and a command, also what the app read and what it asks about (`may`, with a question to the owner), a tab closed, a Firefox that goes and comes; the rules of each conversation for itself, `lost`, `stop` and `forget`, with a question open too; a command that comes into a terminal in pieces, by keys and out of the clipboard; a page without the focus; asleep while nobody asks; gone with the app, nothing left over. And JSON and the shape of pictures |
 | `control-parse` | `apps/control/parse.c`: `wpctl get-volume` and `wpctl status` as PipeWire 1.6.12 printed them (sinks told from sources, clients and Video's own sinks), and text that is neither refused |
 | `sound` | that a recording of `tw-clip` has the tone the speakers play, and the volume keys and `tw-control`'s sound rows against the installed `wpctl`, PipeWire and WirePlumber: a pair of the test's own with made-up speakers, headphones and microphone, WirePlumber on its `policy` profile, which opens no sound card, and the test failing before it changes anything if other devices show; what each key sets and what its notification says, no louder than 100%, the rows, muting, the level and the default output changed from the box; skipped where those programs are not installed |
 | `shot-parts` | `apps/shot/`'s boxes, clicks and scales, pixel formats, HDR's colours back to sRGB on the values tw sent a screen, the PNG, JPEG and PDF, the line of `user-dirs.dirs`; made-up pages stitched, with a header, a sidebar, a see-through button, a video, tiles half a pixel apart, lines all alike, and one that cannot be placed; the editor's marks, that two texts hidden give the same picture, and its history |
@@ -136,7 +136,7 @@ before `wait_until` starts, and passes or times out on that one reading.
 ## tw-agent in a real Firefox
 
 ```sh
-tests/firefox/run.py            # all of it, a minute and a half
+tests/firefox/run.py            # all of it, three minutes
 tests/firefox/run.py form menus # some of it
 TW_TEST_FIREFOX=owner-first tests/firefox/run.py   # with a Firefox that the owner has open
 ```
@@ -152,7 +152,13 @@ sliders and spin buttons that each hear something else, dialogs and alerts, list
 without end and texts that come late or never, 1,500 links, a page that is made anew all the
 time, new windows, downloads, files, another zoom, a page with orders planted in it,
 tabs closed, Firefox closed and started again with a changed add-on, and the owner typing in
-another window all the while. No website and no login is tried.
+another window all the while. Then what must not happen: what was read in a mail pasted, keyed, dragged or put as a
+file into a stranger's page, also in a frame, behind a `#` or to a host called `mail`; a password at a site with a similar name; a
+button that pays by a drag or its access key, and a `confirm()` answered; the owner going to another tab in the middle of a
+row; a page with a title like the mark on a window; a page that can free nothing after it was looked at. No website and no login is tried.
+
+Its processes are in a namespace of their own, whose first ends with `run.py`, whatever ends that: nothing it
+starts outlives it.
 
 ## Fuzzing
 
