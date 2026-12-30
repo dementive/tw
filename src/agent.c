@@ -319,6 +319,13 @@ void agent_window_gone(struct tw_window *window) {
 	}
 }
 
+/* The window the user speaks to the agent in. What is written there is their
+ * word, so the agent has no hands in it. */
+static bool is_own(const struct tw_window *window) {
+	const char *app_id = window->xdg_toplevel->app_id;
+	return app_id != NULL && strcmp(app_id, agent_program.app_id) == 0;
+}
+
 static void agent_hold(struct wl_client *client, struct wl_resource *resource, uint32_t id,
 		uint32_t window_id) {
 	struct tw_agent *agent = wl_resource_get_user_data(resource);
@@ -347,7 +354,7 @@ static void agent_hold(struct wl_client *client, struct wl_resource *resource, u
 	wl_list_init(&held->watches);
 	wl_list_insert(&agent->held, &held->link);
 	wl_resource_set_implementation(held->resource, &window_impl, held, held_gone);
-	if (window == NULL) {
+	if (window == NULL || is_own(window)) {
 		tw_agent_window_v1_send_closed(held->resource);
 		return;
 	}
@@ -790,7 +797,7 @@ static void agent_pick(struct wl_client *client, struct wl_resource *resource) {
 	struct tw_server *server = agent->server;
 	struct wlr_seat *seat = server->seat;
 	pick_end(agent, 0, 0, 0); /* one asked for before */
-	if (server->locked || agent->stopped || server->moving || seat->drag != NULL ||
+	if (server->locked || server->moving || seat->drag != NULL ||
 			seat->pointer_state.button_count > 0) {
 		tw_agent_v1_send_picked(resource, 0, 0, 0);
 		return;
@@ -841,7 +848,12 @@ static void agent_arrange(struct wl_client *client, struct wl_resource *resource
 	struct tw_agent *agent = wl_resource_get_user_data(resource);
 	struct tw_server *server = agent->server;
 	struct tw_window *window = window_by_id(server, id);
-	if (window == NULL || server->locked || agent->stopped) {
+	if (window == NULL || server->locked) {
+		return;
+	}
+	/* What the user summoned comes also after they stopped the agent. */
+	bool own = is_own(window);
+	if (what == TW_AGENT_V1_ARRANGE_FOCUS ? agent->stopped && !own : agent->stopped || own) {
 		return;
 	}
 	switch (what) {

@@ -41,6 +41,7 @@
  * --one: has the window "a" alone.
  * --toolkit: pastes what it copied itself without a look at what it is
  * offered, as GTK and Firefox do, for as long as it is not told that it is over.
+ * --app: says that it is the window the user speaks to the agent in.
  * --shy: gives up its pointer at the first press.
  * --calls <pipe>: each line of it is a token of another program's, with which
  * it opens a window "c".
@@ -100,6 +101,7 @@ static uint32_t held_mods;
 static char written[1024]; /* text that has not been said yet */
 static int64_t written_at, caret_at; /* when the last of it came, and when a caret was drawn last */
 static bool drags, shy, toolkit;
+static bool app;
 static const char *text_last; /* what is in source_last */
 
 static struct wl_pointer *mouse;
@@ -280,7 +282,7 @@ static struct window *window_open(char name, uint32_t colour, const struct windo
 	window->toplevel = xdg_surface_get_toplevel(window->xdg_surface);
 	xdg_toplevel_add_listener(window->toplevel, &toplevel_listener, window);
 	xdg_toplevel_set_title(window->toplevel, title);
-	xdg_toplevel_set_app_id(window->toplevel, "tw-test-program");
+	xdg_toplevel_set_app_id(window->toplevel, app ? "ai-desktop" : "tw-test-program");
 	if (parent != NULL) {
 		xdg_toplevel_set_parent(window->toplevel, parent->toplevel);
 	}
@@ -803,6 +805,7 @@ int main(int argc, char *argv[]) {
 		one = one || strcmp(argv[i], "--one") == 0;
 		shy = shy || strcmp(argv[i], "--shy") == 0;
 		toolkit = toolkit || strcmp(argv[i], "--toolkit") == 0;
+		app = app || strcmp(argv[i], "--app") == 0;
 		if (strcmp(argv[i], "--calls") == 0 && i + 1 < argc) {
 			calls = open(argv[++i], O_RDWR | O_CLOEXEC);
 		}
