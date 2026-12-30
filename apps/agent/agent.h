@@ -152,6 +152,8 @@ bool page_here(void);
 /* Asks the add-on, waking it if need be: `line` is the members of an object without
  * its braces, and is taken over. False with `why`; the answer is freed by the caller. */
 bool page_ask(struct text *line, int limit, struct json *answer, char *why);
+/* Tells it something that has no answer. The whole line, which is taken over. */
+void page_tell(struct text *line);
 /* Presses the add-on's key in a window of Firefox. */
 bool page_call(char *why);
 /* It was called in the Firefox that runs, and did not come. */
@@ -184,6 +186,18 @@ void work_line(const char *text, size_t length);
 /* The agent's key was pressed, with this window in front. */
 void work_summoned(uint32_t window);
 void work_stopped(void);
+/* The owner had this of a page shown to the app: any conversation may have been told. `drawn`: there was more in a picture. */
+void work_shown(const char *address, const char *text, bool drawn);
+
+/* --- point.c: the owner points at something in a page ------------------------------------------- */
+
+/* What the add-on says unasked, which is taken over. */
+void point_said(struct json *line);
+void point_begun(bool is);
+/* Firefox or its add-on went away: nothing will say that it is over. */
+void point_lost(void);
+void point_stop(void);
+void point_close(void);
 
 /* --- helper.c: between Firefox and tw-agent ----------------------------------------------------- */
 

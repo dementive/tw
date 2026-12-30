@@ -2878,6 +2878,12 @@ clock, a spinner, a list made anew every 50 ms, stops counting after the third t
 tw knows only their titles. A new one gets a mark in front of its title for a
 few milliseconds, once.
 
+**Pointing** (`point.js`, `what.js`, `pointing.js`; `point.c`). What is framed is drawn in a closed shadow root in a popover that takes no pointer,
+so that the page is hit as ever and lays out nothing anew; it is drawn when the pointer goes to another element and on scrolling, and never by itself. The
+owner's own events are told from a script's by `isTrusted`, and from the agent's by what the agent has under way. Development
+builds leave on each element which component it came of: `what.js` reads that through
+`wrappedJSObject`, calls none of the page's functions, and stops after so many steps, as a page can make it endless.
+
 **What it costs**: nothing while it does not run. Running, 0.4 MB of its own and
 0.2 MB for its helper, no wakeups while nobody asks. A look at a page of 25
 fields takes 7 ms, one at 1,500 links 50, a picture 12.

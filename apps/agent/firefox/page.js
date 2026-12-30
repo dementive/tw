@@ -1243,6 +1243,9 @@ const jobs = {
 	number: async ({x, y}) => { let e = elementAt(x - mozInnerScreenX, y - mozInnerScreenY); for (let at = e; at; at = parentOf(at)) if (kindOf(at)) { e = at; break; } if (!e) return null; await number([e]); const kind = kindOf(e) || "text"; return `${numbers.get(e)} ${kind} ${quote(nameOf(e, kind), nameMost)}`; },
 };
 
+/* What what.js and point.js have from here. They come into a page only when the owner points at something in it. */
+globalThis.twAgentParts = {jobs, kindOf, nameOf, wordsOf, parentOf, shadowOf, elementAt, tidy, cut, textIn: text, isAtWork: () => armed !== 0, isEmbedded: e => e.localName === "iframe" || e.localName === "frame"};
+
 browser.runtime.onMessage.addListener(async m => {
 	if (m.do === "sleep") return void sleep();
 	wake();

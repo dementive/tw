@@ -150,6 +150,7 @@ static void gone(void) {
 		question->done = true;
 	}
 	work_page_gone();
+	point_lost();
 }
 
 void page_close(void) {
@@ -200,6 +201,10 @@ static void on_line(const char *text, size_t length) {
 	}
 	double id = json_number(json_get(&line, "id"), -1), next = json_number(json_get(&line, "next"), 1);
 	next_number = next > next_number && next < 1e15 ? next : next_number;
+	if (json_get(&line, "event") != NULL) {
+		point_said(&line);
+		return;
+	}
 	for (struct question *question = questions; question != NULL; question = question->next) {
 		if (question->id == id && !question->done) {
 			question->answer = line;
@@ -338,6 +343,14 @@ bool page_ask(struct text *line, int limit, struct json *answer, char *why) {
 	return true;
 }
 
+void page_tell(struct text *line) {
+	if (here) {
+		channel_send(&firefox, line);
+		main_again();
+	}
+	text_clear(line);
+}
+
 /* --- Which window is which --------------------------------------------------------------------------- */
 
 void page_forget_window(uint32_t id) {
@@ -387,11 +400,7 @@ uint32_t page_window(double window) {
 	}
 	/* Taken off again, also when the owner has stopped the rest. */
 	text_format(&line, "{\"id\":0,\"do\":\"name\",\"window\":%.0f,\"title\":\"\"}", window);
-	if (here) {
-		channel_send(&firefox, &line);
-		main_again();
-	}
-	text_clear(&line);
+	page_tell(&line);
 	if (found != 0) {
 		known[known_next % (sizeof(known) / sizeof(known[0]))].firefox = window;
 		known[known_next++ % (sizeof(known) / sizeof(known[0]))].id = found;

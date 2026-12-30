@@ -136,7 +136,7 @@ before `wait_until` starts, and passes or times out on that one reading.
 ## tw-agent in a real Firefox
 
 ```sh
-tests/firefox/run.py            # all of it, eight minutes: at scale 1, and what points at something at 1.25 and 1.5
+tests/firefox/run.py            # all of it, ten minutes: at scale 1, and what points at something at 1.25 and 1.5
 tests/firefox/run.py --scale 1  # at one scale alone, four minutes
 tests/firefox/run.py form menus # some of it
 TW_TEST_FIREFOX=owner-first tests/firefox/run.py   # with a Firefox that the owner has open

@@ -1,0 +1,38 @@
+<!DOCTYPE html><meta charset=utf-8><title>Shop</title>
+<style data-vite-dev-id="/work/shop/src/shop.css">
+* { box-sizing: border-box }
+body { margin: 20px; font: 16px sans-serif; background: #fff; color: #222 }
+.bar { display: flex; gap: 12px; align-items: center; background: #eef; padding: 10px }
+.save { background: rgb(0, 128, 0); color: white; border: 0; border-radius: 6px; padding: 8px 16px }
+@media (max-width: 1px) { .bar .save { color: black } }
+#out { white-space: pre }
+</style>
+<div class="bar card_x7Gh2" id=bar data-testid=toolbar>
+<button class="save" id=save data-order="6238 5295 7713">Save order</button>
+<button class="save" id=off disabled>Not yet</button>
+<a href="/form.html" id=link>To the form</a>
+<input type=password id=secret value=hunter2secret>
+</div>
+<p id=words data-source="src/Words.tsx:14:7">Some words <b>in bold</b> of it</p>
+<iframe id=inner src="http://inner.example.org:PORT/inside.html" width=400 height=90></iframe>
+<p id=vue>Made by Vue</p>
+<pre id=out></pre>
+<div style="height: 1500px"></div>
+<p id=low>Far below</p>
+<script>
+/* What React, Vue and a page that lies leave on their elements. */
+function SaveButton() {}
+function Toolbar() {}
+const fiber = (type, more) => ({type, return: null, ...more});
+save.__reactFiber$abc = fiber("button", {_debugStack: new Error("react-stack-top-frame"), return: fiber(SaveButton, {_debugSource: {fileName: "/work/shop/src/Toolbar.jsx", lineNumber: 8, columnNumber: 3}, return: fiber(Toolbar)})});
+Object.defineProperty(save.__reactFiber$abc._debugStack, "stack", {value: "exports.jsxDEV@http://localhost:5173/node_modules/.vite/deps/react_jsx-dev-runtime.js?v=1:247:20\nSaveButton@http://localhost:5173/src/SaveButton.jsx?t=12:21:10\nreact-stack-bottom-frame@x:1:1"});
+vue.__vueParentComponent = {type: {__file: "/work/shop/src/Vue Part.vue"}, parent: {type: {get __file() { throw new Error("a trap"); }, name: "ShopPage"}}};
+link.__reactFiber$abc = {get type() { throw new Error("a trap"); }, get return() { return this; }};
+let heard = [], mouse = "";
+const say = () => { out.textContent = "mouse " + mouse + "\nheard " + heard.join(" ") + "\n" + ["save", "off", "link", "words", "inner", "vue"].map(id => { const r = document.getElementById(id).getBoundingClientRect(); return id + " " + [r.left, r.top, r.width, r.height].map(Math.round).join(","); }).join("\n"); };
+// Not at the window: what a page hears there before anything is pointed at, it goes on hearing.
+for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "keydown", "keyup", "keypress", "contextmenu"]) document.addEventListener(type, e => { heard.push(type + (e.key ? ":" + e.key : "")); say(); }, true);
+addEventListener("mousemove", e => { mouse = e.clientX + "," + e.clientY; say(); });
+addEventListener("load", say);
+say();
+</script>

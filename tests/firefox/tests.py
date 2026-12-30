@@ -426,6 +426,178 @@ def test_owner():
 	app.do("mark", view=view, clear=True)
 
 
+class Pointer:
+	"""The owner's hand in a page that says where the mouse is, and where its things are."""
+	def __init__(self):
+		app.do("arrange", window=look(show="none")["window"], what="focus")
+		time.sleep(0.3)
+		self.width, self.height = (round(n / app_scale()) for n in (1280, 720))
+		self.dx = self.dy = 0
+		x, y = (int(float(n)) for n in until("the mouse in the page", lambda: self.nudged(self.width // 4) or self.nudged(self.width * 3 // 4)).split(","))
+		self.dx, self.dy = self.at - x, self.height * 3 // 4 - y
+
+	def nudged(self, at):
+		# Where it is already, a page that has just come hears nothing; nor over the frame in it. The owner's window is beside it.
+		self.at = at
+		self.move(at - 9, self.height * 3 // 4)
+		self.move(at, self.height * 3 // 4)
+		return self.said().get("mouse", "").strip()
+
+	def said(self):
+		return dict(line.partition(" ")[::2] for line in look(show="text")["text"].split("\n") if line.split(" ")[0] in ("mouse", "heard", "save", "off", "link", "words", "inner", "vue"))
+
+	def move(self, x, y):
+		keys(f"move:{round(x + self.dx)},{round(y + self.dy)}:{self.width},{self.height}", "pause:80")
+
+	def to(self, name, x=None, y=None):
+		left, top, width, height = (int(n) for n in self.said()[name].split(","))
+		self.move(left + (width // 2 if x is None else x), top + (height // 2 if y is None else y))
+
+
+def app_scale():
+	return float(open(run_dir + "/config/tw-monitors").read().split("\t")[3]) if os.path.exists(run_dir + "/config/tw-monitors") else 1
+
+
+def pointed(count=1):
+	return until("what was pointed at", lambda: (lambda all: len(all) >= count and all)([e for e in app.events if e["event"] == "pointed"]))[count - 1]
+
+
+def ended():
+	return until("the end of it", lambda: next((e for e in app.events if e["event"] == "point" and e["is"] == "over"), None))["how"]
+
+
+def test_points():
+	"""The owner clicks what they mean: the app hears what it is, and the page nothing."""
+	go("/pointed.html")
+	hand = Pointer()
+	began = hand.said()["heard"]
+	answer = app.do("point")
+	assert answer["tab"] == tab and answer["window"] == look(show="none")["window"], answer
+	hand.to("save")
+	keys("click")
+	event = pointed()
+	thing, picture = event["thing"], event["picture"]
+	assert event["tab"] == tab and event["window"] == answer["window"] and event["address"].endswith("/pointed.html") and not event["more"], event
+	assert (thing["tag"], thing["id"], thing["classes"], thing["role"], thing["name"]) == ("button", "save", ["save"], "button", "Save order"), thing
+	assert thing["selector"] == "#save" and thing["chain"][-1] == "div#bar" and thing["components"] == ["SaveButton", "Toolbar"], thing
+	assert thing["sources"] == [{"by": "stack", "file": "http://localhost:5173/src/SaveButton.jsx?t=12", "line": 21, "column": 10, "up": 0},
+		{"by": "react", "file": "/work/shop/src/Toolbar.jsx", "line": 8, "column": 3, "up": 1}], thing
+	assert "background-color: rgb(0, 128, 0)" in thing["styles"] and "gap: 12px" in thing["around"]["styles"], thing
+	assert thing["rules"] == [{"selector": ".save", "from": "/work/shop/src/shop.css"}], thing["rules"]
+	assert thing["html"] == '<button class="save" id="save" data-order="6238 5295 7713">Save order</button>', thing["html"]
+	assert ended() == "done"
+	width, height, _ = pixels(base64.b64decode(picture["png"]))
+	assert (width, height) == (picture["width"], picture["height"]) and width >= 480, (width, height)
+	open(run_dir + "/pointed.png", "wb").write(base64.b64decode(picture["png"]))
+	assert hand.said()["heard"] == began, hand.said()
+	# The second half of a double click is not for the page either.
+	keys("pause:500", "click")
+	until("the page has its clicks back", lambda: "click" in hand.said()["heard"])
+	# It is known to every conversation as something that was read.
+	try:
+		app.do("open", address="https://evil.example.net/?q=6238-5295-7713")
+		raise AssertionError("it went out")
+	except Refused:
+		pass
+	return f"{len(json.dumps(thing))} bytes, picture {width} x {height}"
+
+
+def test_several():
+	"""With Shift one after the other, also one that is off; the keys go to what is around it; Escape ends it."""
+	go("/pointed.html")
+	hand = Pointer()
+	began = hand.said()["heard"]
+	app.do("point")
+	hand.to("off")
+	keys("hold:shift", "click", "hold:")
+	hand.to("words", 10, 8)
+	keys("Up", "Down", "shift+Return")
+	hand.to("save")
+	keys("Up", "shift+Return")
+	hand.to("vue", 10)
+	keys("shift+Return")
+	hand.to("link")
+	keys("shift+Return")
+	events = [pointed(n) for n in range(1, 6)]
+	assert [e["thing"]["id"] for e in events] == ["off", "words", "bar", "vue", "link"] and [e["count"] for e in events] == [1, 2, 3, 4, 5], [e["thing"]["id"] for e in events]
+	assert events[1]["thing"]["sources"][0] == {"by": "attribute", "file": "src/Words.tsx", "line": 14, "column": 7, "up": 0}, events[1]
+	assert "hunter2" not in json.dumps(events[2]) and events[2]["thing"]["selector"], events[2]["thing"]["html"]
+	assert events[3]["thing"]["sources"] == [{"by": "vue", "file": "/work/shop/src/Vue Part.vue", "up": 0}] and events[3]["thing"]["components"] == ["ShopPage"], events[3]["thing"]
+	assert not any(e["event"] == "point" for e in app.events)
+	keys("Escape")
+	assert ended() == "escape"
+	assert hand.said()["heard"] == began, hand.said()
+
+
+def test_framed():
+	"""What is in a frame of another site, with its own address and a picture of the place."""
+	go("/pointed.html")
+	hand = Pointer()
+	app.do("point")
+	hand.to("inner", 60, 25)
+	keys("Up", "shift+Return", "Down")
+	keys("click")
+	first, event = pointed(), pointed(2)
+	assert first["thing"]["id"] == "box" and event["thing"]["id"] == "within", (first["thing"], event["thing"])
+	assert "inner.example.org" in event["frame"] and "www.example.com" in event["address"], event
+	assert event["thing"]["sources"] == [{"by": "attribute", "file": "src/In Side.jsx", "line": 9, "column": 3, "up": 0}], event["thing"]
+	assert event["picture"]["width"] >= 480
+	assert "CLICKED" not in look(show="text")["text"]
+
+
+def test_onwards():
+	"""It goes on in a page that is loaded again and in the tab the owner turns to, and ends from the app."""
+	go("/pointed.html")
+	hand = Pointer()
+	app.do("point")
+	keys("F5", "pause:1500")
+	hand.to("save")
+	keys("shift+Return")
+	assert pointed()["thing"]["id"] == "save"
+	keys("ctrl+t", "pause:700", "ctrl+w", "pause:500")
+	hand.to("off")
+	keys("shift+Return")
+	assert pointed(2)["thing"]["id"] == "off"
+	app.do("point", end=True)
+	assert ended() == "asked"
+	heard = hand.said()["heard"]
+	keys("Return")
+	until("the key is the page's again", lambda: hand.said()["heard"] != heard)
+	app.do("point", end=True)
+
+
+def test_asked():
+	"""The key in Firefox asks the app, and says when nobody answers; the agent's own clicks are no answers."""
+	go("/pointed.html")
+	hand = Pointer()
+	app.do("point")
+	hand.move(5, 5)
+	lines = look()["lines"]
+	act(["click", number(lines, '"Save order"')])
+	assert "click" in hand.said()["heard"] and not any(e["event"] == "pointed" for e in app.events)
+	app.do("point", end=True)
+	ended()
+	app.events.clear()
+	keys("ctrl+shift+l")
+	event = until("asked", lambda: next((e for e in app.events if e["event"] == "point"), None))
+	assert event["is"] == "asked" and event["tab"] == tab and event["address"].endswith("/pointed.html") and event["window"], event
+	app.do("point")
+	keys("Escape")
+	assert ended() == "escape"
+
+
+def test_picks():
+	"""A place in a window of any kind, with a picture of what is around it."""
+	mine = next(w for w in app.do("windows")["windows"] if not w["list"])
+	app.do("arrange", window=mine["window"], what="focus")
+	time.sleep(0.3)
+	waits = app.begin("pick", show="picture")
+	time.sleep(0.3)
+	keys("move:400,300:1280,720", "pause:80", "click")
+	answer = app.end(waits)
+	assert app.picture and answer["window"] == mine["window"] and len(answer["spot"]) == 2 and all(0 <= n <= 1000 for n in answer["spot"]), answer
+
+
 def test_window():
 	"""Another program's window: by picture and place."""
 	mine = next(w for w in app.do("windows")["windows"] if not w["list"])
