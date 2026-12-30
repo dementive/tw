@@ -205,7 +205,13 @@ const about = async id => { const t = await browser.tabs.get(id); return {tab: t
 
 /* Until the page has come to rest after what was done: no change that means anything
  * for `quiet` ms, no request under way that began since, no other page loading. */
-async function rest({tab, frame, quiet, first, limit, load}) {
+async function rest(m) {
+	try { return await restOf(m); } finally {
+		/* What is pressed there from now on is the owner's. */
+		browser.tabs.sendMessage(m.tab, {do: "done", visit}, {frameId: m.frame || 0}).catch(() => { /* it is gone */ });
+	}
+}
+async function restOf({tab, frame, quiet, first, limit, load}) {
 	const t = stateOf(tab), began = performance.now(), took = () => Math.round(performance.now() - began), moved = t.began ?? t.moved;
 	let heard = null, file, changes = 0, how = "quiet", requested = t.had;
 	const over = () => took() > (t.loading || t.moved !== moved ? load : limit);

@@ -243,7 +243,7 @@ function svelte(e) {
 }
 
 /* What a tool wrote onto the element: data-source="src/App.tsx:12:5", or the file and the line each by themselves. */
-const isFile = /^((?:[a-z]+:\/\/)?[^\s:"'<>|]*[\w)\]$-]\.(?:[cm]?[jt]sx?|vue|svelte|astro|mdx?|html?|php|erb|haml|slim|twig|py|jinja2?|rb|h?eex|ex|leex|templ|gohtml|tmpl|rs|cshtml|razor|liquid|njk|hbs|ejs|pug|jsp|ftl))(?::(\d+))?(?::(\d+))?(?::|$)/i;
+const isFile = /^((?:[a-z]+:\/\/)?[^\t\r\n:"'<>|]*[\w)\]$-]\.(?:[cm]?[jt]sx?|vue|svelte|astro|mdx?|html?|php|erb|haml|slim|twig|py|jinja2?|rb|h?eex|ex|leex|templ|gohtml|tmpl|rs|cshtml|razor|liquid|njk|hbs|ejs|pug|jsp|ftl))(?::(\d+))?(?::(\d+))?(?::|$)/i;
 function attribute(e) {
 	return above(e, 6, (at, up) => {
 		for (const a of at.attributes) {

@@ -662,7 +662,7 @@ function wake() {
 		addEventListener("scroll", onScroll, {capture: true, passive: true});
 		addEventListener("resize", () => { resized = Date.now(); }, {passive: true});
 	}
-	addEventListener("mousemove", event => { if (event.isTrusted) hovered = event.composedPath()[0]; }, {capture: true, passive: true, signal});
+	addEventListener("mousemove", event => { if (event.isTrusted) { hovered = event.composedPath()[0]; came = {x: event.clientX, y: event.clientY}; } }, {capture: true, passive: true, signal});
 	addEventListener("beforeprint", () => { printed = performance.now(); }, {signal});
 	addEventListener("click", onFileAsked, {capture: true, signal});
 	for (const type of ["mousedown", "click", "dblclick", "contextmenu"]) addEventListener(type, onPress, {capture: true, signal});
@@ -738,9 +738,11 @@ const onPress = event => {
 /* What is in a closed shadow is only seen as the element that has it. */
 const isIt = at => holds(expected, at) || (shadowOf(at) && holds(at, expected)) || (at.closest?.("label")?.control === expected) || expected.contains?.(at);
 /* The same before anything is pressed, when only the pointer has come: true, or what lies there. */
-let hovered = null, aimed = null;
+let hovered = null, aimed = null, came = null; // where the pointer was last
 async function under() {
-	for (const until = performance.now() + 60; !hovered && performance.now() < until;) await wait(4);
+	/* On a busy computer it takes its time. One that is there already does not come again. */
+	const isThere = came && aimed && Math.hypot(came.x - aimed.x, came.y - aimed.y) < 2;
+	for (const until = performance.now() + (isThere ? 60 : 500); !hovered && performance.now() < until;) await wait(4);
 	/* What the page does about the pointer it does at once: something may lie there now. */
 	const now = hovered && aimed && elementAt(aimed.x, aimed.y);
 	return !hovered || !expected || (!!isIt(hovered) || describeShort(hovered)) && (!now || !!isIt(now) || describeShort(now));
@@ -748,6 +750,7 @@ async function under() {
 
 /* A button that asks for a file with a window of Firefox's: that would stand there, and nobody be told. While the agent does
  * something it is not opened, and the field is told instead. */
+let doing = 0; // until when what comes in is the agent's: for a step, and no longer than one can last
 let armed = 0, wants = null, wantedLast = null; // the last is kept, as nobody else may have it
 const onFileAsked = event => { const e = event.composedPath()[0]; if (armed && e.localName === "input" && e.type === "file") { event.preventDefault(); wants = e; } };
 /* Such a field need not be on the page: then only its own click() tells. */
@@ -1226,7 +1229,8 @@ const jobs = {
 	what: ({n}) => { const e = find(n); return {address: location.href, password: e.type === "password", name: nameOf(e, kindOf(e))}; },
 	/* Is the frame this is about what lies there, and not something over it? */
 	over: ({frame, screenX, screenY}) => { const e = elementAt(screenX - mozInnerScreenX, screenY - mozInnerScreenY); return !e ? "" : (e.localName === "iframe" || e.localName === "frame") && browser.runtime.getFrameId(e) === frame ? true : describeShort(e); },
-	begin: () => { watchAll(); arm(); run++; changes = 0; lastChange = performance.now(); return true; },
+	begin: () => { doing = performance.now() + 3000; watchAll(); arm(); run++; changes = 0; lastChange = performance.now(); return true; },
+	done: () => { doing = 0; return true; },
 	state: async () => ({print: printing(), file: await wanted(), changes, ago: performance.now() - lastChange, heard, frozen: frozen(), loading: document.readyState === "loading"}),
 	reads: ({n, text}) => { const e = find(n), has = tidy(e.isContentEditable ? e.innerText : e.value ?? e.textContent); written.add(e); return has.replace(/ /g, "").includes(tidy(text).replace(/ /g, "")) || cut(has, 100); },
 	on: ({n}) => isOn(find(n)),
@@ -1251,7 +1255,7 @@ browser.runtime.onMessage.addListener(async m => {
 	try { return {is: await jobs[m.do](m)}; } catch (error) { return {why: error.message || String(error)}; }
 });
 /* For what.js and point.js, and for show.js: they are put beside it when the owner points at something, shows something or waits for it. */
-globalThis.twAgent = {attribute, awake: () => ears !== null, chosen, closest, cut, deep, elementAt, find, isAtWork: () => armed !== 0, isDial, isEditor,
+globalThis.twAgent = {attribute, awake: () => ears !== null, chosen, closest, cut, deep, elementAt, find, isAtWork: () => performance.now() < doing, isDial, isEditor,
 	isEmbedded: e => e.localName === "iframe" || e.localName === "frame", isField, isOn, jobs, kindOf, nameOf, parentOf, placeOf, placeWith, shadowOf, sleep,
 	textIn: text, tidy, valueOf, wake, wordsOf};
 0; // Firefox takes the last value of a script to back.js, and refuses that of the line above

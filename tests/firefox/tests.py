@@ -529,13 +529,14 @@ def test_several():
 	assert hand.said()["heard"] == began, hand.said()
 
 
-def test_framed():
+def test_pointed_inside():
 	"""What is in a frame of another site, with its own address and a picture of the place."""
 	go("/pointed.html")
 	hand = Pointer()
 	app.do("point")
 	hand.to("inner", 60, 25)
-	keys("Up", "shift+Return", "Down")
+	# No quicker than a hand: what has the keyboard is the page around the frame, and it hands them on.
+	keys("Up", "pause:150", "shift+Return", "pause:150", "Down", "pause:150")
 	keys("click")
 	first, event = pointed(), pointed(2)
 	assert first["thing"]["id"] == "box" and event["thing"]["id"] == "within", (first["thing"], event["thing"])
@@ -566,7 +567,7 @@ def test_onwards():
 	app.do("point", end=True)
 
 
-def test_asked():
+def test_pointed_asked():
 	"""The key in Firefox asks the app, and says when nobody answers; the agent's own clicks are no answers."""
 	go("/pointed.html")
 	hand = Pointer()
@@ -1243,7 +1244,8 @@ def noted():
 
 
 def owns():
-	"""The window that the owner speaks to the agent in: nothing is noted without it."""
+	"""The window that the owner speaks to the agent in: nothing is noted without it. It stays, so at the next scales
+	there are so many windows that a page lies under others, of which only the edge is seen: all has to work there too."""
 	if not any(w["app"] == "ai-desktop" for w in app.do("windows")["windows"]):
 		start([build + "/tw-test-client"], "talk", TW_TEST_APP_ID="ai-desktop")
 		until("the app's window", lambda: any(w["app"] == "ai-desktop" for w in app.do("windows")["windows"]))
@@ -1262,10 +1264,12 @@ def test_shown():
 	assert "pages" not in begun, begun
 	keys(*"hunter", "Tab", *"4111", "Tab")
 	keys(*"twotickets", "Return", "Tab", "Down", "Tab", "space", "Tab", "Tab", "space", "Tab", *"hello", "Return")
+	until("the message", lambda: any(s.get("name") == "Message" for s in noted()))
 	time.sleep(0.3)
 	keys("ctrl+a", "move:900,400:1280,720", "click")
 	try:
-		until("the last of it", lambda: any(s.get("name") == "Report" for s in noted()), 8)
+		# What is told a moment later, as whether a message was sent, may come behind it.
+		until("all of it", lambda: any(s.get("name") == "Report" for s in noted()) and len(noted()) >= 10, 8)
 	except AssertionError:
 		raise AssertionError(app.events)
 	steps = noted()

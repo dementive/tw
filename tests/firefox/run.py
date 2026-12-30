@@ -330,6 +330,8 @@ def main():
 	app = App(fds[0])
 	failed = 0
 	tests = [(name[5:], test) for name, test in globals().items() if name.startswith("test_")]
+	written = re.findall(r"^def test_(\w+)", open(here + "/tests.py").read(), re.M)
+	assert len(written) == len(tests), f"two tests have one name: {sorted(name for name in set(written) if written.count(name) > 1)}"
 	for scale, (name, test) in [(scale, test) for scale in scales for test in tests]:
 		if wanted and name not in wanted and name != "opens":
 			continue

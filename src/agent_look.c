@@ -358,7 +358,8 @@ void agent_look_also(struct tw_agent_held *held, struct tw_window *window) {
 /* --- Frames nobody sees ------------------------------------------------------------ */
 
 static void visible_surface(struct wlr_scene_buffer *buffer, int x, int y, void *data) {
-	*(bool *)data = *(bool *)data || !pixman_region32_empty(&buffer->node.WLR_PRIVATE.visible);
+	/* One beside every screen counts as visible in the scene, where nothing lies over it. */
+	*(bool *)data = *(bool *)data || buffer->primary_output != NULL;
 }
 
 /* Whether an output draws the window, and sends it frame callbacks. */
@@ -370,23 +371,58 @@ static bool window_visible(const struct tw_window *window) {
 	return visible;
 }
 
-static void frame_awaited(struct wlr_surface *surface, int x, int y, void *data) {
-	*(bool *)data = *(bool *)data || !wl_list_empty(&surface->current.frame_callback_list);
+/* The surfaces of a window that no output draws, one by one: a page in Firefox is a surface of its own, and
+ * can lie under other windows while a strip of the window around it is seen. */
+struct unseen {
+	struct tw_window *window;
+	const struct timespec *now; /* they are told to draw; NULL asks whether one waits for that */
+	bool all;                   /* nothing of the window is seen */
+	bool awaited;
+};
+
+struct surface_seen {
+	const struct wlr_surface *surface;
+	bool seen;
+};
+
+static void own_visible(struct wlr_scene_buffer *buffer, int x, int y, void *data) {
+	struct surface_seen *at = data;
+	const struct wlr_scene_surface *drawn = wlr_scene_surface_try_from_buffer(buffer);
+	if (drawn != NULL && drawn->surface == at->surface) {
+		visible_surface(buffer, x, y, &at->seen);
+	}
 }
 
-static void frame_send(struct wlr_surface *surface, int x, int y, void *data) {
-	wlr_surface_send_frame_done(surface, data);
-}
-
-/* A window that is not seen and waits to be told to draw is, soon. */
-static void frames_ask(struct tw_agent_held *held) {
-	bool awaited = false;
-	if (held->window == NULL || held->frames_due || held->agent->server->locked ||
-			window_visible(held->window)) {
+static void unseen_visit(struct wlr_surface *surface, int x, int y, void *data) {
+	struct unseen *unseen = data;
+	if (wl_list_empty(&surface->current.frame_callback_list)) {
 		return;
 	}
-	wlr_xdg_surface_for_each_surface(held->window->xdg_toplevel->base, frame_awaited, &awaited);
-	if (awaited) {
+	struct surface_seen at = {.surface = surface};
+	if (!unseen->all) {
+		wlr_scene_node_for_each_buffer(&unseen->window->surface_tree->node, own_visible, &at);
+	}
+	if (at.seen) {
+		return;
+	}
+	unseen->awaited = true;
+	if (unseen->now != NULL) {
+		wlr_surface_send_frame_done(surface, unseen->now);
+	}
+}
+
+static bool unseen_each(struct tw_window *window, const struct timespec *now) {
+	struct unseen unseen = {.window = window, .now = now, .all = !window_visible(window)};
+	wlr_xdg_surface_for_each_surface(window->xdg_toplevel->base, unseen_visit, &unseen);
+	return unseen.awaited;
+}
+
+/* What is not seen of a window and waits to be told to draw is, soon. */
+static void frames_ask(struct tw_agent_held *held) {
+	if (held->window == NULL || held->frames_due || held->agent->server->locked) {
+		return;
+	}
+	if (unseen_each(held->window, NULL)) {
 		bool lively = held->sent_ms != 0 && now_ms() - held->sent_ms < LIVELY_MS;
 		held->frames_due = true;
 		wl_event_source_timer_update(held->frames,
@@ -397,10 +433,10 @@ static void frames_ask(struct tw_agent_held *held) {
 static int handle_frames(void *data) {
 	struct tw_agent_held *held = data;
 	held->frames_due = false;
-	if (held->window != NULL && !held->agent->server->locked && !window_visible(held->window)) {
+	if (held->window != NULL && !held->agent->server->locked) {
 		struct timespec now;
 		clock_gettime(CLOCK_MONOTONIC, &now);
-		wlr_xdg_surface_for_each_surface(held->window->xdg_toplevel->base, frame_send, &now);
+		unseen_each(held->window, &now);
 	}
 	return 0;
 }
