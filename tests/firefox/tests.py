@@ -743,12 +743,12 @@ def test_forgets():
 	go("/grows.html")
 	alive = lambda: [int(w) for w in look(show="none")["title"].split() if w.isdigit()]
 	look()
-	time.sleep(6)
-	first = alive()
-	time.sleep(6)
-	second = alive()
-	assert second[1] > first[1] + 500 and second[0] < 1500, (first, second)
-	return f"{second[0]} alive of {second[1]}"
+	first = until("its first numbers", alive)
+	def freed():
+		now = alive()
+		return now[1] > first[1] + 1000 and now[0] - first[0] < (now[1] - first[1]) / 2 and now
+	now = until("a page to let go of what it had made", freed, 40)
+	return f"{now[0]} alive of {now[1]}"
 
 
 def test_restarted():

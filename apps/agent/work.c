@@ -1179,7 +1179,7 @@ static bool bar_allowed(struct row *row, const char *text, char *why) {
 	bool fine = script ? fail(why, "no script is written there") : all != NULL && rules_go(rules_here(), all, why, why_most) == PASS;
 	char *rest = all;
 	for (char *word; fine && (word = strtok_r(rest, " \t\n", &rest)) != NULL;) {
-		fine = rules_go(rules_here(), word, why, why_most) == PASS;
+		fine = strpbrk(word, "./:?#") == NULL || rules_go(rules_here(), word, why, why_most) == PASS;
 		/* "view-source:https://...", "x:y@evil.example/". */
 		for (const char *s = word; fine && (s = strchr(s, ':')) != NULL;) {
 			fine = rules_go(rules_here(), ++s, why, why_most) == PASS;
