@@ -26,10 +26,16 @@
  *   ctrl+w        asks for the focus for the other window, with a token made
  *                 of that key
  *   ctrl+q        closes the window
+ *   with Shift too, the same 100 ms later and for the last event there was by
+ *                 then, as a program does that has much to do
+ *   Insert        pastes, as ctrl+v; so does the left button at the top, 500 or
+ *                 more from the left
  *   other keys    draw the window once
  *
  * --drag: a press begins a drag and drop: "drag cancelled", or "drag begun".
  * --one: has the window "a" alone.
+ * --calls <pipe>: each line of it is a token of another program's, with which
+ * it opens a window "c".
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -86,6 +92,15 @@ static uint32_t held_mods;
 static char written[1024]; /* text that has not been said yet */
 static int64_t written_at, caret_at; /* when the last of it came, and when a caret was drawn last */
 static bool drags;
+static uint32_t last_serial;
+static int calls = -1;
+
+/* A command that waits for its moment. */
+static struct {
+	struct window *window; /* or NULL */
+	xkb_keysym_t sym;
+	int64_t at;
+} later;
 
 static struct wl_data_offer *copied;
 static struct zwp_primary_selection_offer_v1 *selected;
@@ -199,6 +214,7 @@ static void window_close(struct window *window) {
 	}
 	pointed = pointed == window ? NULL : pointed;
 	typed = typed == window ? NULL : typed;
+	later.window = later.window == window ? NULL : later.window;
 	*window = (struct window){0};
 }
 
@@ -246,7 +262,7 @@ static struct window *window_free(char name, uint32_t colour, int width, int hei
 	return window;
 }
 
-static void window_open(char name, uint32_t colour, const struct window *parent) {
+static struct window *window_open(char name, uint32_t colour, const struct window *parent) {
 	struct window *window = window_free(name, colour, 300, 200);
 	char title[] = {name, '\0'};
 	window->toplevel = xdg_surface_get_toplevel(window->xdg_surface);
@@ -257,6 +273,7 @@ static void window_open(char name, uint32_t colour, const struct window *parent)
 		xdg_toplevel_set_parent(window->toplevel, parent->toplevel);
 	}
 	wl_surface_commit(window->surface);
+	return window;
 }
 
 /* --- The menu ------------------------------------------------------------------ */
@@ -503,18 +520,21 @@ static void keyboard_keymap(void *data, struct wl_keyboard *keyboard, uint32_t f
 }
 static void keyboard_enter(void *data, struct wl_keyboard *keyboard, uint32_t serial,
 		struct wl_surface *surface, struct wl_array *keys) {
+	last_serial = serial;
 	say_written();
 	typed = window_of(surface);
 	say("%c keyboard enter %zu\n", typed != NULL ? typed->name : '?', keys->size / 4);
 }
 static void keyboard_leave(void *data, struct wl_keyboard *keyboard, uint32_t serial,
 		struct wl_surface *surface) {
+	last_serial = serial;
 	const struct window *window = window_of(surface);
 	say("%c keyboard leave\n", window != NULL ? window->name : '?');
 	typed = NULL;
 }
 static void keyboard_key(void *data, struct wl_keyboard *keyboard, uint32_t serial, uint32_t time,
 		uint32_t key, uint32_t down) {
+	last_serial = serial;
 	if (typed == NULL || !down) {
 		return;
 	}
@@ -537,7 +557,13 @@ static void keyboard_key(void *data, struct wl_keyboard *keyboard, uint32_t seri
 	xkb_keysym_get_name(sym, name, sizeof(name));
 	say("%c key %s%s%s%s\n", typed->name, ctrl ? "ctrl+" : "", alt ? "alt+" : "",
 		shift ? "shift+" : "", name);
-	if (ctrl) {
+	if (ctrl && shift) {
+		later.window = typed;
+		later.sym = xkb_keysym_to_lower(sym);
+		later.at = now_ms() + 100;
+	} else if (sym == XKB_KEY_Insert) {
+		paste_begin(typed, false);
+	} else if (ctrl) {
 		command(typed, xkb_keysym_to_lower(sym), serial);
 	} else {
 		draw(typed, false);
@@ -569,12 +595,14 @@ static void pointer_at(wl_fixed_t x, wl_fixed_t y) {
 }
 static void pointer_enter(void *data, struct wl_pointer *pointer, uint32_t serial,
 		struct wl_surface *surface, wl_fixed_t x, wl_fixed_t y) {
+	last_serial = serial;
 	pointed = window_of(surface);
 	pointer_at(x, y);
 	say("%c pointer enter\n", pointed != NULL ? pointed->name : '?');
 }
 static void pointer_leave(void *data, struct wl_pointer *pointer, uint32_t serial,
 		struct wl_surface *surface) {
+	last_serial = serial;
 	const struct window *window = window_of(surface);
 	say("%c pointer leave\n", window != NULL ? window->name : '?');
 	pointed = NULL;
@@ -585,6 +613,7 @@ static void pointer_motion(void *data, struct wl_pointer *pointer, uint32_t time
 }
 static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t serial, uint32_t time,
 		uint32_t button, uint32_t down) {
+	last_serial = serial;
 	if (pointed == NULL) {
 		return;
 	}
@@ -603,6 +632,8 @@ static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t seri
 		menu_open(pointed, serial);
 	} else if (button == BTN_MIDDLE) {
 		paste_begin(pointed, true);
+	} else if (pointer_x >= 500 && pointer_y < 40) {
+		paste_begin(pointed, false);
 	}
 }
 static void pointer_axis(void *data, struct wl_pointer *pointer, uint32_t time, uint32_t axis,
@@ -677,6 +708,13 @@ static int tick(void) {
 			wait = sooner(wait, written_at + 50);
 		}
 	}
+	if (later.window != NULL && now_ms() >= later.at) {
+		struct window *window = later.window;
+		later.window = NULL;
+		command(window, later.sym, last_serial);
+	} else if (later.window != NULL) {
+		wait = sooner(wait, later.at);
+	}
 	bool blinks = now_ms() - caret_at >= 60;
 	for (size_t i = 0; i < 8; i++) {
 		if (all[i].surface != NULL && all[i].restless > now_ms()) {
@@ -693,12 +731,26 @@ static int tick(void) {
 	return wait;
 }
 
+/* A token of another program's: tokens are short, and come one at a time. */
+static void called(void) {
+	char token[256];
+	ssize_t got = read(calls, token, sizeof(token) - 1);
+	if (got > 0) {
+		token[got] = '\0';
+		token[strcspn(token, "\n")] = '\0';
+		xdg_activation_v1_activate(activation, token, window_open('c', 0x406020, NULL)->surface);
+	}
+}
+
 int main(int argc, char *argv[]) {
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	bool one = false;
 	for (int i = 1; i < argc; i++) {
 		drags = drags || strcmp(argv[i], "--drag") == 0;
 		one = one || strcmp(argv[i], "--one") == 0;
+		if (strcmp(argv[i], "--calls") == 0 && i + 1 < argc) {
+			calls = open(argv[++i], O_RDWR | O_CLOEXEC);
+		}
 	}
 	display = wl_display_connect(NULL);
 	if (display == NULL) {
@@ -728,12 +780,13 @@ int main(int argc, char *argv[]) {
 		struct pollfd fds[] = {
 			{.fd = wl_display_get_fd(display), .events = POLLIN},
 			{.fd = paste.fd, .events = POLLIN},
+			{.fd = calls, .events = POLLIN},
 		};
 		if (wl_display_prepare_read(display) != 0) {
 			wl_display_dispatch_pending(display);
 			continue;
 		}
-		int ready = poll(fds, 2, wait);
+		int ready = poll(fds, 3, wait);
 		if (ready > 0 && fds[0].revents != 0) {
 			if (wl_display_read_events(display) < 0) {
 				return 1;
@@ -746,6 +799,9 @@ int main(int argc, char *argv[]) {
 		}
 		if (ready > 0 && paste.fd >= 0 && fds[1].revents != 0) {
 			paste_read();
+		}
+		if (ready > 0 && fds[2].revents & POLLIN) {
+			called();
 		}
 	}
 }

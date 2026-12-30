@@ -8,7 +8,8 @@
  *   drag <id> <x> <y> <to x> <to y> <button> <modifiers>
  *   scroll <id> <x> <y> <right> <down> <modifiers>
  *   key <id> <keysym's name> <modifiers>
- *   text <id> <text>, with \n for a new line and \t for a tab
+ *   text <id> <text>, with \n for a new line, \t for a tab and \0 for a zero
+ *           in two bytes, which no text has
  *   paste <id> <MIME type> <text>
  *   settle <id> <quiet> <first> <limit>
  *   capture <id> <x> <y> <width> <height> <to width> <to height> [<x>,<y> ...]
@@ -194,12 +195,16 @@ static int memory_file(const void *contents, size_t size) {
 	return fd;
 }
 
-/* Puts \n and \t in a text. */
+/* Puts \n, \t and \0 in a text. */
 static void unescape(char *text) {
 	char *to = text;
 	for (; *text != '\0'; text++) {
 		if (text[0] == '\\' && (text[1] == 'n' || text[1] == 't')) {
 			*to++ = *++text == 'n' ? '\n' : '\t';
+		} else if (text[0] == '\\' && text[1] == '0') {
+			*to++ = (char)0xc0;
+			*to++ = (char)0x80;
+			text++;
 		} else {
 			*to++ = *text;
 		}

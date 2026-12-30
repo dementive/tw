@@ -692,7 +692,8 @@ with the keyboard; `focus_update()` calls it as that changes, and each
 inhibitor is followed so that it is called as one goes, too. While one is in
 force `run_bindings()` skips every binding but Mod+Shift+Escape
 (`action_shortcuts_override()`), which turns it off and on, so a program that
-holds on forever can be left. The virtual terminal switch and a locked
+holds on forever can be left, and, while there is an agent, the key that stops
+it. The virtual terminal switch and a locked
 session are checked before it and unaffected.
 
 **Drag and drop.** A client starts a drag from a button press; tw lets it
@@ -1265,8 +1266,16 @@ until they have been still for half a second in the program, and every other
 click goes right behind a key of theirs: it is some 100 ms to their next, and
 the menu is there after 50. That next key closes it. GTK 4 would give that key
 to the menu all the same, unless a leave and an enter come between
-(`agent_keyboard_again()`). After five seconds of waiting the request is
-answered `busy`.
+(`agent_keyboard_again()`).
+
+A shortcut, Return or a button of theirs may copy something or open a window,
+and a program does that in its own time. GTK 3 and Firefox copy by the last
+serial they were sent, whatever it was for, and a new window names none: input
+of the agent that came between would make the user's copy or window the agent's.
+So all of the agent's input to that program waits half a second after one of
+those, a button from when it is let go. Letters do not count: they put nothing
+off but keys to the same window and what may open a menu. After five seconds of
+waiting the request is answered `busy`.
 
 **Whose doing was it?** Every event carries a serial, and a program that opens a
 menu, copies, asks for a token or starts a drag names the serial of the event
@@ -1280,9 +1289,12 @@ a few dozen stretches of numbers, not each):
   is told that it owns the selection, as it does, and is offered the user's again
   as soon as they type or click in it. What the user has on the clipboard is
   never offered to a program while the agent works in it: it sees its own copy, or
-  nothing;
+  nothing. Any input but the wheel may paste, so the program is offered the agent's
+  before each. What the user copies elsewhere meanwhile wlroots tells the program
+  with the keyboard, and `lent_again()` offers it the agent's right after;
 - *a drag and drop* is refused, as it takes the mouse;
-- *a token* for the focus gives none;
+- *a token* for the focus gives none. One of the user's, from another program, gives it
+  to any window, also one that counted as the agent's until then;
 - *a new window* names no serial. It is the agent's if the program was sent input
   in the last ten seconds and the user has not pressed Return, a shortcut or a
   button in that program since; or if it belongs to a program `start` began, told by a word in
@@ -1292,8 +1304,11 @@ a few dozen stretches of numbers, not each):
 **At rest** (`agent_look.c`). tw sees every commit, so it knows when a window
 stopped drawing better than any fixed wait. A part of at most 96 pixels that is drawn
 for the second time in a row is a caret or a spinner and does not count. A window nobody
-sees gets no frame callbacks, and would never finish what it draws: while a request
-waits, and only then, a timer gives it some.
+sees gets no frame callbacks, and would never finish what it draws: while it is held a
+timer gives it some when it asks for them, up to 60 a second for three seconds after the
+agent's input and ten a second after that. It is not for requests alone: Firefox's
+add-on works in a page without one. A window that draws nothing asks for none, and no
+timer runs.
 
 **Pictures** are drawn by the renderer from the window's surfaces and menus into a
 buffer of their own, wherever the window is, and read into the client's memory. They
@@ -1315,7 +1330,11 @@ window. With it some 270 kB, most of it the connection's buffers, and no wakeup 
 nobody asks for anything (`tests/agent.sh` holds it to that). A click wakes tw twice.
 
 Known, and left: what the agent copied is gone from the program once the user has worked
-in it (tw-agent has it, and can `paste` it). A window that a program opens by itself in the
+in it (tw-agent has it, and can `paste` it). When the agent selects text in Firefox,
+Firefox itself drops what the user has selected in another of its windows, and the middle
+button pastes nothing until they select again; their clipboard stays. A program that takes
+more than half a second for a copy or a window of the user's may still have it taken for
+the agent's. A window that a program opens by itself in the
 ten seconds after the agent's input opens without focus. If `tw-agent` dies while
 its program runs, the program has to be started again to have one.
 

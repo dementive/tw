@@ -75,7 +75,8 @@ struct tw_agent {
 	 * keyboard: never one of a program in which the user's own is. */
 	struct wlr_surface *pointer;
 	struct wl_listener pointer_destroy;
-	uint32_t button; /* held down for a drag, or 0 */
+	/* The one under way, whose button is down on `pointer`, or NULL. */
+	const struct tw_agent_request *drag;
 	struct wlr_surface *keyboard;
 	struct wl_listener keyboard_destroy;
 	struct tw_agent_burst bursts[64];
@@ -95,6 +96,8 @@ struct tw_agent {
 	struct wl_client *selected_by;
 	struct wl_listener selected_destroy;
 	struct wl_client *lent; /* compared, never followed */
+	struct wl_listener selection_set;
+	struct wl_listener primary_selection_set;
 
 	/* agent_look.c */
 	struct wlr_buffer *outline_colour, *mark_colour, *arrow;
@@ -221,6 +224,7 @@ void agent_input_finish(struct tw_agent *agent);
 
 /* agent_clip.c */
 bool agent_paste(struct tw_agent_held *held, struct tw_agent_request *request);
+void agent_clip_init(struct tw_agent *agent);
 /* Gives a program the agent's clipboard, for input that may paste. */
 void agent_clip_lend(struct tw_agent *agent, struct wlr_seat_client *client);
 /* The user is about to work in that program: it has their clipboard again. */

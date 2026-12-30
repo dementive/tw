@@ -1348,6 +1348,11 @@ static void handle_request_activate(struct wl_listener *listener, void *data) {
 	if (window != NULL) {
 		agent_token_used(window, event->token);
 	}
+	if (window != NULL && allowed && event->token->data == event->token) {
+		/* The user's own doing in another program (a launcher, a link), however
+		 * lately the agent was at work in this one. */
+		window->opening = (struct tw_opening){0};
+	}
 	/* Something the agent did: it takes no focus, and there is nothing the
 	 * user has to look at. */
 	if (event->token->data == &agents_token || (window != NULL && window->opening.agents)) {

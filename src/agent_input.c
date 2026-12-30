@@ -264,7 +264,7 @@ static void handle_pointer_destroy(struct wl_listener *listener, void *data) {
 	struct tw_agent *agent = wl_container_of(listener, agent, pointer_destroy);
 	wl_list_remove(&agent->pointer_destroy.link);
 	agent->pointer = NULL;
-	agent->button = 0;
+	agent->drag = NULL;
 }
 
 /* Out of the surface it is in; a button that is still down is let go first. */
@@ -274,15 +274,15 @@ static void pointer_leave(struct tw_agent *agent) {
 	}
 	struct wlr_seat_client *client = surface_seat(agent, agent->pointer);
 	if (client != NULL) {
-		if (agent->button != 0) {
-			send_button(agent, client, (uint32_t)now_ms(), agent->button, false);
+		if (agent->drag != NULL) {
+			send_button(agent, client, (uint32_t)now_ms(), agent->drag->button, false);
 			modifiers_return(agent, client);
 		}
 		send_leave(agent, client, agent->pointer);
 	}
 	wl_list_remove(&agent->pointer_destroy.link);
 	agent->pointer = NULL;
-	agent->button = 0;
+	agent->drag = NULL;
 }
 
 static void pointer_move(struct tw_agent *agent, struct wlr_seat_client *client,
@@ -521,7 +521,13 @@ static int user_busy(const struct tw_agent_held *held, const struct tw_agent_req
 			return LOOK_MS;
 		}
 	}
-	int wait = held->typed_ms != 0 ? left_until(held->typed_ms + STILL_MS) : 0;
+	/* What they have just done with a shortcut or a button may be a copy, or a
+	 * window that opens. A program answers in its own time and by the last
+	 * serial it was sent, which must still be theirs then. */
+	int wait = left_until(held->program_acted_ms + STILL_MS);
+	if (wait == 0 && held->typed_ms != 0) {
+		wait = left_until(held->typed_ms + STILL_MS);
+	}
 	if (wait > 0 || held->program_typed_ms == 0) {
 		return wait;
 	}
@@ -577,9 +583,6 @@ static uint32_t input_click(struct tw_agent_held *held, struct wlr_seat_client *
 	struct wlr_surface *surface = surface_at(held, request->x, request->y, &sx, &sy);
 	if (surface == NULL) {
 		return TW_AGENT_V1_STATUS_NOTHING_THERE;
-	}
-	if (request->count > 0 && may_paste(held, request)) {
-		agent_clip_lend(agent, client);
 	}
 	if (request->count > 0) {
 		close_beside(held, surface);
@@ -645,8 +648,8 @@ static int input_drag(struct tw_agent_held *held, struct wlr_seat_client *client
 		return 0;
 	}
 	if (request->steps > 0) {
-		if (agent->pointer == NULL || agent->button != request->button) {
-			/* The surface went, or the user came. */
+		if (agent->drag != request) {
+			/* The surface went, or the user came, or input to another window. */
 			agent_done(held, request, TW_AGENT_V1_STATUS_BUSY);
 			return 0;
 		}
@@ -655,7 +658,7 @@ static int input_drag(struct tw_agent_held *held, struct wlr_seat_client *client
 			return DRAG_STEP_MS;
 		}
 		send_button(agent, client, time, request->button, false);
-		agent->button = 0;
+		agent->drag = NULL;
 		if (request->modifiers != 0) {
 			send_mods(agent, client, 0, 0);
 		}
@@ -678,7 +681,7 @@ static int input_drag(struct tw_agent_held *held, struct wlr_seat_client *client
 	pointer_lend(agent, client, &lent);
 	pointer_move(agent, client, surface, time, request->sx, request->sy);
 	send_button(agent, client, time, request->button, true);
-	agent->button = request->button;
+	agent->drag = request;
 	agent_arrow(held, request->x, request->y);
 	if (!lend) {
 		return DRAG_STEP_MS;
@@ -687,7 +690,7 @@ static int input_drag(struct tw_agent_held *held, struct wlr_seat_client *client
 		drag_step(held, client, request, ++time);
 	}
 	send_button(agent, client, ++time, request->button, false);
-	agent->button = 0;
+	agent->drag = NULL;
 	lend_end(agent, client, &lent);
 	request->step++;
 	return DRAG_STEP_MS;
@@ -866,9 +869,10 @@ static int32_t letter_next(const char *text, size_t *at) {
 		}
 		letter = letter << 6 | (byte[i] & 0x3f);
 	}
-	if (letter != 0) {
-		*at += (size_t)more + 1;
+	if (letter == 0) {
+		return more == 0 ? 0 : -1; /* a zero in two bytes does not end a text */
 	}
+	*at += (size_t)more + 1;
 	return letter;
 }
 
@@ -1008,9 +1012,6 @@ static uint32_t input_key(struct tw_agent_held *held, struct wlr_seat_client *cl
 		}
 		key = (struct tw_agent_key){.code = letter_code(0)};
 	}
-	if (may_paste(held, request)) {
-		agent_clip_lend(agent, client);
-	}
 	struct lent lent = {0};
 	uint32_t time = (uint32_t)now_ms(), mods = 0;
 	keyboard_lend(agent, client, held->window->xdg_toplevel->base->surface, &lent);
@@ -1070,6 +1071,10 @@ int agent_input(struct tw_agent_held *held, struct tw_agent_request *request) {
 		return 0;
 	}
 	agent_look_anew(held);
+	/* Any of it may paste: a button does, and in some programs a letter. */
+	if (request->kind != TW_AGENT_SCROLL && (request->kind != TW_AGENT_CLICK || request->count > 0)) {
+		agent_clip_lend(agent, client);
+	}
 	struct tw_agent_menu *menu;
 	switch (request->kind) {
 	case TW_AGENT_CLICK:

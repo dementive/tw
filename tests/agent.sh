@@ -60,6 +60,8 @@ summon() {
 	wait_until "the agent" answer_is 'summoned [0-9]+'
 }
 
+mkfifo "$run_dir/calls"
+
 start_tw -d -a 0
 
 # --- Who may use it --------------------------------------------------------------
@@ -68,7 +70,7 @@ look() {
 	XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 "$agent_bin" look
 }
 [ "$(look)" = "not shown" ] || fail "the global is there with no agent"
-program two
+program two --calls "$run_dir/calls"
 two_pid=$last_client_pid
 said_mapped() { grep -qx 'b mapped' "$run_dir/two.log"; }
 wait_until "the two windows" said_mapped
@@ -136,6 +138,8 @@ long=$(printf 'abcdefghij%.0s' $(seq 60))
 do_it text 1 "$long"
 said_long() { [ "$(since two "$point" | sed -n 's/^a text //p' | tr -d '\n')" = "$long" ]; }
 wait_until "a long text, whole" said_long
+ask text 1 'ab\0cd'
+answered 'done text failed' "a text with a zero in two bytes"
 
 # Keys, and modifiers.
 mark two
@@ -224,6 +228,26 @@ answered 'done click ok' "a menu after the user has typed"
 wait "$typing"
 said two 'menu open' "that menu"
 do_it key 1 Escape 0
+# What they do with a shortcut or a button has half a second for itself, from
+# when the button is up again. One shortcut after the other is no reason to wait
+# for ever.
+began=$(date +%s%3N)
+mark two
+press down pause:300 up &
+pressing=$!
+said two 'b press 272 .*' "the user's button"
+ask click 1 300 200 272 1 0
+answered 'done click ok' "the agent's click after the user's"
+wait "$pressing"
+took=$(($(date +%s%3N) - began))
+[ "$took" -ge 800 ] || fail "the agent clicked $((took - 300)) ms after the user's button"
+(for i in $(seq 40); do echo ctrl+x; echo pause:150; done) >"$run_dir/typed"
+press $(cat "$run_dir/typed") &
+typing=$!
+said two 'b key ctrl\+x' "the user's shortcuts"
+ask click 1 300 200 272 1 0
+answered 'done click busy' "the agent to give up"
+wait "$typing"
 # One of the user's own holds the seat as ever.
 mark two
 press click:273
@@ -242,9 +266,23 @@ paste_user() {
 	XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 "$clip_bin" paste \
 		'text/plain;charset=utf-8' | sed -n 's/^paste [^ ]*: //p'
 }
-press ctrl+c
+# The user copies in a program that takes its time, while a click waits for a
+# moment between their keys: the copy is theirs.
+mark two
+press t pause:300 ctrl+shift+c &
+typing=$!
+said two 'b text t' "the user to type"
+ask click 1 300 200 272 1 0
+answered 'done click ok' "the agent's click"
+wait "$typing"
 said_copy() { [ "$(paste_user 2>/dev/null)" = "$1" ]; }
 wait_until "the user's copy" said_copy 'copied in b'
+mark two
+do_it click 1 550 20 272 1 0
+said two 'a pasted nothing' "a button that pastes not to see the user's clipboard"
+mark two
+do_it key 1 Insert 0
+said two 'a pasted nothing' "nor a key without Ctrl"
 mark two
 do_it key 1 v 2
 said two 'a pasted nothing' "the agent not to see the user's clipboard"
@@ -256,9 +294,17 @@ said two 'a pasted copied in a' "the agent to paste what it copied"
 do_it paste 1 'text/plain;charset=utf-8' 'from the agent'
 do_it key 1 v 2
 said two 'a pasted from the agent' "the agent to paste what it was given"
+# Copied elsewhere while the program has the agent's clipboard.
+XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 "$clip_bin" copy \
+	'text/plain;charset=utf-8=copied elsewhere' >"$run_dir/clip.log" 2>&1 &
+client_pids="$client_pids $!"
+wait_until "a copy in another program" said_copy 'copied elsewhere'
+mark two
+do_it key 1 v 2
+said two 'a pasted from the agent' "the agent not to see what the user copied meanwhile"
 mark two
 press ctrl+v
-said two 'b pasted copied in b' "the user to paste their own"
+said two 'b pasted copied elsewhere' "the user to paste their own"
 press ctrl+s
 mark two
 do_it click 1 100 300 274 1 0
@@ -288,10 +334,24 @@ answered 'opened 4' "the agent to be told of the dialog"
 not_said two 'd (keyboard.*|configure.* active)' "a dialog the agent opened has the focus"
 press n
 said two 'b text n' "the user to be where they were, beside a dialog"
-# One the user opens has the focus, as always.
+# One the user opens has the focus, as always, also if the program takes its
+# time and the agent has something to type meanwhile.
 mark two
-press ctrl+o
+press ctrl+shift+o
+ask text 1 x
 said two 'c keyboard enter 0' "the user's own new window to have the focus"
+answered 'done text ok' "what the agent types meanwhile"
+press ctrl+q
+said two 'b keyboard enter 0' "the user's window again"
+# And one that they ask for in another program, as with a link.
+start_client giver --token "$run_dir/token"
+giver=$last_client_pid
+wait_until "a token of the user's" test -s "$run_dir/token"
+do_it click 1 300 200 272 1 0
+mark two
+cat "$run_dir/token" >"$run_dir/calls"
+said two 'c keyboard enter 0' "the window the user called to have the focus"
+kill "$giver"
 press ctrl+q
 said two 'b keyboard enter 0' "the user's window again"
 
@@ -463,6 +523,10 @@ ask show HEADLESS-1 1
 
 # --- Stop, and the lock ------------------------------------------------------------------------------------------------------
 
+# Also from within a program that has all the other keys.
+start_client vm --shortcuts
+vm=$last_client_pid
+expect_line vm "shortcuts active" "a program that holds the shortcuts"
 mark two
 ask drag 1 10 20 600 700 272 0
 press super+shift+a
@@ -471,7 +535,11 @@ ask text 1 no
 answered 'done text stopped' "text after the stop key"
 ask click 1 10 10 272 1 0
 answered 'done click stopped' "a click after the stop key"
+ask pick
+answered 'picked 0 0,0' "nothing to point at after the stop key"
 ask resume
+kill "$vm"
+wait_until "the user's window again" last_line_matches two 'b keyboard' enter
 do_it text 1 again
 said two 'a text again' "text after resume"
 
@@ -508,6 +576,27 @@ ask drag "$dragged" 10 20 300 300 272 0
 answered 'done drag failed' "a drag and drop to be refused"
 expect_line dragged 'drag cancelled' "the program to be told"
 ! grep -q 'drag begun' "$run_dir/dragged.log" || fail "a drag and drop began"
+
+# Two drags at once: there is one pointer, and the second has it. No button
+# stays down.
+press super+5
+program solo --one
+expect_line solo 'a keyboard enter 0' "another program"
+ask sync
+press super+a
+answered 'summoned [0-9]+' "its window's number"
+solo=$(since agent "$asked" | sed -n 's/^summoned //p')
+press super+3
+expect_keyboard other enter "the user to be elsewhere"
+ask hold "$solo"
+mark two
+ask "drag 1 10 20 600 700 272 0
+drag $solo 10 20 600 700 272 0"
+answered 'done drag busy' "the first drag to give way"
+answered 'done drag ok' "the second"
+said two 'a release 272' "the first one's button let go"
+expect_line solo 'a release 272' "the second one's"
+press super+1
 
 # --- The end -------------------------------------------------------------------------------------------------------------------------
 

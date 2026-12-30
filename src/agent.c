@@ -689,7 +689,7 @@ bool agent_user_key(struct tw_server *server, struct wlr_keyboard *keyboard, uin
 	return taken;
 }
 
-void agent_user_button(struct tw_server *server) {
+void agent_user_button(struct tw_server *server, bool pressed) {
 	struct tw_agent *agent = server->agent;
 	struct wlr_surface *under = server->seat->pointer_state.focused_surface;
 	if (agent == NULL || under == NULL) {
@@ -701,6 +701,9 @@ void agent_user_button(struct tw_server *server) {
 		if (held->client == client) {
 			held->program_acted_ms = now_ms();
 		}
+	}
+	if (!pressed) {
+		return;
 	}
 	if (agent_menu_of(agent, under) == NULL && agent_menus_open(agent, client)) {
 		agent_menus_close(agent, client);
@@ -731,7 +734,7 @@ static void agent_pick(struct wl_client *client, struct wl_resource *resource) {
 	struct tw_server *server = agent->server;
 	struct wlr_seat *seat = server->seat;
 	pick_end(agent, 0, 0, 0); /* one asked for before */
-	if (server->locked || server->moving || seat->drag != NULL ||
+	if (server->locked || agent->stopped || server->moving || seat->drag != NULL ||
 			seat->pointer_state.button_count > 0) {
 		tw_agent_v1_send_picked(resource, 0, 0, 0);
 		return;
@@ -924,6 +927,7 @@ static bool agent_connect(struct tw_server *server, int fd) {
 	wl_client_add_destroy_late_listener(agent->client, &agent->client_destroy);
 	agent->grab_begin.notify = handle_grab_begin;
 	wl_signal_add(&server->seat->events.touch_grab_begin, &agent->grab_begin);
+	agent_clip_init(agent);
 	agent->summoned = true;
 	server->agent = agent;
 	return true;

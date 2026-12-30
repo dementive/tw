@@ -1325,9 +1325,9 @@ bool agent_popup_box(const struct tw_window *window, const struct wlr_xdg_popup 
 bool agent_token(const struct tw_server *server, const struct wlr_xdg_activation_token_v1 *token);
 void agent_token_used(struct tw_window *window, struct wlr_xdg_activation_token_v1 *token);
 /* The user presses a key that goes to a window: true if it goes no further. A
- * mouse button, to what is under the pointer. */
+ * mouse button, down or up again, to what is under the pointer. */
 bool agent_user_key(struct tw_server *server, struct wlr_keyboard *keyboard, uint32_t keycode);
-void agent_user_button(struct tw_server *server);
+void agent_user_button(struct tw_server *server, bool pressed);
 /* The user is to point at something, and the next press is that: true for
  * that press. */
 bool agent_picking(const struct tw_server *server);

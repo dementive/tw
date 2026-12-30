@@ -241,6 +241,33 @@ void agent_clip_return(struct tw_agent *agent, struct wl_client *client) {
 	}
 }
 
+/* wlroots has just told the program with the keyboard of the user's new copy,
+ * or selection: one that has the agent's keeps that. */
+static void lent_again(struct tw_agent *agent) {
+	struct wlr_seat_client *focused = agent->server->seat->keyboard_state.focused_client;
+	if (focused != NULL && agent->lent == focused->client) {
+		offer_both(agent->server, focused, agent->copied, agent->selected);
+	}
+}
+
+static void handle_selection_set(struct wl_listener *listener, void *data) {
+	struct tw_agent *agent = wl_container_of(listener, agent, selection_set);
+	lent_again(agent);
+}
+
+static void handle_primary_selection_set(struct wl_listener *listener, void *data) {
+	struct tw_agent *agent = wl_container_of(listener, agent, primary_selection_set);
+	lent_again(agent);
+}
+
+void agent_clip_init(struct tw_agent *agent) {
+	struct wlr_seat *seat = agent->server->seat;
+	agent->selection_set.notify = handle_selection_set;
+	wl_signal_add(&seat->events.set_selection, &agent->selection_set);
+	agent->primary_selection_set.notify = handle_primary_selection_set;
+	wl_signal_add(&seat->events.set_primary_selection, &agent->primary_selection_set);
+}
+
 /* --- Copied by a program -------------------------------------------------------------- */
 
 /* The plainest of what is offered: text if there is any, else the first. */
@@ -459,6 +486,8 @@ bool agent_paste(struct tw_agent_held *held, struct tw_agent_request *request) {
 }
 
 void agent_clip_finish(struct tw_agent *agent) {
+	wl_list_remove(&agent->selection_set.link);
+	wl_list_remove(&agent->primary_selection_set.link);
 	/* A program left with the agent's clipboard has the user's again. */
 	struct wlr_seat_client *focused = agent->server->seat->keyboard_state.focused_client;
 	if (focused != NULL && agent->lent == focused->client) {
