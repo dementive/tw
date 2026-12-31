@@ -449,7 +449,8 @@ static struct held *begin(uint32_t id, struct answer *answer, enum status *statu
 	return held;
 }
 
-static uint32_t guarded; /* the window, 0: none */
+/* The window, 0: none. Each row is done in a thread of its own, and none lifts what another set. */
+static _Thread_local uint32_t guarded;
 static unsigned agent_version; /* of tw's protocol */
 
 /* The same for input, of which there is none after the stop key. */
