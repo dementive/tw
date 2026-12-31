@@ -58,7 +58,4 @@ size_t trash_empty(void);
 /* True if there is anything in any trash. */
 bool trash_has_entries(void);
 
-/* Decodes the percent escapes in an info file. */
-char *trash_unescape(const char *text);
-
 #endif

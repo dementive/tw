@@ -8,11 +8,10 @@
 #include <strings.h>
 #include <unistd.h>
 
+#include "length.h"
 #include "file.h"
 #include "path.h"
 #include "mime.h"
-
-#define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 
 static const char *test_root;
 

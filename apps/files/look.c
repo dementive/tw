@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "length.h"
 #include "../common/win.h"
 #include "config.h"
 #include "files.h"
@@ -11,8 +12,6 @@
 #include "mime.h"
 #include "thumbs.h"
 #include "proc.h"
-
-#define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 
 static void changed(void) {
 	say("thumbnails ready");

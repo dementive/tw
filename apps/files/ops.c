@@ -99,18 +99,27 @@ static void on_term(int signal) {
 
 /* A line to the window. Fields are escaped so that no name can break it. */
 static void tell(char tag, const char *first, const char *second, const char *third) {
-	char *a = first != NULL ? path_escape(first) : strdup("");
-	char *b = second != NULL ? path_escape(second) : strdup("");
-	char *c = third != NULL ? path_escape(third) : strdup("");
-	char *line = NULL;
-	int length = asprintf(&line, "%c %s %s %s\n", tag, a, b, c);
-	if (length > 0 && write(to_parent, line, (size_t)length) < 0) {
-		stopped = 1; /* the window is gone */
+	const char *fields[] = {first ?: "", second ?: "", third ?: ""};
+	size_t room = 1 + 3 + 1; /* tag, separators and newline */
+	for (int i = 0; i < 3; i++) {
+		room += 3 * strlen(fields[i]);
+	}
+	char *line = malloc(room);
+	if (line == NULL) {
+		stopped = 1;
+		return;
+	}
+	char *at = line;
+	*at++ = tag;
+	for (int i = 0; i < 3; i++) {
+		*at++ = ' ';
+		at = path_escape_into(at, fields[i]);
+	}
+	*at++ = '\n';
+	if (write(to_parent, line, (size_t)(at - line)) != at - line) {
+		stopped = 1;
 	}
 	free(line);
-	free(a);
-	free(b);
-	free(c);
 }
 
 static void report(const char *what, bool force) {
@@ -1047,71 +1056,47 @@ static void job_end(bool cancelled) {
 	next_start();
 }
 
-/* One line from the child. */
-
+/* One line from the child. Split before decoding so a space in a name stays there. */
 static void line_handle(char *line) {
 	char tag = line[0];
-	char *fields[4] = {NULL, NULL, NULL, NULL};
-	char *at = line + 1;
-	for (int i = 0; i < 3; i++) {
-		while (*at == ' ') {
-			at++;
-		}
-		char *end = strchr(at, ' ');
-		fields[i] = at;
-		if (end != NULL) {
-			*end = '\0';
-			at = end + 1;
-		} else {
-			at += strlen(at);
-		}
+	if (!tag || line[1] != ' ') {
+		return;
 	}
+	char *at = line + 2, *fields[3];
+	for (int i = 0; i < 3; i++) {
+		fields[i] = strsep(&at, " ");
+		if (fields[i] == NULL) {
+			return;
+		}
+		path_decode(fields[i]);
+	}
+	char *first = fields[0], *b = fields[1], *c = fields[2];
 	if (tag == 'P') {
-		/* The numbers are one escaped field, "done total". */
 		long long done = 0, all = 0;
-		char *plain = trash_unescape(fields[0]);
-		if (plain != NULL) {
-			sscanf(plain, "%lld %lld", &done, &all);
+		sscanf(first, "%lld %lld", &done, &all);
+		if (events.progress != NULL) {
+			events.progress(done, all, b);
 		}
-		free(plain);
-		char *what = trash_unescape(fields[1]);
-		if (events.progress != NULL && what != NULL) {
-			events.progress(done, all, what);
-		}
-		free(what);
 	} else if (tag == 'C') {
-		char *source = trash_unescape(fields[0]), *target = trash_unescape(fields[1]);
-		if (events.conflict != NULL && source != NULL && target != NULL) {
-			events.conflict(source, target, fields[2][0] == '1');
+		if (events.conflict != NULL) {
+			events.conflict(first, b, c[0] == '1');
 		} else {
 			job_answer(ANSWER_SKIP);
 		}
-		free(source);
-		free(target);
 	} else if (tag == 'S') {
 		/* "<kind> <a>" is in the first field, escaped as one. */
-		char *first = trash_unescape(fields[0]);
-		int kind = first != NULL ? atoi(first) : 0;
-		const char *a = first != NULL && strchr(first, ' ') != NULL ? strchr(first, ' ') + 1 : "";
-		char *b = trash_unescape(fields[1]), *c = trash_unescape(fields[2]);
+		int kind = atoi(first);
+		const char *a = strchr(first, ' ');
 		struct step *grown = realloc(finished_steps, (finished_count + 1) * sizeof(*grown));
 		if (grown != NULL) {
 			finished_steps = grown;
-			finished_steps[finished_count++] = step_make((enum step_kind)kind, a,
-				b != NULL && b[0] != '\0' ? b : NULL, c != NULL && c[0] != '\0' ? c : NULL);
+			finished_steps[finished_count++] = step_make((enum step_kind)kind, a ? a + 1 : "",
+				*b ? b : NULL, *c ? c : NULL);
 		}
-		free(first);
-		free(b);
-		free(c);
-	} else if (tag == 'E') {
-		char *what = trash_unescape(fields[0]), *why = trash_unescape(fields[1]);
-		if (events.error != NULL && what != NULL && why != NULL) {
-			events.error(what, why);
-		}
-		free(what);
-		free(why);
+	} else if (tag == 'E' && events.error != NULL) {
+		events.error(first, b);
 	} else if (tag == 'F') {
-		job_end(fields[0][0] == '1');
+		job_end(first[0] == '1');
 	}
 }
 

@@ -20,6 +20,7 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include "length.h"
 #include "../common/path.h"
 #include "../common/memory.h"
 #include "monotonic.h"
@@ -31,8 +32,6 @@
 #include "proto.h"
 #include "thumb.h"
 #include "say.h"
-
-#define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 
 static bool embedded;
 static int socket_fd = -1;
@@ -126,10 +125,6 @@ static void win_draw_cb(struct picture *picture, int width, int height) {
 	core_draw(picture);
 }
 
-static void win_key_cb(xkb_keysym_t sym, const char *text, unsigned mods) {
-	core_key(sym, text, mods);
-}
-
 static unsigned held; /* buttons down, from BTN_LEFT up */
 
 static void win_button_cb(int x, int y, uint32_t button, bool pressed, unsigned mods) {
@@ -149,14 +144,6 @@ static void win_left_cb(void) {
 	held = 0;
 }
 
-static void win_motion_cb(int x, int y, unsigned mods) {
-	core_motion(x, y, mods);
-}
-
-static void win_scroll_cb(int x, int y, int delta, bool wheel, unsigned mods) {
-	core_scroll(x, y, delta, wheel, mods);
-}
-
 static const struct win_app window_app = {
 	.app_id = "tw-view",
 	.title = "Viewer",
@@ -164,11 +151,11 @@ static const struct win_app window_app = {
 	.width = first_width,
 	.height = first_height,
 	.draw = win_draw_cb,
-	.key = win_key_cb,
+	.key = core_key,
 	.button = win_button_cb,
-	.motion = win_motion_cb,
+	.motion = core_motion,
 	.left = win_left_cb,
-	.scroll = win_scroll_cb,
+	.scroll = core_scroll,
 	.timer = core_timer_fired,
 	.closed = core_close,
 	.suspended = suspended_set,

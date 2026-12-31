@@ -34,6 +34,7 @@
 #include <unistd.h>
 #include <xkbcommon/xkbcommon.h>
 
+#include "length.h"
 #include "utf8.h"
 #include "desktop.h"
 #include "file.h"
@@ -43,8 +44,6 @@
 #include "proc.h"
 #include "once.h"
 #include "say.h"
-
-#define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 
 static bool dmenu;
 static const char *prompt_text = prompt;
@@ -395,19 +394,6 @@ static int status = 1; /* 0 once something was picked */
 
 /* The box's size, in logical pixels: the line typed in and `rows` below it. */
 enum { box_height = 2 * border + 2 * padding + row_height * (1 + rows) + padding / 2 };
-
-/* As much of `text` as fits from x up to `right`, with "…" if it is cut.
- * Returns where the pen ends. */
-static int text_line(struct picture *picture, int x, int right, int baseline,
-		const char *text, uint32_t colour) {
-	int width = (right - x) * 64;
-	size_t length = text_fit(text, width, false);
-	bool cut = text[length] != '\0';
-	if (cut) {
-		length = text_fit(text, width - text_advance(0x2026), false);
-	}
-	return text_draw(picture, x, baseline, text, length, cut, colour);
-}
 
 static void draw(struct picture *picture) {
 	font_size_set(box_px(font_size));

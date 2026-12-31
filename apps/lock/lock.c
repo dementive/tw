@@ -42,6 +42,8 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
+#include "length.h"
+#include "utf8.h"
 #include "file.h"
 #include "animals.h"
 #include "config.h"
@@ -51,9 +53,6 @@
 #include "say.h"
 #include "seat.h"
 #include "surface.h"
-
-#define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
-
 
 static struct wl_display *display;
 static struct wl_registry *registry;
@@ -645,13 +644,7 @@ static void auth_timeout(void) {
 /* --- Keys -------------------------------------------------------------------- */
 
 static void password_erase_character(void) {
-	if (password_length == 0) {
-		return;
-	}
-	password_length--;
-	while (password_length > 0 && (password[password_length] & 0xc0) == 0x80) {
-		password_length--;
-	}
+	password_length = utf8_previous(password, password_length);
 	password[password_length] = '\0';
 }
 

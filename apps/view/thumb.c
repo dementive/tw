@@ -45,7 +45,7 @@ static bool model_thumbnail(const char *path, int size, const char *output) {
 		return false;
 	}
 	struct camera camera;
-	camera_front(&camera, &mesh);
+	camera_front(&camera);
 	camera.yaw = -0.7f;
 	camera.pitch = 0.55f;
 	struct view_options options = {.axes = false, .background = colour_background, .surface = model_surface};

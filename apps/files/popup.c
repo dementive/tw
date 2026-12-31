@@ -315,9 +315,6 @@ int menu_key(xkb_keysym_t sym, bool *used) {
 		at = at < 0 ? (step > 0 ? 0 : count - 1) : (at + step + count) % count;
 		if (!level->menu->items[at].separator && level->menu->items[at].enabled) {
 			level->hover = at;
-			if (level->menu->items[at].sub != NULL && false) {
-				submenu_open(level_count - 1, at);
-			}
 			break;
 		}
 	}
@@ -713,13 +710,13 @@ void picker_draw(int window_width, int window_height) {
 	}
 }
 
-/* Leaves without picking: the one that asked is told, with -1, so that it can let go of what it kept. */
-static void picker_cancel(void) {
+/* Close before calling back. Cancellation reports -1 so the caller can clean up. */
+static void picker_finish(long index, bool checked) {
 	void (*done)(long, bool, void *) = picker.done;
 	void *data = picker.data;
 	picker_close();
 	if (done != NULL) {
-		done(-1, false, data);
+		done(index, checked, data);
 	}
 }
 
@@ -744,13 +741,7 @@ void picker_scroll(int delta, bool wheel) {
 /* Picks the one selected, closing the panel first. */
 static void picker_pick(void) {
 	long index = picker.shown_count > 0 ? picker.shown[picker.selected] : -1;
-	bool checked = picker.checked;
-	void (*done)(long, bool, void *) = picker.done;
-	void *data = picker.data;
-	picker_close();
-	if (done != NULL) {
-		done(index, checked, data);
-	}
+	picker_finish(index, picker.checked);
 }
 
 bool picker_key(xkb_keysym_t sym, const char *text, unsigned mods) {
@@ -758,7 +749,7 @@ bool picker_key(xkb_keysym_t sym, const char *text, unsigned mods) {
 		return false;
 	}
 	if (sym == XKB_KEY_Escape) {
-		picker_cancel();
+		picker_finish(-1, false);
 	} else if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) {
 		picker_pick();
 	} else if (sym == XKB_KEY_Tab && picker.check_label != NULL) {
@@ -802,7 +793,7 @@ bool picker_click(int x, int y) {
 		}
 	}
 	if (x < picker.x || x >= picker.x + picker.width || y < picker.y) {
-		picker_cancel(); /* a click away from it leaves it */
+		picker_finish(-1, false); /* a click away from it leaves it */
 	}
 	return true;
 }

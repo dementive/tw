@@ -40,6 +40,7 @@
 #include <unistd.h>
 #include <xkbcommon/xkbcommon.h>
 
+#include "length.h"
 #include "utf8.h"
 #include "box.h"
 #include "config.h"
@@ -52,9 +53,6 @@
 #include "once.h"
 #include "say.h"
 #include "tw-windows-v1-client-protocol.h"
-
-#define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
-
 
 static void copy(char *to, size_t size, const char *from) {
 	snprintf(to, size, "%s", from != NULL ? from : "");
@@ -469,22 +467,28 @@ static void profile_done(enum proc_end end, const char *output, void *data) {
 	box_redraw();
 }
 
+static const char *choice_next(const char *const *choices, size_t count, const char *current, int by) {
+	for (size_t i = 0; i < count; i++) {
+		if (strcmp(choices[i], current) == 0) {
+			long next = (long)i + by;
+			return next >= 0 && next < (long)count ? choices[next] : NULL;
+		}
+	}
+	return NULL;
+}
+
 static void profile_change(int by) {
 	if (profile_busy) {
 		return;
 	}
-	size_t at = LENGTH(profiles);
-	for (size_t i = 0; i < LENGTH(profiles); i++) {
-		at = strcmp(profiles[i], profile) == 0 ? i : at;
-	}
-	long next = (long)at + by;
-	if (at == LENGTH(profiles) || next < 0 || next >= (long)LENGTH(profiles)) {
+	const char *next = choice_next(profiles, LENGTH(profiles), profile, by);
+	if (next == NULL) {
 		return;
 	}
-	const char *const argv[] = {profile_command, profiles[next], NULL};
+	const char *const argv[] = {profile_command, next, NULL};
 	if (command_switch(profile_done, argv)) {
 		profile_busy = true;
-		copy(profile, sizeof(profile), profiles[next]);
+		copy(profile, sizeof(profile), next);
 	}
 }
 
@@ -534,18 +538,14 @@ static void model_change(int by) {
 	if (model_busy) {
 		return;
 	}
-	size_t at = LENGTH(models);
-	for (size_t i = 0; i < LENGTH(models); i++) {
-		at = strcmp(models[i], model) == 0 ? i : at;
-	}
-	long next = (long)at + by;
-	if (at == LENGTH(models) || next < 0 || next >= (long)LENGTH(models)) {
+	const char *next = choice_next(models, LENGTH(models), model, by);
+	if (next == NULL) {
 		return;
 	}
-	const char *const argv[] = {model_command, models[next], NULL};
+	const char *const argv[] = {model_command, next, NULL};
 	if (command_switch(model_done, argv)) {
 		model_busy = true;
-		copy(model, sizeof(model), models[next]);
+		copy(model, sizeof(model), next);
 		card[0] = '\0'; /* not known until it has switched */
 	}
 }
@@ -617,6 +617,30 @@ static void places_keep(const struct places *places, const void *items, size_t s
 	}
 }
 
+/* Coalesce changes while the radio's object list is being read. */
+struct refresh {
+	bool asking, again;
+};
+
+static void objects_ask(struct refresh *request, const char *service, dbus_reply reply) {
+	if (request->asking) {
+		request->again = true;
+		return;
+	}
+	request->asking = true;
+	dbus_call(service, "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects", NULL);
+	dbus_send(reply, NULL);
+}
+
+static void objects_done(struct refresh *request, void (*refresh)(void)) {
+	request->asking = false;
+	if (request->again) {
+		request->again = false;
+		refresh();
+	}
+	box_redraw();
+}
+
 /* --- Wi-Fi: iwd -------------------------------------------------------------- */
 
 #define IWD "net.connman.iwd"
@@ -636,7 +660,7 @@ static struct {
 	bool powered;
 	char device[160], station[160];
 	char state[32];       /* "connected", "connecting", "disconnected" */
-	bool asking, again;   /* a look is under way, and another is wanted */
+	struct refresh refresh;
 	bool agent;           /* our agent is registered */
 	struct network networks[64];
 	size_t network_count;
@@ -757,15 +781,6 @@ static bool iwd_wanted(struct object_look *look) {
 
 static void iwd_refresh(void);
 
-static void iwd_finished(void) {
-	wifi.asking = false;
-	if (wifi.again) {
-		wifi.again = false;
-		iwd_refresh();
-	}
-	box_redraw();
-}
-
 /* The look is complete: the list is what it found, with the networks in
  * range in the order given, but for the places those on screen already have. */
 static void wifi_take(size_t *order, size_t count) {
@@ -781,7 +796,7 @@ static void wifi_take(size_t *order, size_t count) {
 	places_keep(&places, wifi.networks, sizeof(wifi.networks[0]), order, count);
 	memcpy(wifi.order, order, count * sizeof(*order));
 	wifi.order_count = count;
-	iwd_finished();
+	objects_done(&wifi.refresh, iwd_refresh);
 }
 
 /* GetOrderedNetworks' answer: a(on), the networks in range, strongest first. */
@@ -836,13 +851,7 @@ static void iwd_refresh(void) {
 	if (dbus_fd() < 0) {
 		return;
 	}
-	if (wifi.asking) {
-		wifi.again = true;
-		return;
-	}
-	wifi.asking = true;
-	dbus_call(IWD, "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects", NULL);
-	dbus_send(iwd_objects, NULL);
+	objects_ask(&wifi.refresh, IWD, iwd_objects);
 }
 
 static const struct network *wifi_connected(void) {
@@ -961,7 +970,8 @@ static struct {
 	bool there;      /* BlueZ answers */
 	bool powered, discovering;
 	char adapter[160];
-	bool asking, again, agent, looking;
+	struct refresh refresh;
+	bool agent, looking;
 	bool switching;  /* tw-bluetooth is turning it on or off */
 	struct device devices[64];
 	size_t device_count;
@@ -1109,12 +1119,7 @@ static void bluez_objects(const struct bus_message *reply, void *data) {
 	if (page == PAGE_BLUETOOTH) {
 		bluetooth_look(true);
 	}
-	bt.asking = false;
-	if (bt.again) {
-		bt.again = false;
-		bluez_refresh();
-	}
-	box_redraw();
+	objects_done(&bt.refresh, bluez_refresh);
 }
 
 static void bluez_refresh(void) {
@@ -1125,13 +1130,7 @@ static void bluez_refresh(void) {
 		bt.device_count = bt.order_count = 0;
 		return;
 	}
-	if (bt.asking) {
-		bt.again = true;
-		return;
-	}
-	bt.asking = true;
-	dbus_call(BLUEZ, "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects", NULL);
-	dbus_send(bluez_objects, NULL);
+	objects_ask(&bt.refresh, BLUEZ, bluez_objects);
 }
 
 /* While the device list is open: our agent, so that pairing needs no PIN
@@ -1691,20 +1690,6 @@ static void page_line(size_t row, struct line *line) {
 /* --- Drawing ----------------------------------------------------------------- */
 
 enum { box_height = 2 * border + 2 * padding + row_height * (rows + 2) };
-
-static int text_line(struct picture *picture, int x, int right, int baseline,
-		const char *text, uint32_t colour) {
-	if (x >= right) {
-		return x;
-	}
-	int width = (right - x) * 64;
-	size_t length = text_fit(text, width, false);
-	bool cut = text[length] != '\0';
-	if (cut) {
-		length = text_fit(text, width - text_advance(0x2026), false);
-	}
-	return text_draw(picture, x, baseline, text, length, cut, colour);
-}
 
 /* What each row said when last drawn, so that -d says only what changed. */
 static char said[rows][320];

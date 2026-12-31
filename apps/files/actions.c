@@ -17,6 +17,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "strlist.h"
 #include "../common/file.h"
 #include "../common/path.h"
 #include "../common/win.h"
@@ -412,26 +413,22 @@ static void clipboard_put(bool cut) {
 	for (int i = 0; i < 3; i++) {
 		open = stream[i] != NULL && fclose(stream[i]) == 0 && open;
 	}
-	if (!open) {
-		for (int i = 0; i < 3; i++) {
-			free(text[i]);
-		}
-		free(indexes);
+	free(indexes);
+	if (open) {
+		struct win_mime types[] = {
+			{gnome_type, text[0]},
+			{uri_type, text[1]},
+			{"text/plain;charset=utf-8", text[2]},
+		};
+		win_clipboard_set(types, sizeof(types) / sizeof(types[0]));
+		say("%s %zu", cut ? "cut" : "copy", count);
+		message_set("%zu item%s %s", count, count == 1 ? "" : "s", cut ? "cut" : "copied");
+	} else {
 		message_set("Not enough memory to copy that many");
-		return;
 	}
-	struct win_mime types[] = {
-		{gnome_type, text[0]},
-		{uri_type, text[1]},
-		{"text/plain;charset=utf-8", text[2]},
-	};
-	win_clipboard_set(types, sizeof(types) / sizeof(types[0]));
-	say("%s %zu", cut ? "cut" : "copy", count);
 	for (int i = 0; i < 3; i++) {
 		free(text[i]);
 	}
-	free(indexes);
-	message_set("%zu item%s %s", count, count == 1 ? "" : "s", cut ? "cut" : "copied");
 }
 
 /* The paths on the clipboard, and whether they are to be moved. */
@@ -471,7 +468,7 @@ static char **clipboard_paths(size_t *count, bool *cut) {
 		if (path != NULL) {
 			/* Without the "/" some programs end a folder with: the name in
 			 * the new place is what follows the last one. */
-			char *decoded = trash_unescape(path);
+			char *decoded = path_unescape(path);
 			char *clean = decoded != NULL ? path_clean(decoded) : NULL;
 			free(decoded);
 			if (clean != NULL && strcmp(clean, "/") != 0) {
@@ -485,20 +482,13 @@ static char **clipboard_paths(size_t *count, bool *cut) {
 	return paths;
 }
 
-static void paths_free(char **paths, size_t count) {
-	for (size_t i = 0; i < count; i++) {
-		free(paths[i]);
-	}
-	free(paths);
-}
-
 /* Pastes into a folder: copies, or moves what was cut. */
 static void paste_into(const char *folder) {
 	size_t count;
 	bool cut;
 	char **paths = clipboard_paths(&count, &cut);
 	if (paths == NULL || count == 0) {
-		paths_free(paths, count);
+		strings_free(paths, count);
 		return;
 	}
 	struct step *steps = steps_new(count);
@@ -531,7 +521,7 @@ static void paste_into(const char *folder) {
 	if (cut) {
 		win_clipboard_clear(); /* what was cut is only moved once */
 	}
-	paths_free(paths, count);
+	strings_free(paths, count);
 }
 
 static bool clipboard_has_files(void) {
@@ -808,18 +798,10 @@ static void undo_redo(bool redo) {
 }
 
 enum {
-	MENU_OPEN = 1,
-	MENU_CUT,
-	MENU_COPY,
-	MENU_PASTE,
+	MENU_OPEN = ACTION_COUNT, /* ordinary menu entries use their action directly */
 	MENU_PASTE_INTO,
-	MENU_TRASH,
-	MENU_DELETE,
-	MENU_RENAME,
 	MENU_LINK,
 	MENU_DUPLICATE,
-	MENU_NEW_FOLDER,
-	MENU_SELECT_ALL,
 	MENU_SORT_NAME,
 	MENU_SORT_SIZE,
 	MENU_SORT_TYPE,
@@ -828,9 +810,6 @@ enum {
 	MENU_DESCENDING,
 	MENU_RESTORE,
 	MENU_EMPTY_TRASH,
-	MENU_OPEN_IN_TAB,
-	MENU_OPEN_IN_WINDOW,
-	MENU_PROPERTIES,
 	MENU_PIN,
 	MENU_UNPIN,
 	MENU_OTHER_APP,
@@ -974,12 +953,6 @@ static const char *permissions_text(mode_t mode, char *out) {
 	return out;
 }
 
-static void properties_done(int button, const char *text, void *data) {
-	(void)button;
-	(void)text;
-	(void)data;
-}
-
 static void properties(void) {
 	long selected_count = view_selected_count(view);
 	char *text = NULL, *title = NULL;
@@ -1050,17 +1023,11 @@ static void properties(void) {
 		.buttons = {strdup("Close")},
 		.focus = 0,
 		.cancel = 0,
-		.done = properties_done,
 	};
 	say("properties");
 	dialog_open(&dialog);
 	win_redraw();
 }
-
-/* --- Menus --------------------------------------------------------------------------------------- */
-
-
-static void menu_picked(int id);
 
 /* --- Open With ---------------------------------------------------------------------------- */
 
@@ -1302,17 +1269,17 @@ void actions_menu(int x, int y) {
 	if (view->folder.trash) {
 		if (selected > 0) {
 			menu_add(menu, "Restore", NULL, MENU_RESTORE, true);
-			menu_add(menu, "Delete", "Delete", MENU_DELETE, true);
+			menu_add(menu, "Delete", "Delete", ACTION_DELETE, true);
 			menu_separator(menu);
 		}
 		menu_add(menu, "Empty Trash", NULL, MENU_EMPTY_TRASH, view->folder.count > 0);
 		menu_separator(menu);
-		menu_add(menu, "Select All", "Ctrl+A", MENU_SELECT_ALL, view->folder.count > 0);
+		menu_add(menu, "Select All", "Ctrl+A", ACTION_SELECT_ALL, view->folder.count > 0);
 	} else if (selected > 0) {
 		menu_add(menu, "Open", "Enter", MENU_OPEN, true);
 		if (folder_one) {
-			menu_add(menu, "Open in New Tab", "Ctrl+Shift+P", MENU_OPEN_IN_TAB, true);
-			menu_add(menu, "Open in New Window", "Ctrl+Shift+O", MENU_OPEN_IN_WINDOW, true);
+			menu_add(menu, "Open in New Tab", "Ctrl+Shift+P", ACTION_OPEN_IN_TAB, true);
+			menu_add(menu, "Open in New Window", "Ctrl+Shift+O", ACTION_OPEN_IN_WINDOW, true);
 		}
 		menu_submenu(menu, "Open With", with_menu());
 		if (folder_one) {
@@ -1322,35 +1289,35 @@ void actions_menu(int x, int y) {
 			free(target);
 		}
 		menu_separator(menu);
-		menu_add(menu, "Cut", "Ctrl+X", MENU_CUT, true);
-		menu_add(menu, "Copy", "Ctrl+C", MENU_COPY, true);
+		menu_add(menu, "Cut", "Ctrl+X", ACTION_CUT, true);
+		menu_add(menu, "Copy", "Ctrl+C", ACTION_COPY, true);
 		if (folder_one) {
 			menu_add(menu, "Paste Into Folder", "Ctrl+V", MENU_PASTE_INTO, clipboard_has_files());
 		}
 		menu_separator(menu);
 		menu_add(menu, "Make Link", NULL, MENU_LINK, true);
 		menu_add(menu, "Duplicate", NULL, MENU_DUPLICATE, true);
-		menu_add(menu, "Rename\xe2\x80\xa6", "F2", MENU_RENAME, selected == 1);
+		menu_add(menu, "Rename\xe2\x80\xa6", "F2", ACTION_RENAME, selected == 1);
 		menu_separator(menu);
-		menu_add(menu, "Move to Trash", "Delete", MENU_TRASH, true);
-		menu_add(menu, "Delete", "Shift+Delete", MENU_DELETE, true);
+		menu_add(menu, "Move to Trash", "Delete", ACTION_TRASH, true);
+		menu_add(menu, "Delete", "Shift+Delete", ACTION_DELETE, true);
 		custom_menu(menu, selected, folder_one);
 		menu_separator(menu);
-		menu_add(menu, "Properties\xe2\x80\xa6", "Alt+Enter", MENU_PROPERTIES, true);
+		menu_add(menu, "Properties\xe2\x80\xa6", "Alt+Enter", ACTION_PROPERTIES, true);
 	} else {
-		menu_add(menu, "Create Folder\xe2\x80\xa6", "Ctrl+Shift+N", MENU_NEW_FOLDER, true);
+		menu_add(menu, "Create Folder\xe2\x80\xa6", "Ctrl+Shift+N", ACTION_NEW_FOLDER, true);
 		{
 			bool pinned = view->folder.path != NULL && place_pinned(view->folder.path);
 			menu_add(menu, pinned ? "Remove Folder from Sidebar" : "Add Folder to Sidebar", "Ctrl+D", pinned ? MENU_UNPIN : MENU_PIN, true);
 		}
 		menu_separator(menu);
-		menu_add(menu, "Paste", "Ctrl+V", MENU_PASTE, clipboard_has_files());
-		menu_add(menu, "Select All", "Ctrl+A", MENU_SELECT_ALL, view->folder.count > 0);
+		menu_add(menu, "Paste", "Ctrl+V", ACTION_PASTE, clipboard_has_files());
+		menu_add(menu, "Select All", "Ctrl+A", ACTION_SELECT_ALL, view->folder.count > 0);
 		menu_separator(menu);
 		menu_submenu(menu, "Arrange Items", arrange_menu());
 		custom_menu(menu, selected, folder_one);
 		menu_separator(menu);
-		menu_add(menu, "Properties\xe2\x80\xa6", "Alt+Enter", MENU_PROPERTIES, true);
+		menu_add(menu, "Properties\xe2\x80\xa6", "Alt+Enter", ACTION_PROPERTIES, true);
 	}
 	menu_open(menu, x, y, width, height);
 	win_redraw();
@@ -1369,17 +1336,6 @@ static void menu_picked(int id) {
 			act(ACTION_OPEN);
 		}
 		break;
-	case MENU_CUT:
-		clipboard_put(true);
-		break;
-	case MENU_COPY:
-		clipboard_put(false);
-		break;
-	case MENU_PASTE:
-		if (!view->folder.trash && view->folder.path != NULL) {
-			paste_into(view->folder.path);
-		}
-		break;
 	case MENU_PASTE_INTO: {
 		/* The folder the menu was for, or nothing: with it gone the cursor is on
 		 * its neighbour, which was not asked for. */
@@ -1392,27 +1348,11 @@ static void menu_picked(int id) {
 		free(path);
 		break;
 	}
-	case MENU_TRASH:
-		remove_selected(false);
-		break;
-	case MENU_DELETE:
-		remove_selected(true);
-		break;
-	case MENU_RENAME:
-		rename_start();
-		break;
 	case MENU_LINK:
 		duplicate_or_link(true);
 		break;
 	case MENU_DUPLICATE:
 		duplicate_or_link(false);
-		break;
-	case MENU_NEW_FOLDER:
-		new_folder();
-		break;
-	case MENU_SELECT_ALL:
-		view_select_all(view);
-		say("selected %ld", view_selected_count(view));
 		break;
 	case MENU_SORT_NAME:
 	case MENU_SORT_SIZE:
@@ -1431,15 +1371,6 @@ static void menu_picked(int id) {
 		break;
 	case MENU_EMPTY_TRASH:
 		empty_trash();
-		break;
-	case MENU_OPEN_IN_TAB:
-		act(ACTION_OPEN_IN_TAB);
-		break;
-	case MENU_OPEN_IN_WINDOW:
-		act(ACTION_OPEN_IN_WINDOW);
-		break;
-	case MENU_PROPERTIES:
-		properties();
 		break;
 	case MENU_PIN:
 	case MENU_UNPIN: {
@@ -1502,7 +1433,9 @@ static void menu_picked(int id) {
 		}
 		break;
 	default:
-		if (id >= MENU_WITH && id < MENU_WITH + with_max) {
+		if (id > ACTION_NONE && id < ACTION_COUNT) {
+			act((enum action)id);
+		} else if (id >= MENU_WITH && id < MENU_WITH + with_max) {
 			if (with_ids[id - MENU_WITH] != NULL) {
 				struct apps apps;
 				apps_load(&apps, NULL);
@@ -1532,7 +1465,10 @@ bool actions_run(enum action action) {
 		clipboard_put(true);
 		return true;
 	case ACTION_PASTE:
-		menu_picked(MENU_PASTE);
+		if (!view->folder.trash && view->folder.path != NULL) {
+			paste_into(view->folder.path);
+		}
+		win_redraw();
 		return true;
 	case ACTION_TRASH:
 		remove_selected(false);

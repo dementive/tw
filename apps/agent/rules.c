@@ -9,7 +9,7 @@
 
 #include "../common/json.h"
 #include "config.h"
-#include "length.h"
+#include "../common/length.h"
 #include "rules.h"
 #include "shell.h"
 

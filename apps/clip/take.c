@@ -211,7 +211,7 @@ static bool shm_place(struct place *place) {
 	/* Wayland has names of its own for two of the formats. */
 	uint32_t format = wants.shm_format == DRM_FORMAT_XRGB8888 ? WL_SHM_FORMAT_XRGB8888 :
 		wants.shm_format == DRM_FORMAT_ARGB8888 ? WL_SHM_FORMAT_ARGB8888 : wants.shm_format;
-	place->buffer = capture_buffer(shm, fd, (int32_t)size, wants.width, wants.height, (int32_t)stride,
+	place->buffer = shm_buffer(shm, fd, (int32_t)size, wants.width, wants.height, (int32_t)stride,
 		format);
 	close(fd);
 	return true;

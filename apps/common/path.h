@@ -47,5 +47,10 @@ char *path_user_folder(const char *key, const char *fallback);
 char *file_uri(const char *path);
 /* As in a file URI, without the scheme. */
 char *path_escape(const char *path);
+/* As above in 3 * strlen(path) + 1 bytes, returning the terminating NUL. */
+char *path_escape_into(char *at, const char *path);
+/* Decodes percent escapes, leaving malformed ones alone. */
+void path_decode(char *text); /* in place */
+char *path_unescape(const char *text);
 
 #endif

@@ -26,6 +26,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
+#include "length.h"
 #include "utf8.h"
 #include "monotonic.h"
 #include "dbus.h"
@@ -37,7 +38,6 @@
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "xdg-activation-v1-client-protocol.h"
 
-#define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 #define NAME "org.freedesktop.Notifications"
 #define PATH "/org/freedesktop/Notifications"
 

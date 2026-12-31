@@ -164,6 +164,7 @@ enum action {
 	ACTION_MENU,       /* the menu of what is selected, at the pointer */
 	ACTION_SEARCH,     /* looks for files below the folder shown */
 	ACTION_BOOKMARK,   /* pins the folder shown to the side pane, or lets it go */
+	ACTION_COUNT,
 };
 
 static const struct {

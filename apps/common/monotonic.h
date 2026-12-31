@@ -5,9 +5,13 @@
 #include <time.h>
 #include <sys/timerfd.h>
 
+static inline struct timespec milliseconds(long long ms) {
+	return (struct timespec){ms / 1000, (long)(ms % 1000) * 1000000};
+}
+
 static inline void timer_after(int fd, int ms) {
 	if (fd >= 0) {
-		struct itimerspec spec = {.it_value = {ms / 1000, (long)(ms % 1000) * 1000000}};
+		struct itimerspec spec = {.it_value = milliseconds(ms)};
 		timerfd_settime(fd, 0, &spec, NULL);
 	}
 }

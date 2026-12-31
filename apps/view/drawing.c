@@ -39,8 +39,7 @@ enum state {
 struct view {
 	char *path;
 	enum state state;
-	pid_t pid;
-	int socket;
+	struct reader reader;
 	char error[160];
 	struct drawing drawing;      /* its segments are in `map` */
 	void *map;
@@ -85,13 +84,10 @@ static void ready(void) {
 	}
 	struct reply reply;
 	int fd = -1;
-	int got = reader_receive(v->socket, v->pid, &reply, sizeof(reply), &fd);
+	int got = reader_receive(&v->reader, &reply, sizeof(reply), &fd);
 	if (got == 0) {
 		return;
 	}
-	core_watch(v->socket, NULL);
-	v->socket = -1;
-	v->pid = 0;
 	v->state = DRAWING_FAILED;
 	if (got < 0) {
 		snprintf(v->error, sizeof(v->error), "The reader ended without a drawing (it may have crashed on this file)");
@@ -131,7 +127,7 @@ static void *drawing_open(const char *path, char *error, size_t error_length) {
 		return NULL;
 	}
 	v->path = strdup(path);
-	if (!reader_start(path, child_work, &v->pid, &v->socket)) {
+	if (!reader_start(&v->reader, path, child_work, ready)) {
 		snprintf(error, error_length, "Cannot start reading it");
 		free(v->path);
 		free(v);
@@ -139,16 +135,12 @@ static void *drawing_open(const char *path, char *error, size_t error_length) {
 	}
 	v->state = DRAWING_LOADING;
 	shown = v;
-	core_watch(v->socket, ready);
 	return v;
 }
 
 static void drawing_close(void *state) {
 	struct view *v = state;
-	if (v->state == DRAWING_LOADING) {
-		core_watch(v->socket, NULL);
-		reader_cancel(v->socket, v->pid);
-	}
+	reader_cancel(&v->reader);
 	if (v->map != NULL) {
 		munmap(v->map, v->map_size);
 	}

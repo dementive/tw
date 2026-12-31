@@ -13,9 +13,15 @@
 #include <stddef.h>
 #include <sys/types.h>
 
-/* Runs `work(path, socket)` in a child; `work` ends with reader_reply(). The
- * socket is the viewer's end. False if the child cannot be made. */
-bool reader_start(const char *path, void (*work)(const char *path, int socket), pid_t *pid, int *socket);
+/* Zero when idle. Only the reader owns the watch and the child. */
+struct reader {
+	pid_t pid;
+	int socket;
+};
+
+/* Run work in a child and watch its socket until a reply or cancellation. */
+bool reader_start(struct reader *reader, const char *path, void (*work)(const char *, int),
+	void (*ready)(void));
 /* In the child, a sealable memfd holding the whole payload, or -1. */
 static inline int reader_memory(const char *name, const void *data, size_t size) {
 	return memory_copy(name, data, size, MFD_ALLOW_SEALING);
@@ -26,7 +32,7 @@ void reader_reply(int socket, const void *data, size_t size, int fd) __attribute
  * descriptor (or -1) in `*fd`; 0 if there is nothing yet; -1 if the child
  * went without answering. Either way but 0 the child is done with and its
  * socket closed. */
-int reader_receive(int socket, pid_t pid, void *data, size_t size, int *fd);
+int reader_receive(struct reader *reader, void *data, size_t size, int *fd);
 /* In the viewer: the memfd a child handed over, mapped read-only, of `a * b * c`
  * bytes (all of them, at most `limit`). MAP_FAILED, with `*bytes` unset, if
  * that does not fit in a size, is more than `limit` or more than the memfd
@@ -36,6 +42,6 @@ int reader_receive(int socket, pid_t pid, void *data, size_t size, int *fd);
  * change, so it must be read as pixels and numbers, never as structure. */
 void *reader_map(int fd, size_t *bytes, size_t limit, size_t a, size_t b, size_t c);
 /* Ends a child that has not answered. */
-void reader_cancel(int socket, pid_t pid);
+void reader_cancel(struct reader *reader);
 
 #endif

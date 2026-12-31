@@ -66,8 +66,7 @@ struct slot {
 	time_t mtime;
 	off_t size;
 	enum slot_state state;
-	pid_t pid;
-	int socket;
+	struct reader reader;
 	char error[256];
 	int width, height, frames;
 	bool alpha;
@@ -124,10 +123,7 @@ static void levels_free(struct slot *slot) {
 }
 
 static void slot_free(struct slot *slot) {
-	if (slot->state == SLOT_LOADING) {
-		core_watch(slot->socket, NULL);
-		reader_cancel(slot->socket, slot->pid);
-	}
+	reader_cancel(&slot->reader);
 	if (slot->pixels != NULL) {
 		munmap(slot->pixels, slot->map_size);
 	}
@@ -198,15 +194,13 @@ static struct slot *slot_start(const char *path, const struct slot *keep) {
 	if (slot == NULL) {
 		return NULL;
 	}
-	pid_t pid;
-	int socket;
-	if (!reader_start(path, child_work, &pid, &socket)) {
+	struct reader reader;
+	if (!reader_start(&reader, path, child_work, ready)) {
 		return NULL;
 	}
 	*slot = (struct slot){.path = strdup(path), .mtime = info.st_mtime, .size = info.st_size, .state = SLOT_LOADING,
-		.pid = pid, .socket = socket, .used = ++clock_tick};
+		.reader = reader, .used = ++clock_tick};
 	say("decoding %s", path_base(path));
-	core_watch(socket, ready);
 	return slot;
 }
 
@@ -223,13 +217,10 @@ static void ready(void) {
 		}
 		struct result result;
 		int fd = -1;
-		int got = reader_receive(slot->socket, slot->pid, &result, sizeof(result), &fd);
+		int got = reader_receive(&slot->reader, &result, sizeof(result), &fd);
 		if (got == 0) {
 			continue;
 		}
-		core_watch(slot->socket, NULL);
-		slot->socket = -1;
-		slot->pid = 0;
 		slot->state = SLOT_FAILED;
 		if (got < 0) {
 			snprintf(slot->error, sizeof(slot->error), "The decoder ended without a picture (it may have crashed on this file)");

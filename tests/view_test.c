@@ -20,6 +20,7 @@
 #include <stdbool.h>
 #include <unistd.h>
 
+#include "core.h"
 #include "decode.h"
 #include "dxf.h"
 #include "exif.h"
@@ -1002,7 +1003,7 @@ static void rasterizing(void) {
 	struct meshdata mesh;
 	CHECK(mesh_load(path, &mesh, error, sizeof(error)));
 	struct camera camera;
-	camera_front(&camera, &mesh);
+	camera_front(&camera);
 	struct view_options options = {.background = 0x102030, .surface = 0xc0c0c0};
 	enum { W = 120, H = 100 };
 	static uint32_t out[W * H];
@@ -1046,7 +1047,7 @@ static void rasterizing(void) {
 		}
 		mesh_finish(&two, true, 40);
 		struct camera front;
-		camera_front(&front, &two);
+		camera_front(&front);
 		front.orthographic = true;
 		options.cull = false;
 		options.wire = false;
@@ -1867,6 +1868,40 @@ static int sealed_memfd(size_t size, unsigned flags) {
 	return fd;
 }
 
+static int watched = -1;
+
+void core_watch(int fd, void (*ready)(void)) {
+	CHECK(ready ? watched == -1 : watched == fd);
+	watched = ready ? fd : -1;
+}
+
+static void reader_ready(void) {
+}
+
+static void child_reply(const char *path, int socket) {
+	reader_reply(socket, path, strlen(path) + 1, -1);
+}
+
+static void reader_lifetime(void) {
+	struct reader reader = {0};
+	if (!reader_start(&reader, "hello", child_reply, reader_ready)) {
+		CHECK(false);
+		return;
+	}
+	CHECK(watched == reader.socket);
+	struct pollfd wait = {.fd = watched, .events = POLLIN};
+	CHECK(poll(&wait, 1, 5000) == 1);
+	int fd;
+	char answer[6];
+	CHECK(reader_receive(&reader, answer, sizeof(answer), &fd) == 1 &&
+		fd == -1 && memcmp(answer, "hello", sizeof(answer)) == 0);
+	CHECK(watched == -1 && reader.pid == 0);
+	reader_cancel(&reader);
+	CHECK(reader_start(&reader, "bye", child_reply, reader_ready));
+	reader_cancel(&reader);
+	CHECK(watched == -1 && reader.pid == 0);
+}
+
 static void reader_maps(void) {
 	size_t bytes = 0;
 	unsigned char payload[4096] = {[0] = 42, [4095] = 12};
@@ -2088,6 +2123,7 @@ static void click_past_the_end(const char *viewer) {
 }
 
 int main(int argc, char **argv) {
+	reader_lifetime();
 	reader_maps();
 	finding();
 	code();

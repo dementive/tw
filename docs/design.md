@@ -1883,6 +1883,10 @@ in a window of its own (another `tw-files`). A tab behind holds no pictures
 (`look_release()`) and is read again when it is shown; only the one shown is
 watched. Split view (F3) is not done yet.
 
+Ordinary menu items carry the same action as their key binding. The menu
+handles its own targets, including Paste Into Folder and Open With. Open
+also checks that the selection still exists before acting on it.
+
 **Custom actions and Properties.** Thunar's `uca.xml` is `custom_actions` in
 `apps/files/config.h`: a name, a command run by `/bin/sh` with `%f` (the one
 file or folder, or the folder shown when nothing is selected), `%F`, `%n` and
@@ -1939,7 +1943,9 @@ so nothing a big copy does stops the window, and there are no threads. The
 child tells the window what it did on a pipe (progress at most every 100 ms,
 each step done, errors) and asks when a name is taken (Skip, Skip All, Keep
 Both, Replace, Replace All, Cancel) and waits for the answer; SIGTERM
-cancels. One job runs at a time, the others wait their turn (eight at most),
+cancels. Each message is one line. The child escapes the three fields into
+one buffer and the window splits the line before decoding them in place.
+One job runs at a time, the others wait their turn (eight at most),
 each started with an owner of its own that comes back with it: what the card
 calls it, and whether it was an action, an Undo or a Redo. The card says how
 many wait; its Cancel and Escape end the one running and the next goes on
@@ -2403,8 +2409,11 @@ about the pointer, `f` fits, `+` and `-` zoom, Shift with the arrows moves.
 `$INSUNITS` is read for the size's unit. Layers cannot be switched off yet.
 The child plumbing the pictures, models and drawings share is `reader.c`:
 a fork that closes everything but its end of a socketpair and dies with the
-viewer, an answer and a memfd back, `reader_cancel()` for a file looked away
-from. What the child sends is not trusted: `reader_map()` seals the memfd
+viewer, an answer and a memfd back. A `struct reader` owns the child and
+its socket. It registers the socket with `core_watch()` and removes the
+watch before closing the socket and reaping the child, whether an answer
+arrived or the viewer moved on. The viewer treats every reply as untrusted.
+`reader_map()` seals the memfd
 against shrinking and growing (a child made it with `MFD_ALLOW_SEALING`, or it
 is refused), checks that it holds what the answer says, with the product of
 the sizes checked for overflow and held to a limit, and maps it read-only; so a

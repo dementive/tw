@@ -33,6 +33,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
+#include "length.h"
 #include "monotonic.h"
 #include "bright.h"
 #include "config.h"
@@ -49,8 +50,6 @@
 #include "sound.h"
 #include "take.h"
 #include "tw-windows-v1-client-protocol.h"
-
-#define LENGTH(array) (sizeof(array) / sizeof((array)[0]))
 
 enum {
 	setup_seconds = 10, /* a compositor that has said nothing by then never will */

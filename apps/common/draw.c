@@ -10,10 +10,10 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
+#include "capture.h"
+#include "length.h"
 #include "draw.h"
 #include "say.h"
-
-#define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 
 /* --- The picture ------------------------------------------------------------- */
 
@@ -41,10 +41,8 @@ struct wl_buffer *picture_close(struct picture *picture, struct wl_shm *shm) {
 }
 
 struct wl_buffer *picture_finish(struct picture *picture, struct wl_shm *shm, uint32_t format) {
-	struct wl_shm_pool *pool = wl_shm_create_pool(shm, picture->fd, (int32_t)picture->size);
-	struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, picture->width,
-		picture->height, picture->width * 4, format);
-	wl_shm_pool_destroy(pool);
+	struct wl_buffer *buffer = shm_buffer(shm, picture->fd, (int32_t)picture->size,
+		picture->width, picture->height, picture->width * 4, format);
 	munmap(picture->pixels, picture->size);
 	close(picture->fd);
 	*picture = (struct picture){.fd = -1};
@@ -359,4 +357,18 @@ int text_draw(struct picture *picture, int x, int baseline, const char *text, si
 		pen += glyph_draw(picture, 0x2026, (pen + 32) >> 6, baseline, colour);
 	}
 	return (pen + 32) >> 6;
+}
+
+int text_line(struct picture *picture, int x, int right, int baseline,
+		const char *text, uint32_t colour) {
+	if (x >= right) {
+		return x;
+	}
+	int width = (right - x) * 64;
+	size_t length = text_fit(text, width, false);
+	bool cut = text[length] != '\0';
+	if (cut) {
+		length = text_fit(text, width - text_advance(0x2026), false);
+	}
+	return text_draw(picture, x, baseline, text, length, cut, colour);
 }

@@ -8,6 +8,7 @@
 #include <wayland-client.h>
 #include <xkbcommon/xkbcommon-compose.h>
 
+#include "monotonic.h"
 #include "keys.h"
 #include "seat.h"
 
@@ -27,18 +28,15 @@ static uint32_t repeat_key;
 static bool repeating; /* the key being handed on is one held down */
 
 static void repeat_stop(void) {
-	struct itimerspec spec = {0};
 	repeat_key = 0;
-	if (repeat_fd >= 0) {
-		timerfd_settime(repeat_fd, 0, &spec, NULL);
-	}
+	timer_after(repeat_fd, 0);
 }
 
 static void repeat_start(uint32_t code) {
 	int first = repeat_delay > 0 ? repeat_delay : 1, every = 1000 / repeat_rate;
 	struct itimerspec spec = {
-		.it_value = {first / 1000, (long)(first % 1000) * 1000000},
-		.it_interval = {every / 1000, (long)(every % 1000) * 1000000},
+		.it_value = milliseconds(first),
+		.it_interval = milliseconds(every),
 	};
 	repeat_key = code;
 	if (repeat_fd >= 0) {

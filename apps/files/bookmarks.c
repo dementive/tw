@@ -6,9 +6,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "strlist.h"
 #include "file.h"
 #include "../common/path.h"
-#include "../common/trash.h"
 #include "bookmarks.h"
 
 char *bookmarks_file(void) {
@@ -50,30 +50,33 @@ static bool lines_read(const char *file, char ***result, size_t *count) {
 	return whole;
 }
 
-static void lines_free(char **lines, size_t count) {
-	for (size_t i = 0; i < count; i++) {
-		free(lines[i]);
+/* Return the local path, optionally keeping its label. */
+static char *line_path(const char *line, char **label) {
+	if (strncmp(line, "file://", 7) != 0) {
+		return NULL;
 	}
-	free(lines);
+	const char *name = line + 7;
+	size_t length = strcspn(name, " ");
+	char *path = strndup(name, length);
+	if (path == NULL) {
+		return NULL;
+	}
+	path_decode(path);
+	if (path[0] != '/') {
+		free(path);
+		return NULL;
+	}
+	if (label != NULL) {
+		*label = name[length] && name[length + 1] ? strdup(name + length + 1) : NULL;
+	}
+	return path;
 }
 
-/* A "file://" line as a path and a label, or false if it is not one. */
-static bool line_parse(const char *line, char **path, char **label) {
-	if (strncmp(line, "file://", 7) != 0) {
-		return false;
-	}
-	const char *space = strchr(line + 7, ' ');
-	char *escaped = space != NULL ? strndup(line + 7, (size_t)(space - line - 7)) : strdup(line + 7);
-	*path = escaped != NULL ? trash_unescape(escaped) : NULL;
-	free(escaped);
-	*label = space != NULL && space[1] != '\0' ? strdup(space + 1) : NULL;
-	if (*path != NULL && (*path)[0] == '/') {
-		return true;
-	}
-	free(*path);
-	free(*label);
-	*path = *label = NULL;
-	return false;
+static bool line_matches(const char *line, const char *path) {
+	char *there = line_path(line, NULL);
+	bool same = there != NULL && strcmp(there, path) == 0;
+	free(there);
+	return same;
 }
 
 size_t bookmarks_read(const char *file, struct bookmark **list) {
@@ -82,12 +85,12 @@ size_t bookmarks_read(const char *file, struct bookmark **list) {
 	lines_read(file, &lines, &count);
 	*list = calloc(count + 1, sizeof(**list));
 	for (size_t i = 0; *list != NULL && i < count; i++) {
-		char *path, *label;
-		if (line_parse(lines[i], &path, &label)) {
+		char *label, *path = line_path(lines[i], &label);
+		if (path != NULL) {
 			(*list)[used++] = (struct bookmark){path, label};
 		}
 	}
-	lines_free(lines, count);
+	strings_free(lines, count);
 	return used;
 }
 
@@ -115,19 +118,13 @@ bool bookmarks_add(const char *file, const char *path) {
 	size_t count;
 	char **lines;
 	if (!lines_read(file, &lines, &count)) {
-		lines_free(lines, count);
+		strings_free(lines, count);
 		return false;
 	}
 	for (size_t i = 0; i < count; i++) {
-		char *there, *label;
-		if (line_parse(lines[i], &there, &label)) {
-			bool same = strcmp(there, path) == 0;
-			free(there);
-			free(label);
-			if (same) {
-				lines_free(lines, count);
-				return true;
-			}
+		if (line_matches(lines[i], path)) {
+			strings_free(lines, count);
+			return true;
 		}
 	}
 	char *line = file_uri(path);
@@ -143,7 +140,7 @@ bool bookmarks_add(const char *file, const char *path) {
 			ok = false;
 		}
 	}
-	lines_free(lines, count);
+	strings_free(lines, count);
 	return ok;
 }
 
@@ -152,19 +149,12 @@ static bool change(const char *file, const char *path, const char *label, bool r
 	size_t count;
 	char **lines;
 	if (!lines_read(file, &lines, &count)) {
-		lines_free(lines, count);
+		strings_free(lines, count);
 		return false;
 	}
 	bool found = false;
 	for (size_t i = 0; i < count; i++) {
-		char *there, *old_label;
-		if (!line_parse(lines[i], &there, &old_label)) {
-			continue;
-		}
-		bool same = strcmp(there, path) == 0;
-		free(there);
-		free(old_label);
-		if (!same) {
+		if (!line_matches(lines[i], path)) {
 			continue;
 		}
 		found = true;
@@ -174,16 +164,24 @@ static bool change(const char *file, const char *path, const char *label, bool r
 			count--;
 			i--;
 		} else {
-			char *escaped = path_escape(path), *line = NULL;
-			if (escaped != NULL && asprintf(&line, label[0] != '\0' ? "file://%s %s" : "file://%s", escaped, label) >= 0) {
-				free(lines[i]);
-				lines[i] = line;
+			char *line = file_uri(path);
+			if (line != NULL && *label != '\0') {
+				char *uri = line;
+				if (asprintf(&line, "%s %s", uri, label) < 0) {
+					line = NULL;
+				}
+				free(uri);
 			}
-			free(escaped);
+			if (line == NULL) {
+				strings_free(lines, count);
+				return false;
+			}
+			free(lines[i]);
+			lines[i] = line;
 		}
 	}
 	bool ok = found && lines_write(file, lines, count);
-	lines_free(lines, count);
+	strings_free(lines, count);
 	return ok;
 }
 

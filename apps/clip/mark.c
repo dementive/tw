@@ -9,6 +9,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
+#include "capture.h"
 #include "dbus.h"
 #include "idle-inhibit-unstable-v1-client-protocol.h"
 #include "mark.h"
@@ -80,10 +81,8 @@ static struct wl_buffer *dot_draw(int across, uint32_t color) {
 		}
 	}
 	munmap(pixels, size);
-	struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, (int32_t)size);
-	struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, side, side, side * 4,
+	struct wl_buffer *buffer = shm_buffer(shm, fd, (int32_t)size, side, side, side * 4,
 		WL_SHM_FORMAT_ARGB8888);
-	wl_shm_pool_destroy(pool);
 	close(fd);
 	return buffer;
 }
@@ -107,6 +106,14 @@ static const struct zwlr_layer_surface_v1_listener layer_listener = {
 	.closed = layer_closed,
 };
 
+static struct wl_surface *overlay_surface(void) {
+	struct wl_surface *wl = wl_compositor_create_surface(compositor);
+	struct wl_region *none = wl_compositor_create_region(compositor);
+	wl_surface_set_input_region(wl, none);
+	wl_region_destroy(none);
+	return wl;
+}
+
 void mark_show(struct wl_output *output, int corner, int size, int margin, uint32_t color) {
 	mark_hide();
 	if (size <= 0 || compositor == NULL || shm == NULL || viewporter == NULL || layers == NULL) {
@@ -117,11 +124,8 @@ void mark_show(struct wl_output *output, int corner, int size, int margin, uint3
 		return;
 	}
 	dot_across = size;
-	surface = wl_compositor_create_surface(compositor);
+	surface = overlay_surface();
 	viewport = wp_viewporter_get_viewport(viewporter, surface);
-	struct wl_region *none = wl_compositor_create_region(compositor);
-	wl_surface_set_input_region(surface, none);
-	wl_region_destroy(none);
 	layer = zwlr_layer_shell_v1_get_layer_surface(layers, surface, output,
 		ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "tw-clip");
 	zwlr_layer_surface_v1_set_size(layer, (uint32_t)size, (uint32_t)size);
@@ -186,14 +190,9 @@ void mark_awake(struct wl_output *output) {
 		}
 		return;
 	}
-	struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, 4);
-	clear = wl_shm_pool_create_buffer(pool, 0, 1, 1, 4, WL_SHM_FORMAT_ARGB8888);
-	wl_shm_pool_destroy(pool);
+	clear = shm_buffer(shm, fd, 4, 1, 1, 4, WL_SHM_FORMAT_ARGB8888);
 	close(fd);
-	pixel = wl_compositor_create_surface(compositor);
-	struct wl_region *none = wl_compositor_create_region(compositor);
-	wl_surface_set_input_region(pixel, none);
-	wl_region_destroy(none);
+	pixel = overlay_surface();
 	inhibitor = zwp_idle_inhibit_manager_v1_create_inhibitor(inhibitors, pixel);
 	pixel_layer = zwlr_layer_shell_v1_get_layer_surface(layers, pixel, output,
 		ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "tw-clip");

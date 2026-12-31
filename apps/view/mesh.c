@@ -760,21 +760,10 @@ static bool gltf_buffer_load(const char *uri, const char *folder, struct gltf_bu
 		return true;
 	}
 	/* Its name as it is on the disk, which is what is looked at: "%2e%2e" is ".." too. */
-	char *name = strdup(uri);
+	char *name = path_unescape(uri);
 	if (name == NULL) {
 		return false;
 	}
-	size_t used = 0;
-	for (const char *c = uri; *c != '\0'; c++) {
-		if (c[0] == '%' && isxdigit((unsigned char)c[1]) && isxdigit((unsigned char)c[2])) {
-			char hex[3] = {c[1], c[2], '\0'};
-			name[used++] = (char)strtol(hex, NULL, 16);
-			c += 2;
-		} else {
-			name[used++] = *c;
-		}
-	}
-	name[used] = '\0';
 	char *path = path_join(folder, name);
 	char error[64];
 	size_t size;
@@ -1297,31 +1286,48 @@ void mesh_finish(struct meshdata *mesh, bool have_normals, float degrees) {
 
 /* --- Which --------------------------------------------------------------------------------------------------- */
 
-bool mesh_supported(const char *path) {
+enum mesh_format { MESH_UNKNOWN, MESH_STL, MESH_OBJ, MESH_PLY, MESH_GLTF };
+
+static enum mesh_format mesh_format(const char *path) {
 	const char *ext = path_extension(path);
-	return strcasecmp(ext, "stl") == 0 || strcasecmp(ext, "obj") == 0 || strcasecmp(ext, "ply") == 0 ||
-		strcasecmp(ext, "gltf") == 0 || strcasecmp(ext, "glb") == 0;
+	if (strcasecmp(ext, "stl") == 0) {
+		return MESH_STL;
+	}
+	if (strcasecmp(ext, "obj") == 0) {
+		return MESH_OBJ;
+	}
+	if (strcasecmp(ext, "ply") == 0) {
+		return MESH_PLY;
+	}
+	if (strcasecmp(ext, "gltf") == 0 || strcasecmp(ext, "glb") == 0) {
+		return MESH_GLTF;
+	}
+	return MESH_UNKNOWN;
+}
+
+bool mesh_supported(const char *path) {
+	return mesh_format(path) != MESH_UNKNOWN;
 }
 
 bool mesh_load(const char *path, struct meshdata *out, char *error, size_t error_length) {
 	memset(out, 0, sizeof(*out));
 	error[0] = '\0';
-	const char *ext = path_extension(path);
+	enum mesh_format format = mesh_format(path);
 	struct soup soup = {0};
 	bool ok = false;
-	if (strcasecmp(ext, "stl") == 0) {
+	if (format == MESH_STL) {
 		ok = stl_load(path, &soup, error, error_length);
 		out->up = 2;
 		snprintf(out->format, sizeof(out->format), "STL");
-	} else if (strcasecmp(ext, "obj") == 0) {
+	} else if (format == MESH_OBJ) {
 		ok = obj_load(path, &soup, error, error_length);
 		out->up = 1;
 		snprintf(out->format, sizeof(out->format), "OBJ");
-	} else if (strcasecmp(ext, "ply") == 0) {
+	} else if (format == MESH_PLY) {
 		ok = ply_load(path, &soup, out, error, error_length);
 		out->up = 2;
 		snprintf(out->format, sizeof(out->format), "PLY");
-	} else if (strcasecmp(ext, "gltf") == 0 || strcasecmp(ext, "glb") == 0) {
+	} else if (format == MESH_GLTF) {
 		ok = gltf_load(path, &soup, error, error_length);
 		out->up = 1;
 		snprintf(out->format, sizeof(out->format), "glTF");

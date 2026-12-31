@@ -12,14 +12,13 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "length.h"
 #include "../common/memory.h"
 #include "../common/ui.h"
 #include "../common/win.h"
 #include "../view/proto.h"
 #include "files.h"
 #include "quick.h"
-
-#define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 
 static pid_t child;
 static int socket_fd = -1;

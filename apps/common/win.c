@@ -13,6 +13,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
+#include "length.h"
 #include "watch.h"
 #include "monotonic.h"
 #include "content-type-v1-client-protocol.h"
@@ -23,8 +24,6 @@
 #include "surface.h"
 #include "win.h"
 #include "xdg-shell-client-protocol.h"
-
-#define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 
 static const struct win_app *app;
 

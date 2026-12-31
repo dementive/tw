@@ -17,6 +17,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "strlist.h"
 #include "monotonic.h"
 #include "proc.h"
 
@@ -186,17 +187,10 @@ static void arm(void) {
 			first = running[i].deadline;
 		}
 	}
-	struct itimerspec spec = {.it_value = {first / 1000, (long)(first % 1000) * 1000000}};
+	struct itimerspec spec = {.it_value = milliseconds(first)};
 	if (timer >= 0) {
 		timerfd_settime(timer, TFD_TIMER_ABSTIME, &spec, NULL);
 	}
-}
-
-static void argv_free(char **argv) {
-	for (size_t i = 0; argv != NULL && argv[i] != NULL; i++) {
-		free(argv[i]);
-	}
-	free(argv);
 }
 
 static void job_free(struct job *job) {

@@ -71,6 +71,6 @@ void mesh_render_smooth(const struct meshdata *mesh, const struct camera *camera
 /* Lets go of the buffers the rasterizer keeps between pictures. */
 void mesh_render_release(void);
 /* A camera that shows the whole mesh from the front, up being up. */
-void camera_front(struct camera *camera, const struct meshdata *mesh);
+void camera_front(struct camera *camera);
 
 #endif

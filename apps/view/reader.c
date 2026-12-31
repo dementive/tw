@@ -14,9 +14,11 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "core.h"
 #include "reader.h"
 
-bool reader_start(const char *path, void (*work)(const char *path, int socket), pid_t *pid, int *socket) {
+bool reader_start(struct reader *reader, const char *path, void (*work)(const char *, int),
+		void (*ready)(void)) {
 	int pair[2];
 	if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair) != 0) {
 		return false;
@@ -44,8 +46,8 @@ bool reader_start(const char *path, void (*work)(const char *path, int socket), 
 		_exit(1);
 	}
 	close(pair[1]);
-	*pid = child;
-	*socket = pair[0];
+	*reader = (struct reader){.pid = child, .socket = pair[0]};
+	core_watch(reader->socket, ready);
 	return true;
 }
 
@@ -65,11 +67,11 @@ void reader_reply(int socket, const void *data, size_t size, int fd) {
 	_exit(sendmsg(socket, &header, MSG_NOSIGNAL) < 0 ? 1 : 0);
 }
 
-int reader_receive(int socket, pid_t pid, void *data, size_t size, int *fd) {
+int reader_receive(struct reader *reader, void *data, size_t size, int *fd) {
 	char control[CMSG_SPACE(sizeof(int))] = {0};
 	struct iovec iov = {data, size};
 	struct msghdr header = {.msg_iov = &iov, .msg_iovlen = 1, .msg_control = control, .msg_controllen = sizeof(control)};
-	ssize_t got = recvmsg(socket, &header, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
+	ssize_t got = recvmsg(reader->socket, &header, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
 	if (got < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
 		return 0;
 	}
@@ -79,9 +81,7 @@ int reader_receive(int socket, pid_t pid, void *data, size_t size, int *fd) {
 			memcpy(fd, CMSG_DATA(cmsg), sizeof(int));
 		}
 	}
-	close(socket);
-	kill(pid, SIGKILL); /* it has nothing more to say, and may not mean to end */
-	waitpid(pid, NULL, 0);
+	reader_cancel(reader);
 	if (got != (ssize_t)size) {
 		if (*fd >= 0) {
 			close(*fd);
@@ -106,8 +106,15 @@ void *reader_map(int fd, size_t *bytes, size_t limit, size_t a, size_t b, size_t
 	return map;
 }
 
-void reader_cancel(int socket, pid_t pid) {
-	kill(pid, SIGKILL);
-	waitpid(pid, NULL, 0);
-	close(socket);
+void reader_cancel(struct reader *reader) {
+	if (reader->pid == 0) {
+		return;
+	}
+	core_watch(reader->socket, NULL);
+	close(reader->socket);
+	/* Even after a reply the child may not mean to end. */
+	kill(reader->pid, SIGKILL);
+	while (waitpid(reader->pid, NULL, 0) < 0 && errno == EINTR) {
+	}
+	*reader = (struct reader){0};
 }

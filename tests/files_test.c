@@ -274,7 +274,7 @@ static void trash(void) {
 	char *escaped = path_escape("/a b/c%d/é");
 	CHECK(strcmp(escaped, "/a%20b/c%25d/%C3%A9") == 0);
 	free(escaped);
-	char *back = trash_unescape("/a%20b/c%25d/%C3%A9%zz%4");
+	char *back = path_unescape("/a%20b/c%25d/%C3%A9%zz%4");
 	CHECK(strcmp(back, "/a b/c%d/é%zz%4") == 0);
 	free(back);
 
@@ -828,6 +828,14 @@ static void jobs(void) {
 	snprintf(there, sizeof(there), "%s/%s", b, longest);
 	run(one(STEP_COPY, c, there), 1);
 	CHECK(errors == 0 && !job_cancelled && exists(there) && strcmp(slurp(there), "long") == 0);
+
+	/* Escaped separators and literal percent escapes survive the job pipe. */
+	touch(a, "one %20\nfile", "copy");
+	snprintf(c, sizeof(c), "%s/one %%20\nfile", a);
+	snprintf(there, sizeof(there), "%s/new %%20\nfile", b);
+	run(one(STEP_COPY, c, there), 1);
+	CHECK(job_done_count == 1 && job_done[0].a && job_done[0].b &&
+		strcmp(job_done[0].a, c) == 0 && strcmp(job_done[0].b, there) == 0 && job_done[0].c == NULL);
 
 	/* A file copied keeps its time and mode, and is undone by trashing. */
 	touch(a, "one.txt", "hello");

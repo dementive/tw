@@ -285,6 +285,12 @@ void find_end(struct text *t) {
 	show_end(t);
 }
 
+void find_as_typed(struct text *t) {
+	snprintf(t->needle, sizeof(t->needle), "%.255s", t->field.text);
+	t->matched = false;
+	find_next(t, false);
+}
+
 void find_next(struct text *t, bool backward) {
 	if (text_rendering(t)) {
 		if (t->needle[0] != '\0') {

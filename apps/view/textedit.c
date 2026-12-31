@@ -451,9 +451,7 @@ static void field_pasted(const char *text, size_t length) {
 	}
 	field_paste(&t->field, text);
 	if (t->prompt == PROMPT_SEARCH) {
-		snprintf(t->needle, sizeof(t->needle), "%.255s", t->field.text);
-		t->matched = false;
-		find_next(t, false);
+		find_as_typed(t);
 	}
 	core_redraw();
 }

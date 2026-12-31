@@ -33,6 +33,7 @@
 #include <wayland-client.h>
 #include <xkbcommon/xkbcommon.h>
 
+#include "length.h"
 #include "file.h"
 #include "box.h"
 #include "config.h"
@@ -41,7 +42,6 @@
 #include "say.h"
 #include "wlr-output-management-unstable-v1-client-protocol.h"
 
-#define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 #define MAX_SCREENS 8
 
 
@@ -616,7 +616,7 @@ static void place_at(size_t place, int *x, int *y) {
 
 /* Which place the picked screen is at, or -1 if none. */
 static long place_now(void) {
-	for (size_t place = 0; place < place_count(); place++) {
+	for (size_t place = 0, count = place_count(); place < count; place++) {
 		int x, y;
 		place_at(place, &x, &y);
 		if (x == screens[picked].wanted.x && y == screens[picked].wanted.y) {
@@ -624,15 +624,6 @@ static long place_now(void) {
 		}
 	}
 	return -1;
-}
-
-static bool any_other_on(void) {
-	for (size_t i = 0; i < screen_count; i++) {
-		if (i != picked && screens[i].wanted.on) {
-			return true;
-		}
-	}
-	return false;
 }
 
 static int mode_order(const void *a, const void *b) {
@@ -654,7 +645,7 @@ static void row_change(int by) {
 		picked = (picked + screen_count + (size_t)(by > 0 ? 1 : screen_count - 1)) % screen_count;
 		return;
 	case ROW_ON:
-		if (wanted->on && !any_other_on()) {
+		if (wanted->on && place_screen(0) == NULL) {
 			say_status("One screen stays on.");
 			return;
 		}
@@ -764,17 +755,6 @@ static void row_value(enum row which, char *text, size_t size) {
 	default:
 		text[0] = '\0';
 	}
-}
-
-static int text_line(struct picture *picture, int x, int right, int baseline,
-		const char *text, uint32_t colour) {
-	int width = (right - x) * 64;
-	size_t length = text_fit(text, width, false);
-	bool cut = text[length] != '\0';
-	if (cut) {
-		length = text_fit(text, width - text_advance(0x2026), false);
-	}
-	return text_draw(picture, x, baseline, text, length, cut, colour);
 }
 
 /* The screens that are to be on, as boxes placed as they would be, scaled to
@@ -1055,6 +1035,15 @@ static void key(xkb_keysym_t sym, const char *text, bool ctrl, bool alt) {
 	}
 }
 
+static bool row_pick(int y) {
+	int top = border + padding + preview_height + padding;
+	if (y < top || y >= top + ROWS * row_height) {
+		return false;
+	}
+	row = (enum row)((y - top) / row_height);
+	return true;
+}
+
 static void click(int x, int y) {
 	if (confirming || reverting > 0) {
 		return;
@@ -1068,9 +1057,7 @@ static void click(int x, int y) {
 			return;
 		}
 	}
-	int top = border + padding + preview_height + padding;
-	if (y >= top && y < top + ROWS * row_height) {
-		row = (enum row)((y - top) / row_height);
+	if (row_pick(y)) {
 		if (x >= padding + label_width) {
 			row_change(+1);
 		}
@@ -1082,18 +1069,10 @@ static void scroll(int x, int y, int steps) {
 	if (confirming || reverting > 0) {
 		return;
 	}
-	int top = border + padding + preview_height + padding;
-	if (y >= top && y < top + ROWS * row_height) {
-		row = (enum row)((y - top) / row_height);
+	if (row_pick(y)) {
 		row_change(steps);
 		box_redraw();
 	}
-}
-
-/* The screen the box was on went (it was turned off): it opens on another.
- * With none, box.c waits for one. */
-static void closed(void) {
-	box_open();
 }
 
 static void global(struct wl_registry *registry, uint32_t name, const char *interface,
@@ -1188,7 +1167,7 @@ int main(int argc, char *argv[]) {
 		.click = click,
 		.scroll = scroll,
 		.global = global,
-		.closed = closed,
+		.closed = box_open,
 		.timer = tick,
 	};
 	int result = 1;

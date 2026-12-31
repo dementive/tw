@@ -6,6 +6,7 @@
 #include <strings.h>
 #include <unistd.h>
 
+#include "utf8.h"
 #include "path.h"
 
 const char *path_extension(const char *path) {
@@ -36,11 +37,7 @@ char *path_parent(const char *path) {
 }
 
 int path_fit(const char *text, size_t length, size_t most) {
-	if (length > most) {
-		for (length = most; length > 0 && ((unsigned char)text[length] & 0xc0) == 0x80; length--) {
-		}
-	}
-	return (int)length;
+	return (int)utf8_fit(text, length, most);
 }
 
 char *path_join(const char *folder, const char *name) {
@@ -186,12 +183,7 @@ char *path_user_folder(const char *key, const char *fallback) {
 	return folder != NULL ? folder : path_join(home, fallback);
 }
 
-static char *escape(const char *path, const char *prefix) {
-	char *out = malloc(strlen(prefix) + strlen(path) * 3 + 1);
-	if (out == NULL) {
-		return NULL;
-	}
-	char *at = stpcpy(out, prefix);
+char *path_escape_into(char *at, const char *path) {
 	for (const unsigned char *c = (const unsigned char *)path; *c != '\0'; c++) {
 		if ((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') ||
 				*c == '-' || *c == '_' || *c == '.' || *c == '~' || *c == '/') {
@@ -201,6 +193,15 @@ static char *escape(const char *path, const char *prefix) {
 		}
 	}
 	*at = '\0';
+	return at;
+}
+
+static char *escape(const char *path, const char *prefix) {
+	char *out = malloc(strlen(prefix) + strlen(path) * 3 + 1);
+	if (out == NULL) {
+		return NULL;
+	}
+	path_escape_into(stpcpy(out, prefix), path);
 	return out;
 }
 
@@ -210,4 +211,27 @@ char *path_escape(const char *path) {
 
 char *file_uri(const char *path) {
 	return escape(path, "file://");
+}
+
+void path_decode(char *text) {
+	char *at = text;
+	for (const char *c = text; *c != '\0'; c++) {
+		if (c[0] == '%' && c[1] != '\0' && c[2] != '\0' && strchr("0123456789abcdefABCDEF", c[1]) &&
+				strchr("0123456789abcdefABCDEF", c[2])) {
+			char hex[3] = {c[1], c[2], '\0'};
+			*at++ = (char)strtol(hex, NULL, 16);
+			c += 2;
+		} else {
+			*at++ = *c;
+		}
+	}
+	*at = '\0';
+}
+
+char *path_unescape(const char *text) {
+	char *out = strdup(text);
+	if (out != NULL) {
+		path_decode(out);
+	}
+	return out;
 }

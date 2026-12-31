@@ -21,30 +21,9 @@ void trash_test_home(const char *data_home) {
 	test_home = data_home;
 }
 
-/* --- Paths in the info files --------------------------------------------------- */
-
-char *trash_unescape(const char *text) {
-	char *out = malloc(strlen(text) + 1), *at = out;
-	if (out == NULL) {
-		return NULL;
-	}
-	for (const char *c = text; *c != '\0'; c++) {
-		if (c[0] == '%' && c[1] != '\0' && c[2] != '\0' && strchr("0123456789abcdefABCDEF", c[1]) &&
-				strchr("0123456789abcdefABCDEF", c[2])) {
-			char hex[3] = {c[1], c[2], '\0'};
-			*at++ = (char)strtol(hex, NULL, 16);
-			c += 2;
-		} else {
-			*at++ = *c;
-		}
-	}
-	*at = '\0';
-	return out;
-}
-
 /* --- Where the trash is ---------------------------------------------------------- */
 
-static char *home_trash(void) {
+char *trash_home(void) {
 	if (test_home != NULL) {
 		return path_join(test_home, "Trash");
 	}
@@ -64,10 +43,6 @@ static char *home_trash(void) {
 	char *trash = share != NULL ? path_join(share, "Trash") : NULL;
 	free(share);
 	return trash;
-}
-
-char *trash_home(void) {
-	return home_trash();
 }
 
 /* Makes <trash>/files and <trash>/info. */
@@ -149,7 +124,7 @@ static bool device_near(const char *path, dev_t *device) {
  */
 static char *trash_for(const char *path, char **topdir) {
 	*topdir = NULL;
-	char *home = home_trash();
+	char *home = trash_home();
 	if (home == NULL) {
 		errno = ENOENT;
 		return NULL;
@@ -404,7 +379,7 @@ static void add_entry(struct trashed **list, size_t *count, size_t *room, const 
 	while (getline(&line, &line_room, file) > 0) {
 		line[strcspn(line, "\r\n")] = '\0';
 		if (strncmp(line, "Path=", 5) == 0 && path == NULL) {
-			path = trash_unescape(line + 5);
+			path = path_unescape(line + 5);
 		} else if (strncmp(line, "DeletionDate=", 13) == 0 && date == NULL) {
 			date = strdup(line + 13);
 		}
@@ -535,7 +510,7 @@ static void mount_trashes(const char *mount, void *data) {
 
 /* The home trash, then those of the mounted filesystems. */
 static void each_trash(void (*each)(const char *trash, const char *top, void *data), void *data) {
-	char *home = home_trash();
+	char *home = trash_home();
 	if (home != NULL) {
 		each(home, NULL, data);
 	}
@@ -737,7 +712,7 @@ static void mount_empty(const char *mount, void *data) {
 
 size_t trash_empty(void) {
 	size_t gone = 0;
-	char *home = home_trash();
+	char *home = trash_home();
 	if (home != NULL) {
 		empty_trash(home, &gone);
 	}

@@ -65,4 +65,9 @@ size_t text_fit(const char *text, int width, bool words);
 int text_draw(struct picture *picture, int x, int baseline, const char *text, size_t length,
 	bool cut, uint32_t colour);
 
+/* As much of `text` as fits from x up to `right`, with "…" if it is cut.
+ * Returns where the pen ends. */
+int text_line(struct picture *picture, int x, int right, int baseline,
+	const char *text, uint32_t colour);
+
 #endif

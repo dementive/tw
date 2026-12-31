@@ -124,8 +124,7 @@ enum {
 struct mdimage {
 	char *path;
 	enum { IMG_NONE, IMG_LOADING, IMG_READY, IMG_FAILED } state;
-	pid_t pid;
-	int socket;
+	struct reader reader;
 	uint32_t *pixels;
 	size_t map_size;
 	int width, height;
@@ -188,10 +187,7 @@ static void image_child(const char *path, int socket) {
 }
 
 static void image_drop(struct mdimage *image) {
-	if (image->state == IMG_LOADING) {
-		core_watch(image->socket, NULL);
-		reader_cancel(image->socket, image->pid);
-	}
+	reader_cancel(&image->reader);
 	if (image->pixels != NULL) {
 		munmap(image->pixels, image->map_size);
 	}
@@ -205,11 +201,8 @@ static void images_clear(void) {
 	}
 }
 
-/* Where the picture is, for an address the document gives: a file; NULL for what is not one. */
-static char *image_path(const struct mdview *view, const char *url) {
-	if (strstr(url, "://") != NULL || strncmp(url, "data:", 5) == 0 || strncmp(url, "mailto:", 7) == 0) {
-		return NULL;
-	}
+/* Resolve a file beside the document, without the query or fragment. */
+static char *local_path(const struct mdview *view, const char *url) {
 	char clean[4096];
 	size_t used = 0;
 	for (const char *at = url; *at != '\0' && *at != '#' && *at != '?' && used + 1 < sizeof(clean); at++) {
@@ -232,6 +225,13 @@ static char *image_path(const struct mdview *view, const char *url) {
 	char *full = folder != NULL ? path_join(folder, clean) : NULL;
 	free(folder);
 	return full;
+}
+
+static char *image_path(const struct mdview *view, const char *url) {
+	if (strstr(url, "://") != NULL || strncmp(url, "data:", 5) == 0 || strncmp(url, "mailto:", 7) == 0) {
+		return NULL;
+	}
+	return local_path(view, url);
 }
 
 /* The place of the picture at `path`. With `make` one is given it if there is one: a free one, or that of a picture
@@ -259,7 +259,6 @@ static struct mdimage *image_find(const char *path, bool make) {
 	if (place != NULL) {
 		image_drop(place);
 		place->path = strdup(path);
-		place->socket = -1;
 	}
 	return place;
 }
@@ -281,13 +280,10 @@ static void image_ready(void) {
 		}
 		struct image_result result;
 		int fd = -1;
-		int got = reader_receive(image->socket, image->pid, &result, sizeof(result), &fd);
+		int got = reader_receive(&image->reader, &result, sizeof(result), &fd);
 		if (got == 0) {
 			continue;
 		}
-		core_watch(image->socket, NULL);
-		image->socket = -1;
-		image->pid = 0;
 		image->state = IMG_FAILED;
 		if (got > 0 && result.ok && fd >= 0 && result.width > 0 && result.height > 0) {
 			size_t bytes = 0;
@@ -325,7 +321,7 @@ static void image_start(struct mdimage *image) {
 	}
 	struct stat info;
 	if (stat(image->path, &info) != 0 || !S_ISREG(info.st_mode) || !decode_supported(image->path) ||
-			!reader_start(image->path, image_child, &image->pid, &image->socket)) {
+			!reader_start(&image->reader, image->path, image_child, image_ready)) {
 		/* Nothing else will draw again: the page is set out once more, with the description in the picture's place. */
 		image->state = IMG_FAILED;
 		image_owner->laid_out = false;
@@ -333,7 +329,6 @@ static void image_start(struct mdimage *image) {
 		return;
 	}
 	image->state = IMG_LOADING;
-	core_watch(image->socket, image_ready);
 }
 
 static enum md_image_state measure_image(void *context, const char *url, int *width, int *height) {
@@ -807,25 +802,7 @@ static void link_follow(struct mdview *view, const char *url) {
 		core_spawn((char *[]){"xdg-open", (char *)url, NULL});
 		return;
 	}
-	/* A file: relative to this one, without a #fragment or a ?query, with %20 and the like undone. */
-	char clean[4096];
-	size_t used = 0;
-	for (const char *at = url; *at != '\0' && *at != '#' && *at != '?' && used + 1 < sizeof(clean); at++) {
-		if (at[0] == '%' && isxdigit((unsigned char)at[1]) && isxdigit((unsigned char)at[2])) {
-			char hex[3] = {at[1], at[2], '\0'};
-			clean[used++] = (char)strtol(hex, NULL, 16);
-			at += 2;
-		} else {
-			clean[used++] = *at;
-		}
-	}
-	clean[used] = '\0';
-	if (used == 0) {
-		return;
-	}
-	char *folder = path_parent(view->path);
-	char *full = clean[0] == '/' ? strdup(clean) : (folder != NULL ? path_join(folder, clean) : NULL);
-	free(folder);
+	char *full = local_path(view, url);
 	struct stat info;
 	if (full != NULL && stat(full, &info) == 0 && S_ISREG(info.st_mode)) {
 		core_spawn((char *[]){"tw-view", full, NULL});

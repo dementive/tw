@@ -163,6 +163,7 @@ void find_stop(struct text *t);
 void find_timer(void *state);
 void find_status(const struct text *t, char *out, size_t size);
 void find_end(struct text *t);
+void find_as_typed(struct text *t);
 void find_next(struct text *t, bool backward);
 void find_line(struct text *t, size_t number);
 void edit_search(struct text *t, bool backward);

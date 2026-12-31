@@ -19,6 +19,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "length.h"
 #include "monotonic.h"
 #include "../common/win.h"
 #include "bookmarks.h"
@@ -34,7 +35,6 @@
 #include "ui.h"
 #include "view.h"
 
-#define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 
@@ -503,13 +503,17 @@ static void places_rebuild(void) {
 	win_redraw();
 }
 
-bool place_pinned(const char *path) {
+static const struct place *pinned_place(const char *path) {
 	for (size_t i = 0; i < places_count; i++) {
 		if (places_list[i].pinned && strcmp(places_list[i].path, path) == 0) {
-			return true;
+			return &places_list[i];
 		}
 	}
-	return false;
+	return NULL;
+}
+
+bool place_pinned(const char *path) {
+	return pinned_place(path) != NULL;
 }
 
 void place_pin(const char *path) {
@@ -545,12 +549,8 @@ void place_label_set(const char *path, const char *label) {
 }
 
 char *place_label_get(const char *path) {
-	for (size_t i = 0; i < places_count; i++) {
-		if (places_list[i].pinned && strcmp(places_list[i].path, path) == 0) {
-			return strdup(places_list[i].label);
-		}
-	}
-	return NULL;
+	const struct place *place = pinned_place(path);
+	return place != NULL ? strdup(place->label) : NULL;
 }
 
 /* --- Drawing ----------------------------------------------------------------- */
@@ -1087,11 +1087,16 @@ static int tabbar_hit(int x, int y, bool *close_mark) {
 
 static char *location_path(const char *text);
 
-/* The folders offered for what is typed. */
-static void location_refresh(void) {
+static void location_results_clear(void) {
 	for (size_t i = 0; i < location_found_count; i++) {
 		free(location_found[i]);
 	}
+	location_found_count = 0;
+}
+
+/* The folders offered for what is typed. */
+static void location_refresh(void) {
+	location_results_clear();
 	if (searching) {
 		location_found_count = jump_find(&location_index, location.text, view->folder.path, location_found,
 			LENGTH(location_found));
@@ -1108,36 +1113,12 @@ static void location_close(void) {
 	}
 	editing = false;
 	searching = false;
-	for (size_t i = 0; i < location_found_count; i++) {
-		free(location_found[i]);
-	}
-	location_found_count = 0;
+	location_results_clear();
 	jump_free(&location_index);
 	win_cursor(SEAT_CURSOR_DEFAULT);
 }
 
-/* Ctrl+S: the bar looks for files below the folder shown instead. The index of what
- * is below it is made now, as for folders, and let go of when the bar shuts. */
-static void search_open(void) {
-	if (view->folder.trash || view->folder.path == NULL) {
-		return;
-	}
-	location_close();
-	editing = true;
-	searching = true;
-	field_set(&location, "");
-	jump_build_files(&location_index, view->folder.path);
-	say("search %s", view->folder.path);
-	location_refresh();
-	win_cursor(SEAT_CURSOR_TEXT);
-	win_redraw();
-}
-
-static void location_open(const char *text) {
-	location_close();
-	editing = true;
-	field_set(&location, text);
-	location.selected = 0;
+static void location_folders(void) {
 	/* The index of folders: made now, let go of when the bar is shut. The ones the
 	 * person has pinned or been to count for more than those only found. */
 	jump_build(&location_index, home, view->folder.path);
@@ -1155,6 +1136,24 @@ static void location_open(const char *text) {
 		if (tabs[t].folder.path != NULL && tabs[t].folder.path[0] == '/') {
 			jump_add(&location_index, tabs[t].folder.path, 40);
 		}
+	}
+}
+
+/* NULL opens Ctrl+S search below the folder shown. */
+static void location_open(const char *text) {
+	if (text == NULL && (view->folder.trash || view->folder.path == NULL)) {
+		return;
+	}
+	location_close();
+	editing = true;
+	searching = text == NULL;
+	field_set(&location, searching ? "" : text);
+	location.selected = 0;
+	if (searching) {
+		jump_build_files(&location_index, view->folder.path);
+		say("search %s", view->folder.path);
+	} else {
+		location_folders();
 	}
 	location_refresh();
 	win_cursor(SEAT_CURSOR_TEXT);
@@ -1286,7 +1285,7 @@ void act(enum action action) {
 		tab_activate((tab_current + tab_count - 1) % tab_count);
 		break;
 	case ACTION_SEARCH:
-		search_open();
+		location_open(NULL);
 		break;
 	case ACTION_BOOKMARK:
 		if (!view->folder.trash && view->folder.path != NULL) {
@@ -2012,7 +2011,7 @@ int main(int argc, char **argv) {
 			/* A folder, or its file:// address, as a program that opens
 			 * folders is started with. */
 			free(start_decoded);
-			start_decoded = strncmp(argv[i], "file://", 7) == 0 ? trash_unescape(argv[i] + 7) : NULL;
+			start_decoded = strncmp(argv[i], "file://", 7) == 0 ? path_unescape(argv[i] + 7) : NULL;
 			start = start_decoded != NULL ? start_decoded : argv[i];
 		} else {
 			fprintf(stderr, "usage: tw-files [-d] [folder]\n");
@@ -2057,9 +2056,7 @@ int main(int argc, char **argv) {
 	probe_forget(&pins_probe);
 	free(space_path);
 	places_clear();
-	for (size_t i = 0; i < location_found_count; i++) {
-		free(location_found[i]);
-	}
+	location_results_clear();
 	jump_free(&location_index);
 	free(title_shown);
 	free(start_decoded);

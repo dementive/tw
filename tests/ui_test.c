@@ -56,6 +56,12 @@ static void clicks(void) {
 	static uint32_t pixels[600 * 60];
 	struct picture picture = {.pixels = pixels, .width = 600, .height = 60, .fd = -1};
 	struct field field = {0};
+	char long_name[sizeof(field.text) + 2];
+	memset(long_name, 'a', sizeof(field.text) - 2);
+	strcpy(long_name + sizeof(field.text) - 2, "界");
+	field_set(&field, long_name);
+	CHECK(field.length == sizeof(field.text) - 2 && field.text[field.length] == '\0');
+	CHECK(field.cursor == field.length && field.selected == field.length);
 	field_set(&field, "Aé界W");
 	for (int scale = 120; scale <= 240; scale += 15) {
 		ui_begin(&picture, scale);

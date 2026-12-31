@@ -188,13 +188,6 @@ void desktop_scan(const char *dirs, void (*add)(const struct desktop_entry *, vo
 	free(list);
 }
 
-void argv_free(char **argv) {
-	for (size_t i = 0; argv != NULL && argv[i] != NULL; i++) {
-		free(argv[i]);
-	}
-	free(argv);
-}
-
 static bool push(char ***argv, size_t *count, char *value) {
 	if (value == NULL) {
 		return false;

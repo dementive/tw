@@ -1027,14 +1027,10 @@ static bool text_key(void *state, xkb_keysym_t sym, const char *text, unsigned m
 			field_insert(&t->field, text);
 			if (t->prompt == PROMPT_SEARCH) {
 				/* Looking as it is typed, from where the search began. */
-				snprintf(t->needle, sizeof(t->needle), "%.255s", t->field.text);
-				t->matched = false;
-				find_next(t, false);
+				find_as_typed(t);
 			}
 		} else if (t->prompt == PROMPT_SEARCH && (sym == XKB_KEY_BackSpace || sym == XKB_KEY_Delete)) {
-			snprintf(t->needle, sizeof(t->needle), "%.255s", t->field.text);
-			t->matched = false;
-			find_next(t, false);
+			find_as_typed(t);
 		}
 		core_redraw();
 		return true;

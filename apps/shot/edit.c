@@ -5,6 +5,7 @@
 #include <string.h>
 #include <sys/random.h>
 
+#include "length.h"
 #include "../common/path.h"
 #include "config.h"
 #include "copy.h"
@@ -17,8 +18,6 @@
 #include "say.h"
 #include "ui.h"
 #include "win.h"
-
-#define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 
 enum {
 	button = 34,

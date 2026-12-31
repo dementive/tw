@@ -1,8 +1,8 @@
 #include <ctype.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "utf8.h"
 #include "input.h"
 #include "image.h"
 #include "ui.h"
@@ -240,9 +240,7 @@ int ui_text_lines(const char *text, int width, int lines) {
 
 static size_t char_start(const struct field *field, size_t at, int direction) {
 	if (direction < 0) {
-		while (at > 0 && ((unsigned char)field->text[--at] & 0xc0) == 0x80) {
-		}
-		return at;
+		return utf8_previous(field->text, at);
 	}
 	if (at < field->length) {
 		at++;
@@ -279,8 +277,7 @@ static size_t word_end(const struct field *field, size_t at, int direction) {
 }
 
 void field_set(struct field *field, const char *text) {
-	snprintf(field->text, sizeof(field->text), "%s", text);
-	field->length = strlen(field->text);
+	field->length = utf8_copy(field->text, sizeof(field->text), text);
 	field->cursor = field->selected = field->length;
 }
 

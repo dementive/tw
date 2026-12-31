@@ -7,7 +7,6 @@
  * moment after it stops it is drawn again at twice the size and brought down.
  */
 #define _GNU_SOURCE
-#include <fcntl.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -46,8 +45,7 @@ enum state {
 struct model {
 	char *path;
 	enum state state;
-	pid_t pid;
-	int socket;
+	struct reader reader;
 	char error[160];
 	struct meshdata mesh;      /* its arrays are in `map` */
 	void *map;
@@ -69,14 +67,9 @@ static void child_work(const char *path, int socket) {
 	int fd = -1;
 	if (mesh_load(path, &mesh, reply.error, sizeof(reply.error))) {
 		size_t corners = mesh.triangles > 0 ? mesh.triangles * 3 : mesh.points;
-		fd = memfd_create("tw-view-mesh", MFD_CLOEXEC | MFD_ALLOW_SEALING);
-		bool ok = fd >= 0 && write(fd, mesh.positions, corners * 12) == (ssize_t)(corners * 12);
-		if (ok && mesh.triangles > 0) {
-			ok = write(fd, mesh.normals, corners * 12) == (ssize_t)(corners * 12);
-		}
-		if (ok && mesh.colours != NULL) {
-			ok = write(fd, mesh.colours, corners * 4) == (ssize_t)(corners * 4);
-		}
+		fd = reader_memory("tw-view-mesh", mesh.positions, corners * 12);
+		bool ok = fd >= 0 && (!mesh.triangles || memory_write(fd, mesh.normals, corners * 12)) &&
+			(!mesh.colours || memory_write(fd, mesh.colours, corners * 4));
 		if (!ok) {
 			snprintf(reply.error, sizeof(reply.error), "Could not hand the model over");
 		} else {
@@ -103,13 +96,10 @@ static void ready(void) {
 	}
 	struct reply reply;
 	int fd = -1;
-	int got = reader_receive(m->socket, m->pid, &reply, sizeof(reply), &fd);
+	int got = reader_receive(&m->reader, &reply, sizeof(reply), &fd);
 	if (got == 0) {
 		return;
 	}
-	core_watch(m->socket, NULL);
-	m->socket = -1;
-	m->pid = 0;
 	m->state = MODEL_FAILED;
 	if (got < 0) {
 		snprintf(m->error, sizeof(m->error), "The reader ended without a model (it may have crashed on this file)");
@@ -141,7 +131,7 @@ static void ready(void) {
 			memcpy(m->mesh.upper, reply.upper, sizeof(reply.upper));
 			reply.format[sizeof(reply.format) - 1] = '\0';
 			snprintf(m->mesh.format, sizeof(m->mesh.format), "%s", reply.format);
-			camera_front(&m->camera, &m->mesh);
+			camera_front(&m->camera);
 			m->state = MODEL_READY;
 			say("model %s %zu triangles %s", path_base(m->path), m->mesh.triangles, m->mesh.format);
 		} else {
@@ -167,7 +157,7 @@ static void *model_open(const char *path, char *error, size_t error_length) {
 	m->path = strdup(path);
 	m->options = (struct view_options){.wire = false, .cull = false, .axes = true, .background = colour_background,
 		.surface = model_surface};
-	if (!reader_start(path, child_work, &m->pid, &m->socket)) {
+	if (!reader_start(&m->reader, path, child_work, ready)) {
 		snprintf(error, error_length, "Cannot start reading it");
 		free(m->path);
 		free(m);
@@ -175,16 +165,12 @@ static void *model_open(const char *path, char *error, size_t error_length) {
 	}
 	m->state = MODEL_LOADING;
 	shown = m;
-	core_watch(m->socket, ready);
 	return m;
 }
 
 static void model_close(void *state) {
 	struct model *m = state;
-	if (m->state == MODEL_LOADING) {
-		core_watch(m->socket, NULL);
-		reader_cancel(m->socket, m->pid);
-	}
+	reader_cancel(&m->reader);
 	if (m->map != NULL) {
 		munmap(m->map, m->map_size);
 	}
@@ -257,7 +243,7 @@ static void model_timer(void *state) {
 }
 
 static void view_set(struct model *m, float yaw, float pitch) {
-	camera_front(&m->camera, &m->mesh);
+	camera_front(&m->camera);
 	m->camera.yaw = yaw;
 	m->camera.pitch = pitch;
 }
@@ -281,7 +267,7 @@ static bool model_key(void *state, xkb_keysym_t sym, const char *text, unsigned 
 	switch (sym) {
 	case XKB_KEY_f:
 	case XKB_KEY_0:
-		camera_front(&m->camera, &m->mesh);
+		camera_front(&m->camera);
 		break;
 	case XKB_KEY_1: view_set(m, 0, 0); break;                    /* front */
 	case XKB_KEY_2: view_set(m, pi, 0); break;                   /* back */

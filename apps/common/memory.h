@@ -8,21 +8,28 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-static inline int memory_copy(const char *name, const void *data, size_t size, unsigned flags) {
-	int fd = memfd_create(name, MFD_CLOEXEC | flags);
-	if (fd < 0) {
-		return -1;
-	}
+static inline bool memory_write(int fd, const void *data, size_t size) {
 	for (size_t done = 0; done < size;) {
 		ssize_t wrote = write(fd, (const char *)data + done, size - done);
 		if (wrote < 0 && errno == EINTR) {
 			continue;
 		}
 		if (wrote <= 0) {
-			close(fd);
-			return -1;
+			return false;
 		}
 		done += (size_t)wrote;
+	}
+	return true;
+}
+
+static inline int memory_copy(const char *name, const void *data, size_t size, unsigned flags) {
+	int fd = memfd_create(name, MFD_CLOEXEC | flags);
+	if (fd < 0) {
+		return -1;
+	}
+	if (!memory_write(fd, data, size)) {
+		close(fd);
+		return -1;
 	}
 	return fd;
 }

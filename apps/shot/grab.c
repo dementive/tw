@@ -163,7 +163,7 @@ static void session_done(void *data, struct ext_image_copy_capture_session_v1 *s
 		return;
 	}
 	grab->pixels = map;
-	grab->buffer = capture_buffer(memory, fd, (int32_t)size, grab->width, grab->height,
+	grab->buffer = shm_buffer(memory, fd, (int32_t)size, grab->width, grab->height,
 		(int32_t)stride, grab->shm_format);
 	grab->fd = fd;
 	grab_next(grab);

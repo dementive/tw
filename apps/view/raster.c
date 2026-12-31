@@ -8,9 +8,8 @@
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 
-void camera_front(struct camera *camera, const struct meshdata *mesh) {
-	(void)mesh;
-	*camera = (struct camera){.yaw = 0, .pitch = 0, .distance = 3.2f, .zoom = 1, .pan_x = 0, .pan_y = 0, .orthographic = false};
+void camera_front(struct camera *camera) {
+	*camera = (struct camera){.distance = 3.2f, .zoom = 1};
 }
 
 /* The world as the camera has it: x right, y up, z toward the viewer, the
