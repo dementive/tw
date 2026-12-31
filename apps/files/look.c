@@ -70,10 +70,7 @@ static bool special_read;
 
 static void special_load(void) {
 	special_read = true;
-	const char *config = getenv("XDG_CONFIG_HOME");
-	char *base = config != NULL && config[0] == '/' ? strdup(config) : path_join(home, ".config");
-	char *file = base != NULL ? path_join(base, "user-dirs.dirs") : NULL;
-	free(base);
+	char *file = path_config(home, "user-dirs.dirs");
 	FILE *in = file != NULL ? fopen(file, "r") : NULL;
 	free(file);
 	static const struct {

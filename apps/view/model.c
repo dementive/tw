@@ -61,13 +61,6 @@ struct model {
 
 static struct model *shown;
 
-static int score(const char *path, const char *mime, const unsigned char *head, size_t head_length) {
-	(void)mime;
-	(void)head;
-	(void)head_length;
-	return mesh_supported(path) ? 100 : 0;
-}
-
 /* --- The child --------------------------------------------------------------------------------------- */
 
 static void child_work(const char *path, int socket) {
@@ -411,7 +404,6 @@ static void model_info(void *state, struct infobuf *out) {
 
 const struct renderer renderer_model = {
 	.name = "model",
-	.score = score,
 	.open = model_open,
 	.close = model_close,
 	.draw = model_draw,

@@ -534,7 +534,7 @@ static void video_info(void *state, struct infobuf *out) {
 	mpv_free(hwdec);
 }
 
-const struct renderer tw_view_video = {
+const struct renderer tw_view_video_v2 = {
 	.name = "video",
 	.open = video_open,
 	.close = video_close,

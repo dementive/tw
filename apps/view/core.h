@@ -12,6 +12,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/types.h>
 #include <xkbcommon/xkbcommon.h>
 
 #include "../common/draw.h"
@@ -23,14 +24,11 @@ struct infobuf;
 
 struct renderer {
 	const char *name;
-	/* How well this renderer shows a file: 0 not at all, more is better. `head`
-	 * is the start of the file. */
-	int (*score)(const char *path, const char *mime, const unsigned char *head, size_t head_length);
 	/* Opens a file; NULL with the reason in `error`. */
 	void *(*open)(const char *path, char *error, size_t error_length);
 	void (*close)(void *state);
 	/* For one kept in a module (module.h): loads it and gives the renderer
-	 * that does all but score; NULL with the reason in `error`. Optional. */
+	 * it exports; NULL with the reason in `error`. Optional. */
 	const struct renderer *(*load)(char *error, size_t error_length);
 	/* Paints the whole picture, which is `width` by `height` logical pixels. */
 	void (*draw)(void *state, int width, int height);
@@ -52,8 +50,11 @@ extern const struct renderer renderer_image;
 extern const struct renderer renderer_model;
 extern const struct renderer renderer_drawing;
 #ifdef HAVE_MPV
+enum media_kind { MEDIA_NONE, MEDIA_AUDIO, MEDIA_VIDEO };
+enum media_kind media_kind(const char *path, mode_t mode);
 extern const struct renderer renderer_video;
-extern const struct renderer tw_view_video; /* in its module */
+/* The symbol changes with the renderer layout so an old module fails to load safely. */
+extern const struct renderer tw_view_video_v2;
 #endif
 /* Ends what the image renderer has running and lets go of what it holds. */
 void renderer_image_shutdown(void);

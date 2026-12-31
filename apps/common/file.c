@@ -13,6 +13,13 @@
 #include <time.h>
 #include <unistd.h>
 
+bool file_home_path(char *path, size_t size, const char *variable, const char *fallback, const char *name) {
+	const char *dir = getenv(variable);
+	int length = dir != NULL && *dir ? snprintf(path, size, "%s/%s", dir, name) :
+		snprintf(path, size, "%s/%s/%s", getenv("HOME") ?: "", fallback, name);
+	return length > 0 && (size_t)length < size;
+}
+
 char *file_read(const char *path) {
 	FILE *file = fopen(path, "re");
 	if (file == NULL) {

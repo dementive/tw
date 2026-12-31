@@ -239,11 +239,14 @@ fi
 # A .ts file is as likely TypeScript as video: it is a video's only if it
 # begins as a transport stream does.
 printf 'export const answer: number = 42;\n' >"$dir/main.ts"
+printf 'export const module = true;\n' >"$dir/main.mts"
 view source "$dir/main.ts"
 expect_said source "show $dir/main.ts text" "TypeScript to be shown as text"
+press Left
+expect_said source "show $dir/main.mts text" "a TypeScript module to be shown as text"
 press Escape
 wait "$view_pid" || fail "tw-view did not end on Escape after a source file"
-rm "$dir/main.ts"
+rm "$dir/main.ts" "$dir/main.mts"
 
 # Going through many pictures faster than they are decoded: what was passed by
 # is given up, and none is refused for want of room.

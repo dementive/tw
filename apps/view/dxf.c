@@ -10,6 +10,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "../common/path.h"
 #include "dxf.h"
 
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
@@ -31,8 +32,7 @@ static void fail(char *error, size_t length, const char *format, ...) {
 }
 
 bool dxf_supported(const char *path) {
-	const char *dot = strrchr(path, '.');
-	return dot != NULL && strcasecmp(dot + 1, "dxf") == 0;
+	return strcasecmp(path_extension(path), "dxf") == 0;
 }
 
 const char *dxf_units(int code) {

@@ -10,6 +10,7 @@
 #include <string.h>
 #include <strings.h>
 
+#include "../common/utf8.h"
 #include "../common/dbus.h"
 #include "agent.h"
 
@@ -193,12 +194,7 @@ static bool words(struct walk *walk, const struct object *node, const char *prop
 				if (!found && !title) {
 					/* A display prefix cannot establish that text is missing. */
 					walk->incomplete = true;
-					size_t length = size - 1;
-					while (length > 0 && ((unsigned char)value[length] & 0xc0) == 0x80) {
-						length--;
-					}
-					memcpy(out, value, length);
-					out[length] = '\0';
+					utf8_copy(out, size, value);
 					found = true;
 				}
 			}

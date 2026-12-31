@@ -229,16 +229,6 @@ static uint8_t state_at(struct text *t, size_t line) {
 
 /* --- Opening ------------------------------------------------------------------------------------------ */
 
-static int score(const char *path, const char *mime, const unsigned char *head, size_t head_length) {
-	(void)path;
-	(void)mime;
-	(void)head;
-	(void)head_length;
-	/* Text where it looks like text, and a hex dump of the rest: the last
-	 * resort for any file, so it scores a little for everything. */
-	return 1 + (head_length > 0 && memchr(head, 0, head_length) == NULL ? 20 : 0);
-}
-
 static bool utf8_valid(const unsigned char *s, size_t n) {
 	for (size_t i = 0; i < n;) {
 		unsigned char c = s[i];
@@ -463,17 +453,9 @@ static void text_refresh(struct text *t) {
 size_t text_columns(const char *s, size_t n) {
 	size_t col = 0;
 	for (size_t i = 0; i < n;) {
-		unsigned char c = (unsigned char)s[i];
-		if (c == '\t') {
-			col += tab_width - col % tab_width;
-			i++;
-		} else {
-			col++;
-			i++;
-			while (i < n && ((unsigned char)s[i] & 0xc0) == 0x80) {
-				i++;
-			}
-		}
+		size_t length;
+		col += (size_t)text_step(s + i, n - i, col, &length);
+		i += length;
 	}
 	return col;
 }
@@ -504,15 +486,8 @@ int text_wrap_layout(const struct text *t, const char *s, size_t n) {
 	int rows = 1, row_start = 0, last_break = -1, col = 0;
 	for (size_t i = 0; i < n;) {
 		unsigned char c = (unsigned char)s[i];
-		int width = 1;
-		size_t length = 1;
-		if (c == '\t') {
-			width = tab_width - col % tab_width;
-		} else {
-			while (i + length < n && ((unsigned char)s[i + length] & 0xc0) == 0x80) {
-				length++;
-			}
-		}
+		size_t length;
+		int width = text_step(s + i, n - i, (size_t)col, &length);
 		if (col + width > row_start + t->cols) {
 			if (c == ' ') {
 				/* a space that does not fit stays at the end of its row */
@@ -641,9 +616,8 @@ static void mark_matches(const struct text *t, const char *s, size_t n, size_t l
 	}
 }
 
-static void draw_text_row(struct text *t, struct cell *cells, size_t cell_count, const uint8_t *marks, const char *s,
+static void draw_text_row(struct cell *cells, size_t cell_count, const uint8_t *marks, const char *s,
 		int first_col, int last_col, int x64, int y) {
-	(void)t;
 	int cell64 = ui_cell64();
 	int end_col = MIN((int)cell_count, last_col);
 	/* The backgrounds of matches first. */
@@ -681,7 +655,7 @@ static void draw_text_row(struct text *t, struct cell *cells, size_t cell_count,
 }
 
 /* The line as cells, tabs spread out; returns how many. */
-static size_t cells_make(struct text *t, const char *s, size_t n, const uint8_t *classes, struct cell **cells,
+static size_t cells_make(const char *s, size_t n, const uint8_t *classes, struct cell **cells,
 		size_t *room) {
 	size_t need = n * tab_width + 1;
 	if (*room < need) {
@@ -692,7 +666,6 @@ static size_t cells_make(struct text *t, const char *s, size_t n, const uint8_t 
 		*cells = grown;
 		*room = need;
 	}
-	(void)t;
 	size_t count = 0;
 	for (size_t i = 0; i < n;) {
 		unsigned char c = (unsigned char)s[i];
@@ -894,7 +867,7 @@ static void text_paint(void *state, int width, int height) {
 		} else {
 			memset(classes, 0, shown);
 		}
-		size_t cell_count = cells_make(t, s, shown, classes, &cells, &cell_room);
+		size_t cell_count = cells_make(s, shown, classes, &cells, &cell_room);
 		bool has_marks = t->needle[0] != '\0';
 		if (has_marks) {
 			mark_matches(t, s, shown, line_offset(t, line), marks);
@@ -913,7 +886,7 @@ static void text_paint(void *state, int width, int height) {
 			if (t->buf != NULL) {
 				edit_under(t, s, shown, line, line_offset(t, line), first, last, left_px * 64, y);
 			}
-			draw_text_row(t, cells, cell_count, has_marks ? marks : NULL, s, first, last, left_px * 64, y);
+			draw_text_row(cells, cell_count, has_marks ? marks : NULL, s, first, last, left_px * 64, y);
 			if (t->buf != NULL) {
 				edit_over(t, s, shown, line, line_offset(t, line), first, last, final_row || !t->wrap, left_px * 64, y);
 			}
@@ -1231,7 +1204,6 @@ static void text_info(void *state, struct infobuf *out) {
 
 const struct renderer renderer_text = {
 	.name = "text",
-	.score = score,
 	.open = text_open,
 	.close = text_close,
 	.draw = text_paint,

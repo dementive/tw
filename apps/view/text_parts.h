@@ -209,4 +209,16 @@ bool textmd_indent_list_line(struct text *t, bool back);
 void textmd_wrap_selection(struct text *t, const char *mark);
 void textmd_make_link(struct text *t, const char *url, bool select_url);
 
+/* Width in columns, and bytes to advance, for a nonempty piece of a line. */
+static inline int text_step(const char *s, size_t n, size_t column, size_t *length) {
+	*length = 1;
+	if (*s == '\t') {
+		return tab_width - (int)(column % tab_width);
+	}
+	while (*length < n && ((unsigned char)s[*length] & 0xc0) == 0x80) {
+		(*length)++;
+	}
+	return 1;
+}
+
 #endif

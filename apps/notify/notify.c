@@ -26,6 +26,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
+#include "utf8.h"
 #include "monotonic.h"
 #include "dbus.h"
 #include "seat.h"
@@ -180,19 +181,6 @@ static void note_invoke(struct note *note, const char *token) {
 	note_close(note, CLOSED_DISMISSED);
 }
 
-/* Copies what fits, cutting between characters and not inside one. */
-static void copy(char *to, size_t size, const char *from) {
-	size_t length = strlen(from);
-	if (length >= size) {
-		length = size - 1;
-		while (length > 0 && ((unsigned char)from[length] & 0xc0) == 0x80) {
-			length--;
-		}
-	}
-	memcpy(to, from, length);
-	to[length] = '\0';
-}
-
 static void method_notify(const struct bus_message *call) {
 	struct bus_notify read;
 	if (!bus_notify_read(call, &read)) {
@@ -234,10 +222,10 @@ static void method_notify(const struct bus_message *call) {
 		} while (note_find(last_id) != NULL);
 		*note = (struct note){.id = last_id};
 	}
-	copy(note->sender, sizeof(note->sender), call->sender);
-	copy(note->tag, sizeof(note->tag), tag);
-	copy(note->summary, sizeof(note->summary), read.summary);
-	copy(note->body, sizeof(note->body), read.body);
+	utf8_copy(note->sender, sizeof(note->sender), call->sender);
+	utf8_copy(note->tag, sizeof(note->tag), tag);
+	utf8_copy(note->summary, sizeof(note->summary), read.summary);
+	utf8_copy(note->body, sizeof(note->body), read.body);
 	note->critical = read.urgency == 2;
 	note->has_default = read.has_default;
 	/* -1: the program leaves it to us. 0: it wants it to stay. */

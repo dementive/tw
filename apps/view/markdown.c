@@ -176,7 +176,7 @@ static void run_add(struct reader *r, int node_index, const char *text, size_t l
 				node->run_first + node->run_count == doc->run_count &&
 				(verbatim_block || (exact == last->exact && (!exact || contiguous)))) {
 			/* Code is one run, exact as long as every piece followed the one before in the source. */
-			last->exact = last->exact && (contiguous || !verbatim_block ? true : false);
+			last->exact = last->exact && (contiguous || !verbatim_block);
 			last->length += length;
 			return;
 		}
@@ -1163,6 +1163,26 @@ static void block_children(struct lay *l, int index, int x0, int x1, struct ctx 
 	}
 }
 
+size_t md_row_end(const char *line, size_t length, size_t at, int columns) {
+	while (at < length && columns-- > 0) {
+		at++;
+		while (at < length && ((unsigned char)line[at] & 0xc0) == 0x80) {
+			at++;
+		}
+	}
+	return at;
+}
+
+size_t md_colour_run(const char *line, const uint8_t *classes, size_t at, size_t end,
+		uint8_t *class, size_t *chars) {
+	*class = classes != NULL ? classes[at] : C_NORMAL;
+	*chars = 0;
+	while (at < end && (classes == NULL || classes[at] == *class)) {
+		*chars += ((unsigned char)line[at++] & 0xc0) != 0x80;
+	}
+	return at;
+}
+
 static void code_block(struct lay *l, const struct md_node *node, int x0, int x1, bool plain_dim) {
 	int pad = percent(l->em, 70);
 	int slot = item_push(l, &(struct md_item){.kind = MI_RECT, .x = x0, .y = l->y, .width = x1 - x0, .height = 0,
@@ -1174,7 +1194,7 @@ static void code_block(struct lay *l, const struct md_node *node, int x0, int x1
 	int size = l->m->code_size;
 	int cell64 = MAX(1, width_of(l, face, size, "0", 1));
 	int columns = MAX(1, ((x1 - x0 - 2 * pad) * 64) / cell64);
-	int line_h = height_of(l, face, size), ascent = ascent_of(l, face, size);
+	int line_h = height_of(l, face, size);
 	line_h += percent(line_h, 12);
 	const char *text = node->run_count > 0 ? l->doc->runs[node->run_first].text : "";
 	size_t length = node->run_count > 0 ? l->doc->runs[node->run_first].length : 0;
@@ -1186,8 +1206,7 @@ static void code_block(struct lay *l, const struct md_node *node, int x0, int x1
 	}
 	uint8_t state = 0;
 	size_t at = 0;
-	bool first = true;
-	for (; (at <= length) && !l->failed; ) {
+	while (at <= length && !l->failed) {
 		const char *end = memchr(text + at, '\n', length - at);
 		size_t line_length = end != NULL ? (size_t)(end - (text + at)) : length - at;
 		const char *line = text + at;
@@ -1214,37 +1233,25 @@ static void code_block(struct lay *l, const struct md_node *node, int x0, int x1
 			}
 		}
 		/* Zeroed: C_NORMAL is 0, and past line_max nothing is coloured. */
-		uint8_t *classes = line_length > 0 ? calloc(line_length, 1) : NULL;
-		if (lang != NULL && classes != NULL) {
+		uint8_t *classes = lang != NULL && line_length > 0 ? calloc(line_length, 1) : NULL;
+		if (classes != NULL) {
 			state = lang_line(lang, state, line, MIN(line_length, (size_t)line_max), classes);
 		}
 		/* The line in rows as wide as the box, cut at a character, in runs of one colour. */
 		size_t done = 0;
 		do {
-			size_t row_end = done, cols = 0;
-			while (row_end < line_length && cols < (size_t)columns) {
-				row_end++;
-				while (row_end < line_length && ((unsigned char)line[row_end] & 0xc0) == 0x80) {
-					row_end++;
-				}
-				cols++;
-			}
+			size_t row_end = md_row_end(line, line_length, done, columns);
 			int x64 = (x0 + pad) * 64;
 			for (size_t i = done; i < row_end;) {
-				size_t j = i;
-				uint8_t class = classes != NULL ? classes[i] : C_NORMAL;
-				size_t chars = 0;
-				while (j < row_end && (classes != NULL ? classes[j] : C_NORMAL) == class) {
-					j++;
-					chars += ((unsigned char)line[j - 1] & 0xc0) != 0x80;
-				}
-				struct md_item item = {.kind = MI_TEXT, .x = (x64 + 32) >> 6, .y = l->y + (line_h - height_of(l, face, size)) / 2 +
-					0, .width = (int)(chars * (size_t)cell64 + 32) >> 6, .height = height_of(l, face, size), .text = line + i,
+				uint8_t class;
+				size_t chars;
+				size_t j = md_colour_run(line, classes, i, row_end, &class, &chars);
+				struct md_item item = {.kind = MI_TEXT, .x = (x64 + 32) >> 6, .y = l->y + (line_h - height_of(l, face, size)) / 2,
+					.width = (int)(chars * (size_t)cell64 + 32) >> 6, .height = height_of(l, face, size), .text = line + i,
 					.length = j - i, .face = face, .size = size,
 					.colour = plain_dim ? md_colour_dim : token_colour[class], .link = -1,
 					.source = verbatim ? run_source + (size_t)(line - text) + i : node->source,
 					.flags = verbatim ? MI_EXACT : 0};
-				(void)ascent;
 				item.plain = plain_word(l, line + i, j - i, true);
 				item_push(l, &item);
 				x64 += (int)chars * cell64;
@@ -1252,9 +1259,7 @@ static void code_block(struct lay *l, const struct md_node *node, int x0, int x1
 			}
 			l->y += line_h;
 			done = row_end;
-			first = false;
 		} while (done < line_length);
-		(void)first;
 		free(classes);
 		if (end == NULL) {
 			break;

@@ -1,6 +1,5 @@
 #define _GNU_SOURCE
 #include <errno.h>
-#include <fcntl.h>
 #include <grp.h>
 #include <pwd.h>
 #include <stdarg.h>
@@ -16,22 +15,37 @@
 #include "../common/ui.h"
 #include "config.h"
 #include "core.h"
+#include "decode.h"
+#include "dxf.h"
+#include "mesh.h"
 #include "say.h"
 
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 
-/* The renderers, the first with the best score wins. More are added as they
- * are written: text is the one that takes whatever is left, as a hex dump. */
-static const struct renderer *const renderers[] = {
+static const struct renderer *choose_renderer(const char *path, mode_t mode) {
 #ifdef HAVE_MPV
-	&renderer_video,
+	enum media_kind media = media_kind(path, mode);
+	if (media == MEDIA_VIDEO) {
+		return &renderer_video;
+	}
 #endif
-	&renderer_image,
-	&renderer_model,
-	&renderer_drawing,
-	&renderer_text,
-};
+	if (decode_supported(path)) {
+		return &renderer_image;
+	}
+	if (mesh_supported(path)) {
+		return &renderer_model;
+	}
+	if (dxf_supported(path)) {
+		return &renderer_drawing;
+	}
+#ifdef HAVE_MPV
+	if (media == MEDIA_AUDIO) {
+		return &renderer_video;
+	}
+#endif
+	return &renderer_text;
+}
 
 static bool embedded;
 static char **files;
@@ -170,29 +184,9 @@ static void open_current(void) {
 	bool there = stat(path, &info) == 0;
 	/* A pipe or a device: opening one may wait for ever, or give no end. */
 	bool special = there && !S_ISREG(info.st_mode) && !S_ISDIR(info.st_mode);
-	unsigned char head[8192];
-	size_t head_length = 0;
-	int fd = special ? -1 : open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
-	if (fd >= 0) {
-		ssize_t got = read(fd, head, sizeof(head));
-		head_length = got > 0 ? (size_t)got : 0;
-		close(fd);
-	}
-	const char *mime = there && !special ? mime_of_file(path, path_base(path), info.st_mode) :
-		"application/octet-stream";
-	const struct renderer *best = NULL;
-	int best_score = 0;
-	for (size_t i = 0; !special && i < LENGTH(renderers); i++) {
-		int score = renderers[i]->score(path, mime, head, head_length);
-		if (score > best_score) {
-			best_score = score;
-			best = renderers[i];
-		}
-	}
+	const struct renderer *best = special ? NULL : choose_renderer(path, there ? info.st_mode : 0);
 	if (special) {
 		snprintf(error, sizeof(error), "This is not a regular file");
-	} else if (best == NULL) {
-		snprintf(error, sizeof(error), "Nothing here shows %s", mime);
 	} else if (best->load == NULL || (best = best->load(error, sizeof(error))) != NULL) {
 		state = best->open(path, error, sizeof(error));
 		if (state != NULL) {

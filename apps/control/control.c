@@ -40,6 +40,7 @@
 #include <unistd.h>
 #include <xkbcommon/xkbcommon.h>
 
+#include "utf8.h"
 #include "box.h"
 #include "config.h"
 #include "parse.h"
@@ -1985,11 +1986,7 @@ static void secret_key(xkb_keysym_t sym, const char *text) {
 		secret_answer(false);
 		tell("Not connected to %s.", secret.network);
 	} else if (sym == XKB_KEY_BackSpace) {
-		size_t length = strlen(secret.typed);
-		while (length > 0 && (secret.typed[length - 1] & 0xc0) == 0x80) {
-			length--;
-		}
-		secret.typed[length > 0 ? length - 1 : 0] = '\0';
+		secret.typed[utf8_previous(secret.typed, strlen(secret.typed))] = '\0';
 	} else if (text[0] != '\0' && strlen(secret.typed) + strlen(text) < sizeof(secret.typed)) {
 		strcat(secret.typed, text);
 	}

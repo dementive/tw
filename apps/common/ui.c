@@ -46,9 +46,7 @@ static bool clip(int *x, int *y, int *width, int *height) {
 void ui_fill(int x, int y, int width, int height, uint32_t colour) {
 	int px = ui_px(x), py = ui_px(y);
 	int pw = ui_px(x + width) - px, ph = ui_px(y + height) - py;
-	if (clip(&px, &py, &pw, &ph)) {
-		picture_fill(canvas, px, py, pw, ph, colour);
-	}
+	ui_fill_px(px, py, pw, ph, colour);
 }
 
 void ui_blend(int x, int y, int width, int height, uint32_t colour, int alpha) {
@@ -75,7 +73,7 @@ void ui_round(int x, int y, int width, int height, int radius, uint32_t colour, 
 	if (r * 2 > ph) {
 		r = ph / 2;
 	}
-	int left = px, top = py;
+	int left = px, top = py, full_w = pw, full_h = ph;
 	if (!clip(&px, &py, &pw, &ph)) {
 		return;
 	}
@@ -85,7 +83,6 @@ void ui_round(int x, int y, int width, int height, int radius, uint32_t colour, 
 			 * four corners: a straight edge elsewhere. */
 			int cover = 255;
 			int dx = column - left, dy = row - top;
-			int full_w = ui_px(x + width) - left, full_h = ui_px(y + height) - top;
 			int cx = dx < r ? r - dx : dx >= full_w - r ? dx - (full_w - r - 1) : 0;
 			int cy = dy < r ? r - dy : dy >= full_h - r ? dy - (full_h - r - 1) : 0;
 			if (cx > 0 && cy > 0) {
@@ -287,9 +284,14 @@ void field_set(struct field *field, const char *text) {
 	field->cursor = field->selected = field->length;
 }
 
+static void field_bounds(const struct field *field, size_t *from, size_t *to) {
+	*from = field->cursor < field->selected ? field->cursor : field->selected;
+	*to = field->cursor < field->selected ? field->selected : field->cursor;
+}
+
 static void field_delete_selection(struct field *field) {
-	size_t from = field->cursor < field->selected ? field->cursor : field->selected;
-	size_t to = field->cursor < field->selected ? field->selected : field->cursor;
+	size_t from, to;
+	field_bounds(field, &from, &to);
 	memmove(field->text + from, field->text + to, field->length - to + 1);
 	field->length -= to - from;
 	field->cursor = field->selected = from;
@@ -357,8 +359,8 @@ bool field_key(struct field *field, xkb_keysym_t sym, unsigned mods) {
 }
 
 char *field_selection(const struct field *field) {
-	size_t from = field->cursor < field->selected ? field->cursor : field->selected;
-	size_t to = field->cursor < field->selected ? field->selected : field->cursor;
+	size_t from, to;
+	field_bounds(field, &from, &to);
 	return from != to ? strndup(field->text + from, to - from) : NULL;
 }
 
@@ -418,8 +420,8 @@ void field_draw(struct field *field, int x, int y, int width, int height,
 	field->drawn.height = height;
 	field->drawn.shift = shift;
 	field->drawn.font = font_now;
-	size_t from = field->cursor < field->selected ? field->cursor : field->selected;
-	size_t to = field->cursor < field->selected ? field->selected : field->cursor;
+	size_t from, to;
+	field_bounds(field, &from, &to);
 	if (from != to) {
 		int a = ui_text_width(field->text, from), b = ui_text_width(field->text, to);
 		/* Kept inside the field: scrolled text starts left of it. */

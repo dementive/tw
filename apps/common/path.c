@@ -57,6 +57,27 @@ char *path_home(const char *variable, const char *fallback) {
 		home != NULL && home[0] != '\0' ? path_join(home, fallback) : NULL;
 }
 
+static char *below(const char *variable, const char *home, const char *fallback, const char *name) {
+	const char *base = getenv(variable);
+	if (base != NULL && base[0] == '/') {
+		return path_join(base, name);
+	}
+	char *path = NULL;
+	if (home == NULL || !*home || asprintf(&path, "%s%s%s/%s", home,
+			strcmp(home, "/") == 0 ? "" : "/", fallback, name) < 0) {
+		return NULL;
+	}
+	return path;
+}
+
+char *path_config(const char *home, const char *name) {
+	return below("XDG_CONFIG_HOME", home, ".config", name);
+}
+
+char *path_cache(const char *name) {
+	return below("XDG_CACHE_HOME", getenv("HOME"), ".cache", name);
+}
+
 const char *path_data_system(void) {
 	const char *dirs = getenv("XDG_DATA_DIRS");
 	return dirs != NULL && *dirs ? dirs : "/usr/local/share:/usr/share";
@@ -150,8 +171,7 @@ char *path_user_folder(const char *key, const char *fallback) {
 	if (home == NULL || home[0] != '/') {
 		return NULL;
 	}
-	char *base = path_home("XDG_CONFIG_HOME", ".config");
-	char *list = base != NULL ? path_join(base, "user-dirs.dirs") : NULL;
+	char *list = path_config(home, "user-dirs.dirs");
 	FILE *in = list != NULL ? fopen(list, "re") : NULL;
 	char *folder = NULL, *line = NULL;
 	size_t room = 0;
@@ -163,7 +183,6 @@ char *path_user_folder(const char *key, const char *fallback) {
 	}
 	free(line);
 	free(list);
-	free(base);
 	return folder != NULL ? folder : path_join(home, fallback);
 }
 

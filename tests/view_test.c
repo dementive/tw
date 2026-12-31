@@ -906,28 +906,33 @@ static void mesh_files(void) {
 	CHECK(mesh.triangles == 1 && mesh.up == 1 && fabs(mesh.lower[0] - 10) < 1e-5 && fabs(mesh.upper[0] - 11) < 1e-5);
 	CHECK(mesh.colours != NULL && mesh.colours[0] == 0xff00ff00 && fabs(mesh.area - 0.5) < 1e-5);
 	mesh_free(&mesh);
-	/* The same model with its buffer in the binary chunk of a GLB. */
+	/* GLB with four components per colour. Only RGB is drawn. */
 	static const char glb_json[] = "{\"asset\":{\"version\":\"2.0\"},\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"mesh\":0}],"
-		"\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}],"
-		"\"bufferViews\":[{\"buffer\":0,\"byteLength\":36}],\"buffers\":[{\"byteLength\":36}]}";
+		"\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"COLOR_0\":1}}]}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},"
+		"{\"bufferView\":1,\"componentType\":5121,\"normalized\":true,\"count\":3,\"type\":\"VEC4\"}],"
+		"\"bufferViews\":[{\"buffer\":0,\"byteLength\":36},{\"buffer\":0,\"byteOffset\":36,\"byteLength\":12}],\"buffers\":[{\"byteLength\":48}]}";
 	unsigned char glb[1024];
 	size_t json_length = (strlen(glb_json) + 3) / 4 * 4;
 	memset(glb, ' ', sizeof(glb));
 	memcpy(glb, "glTF", 4);
-	uint32_t version = 2, total = (uint32_t)(12 + 8 + json_length + 8 + 36), chunk = (uint32_t)json_length;
+	uint32_t version = 2, total = (uint32_t)(12 + 8 + json_length + 8 + 48), chunk = (uint32_t)json_length;
 	memcpy(glb + 4, &version, 4);
 	memcpy(glb + 8, &total, 4);
 	memcpy(glb + 12, &chunk, 4);
 	memcpy(glb + 16, "JSON", 4);
 	memcpy(glb + 20, glb_json, strlen(glb_json));
-	chunk = 36;
+	chunk = 48;
 	memcpy(glb + 20 + json_length, &chunk, 4);
 	memcpy(glb + 24 + json_length, "BIN\0", 4);
 	const float tri[9] = {0, 0, 0, 1, 0, 0, 0, 0, 1};
 	memcpy(glb + 28 + json_length, tri, 36);
+	const unsigned char rgba[12] = {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255};
+	memcpy(glb + 28 + json_length + 36, rgba, sizeof(rgba));
 	write_file(root, "t.glb", glb, total);
 	snprintf(path, sizeof(path), "%s/t.glb", root);
 	CHECK(mesh_load(path, &mesh, error, sizeof(error)) && mesh.triangles == 1 && fabs(mesh.area - 0.5) < 1e-5);
+	CHECK(mesh.colours != NULL && mesh.colours[0] == 0xffff0000 &&
+		mesh.colours[1] == 0xff00ff00 && mesh.colours[2] == 0xff0000ff);
 	mesh_free(&mesh);
 	/* A buffer that is not long enough for what the accessor says, and JSON that is cut anywhere: refused, not read past. */
 	size_t gltf_length = strlen(gltf);

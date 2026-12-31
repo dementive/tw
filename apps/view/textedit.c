@@ -37,14 +37,8 @@ static size_t col_of(const char *s, size_t n, size_t byte) {
 static size_t byte_of(const char *s, size_t n, size_t col) {
 	size_t column = 0;
 	for (size_t i = 0; i < n;) {
-		size_t width = 1, length = 1;
-		if (s[i] == '\t') {
-			width = tab_width - column % tab_width;
-		} else {
-			while (i + length < n && ((unsigned char)s[i + length] & 0xc0) == 0x80) {
-				length++;
-			}
-		}
+		size_t length;
+		size_t width = (size_t)text_step(s + i, n - i, column, &length);
 		if (col < column + width) {
 			return (col - column) * 2 >= width ? i + length : i;
 		}
@@ -611,11 +605,7 @@ void edit_recover(struct text *t) {
 	file_make_path(dir, 0700); /* if it cannot be, neither can the file, which is said */
 	/* The file's name may be as long as a name can be, and this adds to it: cut, at a character. */
 	const char *base = path_base(t->path);
-	size_t length = strlen(base);
-	if (length > 200) {
-		for (length = 200; length > 0 && ((unsigned char)base[length] & 0xc0) == 0x80; length--) {
-		}
-	}
+	int length = path_fit(base, strlen(base), 200);
 	long long now = (long long)time(NULL);
 	int fd = -1;
 	/* Two files of one name, from two folders, may end in the same second: the second is numbered. */
@@ -624,7 +614,7 @@ void edit_recover(struct text *t) {
 		if (n > 1) {
 			snprintf(number, sizeof(number), "-%d", n);
 		}
-		snprintf(name, sizeof(name), "%s/%.*s.%lld%s", dir, (int)length, base, now, number);
+		snprintf(name, sizeof(name), "%s/%.*s.%lld%s", dir, length, base, now, number);
 		fd = open(name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
 		if (fd >= 0 || errno != EEXIST) {
 			break;

@@ -1653,7 +1653,9 @@ events (one `poll` with no timeout; the timers are one-shots).
 
 **The parts.** `apps/common/win.c` is an ordinary xdg-shell toplevel the
 compositor sizes, with its surface from `surface.c`, the clipboard, and keys
-and the mouse from `keys.c` and `seat.c`. What it has on the clipboard is
+and the mouse from `keys.c` and `seat.c`. It shares `watch.h` with `box.c`
+for the display, key repeat, timer and descriptors the app watches. Each
+handles its own close requests. What it has on the clipboard is
 written to each program that asks as that one takes it, from the same `poll`
 (four at once at most), so one that stops reading holds nothing up and one
 that leaves is a write that fails (`SIGPIPE` is ignored; what is started gets
@@ -2024,8 +2026,11 @@ clicks.
 
 **One viewer, two ways of being shown.** `core.c` is the viewer: the list of
 files, the one shown, a renderer for it (`struct renderer` in `core.h`:
-`score` says how well it shows a file, `open`, `draw`, the keys, the mouse,
-`info` for the panel on `i`). `main.c` is the two front ends. `tw-view file`
+`open`, `draw`, the keys, the mouse, `info` for the panel on `i`). It tries
+video, pictures, models, drawings and audio in that order, then text with
+its hex dump. Only the media player needs a MIME type to choose. For
+`.ts` and `.mts` it checks the first 389 bytes for transport stream sync
+bytes instead of relying on the name. `main.c` is the two front ends. `tw-view file`
 has a window of its own (`apps/common/win.c`). `tw-view --embed=FD` has none:
 tw-files started it for Quick Look (Space) over a `SOCK_SEQPACKET`
 socketpair, and it draws into two pictures in shared memory (memfds, handed
@@ -2648,7 +2653,9 @@ gives it at scale 1, blurred on a scaled screen.
 
 **A screen in HDR** gives PQ and BT.2020 ([HDR](#hdr)). Where tw offers
 color-management-v1, which is while HDR is on, each screen is asked for its
-description (`screens.c`), and `pick_row()` takes what one in PQ gives to sRGB by
+description (`screens.c`). Both tw-shot and tw-clip use `common/white.c`
+to read the transfer function and reference white (203 cd/m² if omitted
+for PQ). `pick_row()` takes what one in PQ gives to sRGB by
 the white it names: everything that is not HDR comes back as its program drew it,
 and what is brighter than white is white. The frozen picture is shown with that
 same description, so its pixels go back to the screen unchanged.

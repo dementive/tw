@@ -12,12 +12,7 @@
 #include "bookmarks.h"
 
 char *bookmarks_file(void) {
-	char *base = path_home("XDG_CONFIG_HOME", ".config");
-	char *dir = base != NULL ? path_join(base, "gtk-3.0") : NULL;
-	char *file = dir != NULL ? path_join(dir, "bookmarks") : NULL;
-	free(base);
-	free(dir);
-	return file;
+	return path_config(getenv("HOME"), "gtk-3.0/bookmarks");
 }
 
 /* The lines of a file, each without its line break. False if it is there and

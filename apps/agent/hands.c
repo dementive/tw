@@ -15,6 +15,7 @@
 #include <wayland-client.h>
 #include <xkbcommon/xkbcommon.h>
 
+#include "../common/memory.h"
 #include "agent.h"
 #include "config.h"
 #include "tw-agent-v1-client-protocol.h"
@@ -766,29 +767,14 @@ enum status hand_key(uint32_t id, const char *key) {
 }
 
 enum status hand_text(uint32_t id, const char *text) {
-	/* A message of Wayland's holds 4096 bytes. */
-	while (*text != '\0') {
-		char piece[2048];
-		size_t length = strnlen(text, sizeof(piece) - 1);
-		while (text[length] != '\0' && ((unsigned char)text[length] & 0xc0) == 0x80) {
-			length--;
-		}
-		memcpy(piece, text, length);
-		piece[length] = '\0';
-		struct answer answer;
-		enum status status;
-		struct held *held = begin_input(id, &answer, &status);
-		if (held == NULL) {
-			return status;
-		}
-		tw_agent_window_v1_text(held->object, answer.serial, piece);
-		status = end(&answer, input_limit);
-		if (status != DONE) {
-			return status;
-		}
-		text += length;
+	struct answer answer;
+	enum status status;
+	struct held *held = begin_input(id, &answer, &status);
+	if (held == NULL) {
+		return status;
 	}
-	return DONE;
+	tw_agent_window_v1_text(held->object, answer.serial, text);
+	return end(&answer, input_limit);
 }
 
 static enum status wait_user(uint32_t id, bool guard) {
@@ -828,8 +814,8 @@ bool hands_locked(void) {
 
 enum status hand_paste(uint32_t id, const char *text) {
 	size_t length = strlen(text);
-	int memory = memfd_create("paste", MFD_CLOEXEC);
-	if (memory < 0 || write(memory, text, length) != (ssize_t)length || lseek(memory, 0, SEEK_SET) != 0) {
+	int memory = memory_copy("paste", text, length, 0);
+	if (memory < 0 || lseek(memory, 0, SEEK_SET) != 0) {
 		close(memory);
 		return FAILED;
 	}

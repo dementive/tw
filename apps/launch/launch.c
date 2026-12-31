@@ -34,6 +34,7 @@
 #include <unistd.h>
 #include <xkbcommon/xkbcommon.h>
 
+#include "utf8.h"
 #include "desktop.h"
 #include "file.h"
 #include "box.h"
@@ -144,11 +145,7 @@ static void lines_read(void) {
 /* A line "<uses> <ID>" for each program started from here, in the user's
  * cache directory. Programs no longer installed drop out of it. */
 static bool uses_path(char *path, size_t size) {
-	const char *cache = getenv("XDG_CACHE_HOME");
-	int length = cache != NULL && cache[0] != '\0' ?
-		snprintf(path, size, "%s/tw-launch", cache) :
-		snprintf(path, size, "%s/.cache/tw-launch", getenv("HOME") ?: "");
-	return length > 0 && (size_t)length < size;
+	return file_home_path(path, size, "XDG_CACHE_HOME", ".cache", "tw-launch");
 }
 
 static void uses_read(void) {
@@ -493,12 +490,7 @@ static void query_erase(bool word) {
 		end--;
 	}
 	do {
-		while (end > 0 && (query[end - 1] & 0xc0) == 0x80) {
-			end--; /* the rest of a character of several bytes */
-		}
-		if (end > 0) {
-			end--;
-		}
+		end = utf8_previous(query, end);
 	} while (word && end > 0 && query[end - 1] != ' ');
 	if (end != query_length) {
 		query_length = end;

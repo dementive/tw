@@ -8,6 +8,7 @@
 #include <strings.h>
 #include <unistd.h>
 
+#include "file.h"
 #include "path.h"
 #include "mime.h"
 
@@ -41,41 +42,18 @@ static size_t mime_dirs(char **dirs, size_t max) {
 }
 
 /* A file of the database, whole, from the first directory that has it. */
-static char *database_file(const char *name, const char *dir_for_one) {
+static char *database_file(const char *name) {
 	char *dirs[8] = {0};
 	size_t count = mime_dirs(dirs, LENGTH(dirs));
 	char *text = NULL;
 	for (size_t i = 0; i < count; i++) {
 		if (dirs[i] != NULL && text == NULL) {
 			char *path = path_join(dirs[i], name);
-			FILE *file = path != NULL ? fopen(path, "r") : NULL;
+			text = path != NULL ? file_read(path) : NULL;
 			free(path);
-			if (file != NULL) {
-				size_t room = 1 << 16, used = 0;
-				text = malloc(room);
-				size_t got;
-				while (text != NULL && (got = fread(text + used, 1, room - used - 1, file)) > 0) {
-					used += got;
-					if (used + 1 >= room) {
-						room *= 2;
-						char *grown = realloc(text, room);
-						if (grown == NULL) {
-							free(text);
-							text = NULL;
-							break;
-						}
-						text = grown;
-					}
-				}
-				if (text != NULL) {
-					text[used] = '\0';
-				}
-				fclose(file);
-			}
 		}
 		free(dirs[i]);
 	}
-	(void)dir_for_one;
 	return text;
 }
 
@@ -84,42 +62,39 @@ static char *database_file(const char *name, const char *dir_for_one) {
 static char *database_all(const char *name) {
 	char *dirs[8] = {0};
 	size_t count = mime_dirs(dirs, LENGTH(dirs));
+	size_t used = 0, room = 1;
 	char *all = strdup("");
 	for (size_t i = 0; i < count; i++) {
 		char *path = dirs[i] != NULL ? path_join(dirs[i], name) : NULL;
-		FILE *file = path != NULL ? fopen(path, "r") : NULL;
+		FILE *file = path != NULL ? fopen(path, "re") : NULL;
 		free(path);
 		free(dirs[i]);
-		while (file != NULL && all != NULL) {
-			char chunk[8192];
-			size_t got = fread(chunk, 1, sizeof(chunk), file);
-			if (got == 0) {
-				break;
-			}
-			size_t used = strlen(all);
-			char *grown = realloc(all, used + got + 2);
-			if (grown == NULL) {
-				free(all);
-				all = NULL;
-				break;
-			}
-			all = grown;
-			memcpy(all + used, chunk, got);
-			all[used + got] = '\0';
+		if (file == NULL) {
+			continue;
 		}
-		if (file != NULL) {
-			fclose(file);
-			/* A file that does not end in a line break does not run into the next. */
-			size_t used = all != NULL ? strlen(all) : 0;
-			if (used > 0 && all[used - 1] != '\n') {
-				char *grown = realloc(all, used + 2);
-				if (grown != NULL) {
-					all = grown;
-					all[used] = '\n';
-					all[used + 1] = '\0';
+		while (all != NULL) {
+			if (room - used < 3) {
+				room = room == 1 ? 8192 : room * 2;
+				char *grown = realloc(all, room);
+				if (grown == NULL) {
+					free(all);
+					all = NULL;
+					break;
 				}
+				all = grown;
+			}
+			size_t got = fread(all + used, 1, room - used - 2, file);
+			used += got;
+			if (got == 0) {
+				/* Keep the last line separate from the next database. */
+				if (used > 0 && all[used - 1] != '\n') {
+					all[used++] = '\n';
+				}
+				all[used] = '\0';
+				break;
 			}
 		}
+		fclose(file);
 	}
 	return all;
 }
@@ -536,7 +511,7 @@ const char *mime_comment(const char *type) {
 	}
 	char *file = NULL, *text = NULL;
 	if (asprintf(&file, "%s.xml", type) >= 0) {
-		text = database_file(file, NULL);
+		text = database_file(file);
 	}
 	free(file);
 	char *comment = NULL;

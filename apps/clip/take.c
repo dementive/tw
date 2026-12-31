@@ -208,13 +208,11 @@ static bool shm_place(struct place *place) {
 	place->size = (size_t)size;
 	place->picture = (struct film_picture){.format = wants.shm_format, .stride = (uint32_t)stride,
 		.pixels = map, .fd = -1};
-	struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, (int32_t)size);
 	/* Wayland has names of its own for two of the formats. */
 	uint32_t format = wants.shm_format == DRM_FORMAT_XRGB8888 ? WL_SHM_FORMAT_XRGB8888 :
 		wants.shm_format == DRM_FORMAT_ARGB8888 ? WL_SHM_FORMAT_ARGB8888 : wants.shm_format;
-	place->buffer = wl_shm_pool_create_buffer(pool, 0, wants.width, wants.height, (int32_t)stride,
+	place->buffer = capture_buffer(shm, fd, (int32_t)size, wants.width, wants.height, (int32_t)stride,
 		format);
-	wl_shm_pool_destroy(pool);
 	close(fd);
 	return true;
 }

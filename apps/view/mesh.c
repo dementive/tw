@@ -800,12 +800,12 @@ struct gltf {
 	bool *shown;
 };
 
-/* Reads accessor `index` as floats (or an integer type as it is), `components` wide: into `out`, count values. */
-static bool gltf_accessor(const struct gltf *g, double index, int want_components, float **out, size_t *count, bool integers) {
+/* Reads an accessor as floats. Returns its component count, or zero on failure. */
+static int gltf_accessor(const struct gltf *g, double index, int want_components, float **out, size_t *count) {
 	const struct json *accessor = json_at(json_get(g->root, "accessors"), index);
 	const struct json *view = json_at(json_get(g->root, "bufferViews"), json_number(json_get(accessor, "bufferView"), -1));
 	if (accessor == NULL || view == NULL) {
-		return false;
+		return 0;
 	}
 	size_t type = whole(json_number(json_get(accessor, "componentType"), 0));
 	const struct json *type_name = json_get(accessor, "type");
@@ -816,27 +816,27 @@ static bool gltf_accessor(const struct gltf *g, double index, int want_component
 	size_t component_size = type == 5120 || type == 5121 ? 1 : type == 5122 || type == 5123 ? 2 : type == 5125 || type == 5126 ? 4 : 0;
 	double buffer_index = json_number(json_get(view, "buffer"), -1);
 	if (components == 0 || component_size == 0 || !(buffer_index >= 0 && buffer_index < (double)g->buffer_count) || n > (size_t)mesh_triangles_max * 3 ||
-			(want_components != 0 && components < want_components)) {
-		return false;
+			components < want_components) {
+		return 0;
 	}
 	const struct gltf_buffer *buffer = &g->buffers[(size_t)buffer_index];
 	size_t of_view = whole(json_number(json_get(view, "byteOffset"), 0));
 	size_t of_accessor = whole(json_number(json_get(accessor, "byteOffset"), 0));
 	size_t stride = whole(json_number(json_get(view, "byteStride"), 0));
 	if (of_view > buffer->size || of_accessor > buffer->size - of_view || stride > 65536) {
-		return false;
+		return 0;
 	}
 	size_t offset = of_view + of_accessor;
 	if (stride == 0) {
 		stride = component_size * (size_t)components;
 	}
 	if (n > 0 && (n - 1) * stride + component_size * (size_t)components > buffer->size - offset) {
-		return false;
+		return 0;
 	}
 	bool normalized = json_get(accessor, "normalized") != NULL && json_get(accessor, "normalized")->number != 0;
 	float *values = malloc(MAX(n, 1) * (size_t)components * sizeof(float));
 	if (values == NULL) {
-		return false;
+		return 0;
 	}
 	for (size_t i = 0; i < n; i++) {
 		for (int k = 0; k < components; k++) {
@@ -853,11 +853,9 @@ static bool gltf_accessor(const struct gltf *g, double index, int want_component
 			values[i * (size_t)components + (size_t)k] = (float)value;
 		}
 	}
-	(void)integers;
 	*out = values;
 	*count = n;
-	/* The width comes back in the first spare slot's place: callers know what they asked. */
-	return true;
+	return components;
 }
 
 static void matrix_identity(float m[16]) {
@@ -928,18 +926,19 @@ static void gltf_primitive(const struct gltf *g, const struct json *primitive, c
 	const struct json *attributes = json_get(primitive, "attributes");
 	float *positions = NULL, *normals = NULL, *colours = NULL, *indices = NULL;
 	size_t position_count = 0, normal_count = 0, colour_count = 0, index_count = 0;
-	if (!gltf_accessor(g, json_number(json_get(attributes, "POSITION"), -1), 3, &positions, &position_count, false)) {
+	if (!gltf_accessor(g, json_number(json_get(attributes, "POSITION"), -1), 3, &positions, &position_count)) {
 		return;
 	}
 	if (json_get(attributes, "NORMAL") != NULL) {
-		gltf_accessor(g, json_number(json_get(attributes, "NORMAL"), -1), 3, &normals, &normal_count, false);
+		gltf_accessor(g, json_number(json_get(attributes, "NORMAL"), -1), 3, &normals, &normal_count);
 	}
 	const struct json *colour_accessor = json_get(attributes, "COLOR_0");
+	int colour_width = 0;
 	if (colour_accessor != NULL) {
-		gltf_accessor(g, json_number(colour_accessor, -1), 3, &colours, &colour_count, false);
+		colour_width = gltf_accessor(g, json_number(colour_accessor, -1), 3, &colours, &colour_count);
 	}
 	bool indexed = json_get(primitive, "indices") != NULL;
-	if (indexed && !gltf_accessor(g, json_number(json_get(primitive, "indices"), -1), 1, &indices, &index_count, true)) {
+	if (indexed && !gltf_accessor(g, json_number(json_get(primitive, "indices"), -1), 1, &indices, &index_count)) {
 		free(positions);
 		free(normals);
 		free(colours);
@@ -953,10 +952,6 @@ static void gltf_primitive(const struct gltf *g, const struct json *primitive, c
 		base = pack((float)json_number(&factor->children[0], 1), (float)json_number(&factor->children[1], 1),
 			(float)json_number(&factor->children[2], 1));
 	}
-	/* The accessors' width: normals and colours were asked for at least 3 wide; colours may be 4. */
-	const struct json *colour_info = json_at(json_get(g->root, "accessors"), json_number(colour_accessor, -1));
-	int colour_width = colour_info != NULL && json_get(colour_info, "type") != NULL && json_get(colour_info, "type")->string != NULL &&
-		strcmp(json_get(colour_info, "type")->string, "VEC4") == 0 ? 4 : 3;
 	size_t triangles = (indexed ? index_count : position_count) / 3;
 	for (size_t t = 0; t < triangles; t++) {
 		float p[9], n[9];

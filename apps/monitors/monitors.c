@@ -385,11 +385,7 @@ static void screens_apply(void) {
 /* --- What is kept ------------------------------------------------------------ */
 
 static bool kept_path(char *path, size_t size) {
-	const char *config = getenv("XDG_CONFIG_HOME");
-	int length = config != NULL && config[0] != '\0' ?
-		snprintf(path, size, "%s/tw-monitors", config) :
-		snprintf(path, size, "%s/.config/tw-monitors", getenv("HOME") ?: "");
-	return length > 0 && (size_t)length < size;
+	return file_home_path(path, size, "XDG_CONFIG_HOME", ".config", "tw-monitors");
 }
 
 /* The file, whole, or NULL if there is none. */

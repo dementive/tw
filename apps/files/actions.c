@@ -1645,7 +1645,7 @@ bool actions_button(int x, int y, unsigned button, unsigned mods) {
 	}
 	if (renaming) {
 		rename_commit();
-		return button == BTN_LEFT ? false : true;
+		return button != BTN_LEFT;
 	}
 	if (button == BTN_RIGHT && y >= view_area.y && y < view_area.y + view_area.height &&
 			x >= view_area.x) {

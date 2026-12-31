@@ -449,6 +449,7 @@ agent_sources = files(
 	'apps/common/bus.c',
 	'apps/common/dbus.c',
 	'apps/common/say.c',
+	'apps/common/file.c',
 	'apps/common/mime.c',
 	'apps/common/path.c',
 	'apps/shot/encode.c',
@@ -495,6 +496,7 @@ configure_file(
 # the quick ones wait for no font: what does is tw-shot-edit, below.
 shot_sources = files(
 	'apps/shot/screens.c',
+	'apps/common/white.c',
 	'apps/shot/veil.c',
 	'apps/shot/choose.c',
 	'apps/shot/grab.c',
@@ -563,6 +565,7 @@ if build_clip
 		'tw-clip',
 		'apps/clip/clip.c',
 		'apps/clip/bright.c',
+		'apps/common/white.c',
 		'apps/clip/film.c',
 		'apps/clip/mark.c',
 		'apps/clip/plan.c',
@@ -1213,7 +1216,7 @@ if get_option('fuzz')
 		'bus': ['apps/common/bus.c'],
 		'proto': ['apps/view/proto.c'],
 		'control': ['apps/control/parse.c'],
-		'mime': ['apps/common/mime.c', 'apps/common/path.c'],
+		'mime': ['apps/common/mime.c', 'apps/common/file.c', 'apps/common/path.c'],
 		'desktop': ['apps/files/apps.c', 'apps/common/desktop.c', 'apps/common/mime.c', 'apps/common/path.c',
 			'apps/common/file.c', 'apps/common/proc.c'],
 	}

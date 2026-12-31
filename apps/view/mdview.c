@@ -315,8 +315,7 @@ static void image_ready(void) {
 }
 
 /* Starts decoding the picture at `path` if it is time to. */
-static void image_start(struct mdview *view, struct mdimage *image) {
-	(void)view;
+static void image_start(struct mdimage *image) {
 	int loading = 0;
 	for (int i = 0; i < images_max; i++) {
 		loading += images[i].state == IMG_LOADING;
@@ -561,7 +560,7 @@ void mdview_paint(struct mdview *view, int x, int y, int width, int height, int 
 				image_draw(image, ix, iy, item->width, item->height, py, py + ph);
 			} else {
 				if (image != NULL && image->state == IMG_NONE) {
-					image_start(view, image);
+					image_start(image);
 				}
 				fill_round(ix, iy, item->width, item->height, ui_px(4), md_colour_code_back);
 				if (item->length > 0) {

@@ -7,6 +7,9 @@
 #include <stdio.h>
 #include <sys/types.h>
 
+/* Launcher and monitor settings accept a relative XDG directory too. */
+bool file_home_path(char *path, size_t size, const char *variable, const char *fallback, const char *name);
+
 /* The whole file in a new, NUL-terminated string, or NULL on error. */
 char *file_read(const char *path);
 

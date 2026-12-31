@@ -847,7 +847,7 @@ static bool mono_box(const struct md_live *live, const struct md_metrics *m, int
 	enum md_face face = MF_CODE;
 	int size = m->code_size, cell64 = MAX(1, m->width64(m->context, face, size, "0", 1));
 	int pad = m->text_size * 7 / 10, columns = MAX(1, ((width - 2 * pad) * 64) / cell64);
-	int line_h = m->line_height(m->context, face, size), ascent = m->ascent(m->context, face, size);
+	int line_h = m->line_height(m->context, face, size);
 	line_h += line_h * 12 / 100;
 	int y = pad;
 	/* The language, from the opening fence. */
@@ -875,27 +875,20 @@ static bool mono_box(const struct md_live *live, const struct md_metrics *m, int
 		return false;
 	}
 	uint8_t state = 0;
-	size_t line_number = 0, last_line = 0;
+	size_t line_number = 0;
 	for (size_t at = 0; at <= n; line_number++) {
 		struct line line = line_at(text, n, at);
 		size_t line_length = line.end - line.start;
 		line_length -= line_length > 0 && break_cr(live, line.end - 1);
 		bool is_fence_line = fenced && (line_number == 0 || (line.end >= n && fence_of(text, line, &mark) > 0));
 		/* Zeroed: C_NORMAL is 0, and past line_max nothing is coloured. */
-		uint8_t *classes = line_length > 0 ? calloc(line_length, 1) : NULL;
-		if (lang != NULL && !is_fence_line && classes != NULL) {
+		uint8_t *classes = lang != NULL && !is_fence_line && line_length > 0 ? calloc(line_length, 1) : NULL;
+		if (classes != NULL) {
 			state = lang_line(lang, state, text + line.start, MIN(line_length, (size_t)line_max), classes);
 		}
 		size_t done = 0;
 		do {
-			size_t row_end = done, cols = 0;
-			while (row_end < line_length && cols < (size_t)columns) {
-				row_end++;
-				while (row_end < line_length && ((unsigned char)text[line.start + row_end] & 0xc0) == 0x80) {
-					row_end++;
-				}
-				cols++;
-			}
+			size_t row_end = md_row_end(text + line.start, line_length, done, columns);
 			int x64 = pad * 64;
 			if (row_end == done) {
 				/* An empty line: a place for the caret. */
@@ -904,13 +897,9 @@ static bool mono_box(const struct md_live *live, const struct md_metrics *m, int
 					.plain = NOT_PLAIN, .source = live->start + line.start + done});
 			}
 			for (size_t i = done; i < row_end;) {
-				size_t j = i;
-				uint8_t class = classes != NULL ? classes[i] : C_NORMAL;
-				size_t chars = 0;
-				while (j < row_end && (classes != NULL ? classes[line.start == 0 ? j : j] : C_NORMAL) == class) {
-					j++;
-					chars += ((unsigned char)text[line.start + j - 1] & 0xc0) != 0x80;
-				}
+				uint8_t class;
+				size_t chars;
+				size_t j = md_colour_run(text + line.start, classes, i, row_end, &class, &chars);
 				struct md_item item = {.kind = MI_TEXT, .x = (x64 + 32) >> 6, .y = y + (line_h - m->line_height(m->context, face, size)) / 2,
 					.width = (int)((chars * (size_t)cell64 + 32) >> 6), .height = m->line_height(m->context, face, size),
 					.text = text + line.start + i, .length = j - i, .face = face, .size = size,
@@ -924,14 +913,11 @@ static bool mono_box(const struct md_live *live, const struct md_metrics *m, int
 			done = row_end;
 		} while (done < line_length);
 		free(classes);
-		(void)ascent;
-		last_line = line.end;
 		if (line.end >= n) {
 			break;
 		}
 		at = line.end + 1;
 	}
-	(void)last_line;
 	y += pad;
 	box->items[0].height = y;
 	box->height = y;

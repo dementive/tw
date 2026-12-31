@@ -5,6 +5,15 @@
 #include <stdint.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <wayland-client.h>
+
+static inline struct wl_buffer *capture_buffer(struct wl_shm *shm, int fd, int32_t size,
+		int width, int height, int32_t stride, uint32_t format) {
+	struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, size);
+	struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, width, height, stride, format);
+	wl_shm_pool_destroy(pool);
+	return buffer;
+}
 
 /* wl_shm_pool takes a signed 32-bit size. On success the caller owns both
  * the mapping and the descriptor, which may be closed at different times. */

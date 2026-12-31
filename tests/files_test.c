@@ -1327,14 +1327,20 @@ static void names_and_types(void) {
 	write_text(root, "text/plain.xml",
 		"<?xml version=\"1.0\"?>\n<mime-type>\n  <comment>Plain text &amp; more</comment>\n"
 		"  <comment xml:lang=\"de\">Klartext</comment>\n</mime-type>\n");
-	/* A user's database that is empty beside the system's: the system's still counts. */
+	/* A user's globs and empty subclasses still leave the system's in use. */
 	char own[700], both[1400];
 	snprintf(own, sizeof(own), "%s/own", root);
 	mkdir(own, 0755);
-	write_text(own, "globs2", "# nothing of the user's own\n");
+	/* Cross two growth boundaries and leave the last line unterminated. */
+	char large[18000];
+	memset(large, 'a', sizeof(large));
+	large[0] = '#';
+	strcpy(large + sizeof(large) - 32, "\n50:text/x-local:*.local");
+	write_text(own, "globs2", large);
 	write_text(own, "subclasses", "");
 	snprintf(both, sizeof(both), "%s:%s", own, root);
 	mime_test_root(both);
+	CHECK(strcmp(mime_of_name("test.local"), "text/x-local") == 0);
 	CHECK(strcmp(mime_of_name("photo.png"), "image/png") == 0);
 	CHECK(mime_is_a("text/x-csrc", "text/plain"));
 	mime_close();

@@ -148,10 +148,7 @@ static char *cache_root(void) {
 	if (test_cache != NULL) {
 		return path_join(test_cache, "thumbnails");
 	}
-	char *base = path_home("XDG_CACHE_HOME", ".cache");
-	char *root = base != NULL ? path_join(base, "thumbnails") : NULL;
-	free(base);
-	return root;
+	return path_cache("thumbnails");
 }
 
 /* --- The thumbnailers --------------------------------------------------------------- */

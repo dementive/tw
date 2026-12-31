@@ -369,13 +369,6 @@ static struct slot *current_slot(void) {
 	return shown != NULL ? shown->slot : NULL;
 }
 
-static int score(const char *path, const char *mime, const unsigned char *head, size_t head_length) {
-	(void)mime;
-	(void)head;
-	(void)head_length;
-	return decode_supported(path) ? 100 : 0;
-}
-
 /* Read ahead of being looked at: those the arrow keys come to next, the soonest first. */
 static const long ahead[] = {1, -1, 2};
 
@@ -911,7 +904,6 @@ static void pic_info(void *state, struct infobuf *out) {
 
 const struct renderer renderer_image = {
 	.name = "image",
-	.score = score,
 	.open = pic_open,
 	.close = pic_close,
 	.draw = pic_draw,

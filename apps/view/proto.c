@@ -6,6 +6,7 @@
 #include <sys/uio.h>
 #include <unistd.h>
 
+#include "../common/utf8.h"
 #include "proto.h"
 
 struct vp_msg vp_make(enum vp_type type, int a, int b, int c, int d, int e) {
@@ -13,17 +14,7 @@ struct vp_msg vp_make(enum vp_type type, int a, int b, int c, int d, int e) {
 }
 
 void vp_text(struct vp_msg *message, const char *text) {
-	size_t length = strnlen(text, vp_text_max);
-	if (length >= vp_text_max) {
-		length = vp_text_max - 1;
-		/* Not in the middle of a character. */
-		while (length > 0 && ((unsigned char)text[length] & 0xc0) == 0x80) {
-			length--;
-		}
-	}
-	memcpy(message->text, text, length);
-	message->text[length] = '\0';
-	message->text_length = (uint32_t)length;
+	message->text_length = (uint32_t)utf8_copy(message->text, vp_text_max, text);
 }
 
 bool vp_send(int socket, const struct vp_msg *message, const int *fds, int fd_count) {

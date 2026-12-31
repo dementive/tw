@@ -10,6 +10,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
+#include "watch.h"
 #include "monotonic.h"
 #include "box.h"
 #include "keys.h"
@@ -233,25 +234,10 @@ bool box_roundtrip(void) {
 	return wl_display_roundtrip(display) >= 0;
 }
 
-static struct {
-	int fd;
-	void (*ready)(void);
-} watched[4];
+static struct watch watched[4];
 
 void box_watch(int fd, void (*ready)(void)) {
-	for (size_t i = 0; i < LENGTH(watched); i++) {
-		if (watched[i].ready != NULL && watched[i].fd == fd) {
-			watched[i].ready = ready;
-			return;
-		}
-	}
-	for (size_t i = 0; ready != NULL && i < LENGTH(watched); i++) {
-		if (watched[i].ready == NULL) {
-			watched[i].fd = fd;
-			watched[i].ready = ready;
-			return;
-		}
-	}
+	watch_set(watched, LENGTH(watched), fd, ready);
 }
 
 pid_t box_compositor_pid(void) {
@@ -270,25 +256,13 @@ void box_run(void) {
 		if (dirty) {
 			paint();
 		}
-		if (wl_display_flush(display) < 0 && errno != EAGAIN) {
+		struct pollfd fds[watch_base + LENGTH(watched)];
+		int ready = watch_wait(display, timer_fd, watched, LENGTH(watched), fds, LENGTH(fds));
+		if (ready < 0) {
 			break;
 		}
-		struct pollfd fds[3 + LENGTH(watched)] = {
-			{wl_display_get_fd(display), POLLIN, 0},
-			{keys_fd(), POLLIN, 0},
-			{timer_fd, POLLIN, 0},
-		};
-		for (size_t i = 0; i < LENGTH(watched); i++) {
-			fds[3 + i] = (struct pollfd){watched[i].ready != NULL ? watched[i].fd : -1, POLLIN, 0};
-		}
-		if (poll(fds, LENGTH(fds), -1) < 0) {
-			if (errno == EINTR) {
-				continue;
-			}
-			break;
-		}
-		if (fds[0].revents != 0 && wl_display_dispatch(display) < 0) {
-			break;
+		if (ready == 0) {
+			continue;
 		}
 		if (closed) {
 			closed = false;
@@ -304,19 +278,7 @@ void box_run(void) {
 				say("waiting for a screen");
 			}
 		}
-		uint64_t fired;
-		if ((fds[1].revents & POLLIN) != 0 && running) {
-			keys_repeat();
-		}
-		if ((fds[2].revents & POLLIN) != 0 &&
-				read(timer_fd, &fired, sizeof(fired)) == sizeof(fired) && app->timer != NULL) {
-			app->timer();
-		}
-		for (size_t i = 0; i < LENGTH(watched); i++) {
-			if (fds[3 + i].revents != 0 && watched[i].ready != NULL && running) {
-				watched[i].ready();
-			}
-		}
+		watch_dispatch(watched, LENGTH(watched), fds, &running, app->timer);
 	}
 }
 

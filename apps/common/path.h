@@ -13,6 +13,10 @@ bool extension_in(const char *const *list, const char *ext);
 
 /* An absolute XDG home or its fallback below HOME, in a new string. */
 char *path_home(const char *variable, const char *fallback);
+/* A file below the configuration or cache directory, in a new string.
+ * home may also come from the password database. */
+char *path_config(const char *home, const char *name);
+char *path_cache(const char *name);
 /* The system data directories, colon-separated. */
 const char *path_data_system(void);
 /* Up to max folders in XDG search order, each in a new string. */

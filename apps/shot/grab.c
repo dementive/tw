@@ -163,10 +163,8 @@ static void session_done(void *data, struct ext_image_copy_capture_session_v1 *s
 		return;
 	}
 	grab->pixels = map;
-	struct wl_shm_pool *pool = wl_shm_create_pool(memory, fd, (int32_t)size);
-	grab->buffer = wl_shm_pool_create_buffer(pool, 0, grab->width, grab->height,
+	grab->buffer = capture_buffer(memory, fd, (int32_t)size, grab->width, grab->height,
 		(int32_t)stride, grab->shm_format);
-	wl_shm_pool_destroy(pool);
 	grab->fd = fd;
 	grab_next(grab);
 }

@@ -226,10 +226,7 @@ size_t apps_for(const struct apps *apps, const char *type, size_t *found, size_t
 
 /* The user's mimeapps.list, in a new string. */
 static char *mimeapps_path(void) {
-	char *base = path_home("XDG_CONFIG_HOME", ".config");
-	char *file = base != NULL ? path_join(base, "mimeapps.list") : NULL;
-	free(base);
-	return file;
+	return path_config(getenv("HOME"), "mimeapps.list");
 }
 
 bool apps_set_default(const char *file, const char *type, const char *id) {

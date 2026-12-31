@@ -17,6 +17,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "../common/utf8.h"
+#include "../common/path.h"
 #include "../common/mime.h"
 #include "agent.h"
 #include "config.h"
@@ -1947,11 +1949,10 @@ static bool type_text(struct row *row, const char *text, char *why) {
 	/* So much at a time as goes in one message to tw: the owner may turn to another tab meanwhile. */
 	while (*text != '\0') {
 		char piece[2000];
-		size_t length = strnlen(text, sizeof(piece) - 1);
-		while (text[length] != '\0' && ((unsigned char)text[length] & 0xc0) == 0x80) {
-			length--;
+		size_t length = utf8_copy(piece, sizeof(piece), text);
+		if (length == 0) {
+			return good(FAILED, why);
 		}
-		snprintf(piece, sizeof(piece), "%.*s", (int)length, text);
 		if (!ready_to_type(row, why)) {
 			return false;
 		}
@@ -2723,8 +2724,7 @@ static bool file_step(struct row *row, struct target target, const char *path, c
 	}
 	enum { piece = 3 * 200 * 1024 };
 	unsigned char *bytes = malloc(piece);
-	const char *name = strrchr(path, '/');
-	name = name != NULL ? name + 1 : path;
+	const char *name = path_base(path);
 	bool first = true, last = false;
 	while (fine && !last) {
 		size_t have = 0;

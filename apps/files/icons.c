@@ -371,10 +371,7 @@ static char *cache_dir(void) {
 	if (test_cache != NULL) {
 		return path_join(test_cache, "tw-files/icons");
 	}
-	char *base = path_home("XDG_CACHE_HOME", ".cache");
-	char *dir = base != NULL ? path_join(base, "tw-files/icons") : NULL;
-	free(base);
-	return dir;
+	return path_cache("tw-files/icons");
 }
 
 enum { drawing_limit_ms = 30000 }; /* rsvg-convert, drawing one icon */
@@ -514,9 +511,7 @@ bool icons_busy(void) {
 
 /* gtk-icon-theme-name from the GTK 3 settings, in a new string. */
 static char *gtk_theme(void) {
-	char *base = path_home("XDG_CONFIG_HOME", ".config");
-	char *file = base != NULL ? path_join(base, "gtk-3.0/settings.ini") : NULL;
-	free(base);
+	char *file = path_config(getenv("HOME"), "gtk-3.0/settings.ini");
 	FILE *in = file != NULL ? fopen(file, "r") : NULL;
 	free(file);
 	char *name = NULL, *line = NULL;

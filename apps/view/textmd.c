@@ -253,7 +253,6 @@ static bool line_marker(struct text *t, size_t line, struct marker *m) {
 		at++;
 	}
 	m->indent = at - start;
-	size_t after_indent = at;
 	while (at < end && buffer_at(t->buf, at) == '>') {
 		m->quote = true;
 		at++;
@@ -263,7 +262,7 @@ static bool line_marker(struct text *t, size_t line, struct marker *m) {
 	}
 	size_t quote_end = at;
 	char c = at < end ? buffer_at(t->buf, at) : 0;
-	if ((c == '-' || c == '*' || c == '+') && at + 1 < end + 1 && (at + 1 == end || buffer_at(t->buf, at + 1) == ' ')) {
+	if ((c == '-' || c == '*' || c == '+') && (at + 1 == end || buffer_at(t->buf, at + 1) == ' ')) {
 		m->bullet = c;
 		at++;
 		if (at < end) {
@@ -292,7 +291,7 @@ static bool line_marker(struct text *t, size_t line, struct marker *m) {
 	}
 	if (m->bullet == 0) {
 		at = quote_end; /* only a quote */
-	} else if (at + 2 < end + 1 && buffer_at(t->buf, at) == '[' && at + 2 < end && buffer_at(t->buf, at + 2) == ']' &&
+	} else if (at + 2 < end && buffer_at(t->buf, at) == '[' && buffer_at(t->buf, at + 2) == ']' &&
 			(buffer_at(t->buf, at + 1) == ' ' || buffer_at(t->buf, at + 1) == 'x' || buffer_at(t->buf, at + 1) == 'X') &&
 			(at + 3 == end || buffer_at(t->buf, at + 3) == ' ')) {
 		m->task = true;
@@ -301,7 +300,6 @@ static bool line_marker(struct text *t, size_t line, struct marker *m) {
 			at++;
 		}
 	}
-	(void)after_indent;
 	m->length = at - start;
 	m->empty = at >= end;
 	return true;

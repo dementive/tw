@@ -219,68 +219,18 @@ static const struct zxdg_output_v1_listener place_listener = {
 
 /* Which colours a screen has, which only a compositor with one in HDR says: tw
  * offers this while it has. Of what is said, the curve and the white matter. */
-struct colors {
-	struct screen *screen;
-	bool pq;
-	int white;
-};
-
-static void colors_numbers(void *data, struct wp_image_description_info_v1 *info, int32_t r_x,
-		int32_t r_y, int32_t g_x, int32_t g_y, int32_t b_x, int32_t b_y, int32_t w_x, int32_t w_y) {
-}
-
-static void colors_number(void *data, struct wp_image_description_info_v1 *info, uint32_t number) {
-}
-
-static void colors_profile(void *data, struct wp_image_description_info_v1 *info, int32_t fd,
-		uint32_t size) {
-	close(fd);
-}
-
-static void colors_curve(void *data, struct wp_image_description_info_v1 *info, uint32_t curve) {
-	struct colors *colors = data;
-	colors->pq = curve == WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_ST2084_PQ;
-}
-
-static void colors_light(void *data, struct wp_image_description_info_v1 *info, uint32_t least,
-		uint32_t most, uint32_t white) {
-	struct colors *colors = data;
-	colors->white = (int)white;
-}
-
-static void colors_target(void *data, struct wp_image_description_info_v1 *info, uint32_t least,
-		uint32_t most) {
-}
-
-static void colors_done(void *data, struct wp_image_description_info_v1 *info) {
-	struct colors *colors = data;
-	struct screen *screen = colors->screen;
-	wp_image_description_info_v1_destroy(info);
-	if (colors->pq) {
-		screen->grab.white = colors->white > 0 ? colors->white : 203;
+static void colors_done(void *data, int white) {
+	struct screen *screen = data;
+	if (white > 0) {
+		screen->grab.white = white;
 		pick_white(screen->grab.white);
 		say("%s is in HDR, white at %d", screen->name, screen->grab.white);
 	} else {
 		wp_image_description_v1_destroy(screen->colors);
 		screen->colors = NULL;
 	}
-	free(colors);
 	colors_awaited--;
 }
-
-static const struct wp_image_description_info_v1_listener info_listener = {
-	.done = colors_done,
-	.icc_file = colors_profile,
-	.primaries = colors_numbers,
-	.primaries_named = colors_number,
-	.tf_power = colors_number,
-	.tf_named = colors_curve,
-	.luminances = colors_light,
-	.target_primaries = colors_numbers,
-	.target_luminance = colors_target,
-	.target_max_cll = colors_number,
-	.target_max_fall = colors_number,
-};
 
 static void colors_failed(void *data, struct wp_image_description_v1 *description,
 		uint32_t cause, const char *text) {
@@ -292,13 +242,8 @@ static void colors_failed(void *data, struct wp_image_description_v1 *descriptio
 
 static void colors_ready(void *data, struct wp_image_description_v1 *description,
 		uint32_t identity) {
-	struct colors *colors = calloc(1, sizeof(*colors));
-	if (colors == NULL) {
-		fail("out of memory");
-	}
-	colors->screen = data;
-	wp_image_description_info_v1_add_listener(
-		wp_image_description_v1_get_information(description), &info_listener, colors);
+	struct screen *screen = data;
+	white_read(&screen->reading, description, colors_done, screen);
 }
 
 static void colors_ready2(void *data, struct wp_image_description_v1 *description,
@@ -321,20 +266,6 @@ static void colors_ask(struct screen *screen) {
 	colors_awaited++;
 }
 
-static void manager_says(void *data, struct wp_color_manager_v1 *manager, uint32_t what) {
-}
-
-static void manager_done(void *data, struct wp_color_manager_v1 *manager) {
-}
-
-static const struct wp_color_manager_v1_listener manager_listener = {
-	.supported_intent = manager_says,
-	.supported_feature = manager_says,
-	.supported_tf_named = manager_says,
-	.supported_primaries_named = manager_says,
-	.done = manager_done,
-};
-
 static void registry_global(void *data, struct wl_registry *from, uint32_t name,
 		const char *interface, uint32_t version) {
 	if (grab_global(from, name, interface, version) ||
@@ -355,7 +286,7 @@ static void registry_global(void *data, struct wl_registry *from, uint32_t name,
 			&wp_single_pixel_buffer_manager_v1_interface, 1);
 	} else if (strcmp(interface, wp_color_manager_v1_interface.name) == 0) {
 		color_manager = wl_registry_bind(from, name, &wp_color_manager_v1_interface, 1);
-		wp_color_manager_v1_add_listener(color_manager, &manager_listener, NULL);
+		wp_color_manager_v1_add_listener(color_manager, &white_manager, NULL);
 	} else if (strcmp(interface, zwlr_layer_shell_v1_interface.name) == 0) {
 		layer_shell = wl_registry_bind(from, name, &zwlr_layer_shell_v1_interface, 1);
 	} else if (strcmp(interface, zwlr_virtual_pointer_manager_v1_interface.name) == 0) {

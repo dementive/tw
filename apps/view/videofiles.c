@@ -1,15 +1,18 @@
 /* Which files are videos or sound, and the loading of what plays them
  * (video.c, a module). */
 #define _GNU_SOURCE
+#include <fcntl.h>
+#include <unistd.h>
 #include <string.h>
 #include <strings.h>
 
+#include "mime.h"
 #include "path.h"
 #include "core.h"
 #include "module.h"
 
 static const char *const video_extensions[] = {"mp4", "m4v", "mkv", "webm", "mov", "avi", "ogv", "flv", "wmv", "mpg",
-	"mpeg", "ts", "m2ts", "mts", "3gp", "3g2", "vob", "divx", "asf", "rm", "rmvb", "f4v", "gifv", NULL};
+	"mpeg", "m2ts", "3gp", "3g2", "vob", "divx", "asf", "rm", "rmvb", "f4v", "gifv", NULL};
 static const char *const audio_extensions[] = {"mp3", "flac", "ogg", "oga", "opus", "wav", "m4a", "aac", "wma", "aiff",
 	"aif", "ape", "wv", "mka", "mid", "midi", "ac3", "dts", NULL};
 
@@ -29,26 +32,36 @@ static bool transport_stream(const unsigned char *head, size_t length) {
 	return false;
 }
 
-static int score(const char *path, const char *mime, const unsigned char *head, size_t head_length) {
+enum media_kind media_kind(const char *path, mode_t mode) {
 	const char *ext = path_extension(path);
 	if (extension_in(shared_extensions, ext)) {
-		return transport_stream(head, head_length) ? 100 : 0;
+		unsigned char head[4 + 2 * 192 + 1];
+		int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+		if (fd < 0) {
+			return MEDIA_NONE;
+		}
+		ssize_t got = read(fd, head, sizeof(head));
+		close(fd);
+		return got > 0 && transport_stream(head, (size_t)got) ? MEDIA_VIDEO : MEDIA_NONE;
 	}
-	if (strncmp(mime, "video/", 6) == 0 || extension_in(video_extensions, ext)) {
-		return 100;
+	if (extension_in(video_extensions, ext)) {
+		return MEDIA_VIDEO;
+	}
+	const char *mime = mode != 0 ? mime_of_file(path, path_base(path), mode) : "application/octet-stream";
+	if (strncmp(mime, "video/", 6) == 0) {
+		return MEDIA_VIDEO;
 	}
 	if (strncmp(mime, "audio/", 6) == 0 || extension_in(audio_extensions, ext)) {
-		return 95;
+		return MEDIA_AUDIO;
 	}
-	return 0;
+	return MEDIA_NONE;
 }
 
 static const struct renderer *load(char *error, size_t error_length) {
-	return module_symbol("view-video", "tw_view_video", error, error_length);
+	return module_symbol("view-video", "tw_view_video_v2", error, error_length);
 }
 
 const struct renderer renderer_video = {
 	.name = "video",
-	.score = score,
 	.load = load,
 };

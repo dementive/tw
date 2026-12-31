@@ -54,13 +54,6 @@ struct view {
 
 static struct view *shown;
 
-static int score(const char *path, const char *mime, const unsigned char *head, size_t head_length) {
-	(void)mime;
-	(void)head;
-	(void)head_length;
-	return dxf_supported(path) ? 100 : 0;
-}
-
 static void child_work(const char *path, int socket) {
 	struct drawing drawing;
 	struct reply reply = {0};
@@ -398,7 +391,6 @@ static void drawing_info(void *state, struct infobuf *out) {
 
 const struct renderer renderer_drawing = {
 	.name = "drawing",
-	.score = score,
 	.open = drawing_open,
 	.close = drawing_close,
 	.draw = drawing_draw,
