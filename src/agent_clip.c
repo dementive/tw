@@ -394,9 +394,7 @@ bool agent_set_selection(struct tw_server *server, struct wlr_data_source *sourc
 	if (held == NULL || type == NULL || pipe2(ends, O_CLOEXEC) != 0) {
 		return true;
 	}
-	if (wl_resource_get_version(held->resource) >= TW_AGENT_WINDOW_V1_COPY_SCOPE_SINCE_VERSION) {
-		tw_agent_window_v1_send_copy_scope(held->resource, agent->copied_scope);
-	}
+	tw_agent_window_v1_send_copy_scope(held->resource, agent->copied_scope);
 	tw_agent_window_v1_send_copied(held->resource, type, ends[0]);
 	close(ends[0]);
 	wlr_data_source_send(source, type, ends[1]); /* which closes it */

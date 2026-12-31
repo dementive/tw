@@ -900,6 +900,7 @@ struct tw_window *window_from_toplevel(struct wlr_xdg_toplevel *toplevel);
  * surface's. */
 struct tw_window *popup_window(struct wlr_xdg_popup *popup);
 /* A key has set a level (action_set_level()): says so over tw_windows_v1. */
+const char *window_shortened(const char *text, char (*to)[256]);
 void window_levels_changed(struct tw_server *server);
 /* The session has just been locked: tells who has bound tw_windows_v1, so that
  * a recording of the screen (tw-clip) ends with it. */
@@ -1310,7 +1311,7 @@ bool agent_shows(const struct tw_server *server, const struct wl_client *client,
 bool agent_client(const struct tw_server *server, const struct wl_client *client);
 bool agent_may_go(const struct tw_server *server, const struct wl_client *client);
 /* The session has just been locked. */
-void agent_locked(struct tw_server *server);
+void agent_lock_changed(struct tw_server *server);
 /* A window makes its first commit, or names its parent: finds out whether it
  * came of the agent (tw_window.opening). It has been placed; it is gone. */
 void agent_window_new(struct tw_window *window);

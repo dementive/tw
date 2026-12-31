@@ -1388,7 +1388,7 @@ static void handle_request_activate(struct wl_listener *listener, void *data) {
 /* As much of a window's title or app_id as the list takes: a whole one can
  * fill more than a message holds, and whoever asked would be disconnected.
  * Cut between letters of UTF-8. */
-static const char *shortened(const char *text, char (*to)[256]) {
+const char *window_shortened(const char *text, char (*to)[256]) {
 	if (text == NULL || strnlen(text, sizeof(*to)) < sizeof(*to)) {
 		return text;
 	}
@@ -1432,8 +1432,8 @@ static void windows_send_window(struct tw_window *window, void *data) {
 	char app_id[256], title[256];
 	tw_windows_v1_send_window(resource, window->id, monitor,
 		(uint32_t)workspace_index(workspace) + 1, flags,
-		shortened(window->xdg_toplevel->app_id, &app_id),
-		shortened(window->xdg_toplevel->title, &title));
+		window_shortened(window->xdg_toplevel->app_id, &app_id),
+		window_shortened(window->xdg_toplevel->title, &title));
 	if (wl_resource_get_version(resource) >= TW_WINDOWS_V1_IDENTIFIER_SINCE_VERSION &&
 			window->handle != NULL) {
 		tw_windows_v1_send_identifier(resource, window->id, window->handle->identifier);

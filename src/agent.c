@@ -43,6 +43,12 @@
 
 /* --- Requests -------------------------------------------------------------- */
 
+static void agent_observe(struct tw_agent_held *held, uint32_t serial);
+
+static bool revision_equal(struct tw_agent_revision a, struct tw_agent_revision b) {
+	return a.epoch == b.epoch && a.layout == b.layout && a.visual == b.visual;
+}
+
 static bool sends_input(const struct tw_agent_request *request) {
 	return request->kind != TW_AGENT_SETTLE && request->kind != TW_AGENT_CAPTURE &&
 		request->kind != TW_AGENT_OBSERVE;
@@ -82,8 +88,7 @@ static int request_step(struct tw_agent_held *held, struct tw_agent_request *req
 		TW_AGENT_V1_STATUS_CAME) : TW_AGENT_V1_STATUS_OK;
 	struct tw_agent_revision expected = request->observed, observed = held->observation;
 	if (status == TW_AGENT_V1_STATUS_OK && expected.epoch != 0 &&
-			(expected.epoch != observed.epoch || expected.layout != observed.layout ||
-			expected.visual != observed.visual)) {
+			!revision_equal(expected, observed)) {
 		status = TW_AGENT_V1_STATUS_CAME;
 	}
 	if (status == TW_AGENT_V1_STATUS_OK) {
@@ -105,7 +110,7 @@ static int request_step(struct tw_agent_held *held, struct tw_agent_request *req
 	return 0;
 }
 
-void agent_run(struct tw_agent_held *held) {
+static void agent_run(struct tw_agent_held *held) {
 	int wait = 0;
 	if (held->running) {
 		return;
@@ -286,13 +291,31 @@ static void resource_destroy(struct wl_client *client, struct wl_resource *resou
 }
 
 static void window_still(struct wl_client *client, struct wl_resource *resource, uint32_t serial) {
-	/* Nothing to write: it waits for its turn all the same. */
-	struct tw_agent_request *request = request_new(resource, TW_AGENT_TEXT, serial);
+	struct tw_agent_request *request = request_new(resource, TW_AGENT_STILL, serial);
 	if (request != NULL) {
-		request->sees = true;
+		request->guard = true;
 		request->if_still = false;
 		agent_run(wl_resource_get_user_data(resource));
 	}
+}
+
+static void window_wait_user(struct wl_client *client, struct wl_resource *resource, uint32_t serial) {
+	if (request_new(resource, TW_AGENT_STILL, serial) != NULL) {
+		agent_run(wl_resource_get_user_data(resource));
+	}
+}
+
+static void window_clear_marks(struct wl_client *client, struct wl_resource *resource) {
+	struct tw_agent_held *held = wl_resource_get_user_data(resource);
+	for (size_t i = 0; i < LENGTH(held->mark); i++) {
+		if (held->mark[i].box.width > 0) {
+			agent_mark(held, (uint32_t)i, &(struct wlr_box){0});
+		}
+	}
+}
+
+static void window_quiet(struct wl_client *client, struct wl_resource *resource) {
+	agent_quiet(wl_resource_get_user_data(resource));
 }
 
 static void window_only_if_still(struct wl_client *client, struct wl_resource *resource) {
@@ -312,23 +335,48 @@ static void window_only_if_observed(struct wl_client *client, struct wl_resource
 	held->next_observed = (struct tw_agent_revision){epoch, layout, visual};
 }
 
-/* No draw is requested for this. Only the first real change wakes tw-agent. */
+/* A commit can change several counters and the popup box. Read them together
+ * once all its listeners have run. Cancellation and teardown remove the idle. */
+static void notify_cancel(struct tw_agent_held *held) {
+	if (held->notify_idle != NULL) {
+		wl_event_source_remove(held->notify_idle);
+		held->notify_idle = NULL;
+	}
+	held->notify_serial = 0;
+}
+
+static void notify_surface(void *data) {
+	struct tw_agent_held *held = data;
+	uint32_t serial = held->notify_serial;
+	held->notify_idle = NULL;
+	held->notify_serial = 0;
+	agent_observe(held, serial);
+}
+
 void agent_changed(struct tw_agent_held *held) {
-	if (held->notify_serial != 0) {
-		uint32_t status = held->window == NULL ? TW_AGENT_V1_STATUS_GONE :
-			held->agent->server->locked ? TW_AGENT_V1_STATUS_LOCKED :
-			held->agent->stopped ? TW_AGENT_V1_STATUS_STOPPED : TW_AGENT_V1_STATUS_OK;
+	if (held->notify_serial == 0) {
+		return;
+	}
+	uint32_t status = held->window == NULL ? TW_AGENT_V1_STATUS_GONE :
+		held->agent->server->locked ? TW_AGENT_V1_STATUS_LOCKED :
+		held->agent->stopped ? TW_AGENT_V1_STATUS_STOPPED : TW_AGENT_V1_STATUS_OK;
+	if (status != TW_AGENT_V1_STATUS_OK) {
 		tw_agent_window_v1_send_done(held->resource, held->notify_serial, status);
-		held->notify_serial = 0;
+		notify_cancel(held);
+	} else if (held->notify_idle == NULL) {
+		held->notify_idle = wl_event_loop_add_idle(held->agent->server->loop, notify_surface, held);
+		if (held->notify_idle == NULL) {
+			wl_resource_post_no_memory(held->resource);
+		}
 	}
 }
 
 static void window_notify_change(struct wl_client *client, struct wl_resource *resource,
 		uint32_t serial, uint32_t epoch, uint32_t layout, uint32_t visual) {
 	struct tw_agent_held *held = wl_resource_get_user_data(resource);
-	struct tw_agent_revision now = held->observation;
+	notify_cancel(held);
 	held->notify_serial = serial;
-	if (epoch == 0 || epoch != now.epoch || layout != now.layout || visual != now.visual ||
+	if (epoch == 0 || !revision_equal(held->observation, (struct tw_agent_revision){epoch, layout, visual}) ||
 			held->window == NULL || held->agent->server->locked || held->agent->stopped) {
 		agent_changed(held);
 	}
@@ -341,6 +389,9 @@ static void window_input_scope(struct wl_client *client, struct wl_resource *res
 
 static const struct tw_agent_window_v1_interface window_impl = {
 	.input_scope = window_input_scope,
+	.clear_marks = window_clear_marks,
+	.wait_user = window_wait_user,
+	.quiet = window_quiet,
 	.destroy = resource_destroy,
 	.click = window_click,
 	.drag = window_drag,
@@ -393,6 +444,7 @@ static void held_gone(struct wl_resource *resource) {
 	struct tw_agent_held *held = wl_resource_get_user_data(resource);
 	struct tw_agent_request *request, *next;
 	struct tw_server *server = held->agent->server;
+	notify_cancel(held);
 	bool was = held->window != NULL;
 	held_end(held);
 	wl_list_for_each_safe(request, next, &held->requests, link) {
@@ -466,7 +518,7 @@ static void compare_title(const struct tw_window *window, void *data) {
 	same->duplicate = pid == same->pid;
 }
 
-void agent_observe(struct tw_agent_held *held, uint32_t serial) {
+static void agent_observe(struct tw_agent_held *held, uint32_t serial) {
 	struct tw_server *server = held->agent->server;
 	struct tw_window *window = held->window;
 	struct tw_agent_revision *observed = &held->observation;
@@ -545,9 +597,7 @@ static void agent_hold(struct wl_client *client, struct wl_resource *resource, u
 		held->typed_ms = agent->user_typed == window->xdg_toplevel->base->surface ?
 			agent->user_typed_ms : 0;
 	}
-	if (wl_resource_get_version(held->resource) >= TW_AGENT_WINDOW_V1_PROGRAM_SINCE_VERSION) {
-		tw_agent_window_v1_send_program(held->resource, program_of(held));
-	}
+	tw_agent_window_v1_send_program(held->resource, program_of(held));
 	if (!agent_look_begin(held)) {
 		wl_client_post_no_memory(client);
 		return;
@@ -1084,7 +1134,22 @@ static void agent_note_asked(struct wl_client *client, struct wl_resource *resou
 	agent_note(wl_resource_get_user_data(resource), seconds);
 }
 
+static void agent_identify(struct wl_client *client, struct wl_resource *resource, uint32_t serial, uint32_t id) {
+	const struct tw_agent *agent = wl_resource_get_user_data(resource);
+	const struct tw_server *server = agent->server;
+	const struct tw_window *window = server->locked ? NULL : window_by_id(server, id);
+	if (window == NULL || window->workspace->desk->output == NULL) {
+		tw_agent_v1_send_identified(resource, serial, 0, 0, NULL, NULL);
+		return;
+	}
+	char app[256], title[256];
+	tw_agent_v1_send_identified(resource, serial, (uint32_t)workspace_index(window->workspace) + 1,
+		window == server->focused, window_shortened(window->xdg_toplevel->app_id, &app),
+		window_shortened(window->xdg_toplevel->title, &title));
+}
+
 static const struct tw_agent_v1_interface agent_impl = {
+	.identify = agent_identify,
 	.destroy = resource_destroy,
 	.hold = agent_hold,
 	.start = agent_start,
@@ -1110,6 +1175,10 @@ static void agent_unbound(struct wl_resource *resource) {
 
 static void agent_bind(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
 	struct tw_agent *agent = data;
+	if (version < TW_AGENT_V1_IDENTIFY_SINCE_VERSION) {
+		wl_client_post_implementation_error(client, "tw-agent needs updating");
+		return;
+	}
 	struct wl_resource *resource =
 		wl_resource_create(client, &tw_agent_v1_interface, (int)version, id);
 	if (resource == NULL) {
@@ -1122,6 +1191,7 @@ static void agent_bind(struct wl_client *client, void *data, uint32_t version, u
 	}
 	wl_resource_set_implementation(resource, &agent_impl, agent, agent_unbound);
 	agent->resource = resource;
+	tw_agent_v1_send_lock_state(resource, agent->server->locked);
 	if (agent->summoned) {
 		agent->summoned = false;
 		send_summoned(agent);
@@ -1294,13 +1364,28 @@ void action_agent_stop(struct tw_server *server, const union tw_arg *arg) {
 	run_all(agent);
 }
 
-void agent_locked(struct tw_server *server) {
+void agent_lock_changed(struct tw_server *server) {
 	struct tw_agent *agent = server->agent;
-	if (agent != NULL) {
-		struct tw_agent_held *held;
-		wl_list_for_each(held, &agent->held, link) {
-			agent_observe_layout(held);
+	if (agent == NULL) {
+		return;
+	}
+	if (agent->resource != NULL) {
+		tw_agent_v1_send_lock_state(agent->resource, server->locked);
+	}
+	struct tw_agent_held *held;
+	wl_list_for_each(held, &agent->held, link) {
+		if (held->window != NULL && held->wait_quiet != 0) {
+			agent_wait_reset(held);
 		}
+		if (server->locked) {
+			agent_observe_layout(held);
+			/* Even a notification requested before the first observation. */
+			if (held->observation.epoch == 0) {
+				agent_changed(held);
+			}
+		}
+	}
+	if (server->locked) {
 		agent_note_end(agent, TW_AGENT_V1_NOTE_END_LOCKED);
 		agent_menus_close(agent, NULL);
 		agent_let_go(agent);

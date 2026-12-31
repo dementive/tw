@@ -529,7 +529,7 @@ static int user_busy(const struct tw_agent_held *held, const struct tw_agent_req
 			menu_client(server) == held->client) {
 		return LOOK_MS;
 	}
-	bool lends = request->kind == TW_AGENT_KEY || request->kind == TW_AGENT_TEXT ||
+	bool lends = request->kind == TW_AGENT_KEY || request->kind == TW_AGENT_TEXT || request->kind == TW_AGENT_STILL ||
 		request->modifiers != 0;
 	if (typing && lends) {
 		keyboard_held(held->agent->server, NULL, 0, &more);
@@ -1094,7 +1094,7 @@ int agent_input(struct tw_agent_held *held, struct tw_agent_request *request) {
 	agent->input_scope = request->scope;
 	agent->input_window = held->window->id;
 	struct wlr_seat_client *client = wlr_seat_client_for_wl_client(agent_seat(agent), held->client);
-	bool keys = request->kind == TW_AGENT_KEY || request->kind == TW_AGENT_TEXT;
+	bool keys = request->kind == TW_AGENT_KEY || request->kind == TW_AGENT_TEXT || request->kind == TW_AGENT_STILL;
 	if (client == NULL || wl_list_empty(keys ? &client->keyboards : &client->pointers)) {
 		agent_done(held, request, TW_AGENT_V1_STATUS_FAILED);
 		return 0;
@@ -1106,7 +1106,7 @@ int agent_input(struct tw_agent_held *held, struct tw_agent_request *request) {
 	if (wait == 0 && !program_reads(held)) {
 		wait = LOOK_MS;
 	}
-	if (wait == 0) {
+	if (wait == 0 && request->kind != TW_AGENT_STILL) {
 		wait = agent_clip_ready(held, request);
 	}
 	if (wait < 0) {
@@ -1120,8 +1120,10 @@ int agent_input(struct tw_agent_held *held, struct tw_agent_request *request) {
 		agent_done(held, request, TW_AGENT_V1_STATUS_BUSY);
 		return 0;
 	}
-	if (request->sees) {
-		held->came = false;
+	if (request->kind == TW_AGENT_STILL) {
+		if (request->guard) {
+			held->came = false;
+		}
 		agent_done(held, request, TW_AGENT_V1_STATUS_OK);
 		return 0;
 	}

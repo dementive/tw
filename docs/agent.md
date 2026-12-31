@@ -20,6 +20,11 @@ app** has the model and talks to the owner. It is in another repository; tw know
 `tw_agent_v1` and may use `tw_windows_v1` to go somewhere without the keyboard. If the program runs already the key only sends
 summoned; one that runs without a tw-agent, because somebody else started it, is only gone to. When the program goes, tw-agent goes, and with it all it held. `action_agent_stop` (Mod+Shift+A) cuts the agent's input at once.
 
+tw and tw-agent use version 5 of their private Wayland protocol. The helper
+requires observation, guarded input and a conversation number on each copy.
+tw reports the initial lock state and both transitions. It checks the lock
+itself before sending input or returning window details.
+
 The add-on does not run while nobody asks for it. tw-agent wakes it with a key that only it listens to (ctrl+alt+F12, through
 `tw_agent_v1` to a window of Firefox). It then has Firefox start its helper (native messaging), which is tw-agent itself and knows
 that by its two arguments, the manifest and the add-on's name: a manifest can give no `--firefox`. The helper finds tw-agent by a
@@ -234,7 +239,7 @@ What is noted goes to the app and is no word of the owner's to the rules, nor an
 | `for` | | How |
 |---|---|---|
 | `text`, `gone` | `text` comes, or goes, in a page: `tab`, or `window` for the tab in front of it | the add-on looks, without bringing the tab to the front |
-| `rest` | the `window` has stood still for `quiet` seconds (10) | tw says so; a caret and a spinner do not count |
+| `rest` | the `window` has stood still for `quiet` seconds (10) | tw restarts the quiet interval on unlock. A caret and a spinner do not count |
 | `end` | the `window` or `tab` is closed; in a terminal the program that runs in it now has ended and the prompt is back | tw says so; in a terminal the kernel does (`/proc/PID/stat`), which works where a window has a process of its own |
 | `change` | a place is another than before: in a page `tab` and `n`, a number of a list or of `pick`; in a window `at`, [x, y] in 0 to 1000 of it | the add-on, which finds the place again when the page was loaded anew; a small picture of it |
 

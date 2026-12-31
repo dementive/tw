@@ -1347,13 +1347,23 @@ away. The hooks sit in `agent_user_key()` and `agent_user_button()`, behind ever
 shortcut of tw's or the lock takes. The frame is four rectangles a screen, above all but the lock
 screen, and one timer runs, for the end.
 
-**Waiting** (`agent_wait()`). A window that is only waited for has a timer that is set for when it would have
-stood still long enough. If it drew meanwhile the timer is set again for the rest, so a window that is
-busy for an hour costs one wakeup each `quiet`. Nobody sees it work: it gets a frame a second.
+**Waiting** (`agent_wait()`). A window watched only for closure needs no
+rest timer. For a rest watch the helper sends the shortest quiet interval
+and updates it only when that changes. A drawing moves the deadline, which
+the timer checks when it fires. Locking disarms it and unlocking starts a
+fresh interval. The helper keeps watched windows held without an outline.
+Reading their geometry or taking pictures leaves them that way. After an
+input, mark or settle, `quiet` hides the outline again without restarting
+the countdown. One request clears all marks. If a request keeps a window
+held past expiry, its completion wakes the loop to reconsider it.
 
-Locked, or after Mod+Shift+A, all input ends where it is: the button is let go, what
-waits is answered `locked` or `stopped`, and nothing new is taken until `resume`. tw does that by
-itself, whatever the client is doing.
+`wait_user` and `still` both wait for the user's turn to end without typing
+or lending the clipboard. Only `still` establishes a new baseline for
+`only_if_still`. The lock state comes from tw at bind, lock and unlock.
+
+Locking or pressing Mod+Shift+A ends input at once. tw releases the button
+and answers pending input with `locked` or `stopped`. Only unlocking lifts
+the lock. Only `resume` lifts a stop. tw enforces both itself.
 
 **What it costs.** Nothing without Mod+A but the code (about 85 kB) and a pointer in each
 window. With it some 270 kB, most of it the connection's buffers, and no wakeup while
@@ -2892,16 +2902,17 @@ The worker table pairs each verb with its conversation requirement. When
 checking a shell command, the rules find the program after wrappers once
 per command, including commands inside a shell string.
 
-**Window lists.** tw answers in order. Each request owns its list and the
-bits telling which workspaces are shown. If the worker stops waiting, the
-remaining events for its number are discarded through the matching `done`.
-For one window the listener reads the app ID and focus flag as they
-arrive, without copying any titles. A pick checks for the owner's app
-and Firefox in the same pass. Native accessibility asks for the full app ID and title
-of just that window. A recorded action or a window watch takes one list,
-as does checking whether Firefox is running and which window has focus.
-A row checks the app once at entry. Only a key that
-could open Firefox's developer tools needs that particular check again.
+**Window identity and lists.** For one window, `identify` replies with its
+workspace, focus, app ID and title in one event. A zero workspace means
+that the window is gone, its monitor is disconnected or the session is
+locked. Only native accessibility keeps the title. A workspace badge, a
+pick, a recorded step or an ordinary row each ask about one window.
+
+Each full listing binds its own `tw_windows_v1` object at version 3 for
+the duration of the request. Destroying it discards any late events for
+that worker. When waking Firefox, one snapshot suffices to check a previous
+miss and choose where to press the key. A Wayland sync confirms that tw
+has processed a request to start noting the owner's actions.
 
 **Pictures and changes.** For a capture of at least 2 MiB, tw-agent seals
 the file against shrinking so tw can read pixels straight into it. This
@@ -2915,10 +2926,12 @@ ignoring the unused byte of XRGB. It never encodes a PNG.
 A single pending `notify_change` serial is enough per window because the
 helper takes requests for one window in order. The compositor compares the
 requested revisions as the wait begins, so it cannot miss a change between
-a look and the wait. The first meaningful drawing or layout change consumes
-the serial. A stop, lock or window close ends the wait too. The helper
-owns its deadline and cancels a timed-out wait. The compositor adds no
-timer or stream of events.
+a look and the wait. After the first meaningful drawing or layout change,
+a one-shot idle callback reads the complete observation once the commit
+listeners have finished. Its reply includes the new counters and geometry.
+A stop, lock or window close cancels that callback and answers with the
+reason. On timeout the helper cancels the wait and requests one final
+observation to include drawing at the deadline.
 
 **Conversation state.** The app's talk name selects a home window and event
 queues in Firefox. The helper sends an explicit empty name for the default

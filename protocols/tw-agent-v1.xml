@@ -2,7 +2,7 @@
 <protocol name="tw_agent_v1">
   <!-- tw's own: how tw-agent works in the user's windows without taking their keyboard, mouse or focus. Only the
        tw-agent that tw itself started, over a connection made for it, is shown this global: docs/agent.md. -->
-  <interface name="tw_agent_v1" version="4">
+  <interface name="tw_agent_v1" version="5">
     <description summary="work in the user's windows beside the user">
       Windows are named by the ids of tw_windows_v1, which this client may also use to go to a window or a workspace
       without having the keyboard. While the session is locked nothing is sent to a window and nothing is captured:
@@ -137,12 +137,31 @@
     <event name="note_over" since="2">
       <arg name="why" type="uint" enum="note_end"/>
     </event>
+
+    <request name="identify" since="5">
+      <description summary="ask about one window without holding it"/>
+      <arg name="serial" type="uint"/>
+      <arg name="id" type="uint"/>
+    </request>
+    <event name="identified" since="5">
+      <arg name="serial" type="uint"/>
+      <arg name="workspace" type="uint" summary="zero if absent, disconnected or locked"/>
+      <arg name="focused" type="uint"/>
+      <arg name="app" type="string" allow-null="true"/>
+      <arg name="title" type="string" allow-null="true"/>
+    </event>
+
+    <event name="lock_state" since="5">
+      <description summary="on binding and whenever the session locks or unlocks"/>
+      <arg name="locked" type="uint"/>
+    </event>
   </interface>
 
-  <interface name="tw_agent_window_v1" version="4">
+  <interface name="tw_agent_window_v1" version="5">
     <description summary="a window the agent works in">
       Points are in the window's own logical pixels, from the top left of its window geometry (so without a shadow).
-      Every request with a serial is answered once, by done or by the event it names, in the order they were sent.
+      Queued requests are answered once in order, by done or by the event they name.
+      A notify_change runs independently and may be cancelled.
       A key or a click of the user goes first and is never mixed with one of the agent's.
     </description>
 
@@ -404,8 +423,8 @@
 
     <request name="notify_change" since="4">
       <description summary="wake once when the observed layout or drawing changes">
-        A done event comes as soon as the revisions differ, including a change
-        before the request arrived. One pending notification per held window.
+        Version 5 returns surface on success and done on failure. A change before the
+        request arrived counts too. One pending notification per held window.
         A zero serial cancels it. No timer, picture or stream of events.
       </description>
       <arg name="serial" type="uint"/>
@@ -426,5 +445,14 @@
       <description summary="scope of the input serial that caused the following copied event"/>
       <arg name="scope" type="uint"/>
     </event>
+
+    <request name="clear_marks" since="5"/>
+    <request name="wait_user" since="5">
+      <description summary="wait like still without resetting the guard"/>
+      <arg name="serial" type="uint"/>
+    </request>
+    <request name="quiet" since="5">
+      <description summary="hide the outline until work resumes without changing the rest timer"/>
+    </request>
   </interface>
 </protocol>

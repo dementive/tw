@@ -146,10 +146,16 @@ prove that text disappeared.
 The fixture is skipped without GTK 3, PyGObject, or the AT-SPI bus. The
 `agent` test covers compositor revisions, lock refusal, and the absence of
 idle wakeups after observation without these dependencies. It also checks
-that both a future drawing and a change already present wake a one-shot
-wait. `agent-helper` rejects cross-conversation clipboard reads and pastes
-and an invalid expectation before the first click. It checks a single window
-list for a row with an ordinary shortcut, fragmented socket reads, formatted
+that both a future drawing and a change already present return an observation,
+that a plain wait leaves the input guard intact, and that window details
+are withheld while locked. It checks the lock and unlock events and a
+rest watch resuming on unlock.
+
+`agent-helper` rejects cross-conversation clipboard reads and pastes and
+an invalid expectation before the first click. It checks that an ordinary
+row uses one targeted lookup and no desktop list. A change carries its
+own observation, a timeout gets one final read, and adding a second watch
+leaves the rest countdown alone. It checks fragmented socket reads, formatted
 text across buffer growth, base64 padding and room for the end of a picture
 reply without growing the buffer, the shrink seal for large pictures and a change
 watch ignoring the unused XRGB byte. It delivers Stop during

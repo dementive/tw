@@ -190,6 +190,7 @@ static void handle_unlock(struct wl_listener *listener, void *data) {
 	struct tw_lock *lock = wl_container_of(listener, lock, unlock);
 	struct tw_server *server = lock->server;
 	server->locked = false;
+	agent_lock_changed(server);
 	wlr_scene_node_set_enabled(&server->lock_tree->node, false);
 	wlr_log(WLR_DEBUG, "session unlocked");
 	idle_unlocked(server);
@@ -227,7 +228,7 @@ static void lock_enter(struct tw_server *server) {
 	server->locked = true;
 	/* A recording of a window would go on showing it behind the curtain. */
 	windows_locked(server); /* before a recording hears of its end */
-	agent_locked(server);
+	agent_lock_changed(server);
 	windows_capture_stop(server);
 	/* Each output's next frame shows the curtain; lock_confirm() waits for
 	 * them to be on screen. */

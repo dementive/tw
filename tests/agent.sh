@@ -86,6 +86,10 @@ answered 'summoned 2' "the key pressed again"
 
 # --- Beside the user -------------------------------------------------------------------
 
+ask identify 2
+answered 'identified 1 1 .*' "the focused window without holding it"
+ask identify 999
+answered 'identified 0 0 - -' "no identity for an absent window"
 ask hold 1
 answered 'size 1 640x720 120' "the size of the window"
 answered 'menus 1 0 0,0 640x720' "that no menu is open"
@@ -97,7 +101,7 @@ before_paint=$asked
 ask if_observed 1 "$initial"
 do_it key 1 F2 0
 asked=$before_paint
-answered 'done notify ok' "the first change wakes the agent"
+answered 'changed 1 [1-9][0-9]* [1-9][0-9]* [1-9][0-9]*' "the first change wakes the agent"
 painted() {
 	since agent "$asked" | grep -Eq '^surface 1 [1-9][0-9]* [1-9][0-9]* [2-9][0-9]* [1-9][0-9]* [1-9][0-9]* '
 }
@@ -109,7 +113,7 @@ until painted; do
 	ask observe 1
 done
 ask notify 1 "$initial"
-answered 'done notify ok' "a change before the wait is not lost"
+answered 'changed 1 [1-9][0-9]* [1-9][0-9]* [1-9][0-9]*' "a change before the wait is not lost"
 ask if_observed 1 "$initial"
 ask click 1 300 200 272 1 0
 answered 'done click came' "a click based on a stale observation"
@@ -125,7 +129,7 @@ ask notify 1 "$snapshot"
 before_subsurface=$asked
 do_it key 1 F9 2
 asked=$before_subsurface
-answered 'done notify ok' "mapping a subsurface to wake an observer"
+answered 'changed 1 [1-9][0-9]* [1-9][0-9]* [1-9][0-9]*' "mapping a subsurface to wake an observer"
 for change in F10 F11; do
 	surface_now
 	previous_damage=$damage
@@ -133,7 +137,7 @@ for change in F10 F11; do
 	before_subsurface=$asked
 	do_it key 1 "$change" 2
 	asked=$before_subsurface
-	answered 'done notify ok' "a subsurface move or restack to wake an observer"
+	answered 'changed 1 [1-9][0-9]* [1-9][0-9]* [1-9][0-9]*' "a subsurface move or restack to wake an observer"
 	ask if_observed 1 "$snapshot"
 	ask click 1 300 200 272 1 0
 	answered 'done click came' "a subsurface placement change to invalidate guarded input"
@@ -312,6 +316,7 @@ said two 'a text x' "a key while they are at work in the other window"
 do_it still 1
 press click
 mark two
+do_it wait_user 1
 ask if_still 1
 ask key 1 z 0
 answered 'done key came' "a key that is for nobody any more"
@@ -688,8 +693,7 @@ for recording in record 'screen HEADLESS-1 201 220'; do
 	kill "$recorder"
 	wait "$recorder" 2>/dev/null || true
 done
-ask mark 1 1 0 0 0 0
-ask mark 1 2 0 0 0 0
+ask clear_marks 1
 
 # --- The desktop ------------------------------------------------------------------------------------------------------
 
@@ -763,6 +767,13 @@ said two 'a text again' "text after resume"
 fake_program tw-lock "exec '$client_bin' --lock >'$run_dir/lock.log' 2>&1"
 press super+alt+l
 expect_line lock locked "the session to be locked"
+expect_line agent "lock 1" "the agent to hear of the lock"
+ask identify 1
+answered 'identified 0 0 - -' "no window details while locked"
+ask wait_user 1
+answered "done wait_user locked" "a wait refuses input while locked"
+ask wait 1 200
+wait_start=$asked
 mark two
 ask text 1 no
 answered 'done text locked' "text while locked"
@@ -776,8 +787,13 @@ answered 'settled restless [0-9]+' "a window behind the lock"
 ask pick
 answered 'picked 0 0,0' "nothing to point at while locked"
 not_said two 'a .*' "a window heard of the agent while locked"
+asked=$wait_start
+! answer_is 'rested 1' || fail "rest was reported behind the lock"
+asked=$(lines agent)
 press Return
 expect_line lock unlocked "the session to be unlocked"
+answered "lock 0" "the agent to hear of the unlock"
+answered "rested 1" "the wait to resume after unlock"
 do_it text 1 back
 said two 'a text back' "text after the lock"
 

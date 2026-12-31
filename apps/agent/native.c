@@ -66,7 +66,7 @@ static bool occupied;
 
 bool native_enabled(void) {
 	const char *option = getenv("TW_A11Y");
-	return option != NULL && strcmp(option, "1") == 0 && hand_surface_supported();
+	return option != NULL && strcmp(option, "1") == 0;
 }
 
 int native_fd(void) {

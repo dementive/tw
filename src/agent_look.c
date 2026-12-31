@@ -565,38 +565,47 @@ static int handle_wait(void *data) {
 	struct tw_agent_held *held = data;
 	int64_t now = now_ms();
 	int64_t since = held->drawn_ms > held->wait_ms ? held->drawn_ms : held->wait_ms;
-	if (held->window == NULL || held->wait_quiet == 0) {
+	if (held->window == NULL || held->wait_quiet == 0 || held->agent->server->locked) {
 		return 0;
 	}
-	if (held->agent->server->locked) {
-		/* Its windows draw nothing: what was there before counts again from then on. */
-		held->wait_ms = now;
-	} else if (now - since >= held->wait_quiet) {
+	if (now - since >= held->wait_quiet) {
 		held->wait_quiet = 0;
 		tw_agent_window_v1_send_rested(held->resource);
 		return 0;
 	}
-	since = held->drawn_ms > held->wait_ms ? held->drawn_ms : held->wait_ms;
 	wl_event_source_timer_update(held->wait_timer, (int)(since + held->wait_quiet - now) + 1);
 	return 0;
 }
 
-void agent_wait(struct tw_agent_held *held, uint32_t quiet) {
-	enum { most = 600000 };
-	if (held->window == NULL) {
-		return;
-	}
-	if (held->wait_timer == NULL) {
+void agent_wait_reset(struct tw_agent_held *held) {
+	uint32_t quiet = held->agent->server->locked ? 0 : held->wait_quiet;
+	if (quiet && held->wait_timer == NULL) {
 		held->wait_timer = wl_event_loop_add_timer(held->agent->server->loop, handle_wait, held);
 		if (held->wait_timer == NULL) {
+			wl_resource_post_no_memory(held->resource);
 			return;
 		}
 	}
-	held->wait_quiet = quiet < most ? quiet : most;
-	held->wait_ms = now_ms();
-	held->only_waited = true;
-	agent_window_drawn(held->window);
-	wl_event_source_timer_update(held->wait_timer, (int)held->wait_quiet);
+	if (held->wait_timer != NULL) {
+		held->wait_ms = now_ms();
+		wl_event_source_timer_update(held->wait_timer, (int)quiet);
+	}
+}
+
+void agent_quiet(struct tw_agent_held *held) {
+	if (held->window != NULL && !held->only_waited) {
+		held->only_waited = true;
+		agent_window_drawn(held->window);
+	}
+}
+
+void agent_wait(struct tw_agent_held *held, uint32_t quiet) {
+	enum { most = 600000 };
+	if (held->window != NULL) {
+		held->wait_quiet = quiet < most ? quiet : most;
+		agent_wait_reset(held);
+		agent_quiet(held);
+	}
 }
 
 void agent_works(struct tw_agent_held *held) {

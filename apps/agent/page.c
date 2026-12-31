@@ -236,20 +236,12 @@ void page_receive(void) {
 
 /* --- Asking -------------------------------------------------------------------------------------- */
 
-/* Presses the add-on's key in up to three windows of Firefox, until it is here. The
- * window that the owner has in front comes last: a key lends it the focus. */
 /* When the add-on was called in vain, and in which windows: as long as one of them is there it is the same Firefox. */
 static long long missed;
 static uint32_t missed_in[8];
 
-bool page_missing(void) {
-	if (here || missed == 0) {
-		return false;
-	}
-	struct window *windows;
-	size_t count;
+static bool missing_from(const struct window *windows, size_t count) {
 	bool same = false;
-	windows_now(&windows, &count, NULL);
 	for (size_t i = 0; i < count && !same; i++) {
 		if (firefox_app(windows[i].app)) {
 			for (size_t j = 0; j < LENGTH(missed_in) && !same; j++) {
@@ -257,8 +249,19 @@ bool page_missing(void) {
 			}
 		}
 	}
-	windows_free(windows, count);
 	missed = same ? missed : 0;
+	return same;
+}
+
+bool page_missing(void) {
+	if (here || missed == 0) {
+		return false;
+	}
+	struct window *windows;
+	size_t count;
+	windows_now(&windows, &count, NULL);
+	bool same = missing_from(windows, count);
+	windows_free(windows, count);
 	return same;
 }
 
@@ -266,11 +269,17 @@ void page_expect(void) {
 	missed = 0;
 }
 
-bool page_call(char *why) {
+/* Presses the add-on's key in up to three windows of Firefox, until it is here. The
+ * window that the owner has in front comes last: a key lends it the focus. */
+static bool call_firefox(char *why, bool retry) {
 	struct window *windows;
 	size_t count, tried = 0;
 	bool pressed = false;
 	windows_now(&windows, &count, NULL);
+	if (retry && missed && now_ms() - missed < missing_kept && missing_from(windows, count)) {
+		windows_free(windows, count);
+		return fail(why, "%s", missing_words);
+	}
 	snprintf(why, why_most, "Firefox is not running");
 	for (int focused = 0; focused < 2; focused++) {
 		for (size_t i = 0; i < count && !(pressed && here) && tried < 3; i++) {
@@ -298,6 +307,10 @@ bool page_call(char *why) {
 	return pressed && here;
 }
 
+bool page_call(char *why) {
+	return call_firefox(why, false);
+}
+
 static bool wake(char *why) {
 	while (!here && waking && wait_change(0)) {
 	}
@@ -306,11 +319,7 @@ static bool wake(char *why) {
 	}
 	waking = true;
 	/* The owner may have switched it on since: it is tried again, but not for each thing that is asked. */
-	if (page_missing() && now_ms() - missed < missing_kept) {
-		snprintf(why, why_most, missing_words);
-	} else {
-		page_call(why);
-	}
+	call_firefox(why, true);
 	waking = false;
 	wake_waiters();
 	return here;

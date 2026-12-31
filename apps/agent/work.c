@@ -633,7 +633,7 @@ static bool is_firefox(uint32_t window) {
 	return window_classify(window, NULL, 0, NULL).firefox;
 }
 
-/* Bracket the window list with observations so title and app belong to the
+/* Bracket the identity reply with observations so title and app belong to the
  * same revision used to match the accessibility peer. */
 static bool native_window(uint32_t id, struct surface_observation *identity, char **title, char where[300], char *why) {
 	*title = NULL;
@@ -962,9 +962,8 @@ static bool look_at_tab(double tab, const struct json *json, struct show show, b
 			note(notes, why);
 		}
 	}
-	/* A tab and its outer window have independent histories. A failed or
-	 * unsupported observation still leaves the page fully usable. */
-	if (!preview && window != 0 && hand_surface_supported()) {
+	/* A failed observation of the outer window leaves the page usable. */
+	if (!preview && window != 0) {
 		struct surface_observation observed;
 		char ignored[why_most];
 		if (hand_surface(window, &observed, ignored) && (view = view_find(number)) != NULL) {
@@ -1023,7 +1022,7 @@ static bool look_at_window_since(uint32_t window, double tab, const struct json 
 			line_string(line, "text", native_view_text(view.native));
 		}
 	}
-	if (tab < 0 && hand_surface_supported()) {
+	if (tab < 0) {
 		if (!seen && !hand_surface(window, &view.surface, why)) {
 			native_view_free(view.native);
 			return false;
@@ -3140,7 +3139,7 @@ static void do_act(struct request *request) {
 			}
 		} else {
 			struct surface_observation now;
-			if (hand_surface_supported() && hand_surface(row.window, &now, why)) {
+			if (hand_surface(row.window, &now, why)) {
 				hand_surface_put(&line, &now, row.view.surface.revision != 0 ? &row.view.surface : NULL);
 				row.view.surface = now;
 			}
@@ -3189,8 +3188,7 @@ static void inspect_native(struct request *request, const struct view *view, con
 			return;
 		}
 		if ((!changes && strcmp(kind, "surface") != 0) ||
-				(ms > 0 && view->surface.revision != 0 && !hand_change(view->window, &view->surface, (int)ms, why)) ||
-				!hand_surface(view->window, &now, why)) {
+				!hand_change(view->window, &view->surface, (int)ms, &now, why)) {
 			text_clear(&line);
 			refuse(request, *why != '\0' ? why : "this inspection is unavailable for native windows");
 			return;
@@ -3211,7 +3209,7 @@ static void do_inspect(struct request *request) {
 		return;
 	}
 	struct view seen = *view;
-	if (seen.window == 0 || is_own(seen.window) || hands_locked(seen.window) || hands_stopped()) {
+	if (seen.window == 0 || is_own(seen.window) || hands_locked() || hands_stopped()) {
 		refuse(request, "that window is unavailable for inspection");
 		return;
 	}
@@ -3252,29 +3250,27 @@ static void do_windows(struct request *request) {
 	struct window *windows;
 	size_t count;
 	unsigned shown;
-	if (!windows_now(&windows, &count, &shown)) {
-		refuse(request, status_words(SILENT));
-		return;
-	}
 	struct text line = {0};
 	line_begin(&line, request, true);
-	/* Updating a workspace badge should not read every window title. */
 	if (json_get(&request->json, "workspaceOf") != NULL) {
 		double id = get(&request->json, "workspaceOf", -1);
 		text_put(&line, ",\"windows\":[");
-		for (size_t i = 0; i < count; i++) {
-			if (windows[i].id == id) {
-				text_format(&line, "{\"window\":%u,\"workspace\":%u}", windows[i].id, windows[i].workspace);
-				break;
+		if (id > 0 && id <= UINT32_MAX && id == floor(id)) {
+			struct classification info = window_classify((uint32_t)id, NULL, 0, NULL);
+			if (info.found) {
+				text_format(&line, "{\"window\":%u,\"workspace\":%u}", (uint32_t)id, info.workspace);
 			}
 		}
-		windows_free(windows, count);
 		text_put(&line, "]}");
 		answer(request, &line);
 		return;
 	}
-	text_format(&line, ",\"observe\":%s,\"inputScopes\":%s,\"shown\":%u,\"windows\":[",
-		hand_surface_supported() ? "true" : "false", hand_input_scopes_supported() ? "true" : "false", shown);
+	if (!windows_now(&windows, &count, &shown)) {
+		text_clear(&line);
+		refuse(request, status_words(SILENT));
+		return;
+	}
+	text_format(&line, ",\"observe\":true,\"inputScopes\":true,\"shown\":%u,\"windows\":[", shown);
 	for (size_t i = 0; i < count; i++) {
 		const struct window *window = &windows[i];
 		bool own = app_is(window->app, own_apps, LENGTH(own_apps));
@@ -3493,7 +3489,8 @@ static void do_arrange(struct request *request) {
 	int number = given && value->kind == JSON_BOOL ? value->number != 0 : (int)fmax(-100000, fmin(100000, json_number(value, 1)));
 	char why[why_most] = "";
 	struct classification info = window_classify(id, NULL, 0, NULL);
-	bool own = info.own, fine = info.found || fail(why, "there is no window %u", id);
+	bool own = info.own, fine = !hands_locked() || fail(why, "%s", status_words(LOCKED));
+	fine = fine && (info.found || fail(why, "there is no window %u", id));
 	fine = fine && (!own || focus || fail(why, "%s", own_words));
 	fine = fine && ((strcmp(what, "workspace") != 0 || (given && number >= 1 && number <= 9)) || fail(why, "which workspace? \"value\" is one of 1 to 9"));
 	fine = fine && ((strcmp(what, "width") != 0 || (given && number >= 10 && number <= 1000)) ||
@@ -3501,7 +3498,6 @@ static void do_arrange(struct request *request) {
 	fine = fine && ((strcmp(what, "order") != 0 || (given && number != 0)) || fail(why, "where to? \"value\" is how many places to the right, or less than nothing to the left"));
 	/* tw does not answer this one, and does nothing while the screen is locked or the agent stopped. */
 	fine = fine && (own || !hands_stopped() || fail(why, "%s", status_words(STOPPED)));
-	fine = fine && (own || !hands_locked(id) || fail(why, "%s", status_words(LOCKED)));
 	fine = fine && (!halted() || fail(why, "%s", stop_words));
 	fine = fine && (hand_arrange(id, what, number) || fail(why, "a window can be given focus, workspace, width, fullscreen, close or order"));
 	if (fine) {

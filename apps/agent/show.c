@@ -189,10 +189,8 @@ bool show_note(const struct json *json, struct text *line, char *why) {
 	noting = true;
 	note_until = now_ms() + (long long)seconds * 1000;
 	if (!hands_note((unsigned)seconds)) {
-		bool old = noting; /* tw has not said that it is over: it does not know of it */
 		noting = false;
-		return fail(why, old ? "tw is older than tw-agent and cannot show that something is noted: it has to be started anew" :
-			"nothing is noted now: the screen is locked, or the window the owner speaks to you in is not there");
+		return fail(why, "nothing is noted now: the screen is locked, or the window the owner speaks to you in is not there");
 	}
 	char pages[why_most] = "";
 	if (!pages_begin(pages) && noting) {
@@ -238,7 +236,7 @@ static uint64_t hash_of(const char *text) {
 }
 
 /* tw is asked for what those that wait for this window need. */
-static void window_kept(uint32_t window) {
+static int window_quiet(uint32_t window) {
 	int quiet = 0;
 	bool wanted = false;
 	for (size_t i = 0; window != 0 && i < watches_most; i++) {
@@ -248,19 +246,19 @@ static void window_kept(uint32_t window) {
 			quiet = watch->kind == REST && (quiet == 0 || watch->quiet < quiet) ? watch->quiet : quiet;
 		}
 	}
-	if (wanted) {
-		hand_wait(window, quiet);
-	} else if (window != 0) {
-		hand_wait_end(window);
+	return wanted ? quiet : -1;
+}
+
+static void window_kept(uint32_t window) {
+	if (window != 0) {
+		hand_wait(window, window_quiet(window));
 	}
 }
 
 static void watch_drop(struct watch *watch) {
-	uint32_t window = watch->tab < 0 ? watch->window : 0;
 	free(watch->text);
 	free(watch->path);
 	*watch = (struct watch){0};
-	window_kept(window);
 }
 
 static void watch_say(struct watch *watch, bool so, const char *why) {
@@ -428,12 +426,16 @@ static void look_run(void *data) {
 	watch->different = copy.different;
 	watch->failed = is == FAILED_LOOK ? watch->failed + 1 : 0;
 	watch->next = now_ms() + (is == SOONER ? soon : watch->every * 1000LL);
+	uint32_t window = watch->tab < 0 ? watch->window : 0;
 	if (is == IS_SO || (is == TAB_GONE && watch->kind == END)) {
 		watch_say(watch, true, "");
 	} else if (is == TAB_GONE) {
 		watch_say(watch, false, "that tab was closed");
 	} else if (watch->failed >= 5) {
 		watch_say(watch, false, "it could not be looked at any more");
+	}
+	if (!watch->number) {
+		window_kept(window);
 	}
 	main_again();
 }
@@ -457,17 +459,13 @@ int show_turn(void) {
 }
 
 void show_rested(uint32_t window) {
-	int quiet = 0;
-	for (size_t i = 0; i < watches_most; i++) {
-		if (watches[i].number != 0 && watches[i].window == window && watches[i].kind == REST && (quiet == 0 || watches[i].quiet < quiet)) {
-			quiet = watches[i].quiet;
-		}
-	}
+	int quiet = window_quiet(window);
 	for (size_t i = 0; i < watches_most; i++) {
 		if (watches[i].number != 0 && watches[i].window == window && watches[i].kind == REST && watches[i].quiet <= quiet) {
 			watch_say(&watches[i], true, "");
 		}
 	}
+	window_kept(window);
 }
 
 void show_closed(uint32_t window) {
@@ -528,9 +526,6 @@ static bool window_begin(struct watch *watch, bool terminal, const char *app, ch
 	struct held *held = hold(watch->window);
 	if (held == NULL) {
 		return fail(why, "%s", status_words(GONE));
-	}
-	if (!hand_wait(watch->window, 0)) {
-		return fail(why, "tw is older than tw-agent and says nothing of windows that are waited for: it has to be started anew");
 	}
 	if (watch->kind == TEXT || watch->kind == GONE_TEXT) {
 		return fail(why, "in %s no text can be read: wait for rest, for an end, or for a place there to change", app);
@@ -635,7 +630,9 @@ bool show_watch(const struct json *json, struct text *line, char *why) {
 bool show_unwatch(const struct json *json, struct text *line, char *why) {
 	struct watch *watch = watch_find((unsigned)get(json, "watch", 0));
 	if (watch != NULL) {
+		uint32_t window = watch->tab < 0 ? watch->window : 0;
 		watch_drop(watch);
+		window_kept(window);
 	}
 	return true;
 }

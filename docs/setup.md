@@ -148,7 +148,9 @@ Options go on the first line (`-Dbluetooth=false`), or later with
 After a change, `meson compile -C build-release` and the last line again.
 The install has systemd, udev and polkit read what
 it brought, so nothing needs reloading by hand. A running session keeps the old `tw` until you log
-out and in again.
+out and in again. After upgrading from an older agent protocol, log out
+and start `tw-session` again before using Mod+A. The new `tw-agent` needs
+version 5 of the protocol in the running compositor.
 
 Everything goes under `/usr/local`: `tw`, `tw-session`, `tw-lock`, `tw-notify`,
 `tw-gpu`, `tw-power`, `tw-bluetooth` in `bin`, their root helpers in

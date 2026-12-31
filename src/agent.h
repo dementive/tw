@@ -155,6 +155,7 @@ enum tw_agent_kind {
 	TW_AGENT_SCROLL,
 	TW_AGENT_KEY,
 	TW_AGENT_TEXT,
+	TW_AGENT_STILL,
 	TW_AGENT_PASTE,
 	TW_AGENT_SETTLE,
 	TW_AGENT_CAPTURE,
@@ -171,8 +172,8 @@ struct tw_agent_request {
 	enum tw_agent_kind kind;
 	uint32_t serial, scope;
 	bool cancelled; /* the user pressed stop before it was its turn */
-	bool if_still;  /* not if the user came since it was seen that they are still, */
-	bool sees;      /* which is what this one is for */
+	bool if_still;  /* only if the user stayed still */
+	bool guard;     /* establish a new baseline when still */
 	struct tw_agent_revision observed;
 	int64_t since;  /* when its turn came; 0 before */
 	int x, y;
@@ -218,6 +219,7 @@ struct tw_agent_held {
 	int64_t drawn_ms;
 	struct tw_agent_revision observation;
 	uint32_t notify_serial, input_scope;
+	struct wl_event_source *notify_idle;
 	uint32_t commits, damage;
 	int64_t changed_ms;
 	struct wlr_box observed_geometry;
@@ -246,12 +248,9 @@ struct tw_agent_held {
 };
 
 /* agent.c */
-/* Has the requests of a window done as far as they can be now. */
-void agent_run(struct tw_agent_held *held);
 void agent_done(struct tw_agent_held *held, const struct tw_agent_request *request,
 	uint32_t status);
 void agent_changed(struct tw_agent_held *held);
-void agent_observe(struct tw_agent_held *held, uint32_t serial);
 /* The menu a surface is part of, if it is one the agent opened. */
 struct tw_agent_menu *agent_menu_of(struct tw_agent *agent, struct wlr_surface *surface);
 bool agent_menus_open(const struct tw_agent *agent, const struct wl_client *client);
@@ -301,6 +300,8 @@ void agent_mark(struct tw_agent_held *held, uint32_t number, const struct wlr_bo
 /* Shows the user where the agent's pointer is, in the window's pixels. */
 void agent_arrow(struct tw_agent_held *held, int x, int y);
 void agent_wait(struct tw_agent_held *held, uint32_t quiet);
+void agent_wait_reset(struct tw_agent_held *held);
+void agent_quiet(struct tw_agent_held *held);
 /* Something else is asked of a window that was only waited for. */
 void agent_works(struct tw_agent_held *held);
 

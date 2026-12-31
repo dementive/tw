@@ -77,7 +77,7 @@ bool channel_read(struct channel *channel, void (*line)(const char *text, size_t
 
 /* --- hands.c: tw --------------------------------------------------------------------- */
 
-/* As tw_agent_v1.status. */
+/* on_done translates the wire statuses. SILENT is local. */
 enum status { DONE, GONE, NOTHING_THERE, BUSY, STOPPED, LOCKED, FAILED, CAME, SILENT };
 /* What went wrong, in words for the model. */
 const char *status_words(enum status status);
@@ -98,9 +98,10 @@ bool hands_ready(bool readable);
 bool windows_now(struct window **windows, size_t *count, unsigned *shown);
 struct classification {
 	bool found, own, firefox, terminal, focused;
+	uint32_t workspace;
 };
 /* Optional app receives the app ID. With details, the caller owns the
- * full app ID and title of the matching window. */
+ * app ID and title as sent by tw (up to 255 bytes each). */
 struct classification window_classify(uint32_t window, char *app, size_t size, struct window *details);
 void windows_free(struct window *windows, size_t count);
 bool firefox_app(const char *app);
@@ -121,10 +122,8 @@ struct held {
 	unsigned opened_count;    /* how many there ever were */
 	bool marked;              /* something is shown to the owner there */
 	int pid;                  /* whose window it is, or 0 */
-	bool waited;              /* somebody waits for something there: it is kept, */
-	bool quietly;             /* and nobody works in it, so it has no outline */
-	int quiet;                /* ms it is to stand still, or 0 */
-	long long used;
+	int quiet;                /* -1 unobserved, 0 watched without a rest timer, else ms */
+	long long used;           /* 0 when only watched */
 };
 
 struct held *hold(uint32_t id); /* NULL if it is gone */
@@ -155,9 +154,7 @@ struct surface_observation {
 	int32_t width, height, scale, popup_x, popup_y, popup_width, popup_height;
 	int32_t geometry_x, geometry_y, surface_width, surface_height;
 };
-bool hand_surface_supported(void);
-bool hand_input_scopes_supported(void);
-bool hand_change(uint32_t id, const struct surface_observation *before, int limit, char *why);
+bool hand_change(uint32_t id, const struct surface_observation *before, int limit, struct surface_observation *out, char *why);
 bool hand_surface(uint32_t window, struct surface_observation *out, char *why);
 void hand_surface_put(struct text *line, const struct surface_observation *now, const struct surface_observation *before);
 void hand_guard_surface(uint32_t window, const struct surface_observation *surface);
@@ -167,12 +164,10 @@ uint32_t hand_start(const char *command, unsigned workspace, int limit, bool *re
 enum { marks_most = 16 }; /* in a window at once */
 /* Takes the marks off a window, or with 0 off all. */
 void hands_unmark(uint32_t id);
-/* Whether the screen is locked; `id`: a window to ask tw with. */
-bool hands_locked(uint32_t id);
+bool hands_locked(void);
 /* Has tw say when the window has stood still for so many ms (0: never), and keeps it until it is waited for no more. */
-bool hand_wait(uint32_t id, int quiet);
-void hand_wait_end(uint32_t id);
-/* Has tw tell what the owner does, for so many seconds; 0 ends it. False if tw is too old for it, or does not. */
+void hand_wait(uint32_t id, int quiet); /* -1 releases the watch */
+/* Has tw tell what the owner does, for so many seconds; 0 ends it. False if it cannot begin. */
 bool hands_note(unsigned seconds);
 /* False if there is no such thing to do. */
 bool hand_arrange(uint32_t id, const char *what, int value);

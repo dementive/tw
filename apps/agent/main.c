@@ -229,7 +229,7 @@ int main(int argc, char **argv) {
 	channel_open(&app, (int)fd, app_line_most);
 	pthread_mutex_lock(&lock);
 	if (again < 0 || !hands_open()) {
-		fprintf(stderr, "tw-agent: tw did not make this connection for it\n");
+		fprintf(stderr, "tw-agent: expected a private connection from tw with agent protocol version 5\n");
 		return 1;
 	}
 	page_open();

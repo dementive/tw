@@ -146,6 +146,10 @@ static void event_surface(void *data, struct tw_agent_window_v1 *window, uint32_
 		uint32_t quiet, uint32_t flags, int32_t width, int32_t height, uint32_t scale,
 		uint32_t popups, int32_t x, int32_t y, int32_t popup_width, int32_t popup_height,
 		int32_t geometry_x, int32_t geometry_y, int32_t surface_width, int32_t surface_height) {
+	if (strcmp(asked[which % 4096].what, "notify") == 0) {
+		printf("changed %u %u %u %u\n", ((struct held *)data)->id, epoch, layout, visual);
+		return;
+	}
 	printf("surface %u %u %u %u %u %u %u %u %dx%d %u %u %d,%d %dx%d\n", ((struct held *)data)->id,
 		epoch, layout, visual, commits, damage, quiet, flags, width, height, scale, popups, x, y, popup_width, popup_height);
 }
@@ -196,7 +200,18 @@ static void event_note_over(void *data, struct tw_agent_v1 *proxy, uint32_t why)
 	static const char *const whys[] = {"asked", "time", "locked", "stopped", "closed"};
 	printf("note over %s\n", whys[why]);
 }
+static void event_identified(void *data, struct tw_agent_v1 *proxy, uint32_t which, uint32_t workspace,
+		uint32_t focused, const char *app, const char *title) {
+	printf("identified %u %u %s %s\n", workspace, focused, app ? app : "-", title ? title : "-");
+}
+
+static void event_lock_state(void *data, struct tw_agent_v1 *proxy, uint32_t locked) {
+	printf("lock %u\n", locked);
+}
+
 static const struct tw_agent_v1_listener agent_listener = {
+	.identified = event_identified,
+	.lock_state = event_lock_state,
 	.started = event_started,
 	.picked = event_picked,
 	.summoned = event_summoned,
@@ -208,7 +223,7 @@ static const struct tw_agent_v1_listener agent_listener = {
 static void registry_global(void *data, struct wl_registry *registry, uint32_t name,
 		const char *interface, uint32_t version) {
 	if (strcmp(interface, tw_agent_v1_interface.name) == 0) {
-		agent = wl_registry_bind(registry, name, &tw_agent_v1_interface, version < 4 ? version : 4);
+		agent = wl_registry_bind(registry, name, &tw_agent_v1_interface, 5);
 		tw_agent_v1_add_listener(agent, &agent_listener, NULL);
 	} else if (strcmp(interface, tw_windows_v1_interface.name) == 0) {
 		windows = wl_registry_bind(registry, name, &tw_windows_v1_interface, 1);
@@ -296,6 +311,10 @@ static bool obey(char *line) {
 		return true;
 	}
 	rest += more;
+	if (strcmp(what, "identify") == 0) {
+		tw_agent_v1_identify(agent, ++serial, id);
+		return true;
+	}
 	struct held *of = held_find(id);
 	if (strcmp(what, "hold") == 0) {
 		if (of != NULL) {
@@ -345,6 +364,9 @@ static bool obey(char *line) {
 			tw_agent_window_v1_only_if_observed(window, epoch, layout, visual);
 		}
 		return true;
+	} else if (strcmp(what, "clear_marks") == 0) {
+		tw_agent_window_v1_clear_marks(window);
+		return true;
 	} else if (strcmp(what, "mark") == 0) {
 		sscanf(rest, "%d %d %d %d %d", &n[0], &n[1], &n[2], &n[3], &n[4]);
 		tw_agent_window_v1_mark(window, (uint32_t)n[0], n[1], n[2], n[3], n[4]);
@@ -354,6 +376,8 @@ static bool obey(char *line) {
 	snprintf(asks->what, sizeof(asks->what), "%s", what);
 	if (strcmp(what, "still") == 0) {
 		tw_agent_window_v1_still(window, serial);
+	} else if (strcmp(what, "wait_user") == 0) {
+		tw_agent_window_v1_wait_user(window, serial);
 	} else if (strcmp(what, "observe") == 0) {
 		tw_agent_window_v1_observe(window, serial);
 	} else if (strcmp(what, "notify") == 0) {
