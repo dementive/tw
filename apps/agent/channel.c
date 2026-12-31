@@ -103,6 +103,9 @@ bool channel_read(struct channel *channel, void (*line)(const char *text, size_t
 		size_t from = 0;
 		while ((end = memchr(in->data + channel->looked, '\n', in->length - channel->looked)) != NULL) {
 			size_t at = (size_t)(end - in->data);
+			if (at - from > channel->line_most) {
+				return false;
+			}
 			line(in->data + from, at - from);
 			if (channel->fd < 0) {
 				return true; /* closed by what the line said */

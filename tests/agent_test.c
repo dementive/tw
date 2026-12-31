@@ -83,6 +83,20 @@ static void test_channel(void) {
 	assert(received == 2 && channel.in.data == NULL);
 	close(pair[1]);
 	channel_close(&channel);
+
+	/* A complete oversized line, one split at the limit, and one still growing. */
+	for (int split = 0; split < 3; split++) {
+		assert(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair) == 0);
+		channel_open(&channel, pair[0], 4);
+		if (split) {
+			assert(write(pair[1], "next", 4) == 4 && channel_read(&channel, receive_line));
+		}
+		const char *tail = split == 0 ? "next\nextra\n" : split == 1 ? "x\n" : "x";
+		assert(write(pair[1], tail, strlen(tail)) == (ssize_t)strlen(tail));
+		assert(!channel_read(&channel, receive_line) && received == 3);
+		close(pair[1]);
+		channel_close(&channel);
+	}
 }
 
 static void test_json(void) {
@@ -674,6 +688,11 @@ static void test_talks(void) {
 		!ask("\"do\":\"read\",\"talk\":\"a\",\"where\":\"command\",\"text\":\"x\"") && SAYS("\"lost\":true") &&
 		!ask("\"do\":\"open\",\"talk\":\"a\",\"address\":\"example.org\"") && SAYS("\"lost\":true") &&
 		!ask("\"do\":\"act\",\"talk\":\"a\",\"view\":6,\"steps\":[[\"wait\",1]]") && SAYS("\"lost\":true"), "nor anything else that is judged");
+	expect(!ask("\"do\":\"inspect\",\"talk\":\"a\"") && SAYS("\"lost\":true") &&
+		!ask("\"do\":\"copied\",\"talk\":\"a\"") && SAYS("\"lost\":true") &&
+		!ask("\"do\":\"mark\",\"talk\":\"a\",\"clear\":true") && SAYS("\"lost\":true") &&
+		!ask("\"do\":\"arrange\",\"talk\":\"a\",\"window\":7,\"what\":\"focus\"") && SAYS("\"lost\":true"),
+		"a named conversation must exist before inspecting, copying, marking or arranging");
 	expect(!ask("\"do\":\"job\",\"talk\":\"a\",\"said\":\"and the weather\",\"new\":false") && SAYS("\"lost\":true") &&
 		!ask("\"do\":\"job\",\"talk\":\"a\",\"said\":\"and the weather\"") && SAYS("\"lost\":true") &&
 		!ask("\"do\":\"may\",\"talk\":\"a\",\"address\":\"example.org\"") && SAYS("\"lost\":true"), "words that go on with nothing begin nothing");
@@ -852,7 +871,9 @@ static void test_windows(void) {
 	expect(ask("\"do\":\"mark\",\"view\":1,\"at\":[500,500,100,100]") && did_later("mark 7 400,300 80x60;"), "a mark");
 	expect(ask("\"do\":\"mark\",\"clear\":true") && did_later("unmark 7;"), "all marks are taken away");
 	expect(ask("\"do\":\"mark\",\"clear\":true") && (play(50) || !DID("unmark")), "and there are none any more");
+	listings = 0;
 	expect(ask("\"do\":\"pick\"") && SAYS("\"at\":[500,250]"), "the owner points at something");
+	expect(listings == 1, "one classification identifies both the owner and Firefox when picking");
 	/* Two at once: one click of theirs for each. */
 	points_later = true;
 	picks = 0;

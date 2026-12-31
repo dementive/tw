@@ -4,6 +4,7 @@
  */
 #define _GNU_SOURCE
 #include <errno.h>
+#include <linux/input-event-codes.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,8 +19,6 @@
 #include "config.h"
 #include "tw-agent-v1-client-protocol.h"
 #include "tw-windows-v1-client-protocol.h"
-
-#define LENGTH(array) (sizeof(array) / sizeof((array)[0]))
 
 enum {
 	hold_kept = 30000,  /* ms a window stays held after the last use */
@@ -137,9 +136,9 @@ static void on_window(void *data, struct tw_windows_v1 *object, uint32_t id, con
 	app = app ? app : "";
 	if (list->info) {
 		if (id == list->target && !list->info->found) {
-			*list->info = (struct classification){.found = true,
+			*list->info = (struct classification){.found = true, .focused = flags & TW_WINDOWS_V1_FLAGS_FOCUSED,
 				.own = app_is(app, own_apps, LENGTH(own_apps)),
-				.firefox = app_is(app, firefox_apps, LENGTH(firefox_apps)),
+				.firefox = firefox_app(app),
 				.terminal = app_is(app, terminal_apps, LENGTH(terminal_apps))};
 			if (list->details) {
 				list->details->app = strdup(app);
@@ -276,6 +275,10 @@ struct classification window_classify(uint32_t window, char *app, size_t size, s
 		return (struct classification){0};
 	}
 	return info;
+}
+
+bool firefox_app(const char *app) {
+	return app_is(app, firefox_apps, LENGTH(firefox_apps));
 }
 
 bool app_is(const char *app, const char *const *apps, size_t count) {
@@ -652,7 +655,7 @@ enum status hand_drag(uint32_t id, double x, double y, double to_x, double to_y)
 		return status;
 	}
 	tw_agent_window_v1_drag(held->object, answer.serial, (int32_t)floor(x), (int32_t)floor(y), (int32_t)floor(to_x),
-		(int32_t)floor(to_y), 0x110, 0);
+		(int32_t)floor(to_y), BTN_LEFT, 0);
 	return end(&answer, input_limit);
 }
 
@@ -694,7 +697,7 @@ static bool key_read(const char *key, uint32_t *symbol, uint32_t *modifiers) {
 		}
 		*modifiers |= modifier;
 	}
-	for (size_t i = 0; i < sizeof(key_names) / sizeof(key_names[0]); i++) {
+	for (size_t i = 0; i < LENGTH(key_names); i++) {
 		if (strcasecmp(key, key_names[i][0]) == 0) {
 			key = key_names[i][1];
 			break;
@@ -719,7 +722,7 @@ bool key_told(const char *key, char name[80], char letter[8]) {
 	}
 	/* tw holds shift for a capital letter: "ctrl+K" is ctrl+shift+k. */
 	held |= xkb_keysym_to_lower(symbol) != symbol ? (uint32_t)TW_AGENT_WINDOW_V1_MODIFIER_SHIFT : 0;
-	for (size_t i = 0; i < sizeof(modifiers) / sizeof(modifiers[0]); i++) {
+	for (size_t i = 0; i < LENGTH(modifiers); i++) {
 		if (held & modifiers[i].modifier) {
 			strcat(name, modifiers[i].name);
 		}
@@ -1081,7 +1084,7 @@ uint32_t hand_start(const char *command, unsigned workspace, int limit, bool *re
 
 bool hand_arrange(uint32_t id, const char *what, int value) {
 	static const char *const names[] = {"focus", "workspace", "width", "fullscreen", "close", "order"};
-	for (uint32_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+	for (uint32_t i = 0; i < LENGTH(names); i++) {
 		if (strcmp(what, names[i]) == 0) {
 			tw_agent_v1_arrange(agent, id, i, value);
 			main_again();

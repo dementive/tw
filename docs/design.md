@@ -2885,11 +2885,19 @@ through, including when it asks the owner or finishes waking Firefox.
 The clipboard pipe has its own place in the poll set. A reader waits for
 the copy to finish with one two-second deadline, even across partial reads.
 
+The channel checks each line before dispatch, even when the last read
+contains several lines. The limit excludes the newline and is 16 MiB from
+the app and 64 MiB from Firefox. A longer line closes the channel.
+The worker table pairs each verb with its conversation requirement. When
+checking a shell command, the rules find the program after wrappers once
+per command, including commands inside a shell string.
+
 **Window lists.** tw answers in order. Each request owns its list and the
 bits telling which workspaces are shown. If the worker stops waiting, the
 remaining events for its number are discarded through the matching `done`.
-To identify a single app the listener checks its ID as it arrives, without
-copying any titles. Native accessibility asks for the full app ID and title
+For one window the listener reads the app ID and focus flag as they
+arrive, without copying any titles. A pick checks for the owner's app
+and Firefox in the same pass. Native accessibility asks for the full app ID and title
 of just that window. A recorded action or a window watch takes one list,
 as does checking whether Firefox is running and which window has focus.
 A row checks the app once at entry. Only a key that

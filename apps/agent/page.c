@@ -96,7 +96,7 @@ static bool is_firefox(const char *program) {
 		return true;
 	}
 #endif
-	return app_is(program, firefox_programs, sizeof(firefox_programs) / sizeof(firefox_programs[0]));
+	return app_is(program, firefox_programs, LENGTH(firefox_programs));
 }
 
 /* This program itself, run by Firefox: anybody else of the account could otherwise
@@ -250,9 +250,11 @@ bool page_missing(void) {
 	size_t count;
 	bool same = false;
 	windows_now(&windows, &count, NULL);
-	for (size_t i = 0; i < count; i++) {
-		for (size_t j = 0; j < sizeof(missed_in) / sizeof(missed_in[0]); j++) {
-			same = same || (missed_in[j] == windows[i].id && app_is(windows[i].app, firefox_apps, sizeof(firefox_apps) / sizeof(firefox_apps[0])));
+	for (size_t i = 0; i < count && !same; i++) {
+		if (firefox_app(windows[i].app)) {
+			for (size_t j = 0; j < LENGTH(missed_in) && !same; j++) {
+				same = missed_in[j] == windows[i].id;
+			}
 		}
 	}
 	windows_free(windows, count);
@@ -272,7 +274,7 @@ bool page_call(char *why) {
 	snprintf(why, why_most, "Firefox is not running");
 	for (int focused = 0; focused < 2; focused++) {
 		for (size_t i = 0; i < count && !(pressed && here) && tried < 3; i++) {
-			if (windows[i].focused != (focused == 1) || !app_is(windows[i].app, firefox_apps, sizeof(firefox_apps) / sizeof(firefox_apps[0]))) {
+			if (windows[i].focused != (focused == 1) || !firefox_app(windows[i].app)) {
 				continue;
 			}
 			tried++;
@@ -285,7 +287,7 @@ bool page_call(char *why) {
 				missed = now_ms();
 				memset(missed_in, 0, sizeof(missed_in));
 				for (size_t j = 0, n = 0; j < count; j++) {
-					if (n < sizeof(missed_in) / sizeof(missed_in[0]) && app_is(windows[j].app, firefox_apps, sizeof(firefox_apps) / sizeof(firefox_apps[0]))) {
+					if (n < LENGTH(missed_in) && firefox_app(windows[j].app)) {
 						missed_in[n++] = windows[j].id;
 					}
 				}
@@ -369,7 +371,7 @@ void page_tell(struct text *line) {
 /* --- Which window is which --------------------------------------------------------------------------- */
 
 void page_forget_window(uint32_t id) {
-	for (size_t i = 0; i < sizeof(known) / sizeof(known[0]); i++) {
+	for (size_t i = 0; i < LENGTH(known); i++) {
 		if (known[i].id == id) {
 			known[i].id = 0;
 		}
@@ -379,7 +381,7 @@ void page_forget_window(uint32_t id) {
 /* Firefox does not know what tw calls its windows, but tw sees their titles: the one
  * in question is given a mark in front of its title for a moment. */
 uint32_t page_window(double window) {
-	for (size_t i = 0; i < sizeof(known) / sizeof(known[0]); i++) {
+	for (size_t i = 0; i < LENGTH(known); i++) {
 		if (known[i].id != 0 && known[i].firefox == window) {
 			return known[i].id;
 		}
@@ -417,8 +419,9 @@ uint32_t page_window(double window) {
 	text_format(&line, "{\"id\":0,\"do\":\"name\",\"window\":%.0f,\"title\":\"\"}", window);
 	page_tell(&line);
 	if (found != 0) {
-		known[known_next % (sizeof(known) / sizeof(known[0]))].firefox = window;
-		known[known_next++ % (sizeof(known) / sizeof(known[0]))].id = found;
+		size_t slot = known_next++ % LENGTH(known);
+		known[slot].firefox = window;
+		known[slot].id = found;
 	}
 	return found;
 }

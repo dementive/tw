@@ -20,6 +20,7 @@ struct command {
 	bool text;         /* what it takes is written out in the command: "<<" */
 	bool feeds;        /* what it says goes to another one: "|", "$( )" */
 	bool fed;          /* another one's goes to this one */
+	unsigned program;  /* rules.c resolves wrappers once after parsing, at most count */
 };
 
 struct commands {

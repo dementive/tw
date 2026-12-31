@@ -9,6 +9,7 @@
  */
 #define _GNU_SOURCE
 #include <dirent.h>
+#include <linux/input-event-codes.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,8 +19,6 @@
 #include "agent.h"
 #include "config.h"
 #include "tw-agent-v1-client-protocol.h"
-
-#define LENGTH(array) (sizeof(array) / sizeof((array)[0]))
 
 /* --- What the owner does ------------------------------------------------------------------- */
 
@@ -76,7 +75,7 @@ static void did_put(const struct did *did, const char *app) {
 	struct text line = {0};
 	text_put(&line, "{\"event\":\"noted\",\"step\":{\"do\":");
 	if (did->what == TW_AGENT_V1_NOTED_CLICK) {
-		uint32_t button = did->detail - 0x110;
+		uint32_t button = did->detail - BTN_LEFT;
 		if (button >= LENGTH(buttons)) {
 			text_clear(&line);
 			return;
@@ -364,8 +363,8 @@ static enum look look_page(struct watch *watch, char *why) {
 		return strstr(why, "that tab is closed") != NULL ? TAB_GONE : FAILED_LOOK;
 	}
 	enum look is = NOT_YET;
-	bool has = json_true(json_get(&answer, "has"), false);
-	if (watch->kind == END || json_true(json_get(&answer, "loading"), false)) {
+	bool has = flag(&answer, "has");
+	if (watch->kind == END || flag(&answer, "loading")) {
 		is = NOT_YET;
 	} else if (watch->kind == TEXT) {
 		is = has ? IS_SO : NOT_YET;
@@ -568,7 +567,7 @@ bool show_watch(const struct json *json, struct text *line, char *why) {
 	const char *kind = json_string(json_get(json, "for"), ""), *text = json_string(json_get(json, "text"), NULL);
 	struct watch watch = {.window = (uint32_t)get(json, "window", 0), .tab = get(json, "tab", -1), .n = get(json, "n", -1),
 		.every = (int)fmax(5, fmin(get(json, "every", 0), 3600)), .quiet = (int)(fmax(1, fmin(get(json, "quiet", 10), 600)) * 1000),
-		.anew = json_true(json_get(json, "anew"), false)};
+		.anew = flag(json, "anew")};
 	bool found = false, already = false;
 	for (size_t i = 0; i < LENGTH(kinds); i++) {
 		if (strcmp(kind, kinds[i].name) == 0) {

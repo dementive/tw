@@ -18,7 +18,6 @@
 #define COMPONENT "org.a11y.atspi.Component"
 #define BUS_NAME "org.freedesktop.DBus"
 #define BUS_PATH "/org/freedesktop/DBus"
-#define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 
 enum {
 	limit_ms = 1800, call_ms = 350, children_most = 192, nodes_most = 192, lines_most = 64,

@@ -13,10 +13,15 @@
 #include <stdint.h>
 
 #include "../common/json.h"
+#include "length.h"
 
 enum { why_most = 1200 };
 
 bool fail(char *why, const char *format, ...) __attribute__((format(printf, 2, 3)));
+
+static inline bool flag(const struct json *json, const char *key) {
+	return json_true(json_get(json, key), false);
+}
 
 static inline double get(const struct json *json, const char *key, double fallback) {
 	return json_number(json_get(json, key), fallback);
@@ -92,12 +97,13 @@ bool hands_ready(bool readable);
 /* The windows there are now; windows_free() them. */
 bool windows_now(struct window **windows, size_t *count, unsigned *shown);
 struct classification {
-	bool found, own, firefox, terminal;
+	bool found, own, firefox, terminal, focused;
 };
 /* Optional app receives the app ID. With details, the caller owns the
  * full app ID and title of the matching window. */
 struct classification window_classify(uint32_t window, char *app, size_t size, struct window *details);
 void windows_free(struct window *windows, size_t count);
+bool firefox_app(const char *app);
 bool app_is(const char *app, const char *const *apps, size_t count);
 
 /* A window the agent works in. It is let go when nothing was done with it for a

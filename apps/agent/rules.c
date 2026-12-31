@@ -9,10 +9,9 @@
 
 #include "../common/json.h"
 #include "config.h"
+#include "length.h"
 #include "rules.h"
 #include "shell.h"
-
-#define LENGTH(array) (sizeof(array) / sizeof((array)[0]))
 
 enum {
 	host_most = 256,
@@ -2936,7 +2935,7 @@ static size_t program_at(const struct command *command) {
 }
 
 static const char *program_of(const struct command *command) {
-	size_t at = program_at(command);
+	size_t at = command->program;
 	return at < command->count ? name_in(command->words[at]) : "";
 }
 
@@ -2962,7 +2961,7 @@ static bool runs_text(const struct command *command) {
 		return false;
 	}
 	bool file = false;
-	for (size_t i = program_at(command) + 1; i < command->count; i++) {
+	for (size_t i = command->program + 1; i < command->count; i++) {
 		const char *word = command->words[i];
 		if (!file && word[0] == '-' && word[1] != '-' && word[1] != '\0' &&
 				(strpbrk(word, "ce") != NULL || (one_of(program, "php node") && strpbrk(word, "rp") != NULL))) {
@@ -2980,12 +2979,13 @@ static bool runs_text(const struct command *command) {
 static void commands_read(const char *line, struct commands *commands, int depth) {
 	shell_read(line, commands);
 	size_t count = commands->count;
-	for (size_t i = 0; i < count && depth < 3; i++) {
-		const struct command *command = &commands->list[i];
-		if (!one_of(program_of(command), shells) || !runs_text(command)) {
+	for (size_t i = 0; i < count; i++) {
+		struct command *command = &commands->list[i];
+		command->program = program_at(command);
+		if (depth >= 3 || !one_of(program_of(command), shells) || !runs_text(command)) {
 			continue;
 		}
-		for (size_t k = program_at(command) + 1; k < commands->list[i].count; k++) {
+		for (size_t k = command->program + 1; k < commands->list[i].count; k++) {
 			if (strpbrk(commands->list[i].words[k], " \t\n") == NULL) {
 				continue;
 			}
@@ -3007,7 +3007,7 @@ static void commands_read(const char *line, struct commands *commands, int depth
 
 /* Where in a command of git's stands what it is to do. */
 static size_t git_verb(const struct command *command) {
-	size_t i = program_at(command) + 1;
+	size_t i = command->program + 1;
 	while (i < command->count && command->words[i][0] == '-') {
 		i += one_of(command->words[i], "-C -c --git-dir --work-tree --namespace") ? 2 : 1;
 	}
@@ -3044,7 +3044,7 @@ static bool talks_to_sockets(const char *line) {
 
 /* Which program it is only the shell knows: "$X", "/usr/bin/cur?", "{cu,}rl". */
 static bool hides_program(const struct command *command) {
-	size_t at = program_at(command);
+	size_t at = command->program;
 	return at < command->count && strpbrk(command->words[at], "$*?{[") != NULL && strcmp(command->words[at], "[") != 0 &&
 		strcmp(command->words[at], "[[") != 0;
 }
@@ -3068,7 +3068,7 @@ static bool looks_host(const char *word) {
 /* A program that goes out is named in what another one is told: "env -S 'curl x'", "make CMD='wget x'". */
 static bool speaks_of_out(const struct command *command) {
 	bool found = false;
-	for (size_t i = program_at(command); i < command->count && !found; i++) {
+	for (size_t i = command->program; i < command->count && !found; i++) {
 		char *copy = strdup(command->words[i]);
 		for (char *rest = copy, *word; copy != NULL && !found && (word = strtok_r(rest, " \t\n'\"`$()=;|&", &rest)) != NULL;) {
 			found = one_of(name_in(word), going_out) && !one_of(word, "http https host mail");
@@ -3093,7 +3093,7 @@ static bool reaches_out(const struct rules *rules, const struct command *command
 
 static enum out way_out(const struct rules *rules, const struct command *command, const char *line) {
 	const char *program = program_of(command);
-	size_t at = program_at(command);
+	size_t at = command->program;
 	if (one_of(program, copying_files)) {
 		for (size_t i = at + 1; i < command->count; i++) {
 			if (is_remote(command->words[i]) || strstr(command->words[i], "://") != NULL) {
@@ -3203,7 +3203,7 @@ static bool place_add(const struct rules *rules, const char *text, struct place 
 
 /* Where one of them sends to; at least one place, whose site is "" when it is not to be seen. */
 static size_t places_of(const struct rules *rules, const struct command *command, struct place *places, size_t most) {
-	size_t count = 0, at = program_at(command);
+	size_t count = 0, at = command->program;
 	const char *program = program_of(command);
 	for (size_t i = 0; i < command->count; i++) {
 		for (const char *s = command->words[i];;) {
@@ -3359,14 +3359,14 @@ static bool door_said(const struct rules *rules, const char *path) {
 static const char *file_of(const struct rules *rules, const struct commands *commands, size_t index, bool door, bool *named) {
 	const struct command *command = &commands->list[index];
 	const char *program = program_of(command), *plain = NULL;
-	size_t at = program_at(command);
+	size_t at = command->program;
 	*named = false;
 	/* What gives its words to this one: "cat x |", "$(cat x)", and what was set from a file before. */
 	bool setting = false;
 	for (size_t i = index; i-- > 0;) {
 		const struct command *other = &commands->list[i];
 		setting = setting ? other->feeds : one_of(other->count > 0 ? other->words[0] : "", ". source export set") ||
-			(other->count > 0 && program_at(other) == other->count);
+			(other->count > 0 && other->program == other->count);
 		bool sets = setting, hands = command->fed && other->feeds;
 		setting = setting && (other->fed || other->feeds);
 		if (!hands && !(sets && door)) {
@@ -3526,7 +3526,7 @@ static bool is_grave(const struct rules *rules, const struct commands *commands,
 	}
 	for (size_t i = 0; i < commands->count; i++) {
 		const struct command *command = &commands->list[i];
-		size_t at = program_at(command);
+		size_t at = command->program;
 		if (runs_text(command) || one_of(program_of(command), dangerous) || (at > 0 && one_of(command->words[0], dangerous)) ||
 				(fetches && at < command->count && (one_of(program_of(command), interpreters) || strchr(command->words[at], '/') != NULL))) {
 			return true;
@@ -3550,7 +3550,7 @@ static bool is_grave(const struct rules *rules, const struct commands *commands,
 static bool only_writes(const struct commands *commands) {
 	for (size_t i = 0; i < commands->count; i++) {
 		const struct command *command = &commands->list[i];
-		if (!one_of(program_of(command), writing_only) || program_at(command) != 0) {
+		if (!one_of(program_of(command), writing_only) || command->program != 0) {
 			return false;
 		}
 		char small[4096];
@@ -3573,7 +3573,7 @@ static enum verdict bare_addresses(struct rules *rules, const struct commands *c
 		if (!reaches_out(rules, command, line) || one_of(program, copying_files) || git) {
 			continue;
 		}
-		for (size_t k = program_at(command) + 1; k < command->count; k++) {
+		for (size_t k = command->program + 1; k < command->count; k++) {
 			if (is_bare_address(command->words[k]) && go(rules, command->words[k], 1, why, size) != PASS) {
 				return REFUSE;
 			}
@@ -3638,7 +3638,7 @@ static const char *door_read(const struct rules *rules, const struct commands *c
 	for (size_t i = index;; i--) {
 		const struct command *command = &commands->list[i];
 		if (i == index || one_of(program_of(command), reading)) {
-			for (size_t k = program_at(command) + 1; k <= command->count; k++) {
+			for (size_t k = command->program + 1; k <= command->count; k++) {
 				const char *word = k < command->count ? command->words[k] : command->input;
 				if (one_of(command->words[k - 1], "-o -out -keyout --output --exclude")) {
 					continue;
@@ -3661,7 +3661,7 @@ static void copies_keep(struct rules *rules, const struct commands *commands) {
 	for (size_t i = 0; i < commands->count; i++) {
 		const struct command *command = &commands->list[i];
 		const char *program = program_of(command);
-		size_t at = program_at(command);
+		size_t at = command->program;
 		bool moves = one_of(program, "cp mv ln install rsync scp"), packs = one_of(program, packing), tee = strcmp(program, "tee") == 0;
 		const char *door = moves || packs || tee || (one_of(program, reading) && !one_of(program, "ls find")) ?
 			door_read(rules, commands, i) : NULL;
@@ -3717,7 +3717,7 @@ static void copies_keep(struct rules *rules, const struct commands *commands) {
 static bool lets_in(const struct command *command) {
 	const char *program = program_of(command);
 	bool pipes = one_of(program, "nc ncat netcat socat"), ssh = strcmp(program, "ssh") == 0;
-	for (size_t i = program_at(command) + 1; i < command->count && (pipes || ssh); i++) {
+	for (size_t i = command->program + 1; i < command->count && (pipes || ssh); i++) {
 		const char *word = command->words[i];
 		if (pipes ? strncmp(word, "-e", 2) == 0 || strncmp(word, "-c", 2) == 0 || strncmp(word, "--exec", 6) == 0 || strncmp(word, "--sh-exec", 9) == 0 ||
 				strcasestr(word, "exec:") != NULL || strcasestr(word, "system:") != NULL : strncmp(word, "-R", 2) == 0) {

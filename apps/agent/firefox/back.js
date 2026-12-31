@@ -197,6 +197,16 @@ browser.runtime.onMessage.addListener((m, from) => {
 const closed = "Firefox lets no add-on into this page; a picture of its window shows it";
 const silent = "the page does not answer: it is busy";
 
+async function waitLoaded(tab, grace, m) {
+	for (let i = 0, began = false; i < 300; i++) {
+		if (m) check(m);
+		await wait(50);
+		const now = await browser.tabs.get(tab);
+		began = began || now.status === "loading" || i > grace;
+		if (began && now.status === "complete") break;
+	}
+}
+
 /* Firefox lets go of pages that nobody has looked at for long: such a one is loaded again. */
 async function reload(tab, m) {
 	const t = await browser.tabs.get(tab);
@@ -204,13 +214,7 @@ async function reload(tab, m) {
 	check(m);
 	/* reload() would leave it empty as long as nobody looks at it. */
 	await browser.tabs.update(tab, {url: t.url, loadReplace: true});
-	for (let i = 0, began = false; i < 300; i++) {
-		check(m);
-		await wait(50);
-		const now = await browser.tabs.get(tab);
-		began = began || now.status === "loading" || i > 40;
-		if (began && now.status === "complete") break;
-	}
+	await waitLoaded(tab, 40, m);
 	return true;
 }
 
@@ -773,7 +777,7 @@ Object.assign(jobs, {
 			check(m);
 			await browser.tabs.reload(m.tab);
 			anew = true;
-			for (let i = 0, began = false; i < 300; i++) { await wait(50); const {status} = await browser.tabs.get(m.tab); began ||= status === "loading" || i > 20; if (began && status === "complete") break; }
+			await waitLoaded(m.tab, 20);
 			await wait(1000); // many pages fetch what they show only then
 		}
 		t = await browser.tabs.get(m.tab);
