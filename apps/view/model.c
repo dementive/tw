@@ -226,7 +226,7 @@ static void model_draw(void *state, int width, int height) {
 	size_t step = careful ? 1 : MAX(1, total / model_moving_triangles);
 	uint32_t *pixels = canvas->pixels;
 	/* (A window lower than the status line has no room for the model.) */
-	if (canvas->width == ui_width_px() && area_h > 0 && area_h <= canvas->height) {
+	if (area_h > 0 && area_h <= canvas->height) {
 		if (careful && total <= model_smooth_triangles) {
 			mesh_render_smooth(&m->mesh, &m->camera, &m->options, pixels, canvas->width, area_h);
 		} else {

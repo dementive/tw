@@ -48,7 +48,6 @@
 #include "seat.h"
 #include "sound.h"
 #include "take.h"
-#include "trash.h"
 #include "tw-windows-v1-client-protocol.h"
 
 #define LENGTH(array) (sizeof(array) / sizeof((array)[0]))
@@ -607,7 +606,7 @@ static void mark_beside(void) {
 /* The file as programs paste it: a file manager and a browser take the file, a
  * terminal its name. */
 static void copy(const char *path) {
-	char *escaped = trash_escape(path), *uri = NULL;
+	char *escaped = path_escape(path), *uri = NULL;
 	if (escaped == NULL || asprintf(&uri, "file://%s\r\n", escaped) < 0) {
 		return;
 	}

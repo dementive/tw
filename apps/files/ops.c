@@ -20,6 +20,7 @@
 #include "file.h"
 #include "fs.h"
 #include "ops.h"
+#include "path.h"
 #include "trash.h"
 
 /* --- Steps -------------------------------------------------------------------- */
@@ -98,9 +99,9 @@ static void on_term(int signal) {
 
 /* A line to the window. Fields are escaped so that no name can break it. */
 static void tell(char tag, const char *first, const char *second, const char *third) {
-	char *a = first != NULL ? trash_escape(first) : strdup("");
-	char *b = second != NULL ? trash_escape(second) : strdup("");
-	char *c = third != NULL ? trash_escape(third) : strdup("");
+	char *a = first != NULL ? path_escape(first) : strdup("");
+	char *b = second != NULL ? path_escape(second) : strdup("");
+	char *c = third != NULL ? path_escape(third) : strdup("");
 	char *line = NULL;
 	int length = asprintf(&line, "%c %s %s %s\n", tag, a, b, c);
 	if (length > 0 && write(to_parent, line, (size_t)length) < 0) {

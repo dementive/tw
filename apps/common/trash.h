@@ -58,12 +58,7 @@ size_t trash_empty(void);
 /* True if there is anything in any trash. */
 bool trash_has_entries(void);
 
-/* A local file URI in a new string. */
-char *file_uri(const char *path);
-
-/* "/a%20b" and back, for what the info files hold: the path with
- * everything but the unreserved characters and "/" in percent form. */
-char *trash_escape(const char *path);
+/* Decodes the percent escapes in an info file. */
 char *trash_unescape(const char *text);
 
 #endif

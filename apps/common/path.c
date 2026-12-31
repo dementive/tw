@@ -57,6 +57,11 @@ char *path_home(const char *variable, const char *fallback) {
 		home != NULL && home[0] != '\0' ? path_join(home, fallback) : NULL;
 }
 
+const char *path_data_system(void) {
+	const char *dirs = getenv("XDG_DATA_DIRS");
+	return dirs != NULL && *dirs ? dirs : "/usr/local/share:/usr/share";
+}
+
 size_t path_data_dirs(char **dirs, size_t max, const char *name) {
 	size_t count = 0;
 	char *own = path_home("XDG_DATA_HOME", ".local/share");
@@ -68,9 +73,7 @@ size_t path_data_dirs(char **dirs, size_t max, const char *name) {
 	if (strcmp(name, "icons") == 0 && home != NULL && home[0] != '\0' && count < max) {
 		dirs[count++] = path_join(home, ".icons");
 	}
-	const char *list = getenv("XDG_DATA_DIRS");
-	char *copy = strdup(list != NULL && list[0] != '\0' ? list : "/usr/local/share:/usr/share");
-	char *rest = copy;
+	char *copy = strdup(path_data_system()), *rest = copy;
 	for (char *at; count < max && (at = strsep(&rest, ":")) != NULL;) {
 		if (at[0] == '/') {
 			dirs[count++] = path_join(at, name);
@@ -162,4 +165,30 @@ char *path_user_folder(const char *key, const char *fallback) {
 	free(list);
 	free(base);
 	return folder != NULL ? folder : path_join(home, fallback);
+}
+
+static char *escape(const char *path, const char *prefix) {
+	char *out = malloc(strlen(prefix) + strlen(path) * 3 + 1);
+	if (out == NULL) {
+		return NULL;
+	}
+	char *at = stpcpy(out, prefix);
+	for (const unsigned char *c = (const unsigned char *)path; *c != '\0'; c++) {
+		if ((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') ||
+				*c == '-' || *c == '_' || *c == '.' || *c == '~' || *c == '/') {
+			*at++ = (char)*c;
+		} else {
+			at += sprintf(at, "%%%02X", *c);
+		}
+	}
+	*at = '\0';
+	return out;
+}
+
+char *path_escape(const char *path) {
+	return escape(path, "");
+}
+
+char *file_uri(const char *path) {
+	return escape(path, "file://");
 }

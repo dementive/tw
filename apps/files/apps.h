@@ -10,6 +10,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include "../common/desktop.h"
 
 struct app {
 	char *id;        /* "org.kde.kate.desktop" */
@@ -47,6 +48,5 @@ bool apps_set_default(const char *file, const char *type, const char *id);
 char **app_argv(const struct app *app, char *const *paths, size_t count);
 /* Does the line take many files at once (%F or %U), or must it run once for each? */
 bool app_takes_many(const struct app *app);
-void argv_free(char **argv);
 
 #endif

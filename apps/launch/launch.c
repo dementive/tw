@@ -23,7 +23,6 @@
  * of program each is, drawn with fontconfig and FreeType (apps/common).
  */
 #define _GNU_SOURCE
-#include <dirent.h>
 #include <errno.h>
 #include <limits.h>
 #include <fcntl.h>
@@ -32,10 +31,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 #include <unistd.h>
 #include <xkbcommon/xkbcommon.h>
 
+#include "desktop.h"
 #include "file.h"
 #include "box.h"
 #include "config.h"
@@ -104,165 +103,23 @@ static struct entry *entry_find(const char *id) {
 	return NULL;
 }
 
-/* Undoes a desktop entry's escapes in place: \s \n \t \r \\. */
-static void unescape(char *value) {
-	char *to = value;
-	for (const char *from = value; *from != '\0'; from++) {
-		if (*from != '\\' || from[1] == '\0') {
-			*to++ = *from;
-			continue;
-		}
-		from++;
-		*to++ = *from == 's' ? ' ' : *from == 'n' ? '\n' : *from == 't' ? '\t' :
-			*from == 'r' ? '\r' : *from;
-	}
-	*to = '\0';
-}
-
-/* Whether a list such as "GNOME;KDE;" names one of the desktops tw is
- * ("tw", from XDG_CURRENT_DESKTOP). */
-static bool names_this_desktop(const char *list) {
-	const char *desktops = getenv("XDG_CURRENT_DESKTOP");
-	if (desktops == NULL) {
-		return false;
-	}
-	for (const char *at = list; *at != '\0';) {
-		size_t length = strcspn(at, ";");
-		for (const char *ours = desktops; *ours != '\0';) {
-			size_t our_length = strcspn(ours, ":");
-			if (length > 0 && length == our_length && strncmp(at, ours, length) == 0) {
-				return true;
-			}
-			ours += our_length + (ours[our_length] == ':');
-		}
-		at += length + (at[length] == ';');
-	}
-	return false;
-}
-
-/* Reads one desktop entry. Only its [Desktop Entry] group counts, and only
- * keys without a language: names are shown as the entry gives them. */
-static void entry_read(const char *file, const char *id) {
-	if (entry_find(id) != NULL) {
-		return; /* one of that ID earlier on the path wins */
-	}
-	FILE *stream = fopen(file, "re");
-	if (stream == NULL) {
+static void entry_read(const struct desktop_entry *app, void *data) {
+	(void)data;
+	if (entry_find(app->id) != NULL) {
 		return;
 	}
 	struct entry *entry = entry_add();
-	entry->id = copy(id);
-	entry->file = copy(file);
-	bool in_group = false, application = false, hidden = false, elsewhere = false;
-	char *try_exec = NULL, *line = NULL;
-	size_t size = 0;
-	while (getline(&line, &size, stream) >= 0) {
-		line[strcspn(line, "\r\n")] = '\0';
-		if (line[0] == '[') {
-			if (in_group) {
-				break; /* [Desktop Entry] comes first; the rest is actions */
-			}
-			in_group = strcmp(line, "[Desktop Entry]") == 0;
-			continue;
-		}
-		char *equals = strchr(line, '=');
-		if (!in_group || line[0] == '#' || equals == NULL) {
-			continue;
-		}
-		char *key = line, *value = equals + 1;
-		for (char *end = equals; end > key && end[-1] == ' '; end--) {
-			end[-1] = '\0';
-		}
-		*equals = '\0';
-		value += strspn(value, " ");
-		unescape(value);
-		char **field = strcmp(key, "Name") == 0 ? &entry->name :
-			strcmp(key, "GenericName") == 0 ? &entry->generic :
-			strcmp(key, "Keywords") == 0 ? &entry->keywords :
-			strcmp(key, "Exec") == 0 ? &entry->exec :
-			strcmp(key, "Path") == 0 ? &entry->path :
-			strcmp(key, "TryExec") == 0 ? &try_exec : NULL;
-		bool yes = strcmp(value, "true") == 0;
-		if (field != NULL) {
-			free(*field);
-			*field = value[0] != '\0' ? copy(value) : NULL;
-		} else if (strcmp(key, "Type") == 0) {
-			application = strcmp(value, "Application") == 0;
-		} else if (strcmp(key, "NoDisplay") == 0 || strcmp(key, "Hidden") == 0) {
-			hidden = hidden || yes;
-		} else if (strcmp(key, "OnlyShowIn") == 0) {
-			elsewhere = elsewhere || !names_this_desktop(value);
-		} else if (strcmp(key, "NotShowIn") == 0) {
-			elsewhere = elsewhere || names_this_desktop(value);
-		} else if (strcmp(key, "Terminal") == 0) {
-			entry->terminal = yes;
-		} else if (strcmp(key, "PrefersNonDefaultGPU") == 0 ||
-				strcmp(key, "X-KDE-RunOnDiscreteGpu") == 0) {
-			entry->gpu = entry->gpu || yes;
-		}
-	}
-	free(line);
-	fclose(stream);
-	entry->shown = application && !hidden && !elsewhere && entry->name != NULL &&
-		entry->exec != NULL && (try_exec == NULL || proc_found(try_exec));
-	free(try_exec);
-}
-
-/* Reads the entries under `dir`, whose IDs begin with `prefix` (a
- * subdirectory's name and a dash, as the specification has it). */
-static void entries_read_dir(const char *dir, const char *prefix) {
-	DIR *stream = opendir(dir);
-	if (stream == NULL) {
-		return;
-	}
-	struct dirent *found;
-	while ((found = readdir(stream)) != NULL) {
-		if (found->d_name[0] == '.') {
-			continue;
-		}
-		char path[4096], id[1024];
-		/* The ID leaves room for the dash a folder's name is given. */
-		if (snprintf(path, sizeof(path), "%s/%s", dir, found->d_name) >= (int)sizeof(path) ||
-				snprintf(id, sizeof(id), "%s%s", prefix, found->d_name) >= (int)sizeof(id) - 1) {
-			continue;
-		}
-		struct stat st;
-		if (stat(path, &st) != 0) {
-			continue;
-		}
-		size_t length = strlen(found->d_name);
-		if (S_ISDIR(st.st_mode)) {
-			strcat(id, "-");
-			entries_read_dir(path, id);
-		} else if (length > 8 && strcmp(found->d_name + length - 8, ".desktop") == 0) {
-			entry_read(path, id);
-		}
-	}
-	closedir(stream);
-}
-
-/* Every desktop entry, the user's own first: $XDG_DATA_HOME/applications,
- * then those of each directory in $XDG_DATA_DIRS. */
-static void entries_read(void) {
-	char dir[4096];
-	const char *home = getenv("XDG_DATA_HOME");
-	if (home != NULL && home[0] != '\0') {
-		snprintf(dir, sizeof(dir), "%s/applications", home);
-	} else {
-		snprintf(dir, sizeof(dir), "%s/.local/share/applications", getenv("HOME") ?: "");
-	}
-	entries_read_dir(dir, "");
-	const char *dirs = getenv("XDG_DATA_DIRS");
-	if (dirs == NULL || dirs[0] == '\0') {
-		dirs = "/usr/local/share:/usr/share";
-	}
-	while (*dirs != '\0') {
-		size_t length = strcspn(dirs, ":");
-		if (length > 0 && snprintf(dir, sizeof(dir), "%.*s/applications", (int)length, dirs) <
-				(int)sizeof(dir)) {
-			entries_read_dir(dir, "");
-		}
-		dirs += length + (dirs[length] == ':');
+	entry->id = copy(app->id);
+	if (app->shown) {
+		entry->shown = true;
+		entry->file = copy(app->file);
+		entry->name = copy(app->name);
+		entry->exec = copy(app->exec);
+		entry->generic = app->generic != NULL ? copy(app->generic) : NULL;
+		entry->keywords = app->keywords != NULL ? copy(app->keywords) : NULL;
+		entry->path = app->path != NULL ? copy(app->path) : NULL;
+		entry->terminal = app->terminal;
+		entry->gpu = app->gpu;
 	}
 }
 
@@ -475,68 +332,6 @@ static void select_by(long by) {
 
 /* --- Starting a program ------------------------------------------------------ */
 
-static void args_add(char ***argv, size_t *count, char *arg) {
-	*argv = realloc(*argv, (*count + 2) * sizeof(**argv));
-	if (*argv == NULL) {
-		die("out of memory");
-	}
-	(*argv)[(*count)++] = arg;
-	(*argv)[*count] = NULL;
-}
-
-/*
- * The arguments of an entry's Exec line: split at spaces, with double quotes
- * keeping one together (\" \` \$ \\ inside them stand for the character).
- * The field codes for files and URLs (%f %F %u %U) and the icon (%i) go,
- * %c is the name, %k the entry's file, %% a percent sign.
- */
-static char **exec_args(const struct entry *entry) {
-	char **argv = NULL;
-	size_t count = 0;
-	const char *at = entry->exec;
-	while (*at != '\0') {
-		at += strspn(at, " \t");
-		if (*at == '\0') {
-			break;
-		}
-		/* Each field code may grow into the name or the file. */
-		size_t codes = 0, longest = strlen(entry->name) > strlen(entry->file) ?
-			strlen(entry->name) : strlen(entry->file);
-		for (const char *c = strchr(at, '%'); c != NULL; c = strchr(c + 1, '%')) {
-			codes++;
-		}
-		size_t capacity = strlen(at) + codes * longest + 1;
-		char *arg = malloc(capacity), *to = arg;
-		if (arg == NULL) {
-			die("out of memory");
-		}
-		bool quoted = false, code = false;
-		for (; *at != '\0' && (quoted || (*at != ' ' && *at != '\t')); at++) {
-			if (*at == '"') {
-				quoted = !quoted;
-			} else if (quoted && *at == '\\' && at[1] != '\0' && strchr("\"`$\\", at[1])) {
-				*to++ = *++at;
-			} else if (*at == '%' && at[1] != '\0') {
-				char field = *++at;
-				code = code || strchr("fFuUi", field) != NULL;
-				const char *with = field == '%' ? "%" : field == 'c' ? entry->name :
-					field == 'k' ? entry->file : "";
-				to = stpcpy(to, with);
-			} else {
-				*to++ = *at;
-			}
-		}
-		*to = '\0';
-		/* An argument that was only a field code for files goes whole. */
-		if (code && arg[0] == '\0') {
-			free(arg);
-		} else {
-			args_add(&argv, &count, arg);
-		}
-	}
-	return argv;
-}
-
 /*
  * Starts the program, in a session of its own so that it outlives this one,
  * with the activation token (if any) that lets its window take the focus.
@@ -544,33 +339,33 @@ static char **exec_args(const struct entry *entry) {
  * goes through tw-gpu.
  */
 static void entry_start(struct entry *entry, const char *token) {
-	char **argv = exec_args(entry);
+	char **argv = desktop_argv(entry->exec, entry->name, entry->file, NULL, 0);
 	if (argv == NULL) {
 		say("nothing to run for %s", entry->id);
 		return;
 	}
-	char **command = NULL;
-	size_t count = 0;
-	if (entry->terminal) {
-		args_add(&command, &count, "/bin/sh");
-		args_add(&command, &count, "-c");
-		args_add(&command, &count, (char *)terminal);
-		args_add(&command, &count, "sh");
-	}
-	for (char **arg = argv; *arg != NULL; arg++) {
-		args_add(&command, &count, *arg);
-	}
-	char **through_gpu = NULL;
-	size_t gpu_count = 0;
-	for (size_t i = 0; entry->gpu && i < LENGTH(gpu_command); i++) {
-		args_add(&through_gpu, &gpu_count, (char *)gpu_command[i]);
-	}
-	for (size_t i = 0; entry->gpu && i < count; i++) {
-		args_add(&through_gpu, &gpu_count, command[i]);
+	const char *const shell[] = {"/bin/sh", "-c", terminal, "sh"};
+	size_t gpu = entry->gpu ? LENGTH(gpu_command) : 0;
+	size_t term = entry->terminal ? LENGTH(shell) : 0;
+	const char **wrapped = NULL;
+	const char *const *command = (const char *const *)argv;
+	if (gpu + term > 0) {
+		size_t count = 0;
+		while (argv[count] != NULL) {
+			count++;
+		}
+		wrapped = calloc(gpu + term + count + 1, sizeof(*wrapped));
+		if (wrapped == NULL) {
+			die("out of memory");
+		}
+		memcpy(wrapped, gpu_command, gpu * sizeof(*wrapped));
+		memcpy(wrapped + gpu, shell, term * sizeof(*wrapped));
+		memcpy(wrapped + gpu + term, argv, count * sizeof(*wrapped));
+		command = wrapped;
 	}
 	if (verbose) {
 		fprintf(stderr, "start %s:", entry->id);
-		for (char **arg = through_gpu != NULL ? through_gpu : command; *arg != NULL; arg++) {
+		for (const char *const *arg = command; *arg != NULL; arg++) {
 			fprintf(stderr, " [%s]", *arg);
 		}
 		fputc('\n', stderr);
@@ -586,19 +381,14 @@ static void entry_start(struct entry *entry, const char *token) {
 	}
 	const struct proc_start how = {.directory = entry->path, .env = env, .output = true};
 	/* Without the GPU's wrapper where it is not installed, or will not start. */
-	bool started = through_gpu != NULL && proc_found(through_gpu[0]) &&
-		proc_spawn((const char *const *)through_gpu, &how);
-	if (started || proc_spawn((const char *const *)command, &how)) {
+	bool started = gpu > 0 && proc_found(command[0]) && proc_spawn(command, &how);
+	if (started || proc_spawn(command + gpu, &how)) {
 		uses_write(entry); /* after: writing it waits for the disk */
 	} else {
-		fprintf(stderr, "tw-launch: cannot start %s: %s\n", command[0], strerror(errno));
+		fprintf(stderr, "tw-launch: cannot start %s: %s\n", command[gpu], strerror(errno));
 	}
-	free(through_gpu);
-	free(command);
-	for (char **arg = argv; *arg != NULL; arg++) {
-		free(*arg);
-	}
-	free(argv);
+	free(wrapped);
+	argv_free(argv);
 }
 
 /* --- Drawing ----------------------------------------------------------------- */
@@ -844,7 +634,7 @@ int main(int argc, char *argv[]) {
 		if (!only_one("tw-launch")) {
 			return 0;
 		}
-		entries_read();
+		desktop_scan(NULL, entry_read, NULL);
 		uses_read();
 	}
 	matches_update();

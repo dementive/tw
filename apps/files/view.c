@@ -425,7 +425,22 @@ long view_selected_first(const struct view *view) {
 			return (long)i;
 		}
 	}
-	return view->cursor;
+	return -1;
+}
+
+long view_selected_or_cursor(const struct view *view) {
+	long first = view_selected_first(view);
+	return first < 0 ? view->cursor : first;
+}
+
+long view_selected_only(const struct view *view) {
+	long first = view_selected_first(view);
+	for (size_t i = (size_t)(first + 1); first >= 0 && i < view->folder.count; i++) {
+		if (view->folder.entries[i].selected) {
+			return -1;
+		}
+	}
+	return first;
 }
 
 void view_select_none(struct view *view) {

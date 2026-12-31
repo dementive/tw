@@ -236,6 +236,13 @@ static void pointer_motion(int x, int y) {
 }
 
 /* What was drawn or clicked is the choice, or is held to be changed first. */
+static void held_log(void) {
+	if (verbose) {
+		struct pick_box box = choice_pixels(held_on);
+		say("held %dx%d", box.width, box.height);
+	}
+}
+
 static void take(struct pick_box logical, struct pick_box of_pixels, uint32_t window) {
 	if (!holding) {
 		finish(CHOOSE_TAKE, over, of_pixels, window);
@@ -247,7 +254,7 @@ static void take(struct pick_box logical, struct pick_box of_pixels, uint32_t wi
 	held_pixels = window != 0 ? pick_clip(of_pixels, veil_screen(over)->grab.width,
 		veil_screen(over)->grab.height) : (struct pick_box){0};
 	held_window = window;
-	say("held %dx%d", choice_pixels(over).width, choice_pixels(over).height);
+	held_log();
 }
 
 static void pointer_button(int x, int y, uint32_t button, bool down) {
@@ -288,7 +295,7 @@ static void pointer_button(int x, int y, uint32_t button, bool down) {
 	}
 	if (grip != 0) {
 		grip = 0;
-		say("held %dx%d", choice_pixels(held_on).width, choice_pixels(held_on).height);
+		held_log();
 	} else if (pressed && dragging) {
 		struct pick_box drawn = choice(over);
 		dragging = false;
@@ -324,7 +331,7 @@ static void nudge(int dx, int dy, unsigned mods) {
 	held = moved;
 	held_pixels.width = 0;
 	held_window = 0;
-	say("held %dx%d", choice_pixels(held_on).width, choice_pixels(held_on).height);
+	held_log();
 	veil_update(held_on);
 }
 

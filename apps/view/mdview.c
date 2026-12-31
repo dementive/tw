@@ -34,7 +34,7 @@ struct mdview {
 	int scroll;                                /* of the top of the window in the page, in pixels */
 	int area_x, area_y, area_w, area_h;        /* the window's rectangle as last drawn, in pixels */
 	int column_x;                              /* the page's left in the window, in pixels */
-	int pending;                               /* a touchpad's scroll not yet a line, in pixels */
+
 	int hover;                                 /* the item the pointer is over that is a link, or -1 */
 	int shape;                                 /* the pointer's: 0 the arrow, 1 a hand over a link, 2 a bar over text */
 	size_t sel_anchor, sel_caret;              /* the words selected, in the page's plain text */
@@ -668,23 +668,20 @@ bool mdview_scroll(struct mdview *view, int delta, bool wheel) {
 	if (wheel) {
 		scroll_to(view, view->scroll + delta * wheel_lines * line_step(view));
 	} else {
-		view->pending += delta;
-		scroll_to(view, view->scroll + view->pending);
-		view->pending = 0;
+		scroll_to(view, view->scroll + delta);
 	}
 	return true;
 }
 
 /* --- Selecting the words of the page ------------------------------------------------------------------ */
 
-/* Where in the page's plain text a point is: in the word under it, or on the line nearest it. */
-static size_t plain_at(struct mdview *view, int px, int py) {
+static const struct md_item *nearest_text(const struct mdview *view, int px, int py, bool editing) {
 	int top = view->area_y + ui_px(padding) - view->scroll;
 	const struct md_item *best = NULL;
 	long best_cost = -1;
 	for (size_t i = 0; i < view->page.item_count; i++) {
 		const struct md_item *item = &view->page.items[i];
-		if (item->kind != MI_TEXT || item->length == 0) {
+		if (item->kind != MI_TEXT || (item->length == 0 && !(editing && (item->flags & MI_EDIT)))) {
 			continue;
 		}
 		int ix = view->column_x + item->x, iy = top + item->y;
@@ -696,28 +693,37 @@ static size_t plain_at(struct mdview *view, int px, int py) {
 			best_cost = cost;
 		}
 	}
-	if (best == NULL) {
+	return best;
+}
+
+/* Nearest character boundary, using the same advances as ui_run_width64(). */
+static size_t byte_at(const struct md_item *item, int x) {
+	if (x <= 0) {
 		return 0;
 	}
-	int rel = px - (view->column_x + best->x);
-	if (rel <= 0 || (best->flags & MI_LABEL) != 0) {
-		return best->plain;
-	}
-	face_use(best->face, best->size);
-	size_t at = 0;
-	while (at < best->length) {
-		size_t next = at + 1;
-		while (next < best->length && ((unsigned char)best->text[next] & 0xc0) == 0x80) {
-			next++;
-		}
-		int before = ui_run_width64(best->text, at), after = ui_run_width64(best->text, next);
-		if (rel * 64 < (before + after) / 2) {
+	face_use(item->face, item->size);
+	const char *at = item->text;
+	int pen = 0;
+	while (at < item->text + item->length) {
+		const char *next = at;
+		int advance = text_advance(text_character(&next));
+		if ((long)x * 64 < pen + advance / 2) {
 			break;
 		}
+		pen += advance;
 		at = next;
 	}
 	font_use(0);
-	return best->plain + at;
+	return (size_t)(at - item->text);
+}
+
+/* Where in the page's plain text a point is: in the word under it, or on the line nearest it. */
+static size_t plain_at(struct mdview *view, int px, int py) {
+	const struct md_item *best = nearest_text(view, px, py, false);
+	if (best == NULL) {
+		return 0;
+	}
+	return best->plain + ((best->flags & MI_LABEL) ? 0 : byte_at(best, px - view->column_x - best->x));
 }
 
 static bool selected(const struct mdview *view) {
@@ -741,6 +747,23 @@ static char *selection_text(const struct mdview *view, size_t *length) {
 
 /* The selection's colour behind the part of an item it covers, and the space after it up to the next if the
  * selection goes on into that. */
+static void selection_fill(const struct md_item *item, const struct md_item *next,
+		int ix, int iy, size_t a, size_t b, bool continues) {
+	face_use(item->face, item->size);
+	int left = (ui_run_width64(item->text, a) + 32) >> 6;
+	int right = (ui_run_width64(item->text, b) + 32) >> 6;
+	if (continues) {
+		if (next != NULL && next->kind == MI_TEXT && next->y == item->y && next->x >= item->x + item->width) {
+			right = next->x - item->x;
+		} else if (item->length > 0) {
+			right += ui_px(4);
+		}
+	}
+	if (right > left) {
+		ui_fill_px(ix + left, iy, right - left, item->height, colour_selection);
+	}
+}
+
 static void selection_draw(const struct mdview *view, const struct md_item *item, const struct md_item *next, int ix, int iy) {
 	size_t from, to;
 	selection_range(view, &from, &to);
@@ -748,17 +771,7 @@ static void selection_draw(const struct mdview *view, const struct md_item *item
 		return;
 	}
 	size_t a = from > item->plain ? from - item->plain : 0, b = MIN(to - item->plain, item->length);
-	face_use(item->face, item->size);
-	int left = ui_run_width64(item->text, a), right = ui_run_width64(item->text, b);
-	int width = ((right + 32) >> 6) - ((left + 32) >> 6);
-	if (to > item->plain + item->length) {
-		if (next != NULL && next->kind == MI_TEXT && next->y == item->y && next->x >= item->x + item->width) {
-			width = view->column_x + next->x - (ix + ((left + 32) >> 6)); /* the gap to the next word */
-		} else {
-			width += ui_px(4); /* a line break inside the selection: a little more on the right */
-		}
-	}
-	ui_fill_px(ix + ((left + 32) >> 6), iy, width, item->height, colour_selection);
+	selection_fill(item, next, ix, iy, a, b, to > item->plain + item->length);
 }
 
 /* The link under a point in the window, or -1. */
@@ -1089,65 +1102,22 @@ static void live_selection_draw(const struct mdview *view, const struct md_item 
 		a = 0;
 		b = item->length;
 	}
-	int left = prefix_width(item, a), right = prefix_width(item, b);
-	int width = right - left;
-	size_t item_end = (item->flags & MI_EXACT) != 0 ? item->source + item->length : item->source + 1;
-	if (to > item_end && b == item->length) {
-		if (next != NULL && next->kind == MI_TEXT && next->y == item->y && next->x >= item->x + item->width) {
-			width = view->column_x + next->x - (ix + left);
-		} else if (item->length > 0) {
-			width += ui_px(4);
-		}
-	}
-	if (width > 0) {
-		ui_fill_px(ix + left, iy, width, item->height, colour_selection);
-	}
+	size_t end = item->source + ((item->flags & MI_EXACT) ? item->length : 1);
+	selection_fill(item, next, ix, iy, a, b, to > end && b == item->length);
 }
 
 /* Where a point is: the item nearest it, and the byte of it. */
 size_t mdview_live_offset_at(struct mdview *view, int x, int y) {
 	relayout_now(view);
-	int px = ui_px(x), py = ui_px(y), top = view->area_y + ui_px(padding) - view->scroll;
-	const struct md_item *best = NULL;
-	long best_cost = -1;
-	for (size_t i = 0; i < view->page.item_count; i++) {
-		const struct md_item *item = &view->page.items[i];
-		if (item->kind != MI_TEXT || (item->length == 0 && (item->flags & MI_EDIT) == 0)) {
-			continue;
-		}
-		int ix = view->column_x + item->x, iy = top + item->y;
-		long dy = py < iy ? iy - py : py >= iy + item->height ? py - (iy + item->height) + 1 : 0;
-		long dx = px < ix ? ix - px : px >= ix + item->width ? px - (ix + item->width) + 1 : 0;
-		long cost = dy * 100000 + dx;
-		if (best == NULL || cost < best_cost) {
-			best = item;
-			best_cost = cost;
-		}
-	}
+	int px = ui_px(x);
+	const struct md_item *best = nearest_text(view, px, ui_px(y), true);
 	if (best == NULL) {
 		return view->live_caret;
 	}
 	if ((best->flags & MI_EXACT) == 0) {
 		return best->source;
 	}
-	int rel = px - (view->column_x + best->x);
-	size_t at = 0;
-	if (rel > 0) {
-		face_use(best->face, best->size);
-		while (at < best->length) {
-			size_t next = at + 1;
-			while (next < best->length && ((unsigned char)best->text[next] & 0xc0) == 0x80) {
-				next++;
-			}
-			int before = ui_run_width64(best->text, at), after = ui_run_width64(best->text, next);
-			if (rel * 64 < (before + after) / 2) {
-				break;
-			}
-			at = next;
-		}
-		font_use(0);
-	}
-	return best->source + at;
+	return best->source + byte_at(best, px - view->column_x - best->x);
 }
 
 void mdview_live_column_reset(struct mdview *view) {
@@ -1209,20 +1179,7 @@ bool mdview_live_vertical(struct mdview *view, int direction, int distance, size
 	}
 	size_t at = 0;
 	if ((best->flags & MI_EXACT) != 0) {
-		int rel = view->want_x - best->x;
-		face_use(best->face, best->size);
-		while (rel > 0 && at < best->length) {
-			size_t next = at + 1;
-			while (next < best->length && ((unsigned char)best->text[next] & 0xc0) == 0x80) {
-				next++;
-			}
-			int before = ui_run_width64(best->text, at), after = ui_run_width64(best->text, next);
-			if (rel * 64 < (before + after) / 2) {
-				break;
-			}
-			at = next;
-		}
-		font_use(0);
+		at = byte_at(best, view->want_x - best->x);
 	}
 	*to = best->source + at;
 	return true;

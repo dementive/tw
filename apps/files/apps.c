@@ -1,89 +1,17 @@
 #define _GNU_SOURCE
 #include <ctype.h>
 #include <errno.h>
-#include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
+#include "apps.h"
 #include "file.h"
 #include "../common/mime.h"
 #include "../common/path.h"
-#include "../common/trash.h"
-#include "apps.h"
-#include "proc.h"
 
 /* --- Reading an entry -------------------------------------------------------------------- */
-
-static bool is_true(const char *value) {
-	return value != NULL && strcmp(value, "true") == 0;
-}
-
-/* Is `name` in the semicolon list `list`? */
-static bool list_has(const char *list, const char *name) {
-	size_t length = strlen(name);
-	for (const char *at = list; at != NULL && *at != '\0'; ) {
-		const char *end = strchr(at, ';');
-		size_t part = end != NULL ? (size_t)(end - at) : strlen(at);
-		if (part == length && strncmp(at, name, length) == 0) {
-			return true;
-		}
-		at = end != NULL ? end + 1 : NULL;
-	}
-	return false;
-}
-
-/* Is the entry for this desktop? XDG_CURRENT_DESKTOP is a list too. */
-static bool shown_here(const char *only, const char *not_in) {
-	const char *current = getenv("XDG_CURRENT_DESKTOP");
-	char names[256];
-	snprintf(names, sizeof(names), "%s", current != NULL ? current : "");
-	bool listed_only = false, listed_not = false;
-	for (char *name = strtok(names, ":"); name != NULL; name = strtok(NULL, ":")) {
-		listed_only = listed_only || (only != NULL && list_has(only, name));
-		listed_not = listed_not || (not_in != NULL && list_has(not_in, name));
-	}
-	return !listed_not && (only == NULL || only[0] == '\0' || listed_only);
-}
-
-static char *read_all(const char *path) {
-	FILE *file = fopen(path, "r");
-	if (file == NULL) {
-		return NULL;
-	}
-	size_t room = 4096, used = 0;
-	char *text = malloc(room);
-	while (text != NULL) {
-		size_t got = fread(text + used, 1, room - used - 1, file);
-		used += got;
-		if (got == 0) {
-			break;
-		}
-		if (room - used < 2) {
-			char *grown = realloc(text, room *= 2);
-			if (grown == NULL) {
-				free(text);
-				text = NULL;
-				break;
-			}
-			text = grown;
-		}
-	}
-	bool failed = ferror(file) != 0;
-	fclose(file);
-	if (text != NULL && failed) {
-		free(text);
-		errno = EIO; /* part of a file is not the file */
-		return NULL;
-	}
-	if (text != NULL) {
-		text[used] = '\0';
-	}
-	return text;
-}
 
 static void app_free(struct app *app) {
 	free(app->id);
@@ -93,89 +21,43 @@ static void app_free(struct app *app) {
 	free(app->mimes);
 }
 
-static void add_entry(struct apps *apps, size_t *room, const char *file, const char *id) {
+struct loading {
+	struct apps *apps;
+	size_t room;
+};
+
+static void add_entry(const struct desktop_entry *entry, void *data) {
+	struct loading *load = data;
+	struct apps *apps = load->apps;
 	for (size_t i = 0; i < apps->count; i++) {
-		if (strcmp(apps->list[i].id, id) == 0) {
-			return; /* the first directory's entry hides the later ones */
+		if (strcmp(apps->list[i].id, entry->id) == 0) {
+			return;
 		}
 	}
-	char *text = read_all(file);
-	if (text == NULL) {
-		return;
-	}
-	/* Split in place. Only values kept by the menu need their own storage. */
-	enum { TYPE, NAME, EXEC, HIDDEN, NO_DISPLAY, ONLY, NOT_IN, TRY_EXEC, MIMES, TERMINAL, FIELDS };
-	static const char *const keys[FIELDS] = {"Type", "Name", "Exec", "Hidden", "NoDisplay",
-		"OnlyShowIn", "NotShowIn", "TryExec", "MimeType", "Terminal"};
-	const char *value[FIELDS] = {0};
-	char *rest = text;
-	for (char *line; (line = strsep(&rest, "\n")) != NULL;) {
-		if (*line == '[' && strncmp(line, "[Desktop Entry]", 15) != 0) {
-			break;
-		}
-		char *key = strsep(&line, "=");
-		for (size_t i = 0; line != NULL && i < FIELDS; i++) {
-			if (value[i] == NULL && strcmp(key, keys[i]) == 0) {
-				value[i] = line;
-				break;
-			}
-		}
-	}
-	if (value[TYPE] == NULL || strcmp(value[TYPE], "Application") != 0 || value[NAME] == NULL ||
-			value[EXEC] == NULL || is_true(value[HIDDEN]) || is_true(value[NO_DISPLAY]) ||
-			!shown_here(value[ONLY], value[NOT_IN]) || (value[TRY_EXEC] != NULL && !proc_found(value[TRY_EXEC]))) {
-		free(text);
-		return;
-	}
-	if (apps->count == *room) {
-		size_t more = *room == 0 ? 16 : *room * 2;
+	if (apps->count == load->room) {
+		size_t more = load->room == 0 ? 16 : load->room * 2;
 		struct app *grown = reallocarray(apps->list, more, sizeof(*grown));
 		if (grown == NULL) {
-			free(text);
 			return;
 		}
 		apps->list = grown;
-		*room = more;
+		load->room = more;
 	}
-	struct app app = {strdup(id), strdup(value[NAME]), strdup(value[EXEC]), strdup(file),
-		strdup(value[MIMES] != NULL ? value[MIMES] : ""), is_true(value[TERMINAL])};
-	if (app.id != NULL && app.name != NULL && app.exec != NULL && app.file != NULL && app.mimes != NULL) {
+	struct app app = {.id = strdup(entry->id), .terminal = entry->terminal};
+	if (entry->shown) {
+		app.name = strdup(entry->name);
+		app.exec = strdup(entry->exec);
+		app.file = strdup(entry->file);
+		app.mimes = strdup(entry->mimes != NULL ? entry->mimes : "");
+		if (!app.name || !app.exec || !app.file || !app.mimes) {
+			app_free(&app);
+			return;
+		}
+	}
+	if (app.id != NULL) {
 		apps->list[apps->count++] = app;
 	} else {
 		app_free(&app);
-	}
-	free(text);
-}
-
-/* The entries of one directory, and of the directories in it ("kde/foo.desktop"
- * has the id "kde-foo.desktop"). */
-static void scan(struct apps *apps, size_t *room, const char *dir, const char *prefix) {
-	DIR *open = opendir(dir);
-	for (struct dirent *item; open != NULL && (item = readdir(open)) != NULL;) {
-		if (item->d_name[0] == '.') {
-			continue;
-		}
-		char *path = path_join(dir, item->d_name);
-		char *id = NULL;
-		size_t length = strlen(item->d_name);
-		if (path == NULL || asprintf(&id, "%s%s", prefix, item->d_name) < 0) {
-			free(path);
-			continue;
-		}
-		if (length > 8 && strcmp(item->d_name + length - 8, ".desktop") == 0) {
-			add_entry(apps, room, path, id);
-		} else if (item->d_type == DT_DIR && prefix[0] == '\0') {
-			char *sub_prefix = NULL;
-			if (asprintf(&sub_prefix, "%s-", item->d_name) >= 0) {
-				scan(apps, room, path, sub_prefix);
-				free(sub_prefix);
-			}
-		}
-		free(path);
-		free(id);
-	}
-	if (open != NULL) {
-		closedir(open);
 	}
 }
 
@@ -185,28 +67,18 @@ static int by_name(const void *a, const void *b) {
 
 void apps_load(struct apps *apps, const char *dirs) {
 	*apps = (struct apps){0};
-	size_t room = 0;
-	char list[4096];
-	if (dirs != NULL) {
-		snprintf(list, sizeof(list), "%s", dirs);
-	} else {
-		const char *data_dirs = getenv("XDG_DATA_DIRS");
-		char *own = path_home("XDG_DATA_HOME", ".local/share");
-		snprintf(list, sizeof(list), "%s:%s", own != NULL ? own : "",
-			data_dirs != NULL && data_dirs[0] != '\0' ? data_dirs : "/usr/local/share:/usr/share");
-		free(own);
-	}
-	for (char *at = list, *next; at != NULL; at = next) {
-		next = strchr(at, ':');
-		if (next != NULL) {
-			*next++ = '\0';
+	struct loading load = {.apps = apps};
+	desktop_scan(dirs, add_entry, &load);
+	/* Hidden IDs have done their job once all directories have been read. */
+	size_t shown = 0;
+	for (size_t i = 0; i < apps->count; i++) {
+		if (apps->list[i].name != NULL) {
+			apps->list[shown++] = apps->list[i];
+		} else {
+			free(apps->list[i].id);
 		}
-		char *dir = at[0] != '\0' ? path_join(at, "applications") : NULL;
-		if (dir != NULL) {
-			scan(apps, &room, dir, "");
-		}
-		free(dir);
 	}
+	apps->count = shown;
 	if (apps->count > 0) { /* none leaves no list to give qsort() */
 		qsort(apps->list, apps->count, sizeof(*apps->list), by_name);
 	}
@@ -225,7 +97,7 @@ void apps_free(struct apps *apps) {
 /* The first program there is among those one mimeapps.list gives a type as
  * its default, or -1. */
 static long listed_in(const struct apps *apps, const char *file, const char *type) {
-	char *text = read_all(file);
+	char *text = file_read(file);
 	long found = -1;
 	bool in_defaults = false;
 	size_t length = strlen(type);
@@ -279,7 +151,7 @@ static long listed_under(const struct apps *apps, const char *folder, const char
 /* The program set to open a type, or -1: by the user's lists, then the
  * system's, in the order of the MIME applications specification. */
 static long default_for(const struct apps *apps, const char *type) {
-	const char *configs = getenv("XDG_CONFIG_DIRS"), *shared = getenv("XDG_DATA_DIRS");
+	const char *configs = getenv("XDG_CONFIG_DIRS");
 	char *config = path_home("XDG_CONFIG_HOME", ".config"), *data = path_home("XDG_DATA_HOME", ".local/share");
 	const struct {
 		const char *folders, *below;
@@ -287,7 +159,7 @@ static long default_for(const struct apps *apps, const char *type) {
 		{config, NULL},
 		{configs != NULL && configs[0] != '\0' ? configs : "/etc/xdg", NULL},
 		{data, "applications"},
-		{shared != NULL && shared[0] != '\0' ? shared : "/usr/local/share:/usr/share", "applications"},
+		{path_data_system(), "applications"},
 	};
 	long found = -1;
 	for (size_t i = 0; i < sizeof(places) / sizeof(places[0]) && found < 0; i++) {
@@ -366,7 +238,7 @@ bool apps_set_default(const char *file, const char *type, const char *id) {
 	if (path == NULL) {
 		return false;
 	}
-	char *text = read_all(path);
+	char *text = file_read(path);
 	if (text == NULL && errno == ENOENT) {
 		text = strdup(""); /* there is none yet: any other failing leaves it be */
 	}
@@ -458,115 +330,6 @@ bool app_takes_many(const struct app *app) {
 	return false;
 }
 
-static void argv_push(char ***argv, size_t *count, char *value) {
-	char **grown = realloc(*argv, (*count + 2) * sizeof(*grown));
-	if (grown == NULL) {
-		free(value);
-		return;
-	}
-	*argv = grown;
-	grown[(*count)++] = value;
-	grown[*count] = NULL;
-}
-
-void argv_free(char **argv) {
-	for (size_t i = 0; argv != NULL && argv[i] != NULL; i++) {
-		free(argv[i]);
-	}
-	free(argv);
-}
-
 char **app_argv(const struct app *app, char *const *paths, size_t count) {
-	char **argv = NULL;
-	size_t used = 0;
-	const char *at = app->exec;
-	while (*at != '\0') {
-		while (*at == ' ' || *at == '\t') {
-			at++;
-		}
-		if (*at == '\0') {
-			break;
-		}
-		/* One argument: quotes group, a backslash in them escapes, and the field
-		 * codes are filled in as they come. */
-		char *word = strdup("");
-		size_t length = 0;
-		bool quoted = false, whole_many = false;
-		const char *start = at;
-		while (*at != '\0' && (quoted || (*at != ' ' && *at != '\t'))) {
-			char piece[4096] = "";
-			if (*at == '"') {
-				quoted = !quoted;
-				at++;
-				continue;
-			}
-			if (quoted && *at == '\\' && at[1] != '\0') {
-				at++;
-			}
-			if (*at == '%' && at[1] != '\0') {
-				char code = at[1];
-				at += 2;
-				switch (code) {
-				case '%':
-					snprintf(piece, sizeof(piece), "%%");
-					break;
-				case 'f':
-				case 'd':
-					snprintf(piece, sizeof(piece), "%s", count > 0 ? paths[0] : "");
-					break;
-				case 'u': {
-					char *uri = count > 0 ? file_uri(paths[0]) : NULL;
-					snprintf(piece, sizeof(piece), "%s", uri != NULL ? uri : "");
-					free(uri);
-					break;
-				}
-				case 'F':
-				case 'U':
-					whole_many = (at - 2 == start) && (*at == '\0' || *at == ' ' || *at == '\t');
-					if (!whole_many) {
-						snprintf(piece, sizeof(piece), "%s", count > 0 ? paths[0] : "");
-					}
-					break;
-				case 'c':
-					snprintf(piece, sizeof(piece), "%s", app->name);
-					break;
-				case 'k':
-					snprintf(piece, sizeof(piece), "%s", app->file);
-					break;
-				default: /* %i and the ones nobody uses any more */
-					break;
-				}
-			} else {
-				snprintf(piece, sizeof(piece), "%c", *at++);
-			}
-			size_t add = strlen(piece);
-			char *grown = realloc(word, length + add + 1);
-			if (grown == NULL) {
-				break;
-			}
-			word = grown;
-			memcpy(word + length, piece, add + 1);
-			length += add;
-		}
-		if (whole_many) {
-			for (size_t i = 0; i < count; i++) {
-				char *value = at[-1] == 'U' ? file_uri(paths[i]) : strdup(paths[i]);
-				argv_push(&argv, &used, value);
-			}
-			free(word);
-		} else if (length > 0 || start != at) {
-			if (length == 0) {
-				free(word); /* a code that came to nothing leaves no empty argument */
-			} else {
-				argv_push(&argv, &used, word);
-			}
-		} else {
-			free(word);
-		}
-	}
-	if (used == 0) {
-		argv_free(argv);
-		return NULL;
-	}
-	return argv;
+	return desktop_argv(app->exec, app->name, app->file, paths, count);
 }

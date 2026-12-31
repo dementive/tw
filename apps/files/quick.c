@@ -12,6 +12,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "../common/memory.h"
 #include "../common/ui.h"
 #include "../common/win.h"
 #include "../view/proto.h"
@@ -133,15 +134,6 @@ static void select_entry(int index) {
 	view_reveal(view, entry);
 }
 
-/* Whether what the viewer handed over holds `size` bytes and will go on
- * doing so: a viewer that cut its picture short would be a SIGBUS here. A
- * memfd that does not allow sealing is not taken. */
-static bool handed_over(int fd, size_t size) {
-	struct stat info;
-	return fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW) == 0 && fstat(fd, &info) == 0 &&
-		S_ISREG(info.st_mode) && (unsigned long long)info.st_size >= size;
-}
-
 static void ready(void) {
 	struct vp_msg message;
 	int fds[vp_fds_max], fd_count, got;
@@ -154,7 +146,7 @@ static void ready(void) {
 			buffer_height = message.b > 0 && message.b <= quick_pixels_max ? message.b : 0;
 			for (int i = 0; i < fd_count && i < 2 && buffer_width > 0 && buffer_height > 0; i++) {
 				size_t size = (size_t)buffer_width * (size_t)buffer_height * 4;
-				void *pixels = handed_over(fds[i], size) ? mmap(NULL, size, PROT_READ, MAP_SHARED, fds[i], 0) : MAP_FAILED;
+				void *pixels = memory_check(fds[i], size) ? mmap(NULL, size, PROT_READ, MAP_SHARED, fds[i], 0) : MAP_FAILED;
 				if (pixels != MAP_FAILED) {
 					buffers[i].pixels = pixels;
 					buffers[i].size = size;
@@ -195,29 +187,21 @@ static void ready(void) {
 			modified = message.a != 0;
 			break;
 		case VP_CLIP_SET:
-			if (fd_count == 1 && message.a > 0 && message.a <= quick_clip_max && handed_over(fds[0], (size_t)message.a)) {
+			if (fd_count == 1 && message.a > 0 && message.a <= quick_clip_max && memory_check(fds[0], (size_t)message.a)) {
 				char *text = malloc((size_t)message.a + 1);
 				if (text != NULL && pread(fds[0], text, (size_t)message.a, 0) == (ssize_t)message.a) {
 					text[message.a] = '\0';
-					const struct win_mime types[] = {{"text/plain;charset=utf-8", text}, {"text/plain", text}};
-					win_clipboard_set(types, 2);
+					win_text_set(text);
 				}
 				free(text);
 			}
 			break;
 		case VP_CLIP_GET: {
 			size_t length = 0;
-			char *text = win_clipboard_get("text/plain;charset=utf-8", &length);
-			if (text == NULL) {
-				text = win_clipboard_get("text/plain", &length);
-			}
+			char *text = win_text_get(&length);
 			int fd = -1;
 			if (text != NULL && length > 0 && length < (size_t)1 << 30) {
-				fd = memfd_create("tw-files-clip", MFD_CLOEXEC);
-				if (fd >= 0 && (ftruncate(fd, (off_t)length) != 0 || write(fd, text, length) != (ssize_t)length)) {
-					close(fd);
-					fd = -1;
-				}
+				fd = memory_copy("tw-files-clip", text, length, 0);
 			}
 			struct vp_msg answer = vp_make(VP_CLIP_DATA, fd >= 0 ? (int)length : 0, 0, 0, 0, 0);
 			vp_send(socket_fd, &answer, fd >= 0 ? &fd : NULL, fd >= 0 ? 1 : 0);
@@ -290,11 +274,7 @@ static int list_make(long entry, int *fd, int *count) {
 	*fd = -1;
 	*count = (int)listed_count;
 	if (text != NULL && index >= 0) {
-		*fd = memfd_create("tw-files-list", MFD_CLOEXEC);
-		if (*fd >= 0 && (ftruncate(*fd, (off_t)used) != 0 || write(*fd, text, used) != (ssize_t)used)) {
-			close(*fd);
-			*fd = -1;
-		}
+		*fd = memory_copy("tw-files-list", text, used, 0);
 	}
 	free(text);
 	return *fd >= 0 ? index : -1;
@@ -307,7 +287,7 @@ bool quick_open(void) {
 	if (view->folder.trash || view->folder.path == NULL) {
 		return false;
 	}
-	long entry = view_selected_count(view) >= 1 ? view_selected_first(view) : -1;
+	long entry = view_selected_first(view);
 	if (entry < 0 || entry_is_dir(&view->folder.entries[entry])) {
 		return false;
 	}

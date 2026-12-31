@@ -99,6 +99,8 @@ bool win_clipboard_has(const char *type);
  * in a null), or NULL if it has none, or if it cannot be had whole: its owner
  * says nothing for a second, takes more than three, or has more than 16 MiB. */
 char *win_clipboard_get(const char *type, size_t *length);
+bool win_text_set(const char *text);
+char *win_text_get(size_t *length);
 
 /* Handles keys, the mouse and the compositor until win_quit(). */
 void win_run(void);

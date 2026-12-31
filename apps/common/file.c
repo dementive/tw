@@ -13,6 +13,42 @@
 #include <time.h>
 #include <unistd.h>
 
+char *file_read(const char *path) {
+	FILE *file = fopen(path, "re");
+	if (file == NULL) {
+		return NULL;
+	}
+	size_t room = 4096, used = 0;
+	char *text = malloc(room);
+	while (text != NULL) {
+		size_t got = fread(text + used, 1, room - used - 1, file);
+		used += got;
+		if (got == 0) {
+			break;
+		}
+		if (room - used < 2) {
+			char *grown = realloc(text, room *= 2);
+			if (grown == NULL) {
+				free(text);
+				text = NULL;
+				break;
+			}
+			text = grown;
+		}
+	}
+	bool failed = ferror(file) != 0;
+	fclose(file);
+	if (text != NULL && failed) {
+		free(text);
+		errno = EIO; /* part of a file is not the file */
+		return NULL;
+	}
+	if (text != NULL) {
+		text[used] = '\0';
+	}
+	return text;
+}
+
 bool file_make_path(const char *path, mode_t mode) {
 	char *copy = strdup(path);
 	if (copy == NULL) {

@@ -299,7 +299,7 @@ static void video_draw(void *state, int width, int height) {
 	struct picture *canvas = ui_canvas();
 	ui_font(font_size);
 	if (v->have_frame && v->error[0] == '\0') {
-		int size[2] = {MIN(ui_width_px(), canvas->width), MIN(area_h, canvas->height)};
+		int size[2] = {canvas->width, MIN(area_h, canvas->height)};
 		size_t stride = (size_t)canvas->width * 4;
 		int zero = 0;
 		mpv_render_param params[] = {

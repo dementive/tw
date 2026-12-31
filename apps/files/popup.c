@@ -330,8 +330,7 @@ bool field_edit_key(struct field *field, xkb_keysym_t sym, unsigned mods) {
 	if ((mods & (KEYS_CTRL | KEYS_ALT)) == KEYS_CTRL && (sym == XKB_KEY_c || sym == XKB_KEY_x)) {
 		char *text = field_selection(field);
 		if (text != NULL) {
-			const struct win_mime types[] = {{"text/plain;charset=utf-8", text}, {"text/plain", text}};
-			if (win_clipboard_set(types, 2) && sym == XKB_KEY_x) {
+			if (win_text_set(text) && sym == XKB_KEY_x) {
 				field_key(field, XKB_KEY_BackSpace, 0);
 			}
 			free(text);
@@ -340,10 +339,7 @@ bool field_edit_key(struct field *field, xkb_keysym_t sym, unsigned mods) {
 	}
 	if ((mods & (KEYS_CTRL | KEYS_ALT)) == KEYS_CTRL && sym == XKB_KEY_v) {
 		size_t length;
-		char *text = win_clipboard_get("text/plain;charset=utf-8", &length);
-		if (text == NULL) {
-			text = win_clipboard_get("text/plain", &length);
-		}
+		char *text = win_text_get(&length);
 		if (text != NULL) {
 			field_paste(field, text);
 			free(text);

@@ -52,6 +52,22 @@ static void long_text(void) {
 	}
 }
 
+static void clicks(void) {
+	static uint32_t pixels[600 * 60];
+	struct picture picture = {.pixels = pixels, .width = 600, .height = 60, .fd = -1};
+	struct field field = {0};
+	field_set(&field, "Aé界W");
+	for (int scale = 120; scale <= 240; scale += 15) {
+		ui_begin(&picture, scale);
+		ui_font(14);
+		field_draw(&field, 0, 0, 240, 30, 0, 0xffffff, 0);
+		CHECK(field_click(&field, 6 + ui_text_width(field.text, 3), 10, false));
+		CHECK(field.cursor == 3 && field.selected == 3);
+		CHECK(field_click(&field, 6 + ui_text_width(field.text, 6), 10, true));
+		CHECK(field.cursor == 6 && field.selected == 3);
+	}
+}
+
 static void wrapped(void) {
 	static uint32_t pixels[600 * 180];
 	struct picture picture = {.pixels = pixels, .width = 600, .height = 180, .fd = -1};
@@ -70,6 +86,7 @@ static void wrapped(void) {
 int main(void) {
 	font_open("sans-serif");
 	long_text();
+	clicks();
 	wrapped();
 	font_close();
 	return failures != 0;

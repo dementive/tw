@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <string.h>
 
+#include "../common/path.h"
 #include "highlight.h"
 
 enum kind {
@@ -189,8 +190,7 @@ static bool in_list(const char *list, const char *word, size_t length) {
 }
 
 const struct lang *lang_find(const char *name, const char *head, size_t head_length) {
-	const char *base = strrchr(name, '/');
-	base = base != NULL ? base + 1 : name;
+	const char *base = path_base(name);
 	char lower[256];
 	size_t length = strlen(base);
 	if (length >= sizeof(lower)) {

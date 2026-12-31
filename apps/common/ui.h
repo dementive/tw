@@ -43,9 +43,6 @@ int ui_run_width64(const char *text, size_t length);
 int ui_cell64(void);
 /* The picture drawn on. */
 struct picture *ui_canvas(void);
-/* The picture's size in pixels. */
-int ui_width_px(void);
-
 /* The lines of text are `ui_line_height()` tall at the size in use. */
 void ui_font(int size);
 int ui_line_height(void);

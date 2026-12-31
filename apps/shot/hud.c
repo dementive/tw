@@ -116,13 +116,7 @@ static struct wl_buffer *rounded(struct picture *picture, int radius) {
 			*pixel = out;
 		}
 	}
-	struct wl_shm_pool *pool = wl_shm_create_pool(shm, picture->fd, (int32_t)picture->size);
-	struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, width, height, width * 4,
-		WL_SHM_FORMAT_ARGB8888);
-	wl_shm_pool_destroy(pool);
-	munmap(picture->pixels, picture->size);
-	close(picture->fd);
-	return buffer;
+	return picture_finish(picture, shm, WL_SHM_FORMAT_ARGB8888);
 }
 
 static bool begin(struct picture *picture, int width, int height, int scale) {

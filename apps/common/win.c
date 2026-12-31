@@ -9,7 +9,6 @@
 #include <string.h>
 #include <fcntl.h>
 #include <sys/mman.h>
-#include <sys/timerfd.h>
 #include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
@@ -66,10 +65,7 @@ void win_quit(void) {
 }
 
 void win_timer(int ms) {
-	struct itimerspec spec = {.it_value = {ms / 1000, (long)(ms % 1000) * 1000000}};
-	if (timer_fd >= 0) {
-		timerfd_settime(timer_fd, 0, &spec, NULL);
-	}
+	timer_after(timer_fd, ms);
 }
 
 void win_inhibit(bool on) {
@@ -562,6 +558,16 @@ static const struct wl_data_source_listener source_listener = {
 	.dnd_finished = source_nothing,
 	.action = source_action,
 };
+
+bool win_text_set(const char *text) {
+	const struct win_mime types[] = {{"text/plain;charset=utf-8", text}, {"text/plain", text}};
+	return win_clipboard_set(types, LENGTH(types));
+}
+
+char *win_text_get(size_t *length) {
+	char *text = win_clipboard_get("text/plain;charset=utf-8", length);
+	return text != NULL ? text : win_clipboard_get("text/plain", length);
+}
 
 bool win_clipboard_set(const struct win_mime *types, size_t count) {
 	if (data_manager == NULL || data_device == NULL || count == 0) {

@@ -37,10 +37,10 @@
 static const char gnome_type[] = "x-special/gnome-copied-files";
 static const char uri_type[] = "text/uri-list";
 
-/* The entries selected, as indexes; the one the keyboard is on if none is. */
+/* The entries selected, as indexes. */
 static size_t selected_indexes(long **indexes) {
 	size_t count = 0;
-	*indexes = calloc(view->folder.count + 1, sizeof(**indexes));
+	*indexes = calloc(view->folder.count, sizeof(**indexes));
 	for (size_t i = 0; *indexes != NULL && i < view->folder.count; i++) {
 		if (view->folder.entries[i].selected) {
 			(*indexes)[count++] = (long)i;
@@ -555,7 +555,7 @@ static void rename_end(void) {
 }
 
 static void rename_start(void) {
-	long selected = view_selected_count(view) == 1 ? view_selected_first(view) : -1;
+	long selected = view_selected_only(view);
 	if (selected < 0 || view->folder.trash) {
 		return;
 	}
@@ -938,15 +938,13 @@ static void custom_run(size_t index, bool folder_shown) {
 }
 
 /* The custom actions that apply to what is selected, into a menu. */
-static void custom_menu(struct menu *menu) {
-	long selected = view_selected_count(view);
-	bool one_folder = selected == 1 && entry_is_dir(&view->folder.entries[view_selected_first(view)]);
+static void custom_menu(struct menu *menu, long selected, bool one_folder) {
 	bool added = false;
 	for (size_t i = 0; i < sizeof(custom_actions) / sizeof(custom_actions[0]); i++) {
 		const struct custom_action *action = &custom_actions[i];
 		bool applies = selected == 0 ? action->on_nothing : one_folder ? action->on_folder :
-			(action->on_files && !one_folder);
-		if (applies && !view->folder.trash) {
+			action->on_files;
+		if (applies) {
 			if (!added) {
 				menu_separator(menu);
 				added = true;
@@ -1090,8 +1088,8 @@ static void with_launch(const struct apps *apps, const char *id) {
 		used += paths[used] != NULL;
 	}
 	free(indexes);
-	for (size_t at = 0; app != NULL && at < used; at += app_takes_many(app) ? used : 1) {
-		size_t n = app_takes_many(app) ? used : 1;
+	size_t n = app != NULL && app_takes_many(app) ? used : 1;
+	for (size_t at = 0; app != NULL && at < used; at += n) {
 		char **argv = app_argv(app, &paths[at], n);
 		size_t words = 0;
 		while (argv != NULL && argv[words] != NULL) {
@@ -1159,7 +1157,7 @@ static void other_open(void) {
 		apps_free(&other_apps);
 	} else {
 		/* The box: the program picked becomes the one for this kind of file. */
-		long first = view_selected_first(view);
+		long first = view_selected_or_cursor(view);
 		char *path = first >= 0 ? entry_path(&view->folder, &view->folder.entries[first]) : NULL;
 		free(other_type);
 		other_type = path != NULL ? strdup(mime_of_file(path, view->folder.entries[first].name,
@@ -1207,7 +1205,7 @@ void actions_open_file(long index) {
 static struct menu *with_menu(void) {
 	with_forget();
 	struct menu *sub = menu_new();
-	long first = view_selected_first(view);
+	long first = view_selected_or_cursor(view);
 	if (first >= 0) {
 		const struct entry *entry = &view->folder.entries[first];
 		char *path = entry_path(&view->folder, entry);
@@ -1273,8 +1271,7 @@ static void menus_exit(void) {
 }
 
 /* What a menu entry for the folder selected (or shown) pins or lets go. */
-static char *pin_target(void) {
-	long first = view_selected_count(view) == 1 ? view_selected_first(view) : -1;
+static char *pin_target(long first) {
 	if (first >= 0 && entry_is_dir(&view->folder.entries[first])) {
 		return entry_path(&view->folder, &view->folder.entries[first]);
 	}
@@ -1300,7 +1297,8 @@ static struct menu *arrange_menu(void) {
 void actions_menu(int x, int y) {
 	struct menu *menu = menu_new();
 	long selected = view_selected_count(view);
-	bool folder_one = selected == 1 && entry_is_dir(&view->folder.entries[view_selected_first(view)]);
+	long first = selected == 1 ? view_selected_first(view) : -1;
+	bool folder_one = first >= 0 && entry_is_dir(&view->folder.entries[first]);
 	if (view->folder.trash) {
 		if (selected > 0) {
 			menu_add(menu, "Restore", NULL, MENU_RESTORE, true);
@@ -1318,7 +1316,7 @@ void actions_menu(int x, int y) {
 		}
 		menu_submenu(menu, "Open With", with_menu());
 		if (folder_one) {
-			char *target = pin_target();
+			char *target = pin_target(first);
 			bool pinned = target != NULL && place_pinned(target);
 			menu_add(menu, pinned ? "Remove from Sidebar" : "Add to Sidebar", "Ctrl+D", pinned ? MENU_UNPIN : MENU_PIN, target != NULL);
 			free(target);
@@ -1336,7 +1334,7 @@ void actions_menu(int x, int y) {
 		menu_separator(menu);
 		menu_add(menu, "Move to Trash", "Delete", MENU_TRASH, true);
 		menu_add(menu, "Delete", "Shift+Delete", MENU_DELETE, true);
-		custom_menu(menu);
+		custom_menu(menu, selected, folder_one);
 		menu_separator(menu);
 		menu_add(menu, "Properties\xe2\x80\xa6", "Alt+Enter", MENU_PROPERTIES, true);
 	} else {
@@ -1350,7 +1348,7 @@ void actions_menu(int x, int y) {
 		menu_add(menu, "Select All", "Ctrl+A", MENU_SELECT_ALL, view->folder.count > 0);
 		menu_separator(menu);
 		menu_submenu(menu, "Arrange Items", arrange_menu());
-		custom_menu(menu);
+		custom_menu(menu, selected, folder_one);
 		menu_separator(menu);
 		menu_add(menu, "Properties\xe2\x80\xa6", "Alt+Enter", MENU_PROPERTIES, true);
 	}
@@ -1367,7 +1365,7 @@ static void menu_picked(int id) {
 	switch (id) {
 	case MENU_OPEN:
 		/* Not the cursor's entry if what was selected has gone meanwhile. */
-		if (view_selected_count(view) > 0) {
+		if (view_selected_first(view) >= 0) {
 			act(ACTION_OPEN);
 		}
 		break;
@@ -1385,7 +1383,7 @@ static void menu_picked(int id) {
 	case MENU_PASTE_INTO: {
 		/* The folder the menu was for, or nothing: with it gone the cursor is on
 		 * its neighbour, which was not asked for. */
-		long entry = view_selected_count(view) == 1 ? view_selected_first(view) : -1;
+		long entry = view_selected_only(view);
 		char *path = entry >= 0 && entry_is_dir(&view->folder.entries[entry]) ?
 			entry_path(&view->folder, &view->folder.entries[entry]) : NULL;
 		if (path != NULL) {
@@ -1446,7 +1444,7 @@ static void menu_picked(int id) {
 	case MENU_PIN:
 	case MENU_UNPIN: {
 		/* The folder selected if there is one, else the folder shown. */
-		char *target = pin_target();
+		char *target = pin_target(view_selected_only(view));
 		if (target != NULL) {
 			if (id == MENU_PIN) {
 				place_pin(target);

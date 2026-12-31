@@ -5,6 +5,7 @@
 #include <string.h>
 #include <sys/random.h>
 
+#include "../common/path.h"
 #include "config.h"
 #include "copy.h"
 #include "draw.h"
@@ -274,7 +275,6 @@ static bool take_out(bool copy, bool file) {
 	if (file ? path != NULL : copied) {
 		have_kept();
 	}
-	const char *name = path != NULL ? strrchr(path, '/') : NULL;
 	char text[sizeof(said)];
 	if (file && path == NULL) {
 		snprintf(text, sizeof(text), format == FORMAT_JPEG &&
@@ -284,7 +284,7 @@ static bool take_out(bool copy, bool file) {
 		snprintf(text, sizeof(text), "%sit is too large for the clipboard",
 			file ? "Saved, but " : "Not copied: ");
 	} else if (file) {
-		snprintf(text, sizeof(text), "Saved as %.120s", name != NULL ? name + 1 : path);
+		snprintf(text, sizeof(text), "Saved as %.120s", path_base(path));
 	} else {
 		snprintf(text, sizeof(text), "Copied");
 	}

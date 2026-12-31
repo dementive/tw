@@ -395,23 +395,7 @@ static bool kept_path(char *path, size_t size) {
 /* The file, whole, or NULL if there is none. */
 static char *kept_read(void) {
 	char path[4096];
-	FILE *stream = kept_path(path, sizeof(path)) ? fopen(path, "re") : NULL;
-	if (stream == NULL) {
-		return NULL;
-	}
-	char *text = NULL;
-	size_t size = 0;
-	FILE *into = open_memstream(&text, &size);
-	char chunk[4096];
-	size_t got;
-	while (into != NULL && (got = fread(chunk, 1, sizeof(chunk), stream)) > 0) {
-		fwrite(chunk, 1, got, into);
-	}
-	fclose(stream);
-	if (into != NULL) {
-		fclose(into);
-	}
-	return text;
+	return kept_path(path, sizeof(path)) ? file_read(path) : NULL;
 }
 
 /* The screen of that id among those plugged in, or NULL. */

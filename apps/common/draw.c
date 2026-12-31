@@ -37,9 +37,13 @@ bool picture_open(struct picture *picture, int width, int height) {
 }
 
 struct wl_buffer *picture_close(struct picture *picture, struct wl_shm *shm) {
+	return picture_finish(picture, shm, WL_SHM_FORMAT_XRGB8888);
+}
+
+struct wl_buffer *picture_finish(struct picture *picture, struct wl_shm *shm, uint32_t format) {
 	struct wl_shm_pool *pool = wl_shm_create_pool(shm, picture->fd, (int32_t)picture->size);
 	struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, picture->width,
-		picture->height, picture->width * 4, WL_SHM_FORMAT_XRGB8888);
+		picture->height, picture->width * 4, format);
 	wl_shm_pool_destroy(pool);
 	munmap(picture->pixels, picture->size);
 	close(picture->fd);

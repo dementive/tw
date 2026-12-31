@@ -23,32 +23,6 @@ void trash_test_home(const char *data_home) {
 
 /* --- Paths in the info files --------------------------------------------------- */
 
-static char *escape(const char *path, const char *prefix) {
-	char *out = malloc(strlen(prefix) + strlen(path) * 3 + 1);
-	if (out == NULL) {
-		return NULL;
-	}
-	char *at = stpcpy(out, prefix);
-	for (const unsigned char *c = (const unsigned char *)path; *c != '\0'; c++) {
-		if ((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') ||
-				*c == '-' || *c == '_' || *c == '.' || *c == '~' || *c == '/') {
-			*at++ = (char)*c;
-		} else {
-			at += sprintf(at, "%%%02X", *c);
-		}
-	}
-	*at = '\0';
-	return out;
-}
-
-char *trash_escape(const char *path) {
-	return escape(path, "");
-}
-
-char *file_uri(const char *path) {
-	return escape(path, "file://");
-}
-
 char *trash_unescape(const char *text) {
 	char *out = malloc(strlen(text) + 1), *at = out;
 	if (out == NULL) {
@@ -294,7 +268,7 @@ bool trash_put(const char *path, char **stored, char **where, time_t now) {
 	if (top != NULL && strncmp(full, top, strlen(top)) == 0) {
 		recorded = full + strlen(top) + (strcmp(top, "/") == 0 ? 0 : 1);
 	}
-	char *escaped = trash_escape(recorded);
+	char *escaped = path_escape(recorded);
 	char stamp[32];
 	struct tm local;
 	localtime_r(&now, &local);

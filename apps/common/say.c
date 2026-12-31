@@ -6,10 +6,7 @@
 
 bool verbose;
 
-void say(const char *format, ...) {
-	if (!verbose) {
-		return;
-	}
+void say_line(const char *format, ...) {
 	char line[4096];
 	va_list args;
 	va_start(args, format);

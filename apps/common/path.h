@@ -13,6 +13,8 @@ bool extension_in(const char *const *list, const char *ext);
 
 /* An absolute XDG home or its fallback below HOME, in a new string. */
 char *path_home(const char *variable, const char *fallback);
+/* The system data directories, colon-separated. */
+const char *path_data_system(void);
 /* Up to max folders in XDG search order, each in a new string. */
 size_t path_data_dirs(char **dirs, size_t max, const char *name);
 
@@ -36,5 +38,10 @@ char *path_user_dir(const char *line, const char *key, const char *home);
 /* The user's folder of that kind ("XDG_VIDEOS_DIR"), in a new string: the one
  * user-dirs.dirs names, else `fallback` in their home. NULL without a home. */
 char *path_user_folder(const char *key, const char *fallback);
+
+/* A local file URI in a new string. */
+char *file_uri(const char *path);
+/* As in a file URI, without the scheme. */
+char *path_escape(const char *path);
 
 #endif

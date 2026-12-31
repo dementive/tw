@@ -1548,7 +1548,10 @@ second one started while one is open ends that one and leaves, so the key
 that opened it closes it: the first holds a lock on
 `$XDG_RUNTIME_DIR/tw-launch.pid`, which has its pid in it.
 
-**What it offers.** The entries of `$XDG_DATA_HOME/applications` and then
+**What it offers.** The launcher and Open With share the directory walk,
+desktop entry reader and command expansion in `apps/common/desktop.c`.
+They copy only the fields they keep. A link to a directory already on the
+way down is skipped. Both look for the entries of `$XDG_DATA_HOME/applications` and then
 of each `$XDG_DATA_DIRS`, subdirectories included (`kde/foo.desktop` is
 `kde-foo.desktop`); the first of an ID wins, so a user's own entry with
 `Hidden=true` hides the system's. Only applications with a name and a
@@ -1793,9 +1796,9 @@ programs for the type of the first file, then Other Application, which opens
 a panel with a line to type in and every program, filtered fuzzily
 (`picker_*` in `popup.c`). The programs are the desktop entries under
 `XDG_DATA_HOME` and `XDG_DATA_DIRS` (not hidden, for this desktop, `TryExec`
-there), read when the menu is opened and let go of at once. Each file is
-split into keys and values in one pass. The first value of each key wins,
-and only the fields the menu keeps get copies. The default is
+there), read when the menu is opened and let go of at once. As in the
+launcher, a hidden entry still masks later entries with the same ID.
+The default is
 first, as the `mimeapps.list` files give it (the user's, then the system's,
 those named for the desktop before the others), then the entries that name
 the type, then those that name a type it is a kind of, that type's default
@@ -2013,6 +2016,11 @@ held. The mouse back and forward buttons go back and forward.
 folder, which the arrow keys go through. Text with colours, pictures, video and
 3D meshes and DXF drawings are done; STEP is staged in the plan the
 owner approved, one renderer at a time. It runs only while it is looked at.
+
+On Markdown pages, selecting text and placing the editing caret share
+the search for the nearest word. Within it, a single pass adds character
+advances up to the pointer, as in a text field. No widths are kept between
+clicks.
 
 **One viewer, two ways of being shown.** `core.c` is the viewer: the list of
 files, the one shown, a renderer for it (`struct renderer` in `core.h`:

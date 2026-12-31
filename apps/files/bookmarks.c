@@ -179,7 +179,7 @@ static bool change(const char *file, const char *path, const char *label, bool r
 			count--;
 			i--;
 		} else {
-			char *escaped = trash_escape(path), *line = NULL;
+			char *escaped = path_escape(path), *line = NULL;
 			if (escaped != NULL && asprintf(&line, label[0] != '\0' ? "file://%s %s" : "file://%s", escaped, label) >= 0) {
 				free(lines[i]);
 				lines[i] = line;

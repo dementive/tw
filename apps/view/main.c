@@ -18,12 +18,13 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
-#include <sys/timerfd.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include "../common/path.h"
+#include "../common/memory.h"
+#include "monotonic.h"
 
 #include "../common/format.h"
-#include "../common/path.h"
 #include "config.h"
 #include "core.h"
 #include "proc.h"
@@ -416,10 +417,7 @@ void core_cursor(enum seat_cursor shape) {
 
 void core_timer(int ms) {
 	if (embedded) {
-		if (timer_fd >= 0) {
-			struct itimerspec spec = {.it_value = {ms / 1000, (long)(ms % 1000) * 1000000}};
-			timerfd_settime(timer_fd, 0, &spec, NULL);
-		}
+		timer_after(timer_fd, ms);
 	} else {
 		win_timer(ms);
 	}
@@ -471,19 +469,12 @@ void core_quit(void) {
 
 /* --- The clipboard and the file not being saved ----------------------------------------------------------- */
 
-static const char clipboard_types[2][32] = {"text/plain;charset=utf-8", "text/plain"};
-
 void core_clipboard_set(const char *text, size_t length) {
 	if (!embedded) {
-		const struct win_mime types[] = {{clipboard_types[0], text}, {clipboard_types[1], text}};
-		win_clipboard_set(types, 2);
+		win_text_set(text);
 		return;
 	}
-	int fd = memfd_create("tw-view-clip", MFD_CLOEXEC | MFD_ALLOW_SEALING);
-	if (fd >= 0 && (ftruncate(fd, (off_t)length) != 0 || write(fd, text, length) != (ssize_t)length)) {
-		close(fd);
-		fd = -1;
-	}
+	int fd = memory_copy("tw-view-clip", text, length, MFD_ALLOW_SEALING);
 	if (fd >= 0) {
 		struct vp_msg message = vp_make(VP_CLIP_SET, (int)length, 0, 0, 0, 0);
 		vp_send(socket_fd, &message, &fd, 1);
@@ -494,10 +485,7 @@ void core_clipboard_set(const char *text, size_t length) {
 void core_clipboard_get(void (*done)(const char *text, size_t length)) {
 	if (!embedded) {
 		size_t length = 0;
-		char *text = win_clipboard_get(clipboard_types[0], &length);
-		if (text == NULL) {
-			text = win_clipboard_get(clipboard_types[1], &length);
-		}
+		char *text = win_text_get(&length);
 		done(text, text != NULL ? length : 0);
 		free(text);
 		return;

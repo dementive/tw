@@ -16,25 +16,6 @@
 
 #include "reader.h"
 
-int reader_memory(const char *name, const void *data, size_t size) {
-	int fd = memfd_create(name, MFD_CLOEXEC | MFD_ALLOW_SEALING);
-	if (fd < 0) {
-		return -1;
-	}
-	for (size_t done = 0; done < size;) {
-		ssize_t wrote = write(fd, (const char *)data + done, size - done);
-		if (wrote < 0 && errno == EINTR) {
-			continue;
-		}
-		if (wrote <= 0) {
-			close(fd);
-			return -1;
-		}
-		done += (size_t)wrote;
-	}
-	return fd;
-}
-
 bool reader_start(const char *path, void (*work)(const char *path, int socket), pid_t *pid, int *socket) {
 	int pair[2];
 	if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair) != 0) {
@@ -113,11 +94,9 @@ int reader_receive(int socket, pid_t pid, void *data, size_t size, int *fd) {
 
 void *reader_map(int fd, size_t *bytes, size_t limit, size_t a, size_t b, size_t c) {
 	size_t size;
-	struct stat info;
 	/* Sealed first, measured after: the size cannot change in between. */
 	if (__builtin_mul_overflow(a, b, &size) || __builtin_mul_overflow(size, c, &size) || size == 0 ||
-			size > limit || fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW) != 0 ||
-			fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || (unsigned long long)info.st_size < size) {
+			size > limit || !memory_check(fd, size)) {
 		return MAP_FAILED;
 	}
 	void *map = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);

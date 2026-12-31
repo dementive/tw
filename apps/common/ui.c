@@ -163,10 +163,6 @@ struct picture *ui_canvas(void) {
 	return canvas;
 }
 
-int ui_width_px(void) {
-	return canvas->width;
-}
-
 /* --- Text -------------------------------------------------------------------- */
 
 void ui_font(int size) {
@@ -188,11 +184,7 @@ static int physical64(int logical_px) {
 }
 
 int ui_text_width(const char *text, size_t length) {
-	int pen = 0;
-	for (const char *at = text; at < text + length;) {
-		pen += text_advance(text_character(&at));
-	}
-	return logical(pen);
+	return logical(ui_run_width64(text, length));
 }
 
 static int baseline(int y) {
@@ -391,19 +383,21 @@ bool field_click(struct field *field, int x, int y, bool extend) {
 	}
 	ui_font(field->drawn.font);
 	int from = x - (field->drawn.x + 6 - field->drawn.shift);
-	size_t at = 0;
-	for (int before = 0; at < field->length;) {
-		size_t next = char_start(field, at, 1);
-		int after = ui_text_width(field->text, next);
+	const char *at = field->text;
+	int pen = 0, before = 0;
+	while (at < field->text + field->length) {
+		const char *next = at;
+		pen += text_advance(text_character(&next));
+		int after = logical(pen);
 		if (from < (before + after) / 2) {
 			break;
 		}
 		at = next;
 		before = after;
 	}
-	field->cursor = at;
+	field->cursor = (size_t)(at - field->text);
 	if (!extend) {
-		field->selected = at;
+		field->selected = field->cursor;
 	}
 	return true;
 }

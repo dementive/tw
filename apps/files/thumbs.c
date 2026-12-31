@@ -148,15 +148,7 @@ static char *cache_root(void) {
 	if (test_cache != NULL) {
 		return path_join(test_cache, "thumbnails");
 	}
-	const char *cache = getenv("XDG_CACHE_HOME");
-	if (cache != NULL && cache[0] == '/') {
-		return path_join(cache, "thumbnails");
-	}
-	const char *home = getenv("HOME");
-	if (home == NULL || home[0] == '\0') {
-		return NULL;
-	}
-	char *base = path_join(home, ".cache");
+	char *base = path_home("XDG_CACHE_HOME", ".cache");
 	char *root = base != NULL ? path_join(base, "thumbnails") : NULL;
 	free(base);
 	return root;

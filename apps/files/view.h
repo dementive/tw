@@ -90,8 +90,11 @@ void view_set_mode(struct view *view, enum view_mode mode);
 
 /* The selection. */
 long view_selected_count(const struct view *view);
-/* The one entry selected, or the cursor's if none is, or -1. */
+/* First selected, or the only one selected, respectively. Neither falls back to the cursor. */
 long view_selected_first(const struct view *view);
+long view_selected_only(const struct view *view);
+/* The first entry selected, or the cursor's if none is, or -1. */
+long view_selected_or_cursor(const struct view *view);
 void view_select_only(struct view *view, long index);
 void view_select_toggle(struct view *view, long index);
 void view_select_range(struct view *view, long from, long to, bool keep);

@@ -3,6 +3,14 @@
 
 #include <stdint.h>
 #include <time.h>
+#include <sys/timerfd.h>
+
+static inline void timer_after(int fd, int ms) {
+	if (fd >= 0) {
+		struct itimerspec spec = {.it_value = {ms / 1000, (long)(ms % 1000) * 1000000}};
+		timerfd_settime(fd, 0, &spec, NULL);
+	}
+}
 
 static inline int64_t now_us(void) {
 	struct timespec now;
@@ -11,9 +19,7 @@ static inline int64_t now_us(void) {
 }
 
 static inline long long now_ms(void) {
-	struct timespec now;
-	clock_gettime(CLOCK_MONOTONIC, &now);
-	return (long long)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+	return now_us() / 1000;
 }
 
 #endif

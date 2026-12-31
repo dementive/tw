@@ -7,10 +7,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
-#include <sys/timerfd.h>
 #include <unistd.h>
 #include <wayland-client.h>
 
+#include "monotonic.h"
 #include "box.h"
 #include "keys.h"
 #include "say.h"
@@ -48,10 +48,7 @@ void box_quit(void) {
 }
 
 void box_timer(int ms) {
-	struct itimerspec spec = {.it_value = {ms / 1000, (long)(ms % 1000) * 1000000}};
-	if (timer_fd >= 0) {
-		timerfd_settime(timer_fd, 0, &spec, NULL);
-	}
+	timer_after(timer_fd, ms);
 }
 
 /* --- The picture ------------------------------------------------------------- */

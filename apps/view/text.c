@@ -743,7 +743,7 @@ static void draw_hex_row(struct text *t, size_t row, int x64, int y) {
 
 static void status_line(struct text *t, int width, int height, size_t top_byte) {
 	int status_y = ui_px(height - status_height);
-	ui_fill_px(0, status_y, ui_width_px(), ui_px(status_height), colour_panel);
+	ui_fill_px(0, status_y, ui_canvas()->width, ui_px(status_height), colour_panel);
 	ui_font(font_size);
 	if (t->confirm != CONFIRM_NONE) {
 		char text[200];

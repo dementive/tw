@@ -7,6 +7,9 @@
 #include <stdio.h>
 #include <sys/types.h>
 
+/* The whole file in a new, NUL-terminated string, or NULL on error. */
+char *file_read(const char *path);
+
 /* Makes a folder and those above it that are missing, with `mode`. True if it
  * is there as a folder. */
 bool file_make_path(const char *path, mode_t mode);

@@ -28,6 +28,8 @@
 #include <unistd.h>
 
 #include "file.h"
+#include "path.h"
+#include "say.h"
 #include "fs.h"
 #include "apps.h"
 #include "bookmarks.h"
@@ -269,7 +271,7 @@ static bool system_in(const char *folder, const char *script) {
 }
 
 static void trash(void) {
-	char *escaped = trash_escape("/a b/c%d/é");
+	char *escaped = path_escape("/a b/c%d/é");
 	CHECK(strcmp(escaped, "/a%20b/c%25d/%C3%A9") == 0);
 	free(escaped);
 	char *back = trash_unescape("/a%20b/c%25d/%C3%A9%zz%4");
@@ -1899,6 +1901,9 @@ static void jumping(void) {
 }
 
 static void openers(void) {
+	int calls = 0;
+	say("disabled %d", ++calls);
+	CHECK(calls == 0);
 	char root[] = "/tmp/tw-files-apps.XXXXXX", dir[700], config[700];
 	if (mkdtemp(root) == NULL) {
 		failures++;
@@ -1976,6 +1981,36 @@ static void openers(void) {
 	CHECK(argv != NULL && strcmp(argv[1], "--open") == 0 && strcmp(argv[2], "/a.png") == 0 && strcmp(argv[3], "/b.png") == 0 && argv[4] == NULL);
 	argv_free(argv);
 	apps_free(&apps);
+	argv = desktop_argv("run \"\" \"a\\\"b\" %i %c %k %% %U", "Two Words", "/a b.desktop", two, 2);
+	CHECK(argv && strcmp(argv[0], "run") == 0 && strcmp(argv[1], "") == 0 &&
+		strcmp(argv[2], "a\"b") == 0 && strcmp(argv[3], "Two Words") == 0 &&
+		strcmp(argv[4], "/a b.desktop") == 0 && strcmp(argv[5], "%") == 0 &&
+		strcmp(argv[6], "file:///a.png") == 0 && strcmp(argv[7], "file:///b.png") == 0 && !argv[8]);
+	argv_free(argv);
+	char long_path[2049];
+	memset(long_path, ' ', sizeof(long_path) - 1);
+	long_path[0] = '/';
+	long_path[sizeof(long_path) - 1] = '\0';
+	argv = desktop_argv("run --uri=%u", "", "", (char *[]){long_path}, 1);
+	CHECK(argv && strlen(argv[1]) == strlen("--uri=file:///") + 3 * (sizeof(long_path) - 2) && !argv[2]);
+	argv_free(argv);
+	/* A hidden user entry masks the system one. Nested IDs and escapes
+	 * work the same way in Open With and the launcher. */
+	char nested[800], roots[1500];
+	snprintf(nested, sizeof(nested), "%s/applications/a/b", config);
+	CHECK(file_make_path(nested, 0700));
+	write_entry(nested, "x.desktop", "[Desktop Entry]\r\nType=Application\r\nName = A\\sTool\r\nExec=tool\r\n");
+	snprintf(nested, sizeof(nested), "%s/applications", config);
+	write_entry(nested, "viewer.desktop", "[Desktop Entry]\nHidden=true\n");
+	char link[900];
+	snprintf(link, sizeof(link), "%s/a/b/loop", nested);
+	CHECK(symlink(nested, link) == 0);
+	snprintf(roots, sizeof(roots), "%s:%s", config, root);
+	apps_load(&apps, roots);
+	CHECK(apps.count == 3 && strcmp(apps.list[0].id, "a-b-x.desktop") == 0 &&
+		strcmp(apps.list[0].name, "A Tool") == 0 && apps_for(&apps, "image/png", found, 8) == 0);
+	apps_free(&apps);
+	CHECK(file_read(dir) == NULL); /* errors must not yield a partial file */
 	/* More than one allocation of the list, with no final newline. */
 	for (int i = 0; i < 35; i++) {
 		char id[40];
