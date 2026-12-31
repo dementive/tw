@@ -21,6 +21,7 @@
  *   ctrl+e, ctrl+k  gives the source it copied with last once more, which no
  *                 program should; destroys it. ctrl+j is ctrl+e with the serial
  *                 of the last key in the window "b"
+ *   ctrl+i        makes a new source with the last serial from window "b"
  *   ctrl+v        pastes: "a pasted <text>", or "nothing"; a long one is
  *                 "a pasted <number> letters"
  *   ctrl+h        the same, but it begins to read only 400 ms later
@@ -31,6 +32,7 @@
  *   ctrl+w        asks for the focus for the other window, with a token made
  *                 of that key
  *   ctrl+q        closes the window
+ *   ctrl+F9 to F12  opens, moves, lowers or removes a subsurface
  *   with Shift too, the same 100 ms later and for the last event there was by
  *                 then, as a program does that has much to do
  *   Insert        pastes, as ctrl+v; so does the left button at the top, 500 or
@@ -67,6 +69,7 @@
 
 static struct wl_display *display;
 static struct wl_compositor *compositor;
+static struct wl_subcompositor *subcompositor;
 static struct wl_shm *shm;
 static struct wl_seat *seat;
 static struct xdg_wm_base *wm_base;
@@ -87,6 +90,8 @@ static struct window {
 	struct xdg_toplevel *toplevel;
 	struct xdg_popup *popup;
 	struct wl_buffer *buffer;
+	struct wl_surface *layer;
+	struct wl_subsurface *subsurface;
 	uint32_t *pixels;
 	size_t size;
 	int width, height;
@@ -214,7 +219,40 @@ static void surface_configure(void *data, struct xdg_surface *xdg_surface, uint3
 }
 static const struct xdg_surface_listener surface_listener = {.configure = surface_configure};
 
+static void layer_close(struct window *window) {
+	if (window->layer != NULL) {
+		wl_subsurface_destroy(window->subsurface);
+		wl_surface_destroy(window->layer);
+		window->subsurface = NULL;
+		window->layer = NULL;
+	}
+}
+
+static void layer_open(struct window *window) {
+	if (window->layer != NULL) {
+		return;
+	}
+	enum { size = 10, bytes = size * size * 4 };
+	int fd = memfd_create("tw-test-subsurface", MFD_CLOEXEC);
+	if (fd < 0 || ftruncate(fd, bytes) != 0) {
+		exit(1);
+	}
+	struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, bytes);
+	close(fd);
+	struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, size, size, size * 4, WL_SHM_FORMAT_XRGB8888);
+	wl_shm_pool_destroy(pool);
+	window->layer = wl_compositor_create_surface(compositor);
+	window->subsurface = wl_subcompositor_get_subsurface(subcompositor, window->layer, window->surface);
+	wl_subsurface_set_position(window->subsurface, 20, 20);
+	wl_surface_attach(window->layer, buffer, 0, 0);
+	wl_surface_damage_buffer(window->layer, 0, 0, size, size);
+	wl_surface_commit(window->layer);
+	wl_surface_commit(window->surface);
+	wl_buffer_destroy(buffer);
+}
+
 static void window_close(struct window *window) {
+	layer_close(window);
 	if (window->popup != NULL) {
 		xdg_popup_destroy(window->popup);
 	} else {
@@ -502,6 +540,11 @@ static void command(struct window *window, xkb_keysym_t sym, uint32_t serial) {
 	case XKB_KEY_j:
 		wl_data_device_set_selection(data_device, source_last, serial_b);
 		break;
+	case XKB_KEY_i:
+		text_last = "delayed copy in b";
+		source_last = source_new(text_last);
+		wl_data_device_set_selection(data_device, source_last, serial_b);
+		break;
 	case XKB_KEY_k:
 		if (source_last != NULL) {
 			wl_data_source_destroy(source_last);
@@ -549,6 +592,24 @@ static void command(struct window *window, xkb_keysym_t sym, uint32_t serial) {
 		break;
 	case XKB_KEY_q:
 		window_close(window);
+		break;
+	case XKB_KEY_F9:
+		layer_open(window);
+		break;
+	case XKB_KEY_F10:
+		if (window->subsurface != NULL) {
+			wl_subsurface_set_position(window->subsurface, 50, 50);
+			wl_surface_commit(window->surface);
+		}
+		break;
+	case XKB_KEY_F11:
+		if (window->subsurface != NULL) {
+			wl_subsurface_place_below(window->subsurface, window->surface);
+			wl_surface_commit(window->surface);
+		}
+		break;
+	case XKB_KEY_F12:
+		layer_close(window);
 		break;
 	default:
 		break;
@@ -721,6 +782,8 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t n
 		const char *interface, uint32_t version) {
 	if (strcmp(interface, wl_compositor_interface.name) == 0) {
 		compositor = wl_registry_bind(registry, name, &wl_compositor_interface, 4);
+	} else if (strcmp(interface, wl_subcompositor_interface.name) == 0) {
+		subcompositor = wl_registry_bind(registry, name, &wl_subcompositor_interface, 1);
 	} else if (strcmp(interface, wl_shm_interface.name) == 0) {
 		shm = wl_registry_bind(registry, name, &wl_shm_interface, 1);
 	} else if (strcmp(interface, wl_seat_interface.name) == 0) {

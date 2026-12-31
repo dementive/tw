@@ -94,49 +94,66 @@ function stylesOf(e) {
 }
 
 /* The rules that are about it, those that win last, each with the file it is in as far as the page says that. */
-function rulesOf(e) {
+function rulesOf(e, details = false, property = "") {
 	const out = [], root = e.getRootNode();
 	let left = 20000;
 	const matches = (rule, above) => {
 		const own = above ? rule.selectorText.includes("&") ? rule.selectorText.replaceAll("&", `:is(${above})`) : `:is(${above}) :is(${rule.selectorText})` : rule.selectorText;
 		try { return [own, e.matches(own)]; } catch { return [own, false]; }
 	};
-	const go = (rules, from, above) => {
+	const go = (rules, from, above, context = []) => {
 		for (const rule of rules) {
 			if (left-- < 0) return;
+			if (rule.media?.mediaText && !matchMedia(rule.media.mediaText).matches) continue;
+			if (rule instanceof CSSSupportsRule && !CSS.supports(rule.conditionText)) continue;
 			let own = above;
 			if (rule.selectorText !== undefined) {
 				let is;
 				[own, is] = matches(rule, above);
 				/* One for everything says nothing about this. */
-				if (is && rule.style.length && !/^\s*(\*|:root|html|::?(before|after|backdrop))/.test(rule.selectorText)) out.push({selector: cut(tidy(rule.selectorText), 100), from, little: rule.style.length < 3 && /^\.[^\s.:>+~]+$/.test(rule.selectorText)});
+				if (is && rule.style.length && (details || !/^\s*(\*|:root|html|::?(before|after|backdrop))/.test(rule.selectorText))) {
+					const declarations = details ? declarationsOf(rule.style, property) : undefined;
+					if (!details || declarations.length) {
+						if (details && out.length >= 12) out.shift();
+						out.push({selector: cut(tidy(rule.selectorText), 120), from, context, declarations, little: rule.style.length < 3 && /^\.[^\s.:>+~]+$/.test(rule.selectorText)});
+					}
+				}
 			}
-			if (rule.media && !matchMedia(rule.media.mediaText).matches) continue;
 			let inner = null;
 			try { inner = rule.cssRules || rule.styleSheet?.cssRules; } catch { /* of another site */ }
-			if (inner?.length) go(inner, from, own);
+			const under = rule.conditionText || (rule instanceof CSSLayerBlockRule && rule.name ? `layer ${rule.name}` : "");
+			if (inner?.length && context.length < 12) go(inner, rule.href ? cut(rule.href, pathMost) : from, own, under ? [...context, cut(under, 120)] : context);
 		}
 	};
-	for (const sheet of [...document.styleSheets, ...root === document ? [] : root.styleSheets, ...root.adoptedStyleSheets || []]) {
-		if (sheet.disabled) continue;
+	for (const sheet of [...root.styleSheets || [], ...root.adoptedStyleSheets || []]) {
+		if (sheet.disabled || (sheet.media.mediaText && !matchMedia(sheet.media.mediaText).matches)) continue;
 		let rules;
 		try { rules = sheet.cssRules; } catch { continue; }
 		const owner = sheet.ownerNode;
 		go(rules, cut(owner?.getAttribute?.("data-vite-dev-id") || sheet.href || "", pathMost), "");
 	}
 	/* The classes of a tool that has one for each thing are read off the element itself. */
+	if (details) return out.slice(-12).map(({selector, from, context, declarations}) => ({selector, from, context, declarations}));
 	const all = out.length > rulesMost ? out.filter(r => !r.little) : out;
 	return all.slice(-rulesMost).map(({selector, from}) => ({selector, from}));
 }
 
+function declarationsOf(style, property = "") {
+	const names = property ? [property] : Array.from(style).slice(0, 12);
+	return names.map(name => {
+		const value = style.getPropertyValue(name);
+		return value ? `${name}: ${cut(value, 120)}${style.getPropertyPriority(name) ? " !important" : ""}` : "";
+	}).filter(Boolean);
+}
+
 /* Its HTML with what is in it, as far as there is room. What nobody sees of a form is left out: it may be a key. */
-function htmlOf(e) {
+function htmlOf(e, inspect = false) {
 	let left = htmlMost;
 	const put = s => { left -= s.length; return s; };
 	const empty = /^(area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/;
 	const open = n => {
 		const secret = n.localName === "input" && /^(hidden|password)$/.test(n.type);
-		return `<${n.localName}${[...n.attributes].slice(0, 20).map(a => {
+		return `<${n.localName}${[...n.attributes].filter(a => !inspect || /^(id|class|role|type|name|aria-[\w-]+|data-test(id)?|data-cy|for|tabindex|disabled|required|hidden|alt|title|placeholder|checked|selected)$/.test(a.name)).slice(0, 20).map(a => {
 			const value = a.name === "value" && secret ? "…" : /^data:/.test(a.value) ? cut(a.value, 30) : cut(a.value, n === e ? 300 : 120);
 			return value ? ` ${a.name}="${value.replaceAll('"', "&quot;")}"` : ` ${a.name}`;
 		}).join("")}>`;
@@ -148,7 +165,7 @@ function htmlOf(e) {
 		if (empty.test(tag)) return begins;
 		const children = [...(shadowOf(n) || n).childNodes].filter(c => c.nodeType === 1 || (c.nodeType === 3 && tidy(c.data)));
 		let inner = "";
-		if (tag === "svg" || (depth > 3 && children.length)) inner = "…";
+		if (tag === "svg" || (inspect && (tag === "textarea" || n.isContentEditable)) || (depth > 3 && children.length)) inner = "…";
 		else for (const [k, c] of children.entries()) {
 			if (left < 60) { inner += put(`<!-- ${children.length - k} more -->`); break; }
 			inner += c.nodeType === 3 ? put(cut(tidy(c.data), 120)) : go(c, depth + 1);
@@ -162,7 +179,7 @@ function htmlOf(e) {
 
 /* A page's own objects, as its scripts see them. Whatever they are made of: what cannot be read is not there. */
 const page = o => { try { return o.wrappedJSObject || o; } catch { return o; } };
-const get = (o, key) => { try { return o === null || (typeof o !== "object" && typeof o !== "function") ? undefined : o[key]; } catch { return undefined; } };
+const get = (o, key) => { try { return o === null || (typeof o !== "object" && typeof o !== "function") ? undefined : Object.getOwnPropertyDescriptor(o, key)?.value; } catch { return undefined; } };
 const text = v => typeof v === "string" ? v.slice(0, pathMost) : "";
 const count = v => { const n = typeof v === "string" ? parseInt(v, 10) : v; return Number.isInteger(n) && n > 0 && n < 1e7 ? n : undefined; };
 const isComponent = name => /^[A-Z][\w$.]{2,60}$/.test(name);
@@ -170,6 +187,11 @@ const keyOf = (o, starts) => { try { return Object.keys(o).find(k => starts.some
 const above = (e, most, of) => { for (let at = e, up = 0; at && up < most; at = parentOf(at), up++) { const found = of(at, up); if (found) return found; } return null; };
 
 const nameOfType = t => text(get(t, "displayName")) || text(get(t, "name")) || text(get(get(t, "render"), "name")) || text(get(get(t, "type"), "name"));
+function stackOf(error) {
+	const own = text(error) || text(get(error, "stack"));
+	if (own) return own;
+	try { return text(Object.getOwnPropertyDescriptor(Error.prototype, "stack")?.get?.call(error)); } catch { return ""; }
+}
 
 /* "name@http://localhost:5173/src/App.tsx:12:5" and, by others, "at name (…)". The first that is no library's is where it was written. */
 function frameOf(stack) {
@@ -190,7 +212,7 @@ function react(e) {
 		const isOne = typeof type !== "string" && isComponent(nameOfType(type)) && !isUsed;
 		isUsed ||= isOne;
 		if (!sources.length || isOne) {
-			const at = frameOf(text(stack) || String(get(stack, "stack") ?? ""));
+			const at = frameOf(stackOf(stack));
 			if (text(get(given, "fileName"))) sources.push({by: "react", file: text(get(given, "fileName")), line: count(get(given, "lineNumber")), column: count(get(given, "columnNumber")), up: k + found.up});
 			else if (at) sources.push({by: "stack", ...at, up: k + found.up});
 		}
@@ -302,6 +324,6 @@ function componentOf(e) {
 	return known.get(e);
 }
 
-return {describe, short, componentOf};
+return {describe, short, componentOf, selectorOf, htmlOf, stylesOf, layoutOf, rulesOf, declarationsOf, whenceOf};
 })();
 }

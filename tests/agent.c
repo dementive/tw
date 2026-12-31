@@ -11,7 +11,7 @@
  *   text <id> <text>, with \n for a new line, \t for a tab and \0 for a zero
  *           in two bytes, which no text has
  *   paste <id> <MIME type> <text>
- *   settle <id> <quiet> <first> <limit>
+ *   settle <id> <quiet> <first> <limit> | observe <id> | notify <id> <epoch> <layout> <visual> | if_observed <id> <epoch> <layout> <visual>
  *   capture <id> <x> <y> <width> <height> <to width> <to height> [<x>,<y> ...]
  *           says the colours at those places of the picture, and leaves it in
  *           the file $TW_TEST_PICTURE, if that is set
@@ -141,7 +141,22 @@ static void event_rested(void *data, struct tw_agent_window_v1 *window) {
 	printf("rested %u\n", ((struct held *)data)->id);
 }
 
+static void event_surface(void *data, struct tw_agent_window_v1 *window, uint32_t which,
+		uint32_t epoch, uint32_t layout, uint32_t visual, uint32_t commits, uint32_t damage,
+		uint32_t quiet, uint32_t flags, int32_t width, int32_t height, uint32_t scale,
+		uint32_t popups, int32_t x, int32_t y, int32_t popup_width, int32_t popup_height,
+		int32_t geometry_x, int32_t geometry_y, int32_t surface_width, int32_t surface_height) {
+	printf("surface %u %u %u %u %u %u %u %u %dx%d %u %u %d,%d %dx%d\n", ((struct held *)data)->id,
+		epoch, layout, visual, commits, damage, quiet, flags, width, height, scale, popups, x, y, popup_width, popup_height);
+}
+
+static void event_copy_scope(void *data, struct tw_agent_window_v1 *window, uint32_t scope) {
+	printf("copy_scope %u\n", scope);
+	printf("copy_window %u\n", ((struct held *)data)->id);
+}
+
 static const struct tw_agent_window_v1_listener window_listener = {
+	.copy_scope = event_copy_scope,
 	.size = event_size,
 	.closed = event_closed,
 	.opened = event_opened,
@@ -151,6 +166,7 @@ static const struct tw_agent_window_v1_listener window_listener = {
 	.settled = event_settled,
 	.program = event_program,
 	.rested = event_rested,
+	.surface = event_surface,
 };
 
 static void event_started(void *data, struct tw_agent_v1 *proxy, uint32_t which, uint32_t id) {
@@ -192,7 +208,7 @@ static const struct tw_agent_v1_listener agent_listener = {
 static void registry_global(void *data, struct wl_registry *registry, uint32_t name,
 		const char *interface, uint32_t version) {
 	if (strcmp(interface, tw_agent_v1_interface.name) == 0) {
-		agent = wl_registry_bind(registry, name, &tw_agent_v1_interface, 3);
+		agent = wl_registry_bind(registry, name, &tw_agent_v1_interface, version < 4 ? version : 4);
 		tw_agent_v1_add_listener(agent, &agent_listener, NULL);
 	} else if (strcmp(interface, tw_windows_v1_interface.name) == 0) {
 		windows = wl_registry_bind(registry, name, &tw_windows_v1_interface, 1);
@@ -320,6 +336,15 @@ static bool obey(char *line) {
 	} else if (strcmp(what, "if_still") == 0) {
 		tw_agent_window_v1_only_if_still(window);
 		return true;
+	} else if (strcmp(what, "scope") == 0) {
+		tw_agent_window_v1_input_scope(window, (uint32_t)strtoul(rest, NULL, 10));
+		return true;
+	} else if (strcmp(what, "if_observed") == 0) {
+		uint32_t epoch, layout, visual;
+		if (sscanf(rest, "%u %u %u", &epoch, &layout, &visual) == 3) {
+			tw_agent_window_v1_only_if_observed(window, epoch, layout, visual);
+		}
+		return true;
 	} else if (strcmp(what, "mark") == 0) {
 		sscanf(rest, "%d %d %d %d %d", &n[0], &n[1], &n[2], &n[3], &n[4]);
 		tw_agent_window_v1_mark(window, (uint32_t)n[0], n[1], n[2], n[3], n[4]);
@@ -329,6 +354,13 @@ static bool obey(char *line) {
 	snprintf(asks->what, sizeof(asks->what), "%s", what);
 	if (strcmp(what, "still") == 0) {
 		tw_agent_window_v1_still(window, serial);
+	} else if (strcmp(what, "observe") == 0) {
+		tw_agent_window_v1_observe(window, serial);
+	} else if (strcmp(what, "notify") == 0) {
+		uint32_t epoch, layout, visual;
+		if (sscanf(rest, "%u %u %u", &epoch, &layout, &visual) == 3) {
+			tw_agent_window_v1_notify_change(window, serial, epoch, layout, visual);
+		}
 	} else if (strcmp(what, "text") == 0) {
 		unescape(rest);
 		tw_agent_window_v1_text(window, serial, rest);

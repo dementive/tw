@@ -134,12 +134,43 @@ A check that a test repeats must be a function or a command that reads
 anew each time: `wait_until "..." test "$(count ...)" -gt 1` reads once,
 before `wait_until` starts, and passes or times out on that one reading.
 
+## Native window observation
+
+`meson test -C build --suite tw agent-native` runs a GTK 3 fixture in a
+private headless compositor and D-Bus session. It checks native lists and
+query filtering, omission of hidden and protected controls, two processes
+with the same window title, references for marking and picking, a guarded
+click, stale-reference refusal, and appearance and disappearance checks.
+Neither a label cut off inside a UTF-8 character nor a stale parent can
+prove that text disappeared.
+The fixture is skipped without GTK 3, PyGObject, or the AT-SPI bus. The
+`agent` test covers compositor revisions, lock refusal, and the absence of
+idle wakeups after observation without these dependencies. It also checks
+that both a future drawing and a change already present wake a one-shot
+wait. `agent-helper` rejects cross-conversation clipboard reads and pastes
+and an invalid expectation before the first click. It checks a single window
+list for a row with an ordinary shortcut, fragmented socket reads, formatted
+text across buffer growth, base64 padding and room for the end of a picture
+reply without growing the buffer, the shrink seal for large pictures and a change
+watch ignoring the unused XRGB byte. It delivers Stop during
+a window listing, on receipt of a window's initial size, during Firefox
+startup and alongside approval of a command. It checks that expected text, a title or an
+address appearing during approval prevents a second submission. The compositor test
+switches conversations in one client and checks both a paste button and a
+paste shortcut.
+
+With Node available, `node tests/firefox/cancel.mjs` exercises the background
+script with controlled replies. It checks cancellation and conversation
+ownership, contiguous element numbers, frame boundaries and the gaps left
+by closed tabs.
+
 ## tw-agent in a real Firefox
 
 ```sh
 tests/firefox/run.py            # all of it, ten minutes: at scale 1, and what points at something at 1.25 and 1.5
 tests/firefox/run.py --scale 1  # at one scale alone, four minutes
 tests/firefox/run.py form menus # some of it
+tests/firefox/run.py --scale 1 scoped_browser browser_inspection browser_expect
 TW_TEST_FIREFOX=owner-first tests/firefox/run.py   # with a Firefox that the owner has open
 ```
 
@@ -162,7 +193,8 @@ another window all the while. Then what must not happen: what was read in a mail
 file into a stranger's page, also in a frame, behind a `#` or to a host called `mail`; a password at a site with a similar name; a
 button that pays by a drag or its access key, and a `confirm()` answered, a sum that changes while the owner is asked; a code entered on a pad of buttons, a number
 out of a drawing, a frame that takes the cursor behind a click; the tools for developers, `about:` and files by the line for addresses; the owner going to another tab in the middle of a
-row; a page with a title like the mark on a window; a page that can free nothing after it was looked at. No website and no login is tried.
+row; a page with a title like the mark on a window; a page that can free nothing after it was looked at. The unnamed conversation cannot list, read or inspect a named conversation's tabs.
+The page checks cover both an already matching title or address and a change caused by a click. No website and no login is tried.
 
 Its processes are in a namespace of their own, whose first ends with `run.py`, whatever ends that: nothing it
 starts outlives it.

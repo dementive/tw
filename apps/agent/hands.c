@@ -20,6 +20,8 @@
 #include "tw-agent-v1-client-protocol.h"
 #include "tw-windows-v1-client-protocol.h"
 
+#define LENGTH(array) (sizeof(array) / sizeof((array)[0]))
+
 enum {
 	hold_kept = 30000,  /* ms a window stays held after the last use */
 	marks_kept = 180000, /* and one with something marked in it: the marks go with it */
@@ -42,6 +44,7 @@ struct answer {
 	bool done;
 	uint32_t status;         /* or how it came to rest, or a window */
 	uint32_t took;
+	struct surface_observation *surface;
 };
 
 static struct answer *answers;
@@ -98,40 +101,85 @@ const char *status_words(enum status status) {
 
 /* --- Windows ---------------------------------------------------------------------------- */
 
-static struct window *gathering, *listed;
-static size_t gathered, listed_count;
-static bool gather_failed;
+/* Replies arrive in request order, but workers can wake in any order. */
+struct listing {
+	struct listing *next;
+	unsigned number, shown;
+	struct window *windows;
+	size_t count, capacity;
+	bool done, failed;
+	uint32_t target;
+	struct classification *info;
+	char *where;
+	size_t size;
+};
+
+static struct listing *listings;
 static unsigned lists_asked, lists_done;
 
+/* A cancelled request still has a reply on the wire. */
+static struct listing *receiving(void) {
+	return listings && listings->number == lists_done ? listings : NULL;
+}
+
 static void on_monitor(void *data, struct tw_windows_v1 *object, const char *name, uint32_t shown) {
+	struct listing *list = receiving();
+	if (list && shown >= 1 && shown <= 9) {
+		list->shown |= 1u << shown;
+	}
 }
 
 static void on_window(void *data, struct tw_windows_v1 *object, uint32_t id, const char *monitor, uint32_t workspace,
 		uint32_t flags, const char *app, const char *title) {
-	struct window *grown = realloc(gathering, (gathered + 1) * sizeof(*grown));
-	if (grown == NULL) {
-		gather_failed = true;
+	struct listing *list = receiving();
+	if (!list || list->failed) {
 		return;
 	}
-	gathering = grown;
-	gathering[gathered++] = (struct window){.id = id, .app = strdup(app != NULL ? app : ""),
-		.title = strdup(title != NULL ? title : ""), .monitor = strdup(monitor), .workspace = workspace,
-		.focused = flags & TW_WINDOWS_V1_FLAGS_FOCUSED};
+	app = app ? app : "";
+	if (list->info) {
+		if (id == list->target) {
+			*list->info = (struct classification){.found = true,
+				.own = app_is(app, own_apps, LENGTH(own_apps)),
+				.firefox = app_is(app, firefox_apps, LENGTH(firefox_apps)),
+				.terminal = app_is(app, terminal_apps, LENGTH(terminal_apps))};
+			if (list->where) {
+				snprintf(list->where, list->size, "window:%s", app);
+			}
+		}
+		return;
+	}
+	if (list->count == list->capacity) {
+		size_t room = list->capacity ? list->capacity * 2 : 8;
+		struct window *grown = reallocarray(list->windows, room, sizeof(*grown));
+		if (grown == NULL) {
+			list->failed = true;
+			return;
+		}
+		list->windows = grown;
+		list->capacity = room;
+	}
+	struct window *added = &list->windows[list->count++];
+	*added = (struct window){.id = id, .app = strdup(app), .title = strdup(title ? title : ""),
+		.monitor = strdup(monitor), .workspace = workspace, .focused = flags & TW_WINDOWS_V1_FLAGS_FOCUSED};
+	list->failed = !added->app || !added->title || !added->monitor;
 }
 
 static void on_list_done(void *data, struct tw_windows_v1 *object) {
-	windows_free(listed, listed_count);
-	listed = gathering;
-	listed_count = gathered;
-	gathering = NULL;
-	gathered = 0;
+	struct listing *list = receiving();
+	if (list) {
+		list->done = true;
+		listings = list->next;
+	}
 	lists_done++;
 }
 
 static void on_place(void *data, struct tw_windows_v1 *object, uint32_t id, int32_t x, int32_t y, int32_t width, int32_t height) {
-	for (size_t i = 0; i < gathered; i++) {
-		if (gathering[i].id == id) {
-			gathering[i].seen = true;
+	struct listing *list = receiving();
+	/* tw normally sends the place immediately after the window. */
+	for (size_t i = list ? list->count : 0; i > 0; i--) {
+		if (list->windows[i - 1].id == id) {
+			list->windows[i - 1].seen = true;
+			return;
 		}
 	}
 }
@@ -149,6 +197,7 @@ static bool was_locked; /* and may be still: tw does not say when that ends */
 
 static void on_locked(void *data, struct tw_windows_v1 *object) {
 	was_locked = true;
+	native_interrupt();
 }
 
 static void on_colors(void *data, struct tw_windows_v1 *object, const char *monitor) {
@@ -175,24 +224,43 @@ void windows_free(struct window *windows, size_t count) {
 	free(windows);
 }
 
-bool windows_now(struct window **windows, size_t *count) {
-	*windows = NULL;
-	*count = 0;
-	unsigned mine = lists_asked++;
+static bool request_list(struct listing *mine) {
+	struct listing **link = &listings;
+	while (*link) {
+		link = &(*link)->next;
+	}
+	*link = mine;
+	mine->number = lists_asked++;
 	tw_windows_v1_list(lister);
 	main_again();
-	if (!wait_above(&lists_done, mine, answer_limit) || gather_failed) {
-		return false;
+	if (!wait_for(&mine->done, answer_limit)) {
+		link = &listings;
+		while (*link != mine) {
+			link = &(*link)->next;
+		}
+		*link = mine->next;
 	}
-	*windows = calloc(listed_count + 1, sizeof(**windows));
-	for (size_t i = 0; *windows != NULL && i < listed_count; i++) {
-		(*windows)[i] = listed[i];
-		(*windows)[i].app = strdup(listed[i].app);
-		(*windows)[i].title = strdup(listed[i].title);
-		(*windows)[i].monitor = strdup(listed[i].monitor);
+	return mine->done && !mine->failed;
+}
+
+bool windows_now(struct window **windows, size_t *count, unsigned *shown) {
+	struct listing mine = {0};
+	bool ok = request_list(&mine);
+	if (!ok) {
+		windows_free(mine.windows, mine.count);
 	}
-	*count = *windows != NULL ? listed_count : 0;
-	return *windows != NULL;
+	*windows = ok ? mine.windows : NULL;
+	*count = ok ? mine.count : 0;
+	if (shown) {
+		*shown = mine.shown;
+	}
+	return ok;
+}
+
+struct classification window_classify(uint32_t window, char *where, size_t size) {
+	struct classification info = {0};
+	struct listing mine = {.target = window, .info = &info, .where = where, .size = size};
+	return request_list(&mine) ? info : (struct classification){0};
 }
 
 bool app_is(const char *app, const char *const *apps, size_t count) {
@@ -210,7 +278,16 @@ static int copy_pipe = -1;
 static struct text copying, copied, given;
 static uint32_t copy_window;
 static bool copied_text; /* and all of it */
-static unsigned copies;
+static unsigned copies, clip_version;
+static uint32_t copy_owner, given_owner;
+
+uint32_t hands_clip_owner(bool from_paste) {
+	return from_paste ? given_owner : copy_owner;
+}
+
+unsigned hands_clip_version(void) {
+	return clip_version;
+}
 
 static void copy_end(void) {
 	if (copy_pipe >= 0) {
@@ -251,6 +328,10 @@ struct clip hands_clip(void) {
 
 unsigned hands_copies(void) {
 	return copies;
+}
+
+uint32_t hands_copy_window(void) {
+	return copy_window;
 }
 
 const char *hands_copied(uint32_t *window) {
@@ -299,16 +380,24 @@ static void on_menus(void *data, struct tw_agent_window_v1 *object, uint32_t cou
 	held->menus_height = height;
 }
 
+static void on_copy_scope(void *data, struct tw_agent_window_v1 *object, uint32_t scope) {
+	((struct held *)data)->copy_scope = scope;
+}
+
 static void on_copied(void *data, struct tw_agent_window_v1 *object, const char *type, int32_t fd) {
 	struct held *held = data;
 	copy_end();
+	/* Never return the previous owner's bytes during a slow new copy. */
+	text_clear(&copied);
 	text_clear(&copying);
 	text_clear(&given);
 	copy_window = held->id;
+	copy_owner = tw_agent_window_v1_get_version(object) >= TW_AGENT_WINDOW_V1_COPY_SCOPE_SINCE_VERSION ?
+		held->copy_scope : held->writer;
+	clip_version++;
 	copies++;
 	if (strncmp(type, "text", 4) != 0 && strcmp(type, "UTF8_STRING") != 0 && strcmp(type, "STRING") != 0) {
 		close(fd);
-		text_clear(&copied);
 		text_format(&copied, "(%s)", type);
 		copied_text = false;
 		return;
@@ -332,16 +421,35 @@ static void on_rested(void *data, struct tw_agent_window_v1 *object) {
 	show_rested(((struct held *)data)->id);
 }
 
+static void on_surface(void *data, struct tw_agent_window_v1 *object, uint32_t serial, uint32_t revision,
+		uint32_t layout, uint32_t visual, uint32_t commits, uint32_t damage, uint32_t quiet, uint32_t flags,
+		int32_t width, int32_t height, uint32_t scale, uint32_t popups, int32_t x, int32_t y, int32_t popup_width,
+		int32_t popup_height, int32_t geometry_x, int32_t geometry_y, int32_t surface_width, int32_t surface_height) {
+	uint32_t object_id = wl_proxy_get_id((struct wl_proxy *)object);
+	for (struct answer *answer = answers; answer != NULL; answer = answer->next) {
+		if (answer->object == object_id && answer->serial == serial && answer->surface != NULL) {
+			*answer->surface = (struct surface_observation){revision, layout, visual, commits, damage, quiet, popups, flags,
+				width, height, (int32_t)scale, x, y, popup_width, popup_height,
+				geometry_x, geometry_y, surface_width, surface_height};
+			answer->done = true;
+			answer->status = DONE;
+			break;
+		}
+	}
+}
+
 static const struct tw_agent_window_v1_listener held_events = {
 	.size = on_size,
 	.closed = on_closed,
 	.opened = on_opened,
 	.menus = on_menus,
 	.copied = on_copied,
+	.copy_scope = on_copy_scope,
 	.done = on_done,
 	.settled = on_settled,
 	.program = on_program,
 	.rested = on_rested,
+	.surface = on_surface,
 };
 
 static struct held *held_find(uint32_t id) {
@@ -451,14 +559,38 @@ static struct held *begin(uint32_t id, struct answer *answer, enum status *statu
 
 /* The window, 0: none. Each row is done in a thread of its own, and none lifts what another set. */
 static _Thread_local uint32_t guarded;
+static _Thread_local struct {
+	uint32_t window;
+	struct surface_observation observation;
+} surface_guard;
 static unsigned agent_version; /* of tw's protocol */
 
 /* The same for input, of which there is none after the stop key. */
 static struct held *begin_input(uint32_t id, struct answer *answer, enum status *status) {
 	*status = STOPPED;
+	/* hold() can release the lock until the initial size arrives. A stop
+	 * can arrive in the very same dispatch, before we get the lock back. */
 	struct held *held = stopped || halted() ? NULL : begin(id, answer, status);
+	if (held != NULL && (stopped || halted())) {
+		answer_drop(answer);
+		held = NULL;
+	}
+	if (held != NULL && held->writer != work_writer()) {
+		held->writer = work_writer();
+		if (hand_input_scopes_supported()) {
+			tw_agent_window_v1_input_scope(held->object, held->writer);
+		}
+	}
 	if (held != NULL && id == guarded) {
 		tw_agent_window_v1_only_if_still(held->object);
+	}
+	if (surface_guard.window == id) {
+		if (held != NULL) {
+			const struct surface_observation *surface = &surface_guard.observation;
+			tw_agent_window_v1_only_if_observed(held->object, surface->revision, surface->layout_revision,
+				surface->visual_revision);
+		}
+		surface_guard.window = 0;
 	}
 	return held;
 }
@@ -656,6 +788,7 @@ enum status hand_guard(uint32_t id) {
 
 void hand_unguard(void) {
 	guarded = 0;
+	surface_guard.window = 0;
 }
 
 bool hands_locked(uint32_t id) {
@@ -674,11 +807,17 @@ enum status hand_paste(uint32_t id, const char *text) {
 	enum status status;
 	struct held *held = begin_input(id, &answer, &status);
 	if (held != NULL) {
+		unsigned version = clip_version;
 		tw_agent_window_v1_paste(held->object, answer.serial, "text/plain;charset=utf-8", memory, (uint32_t)length);
 		status = end(&answer, input_limit);
+		if (status == DONE && version != clip_version) {
+			status = FAILED;
+		}
 		if (status == DONE) {
 			text_clear(&given);
 			text_put(&given, text);
+			given_owner = work_writer();
+			clip_version++;
 		}
 	}
 	close(memory);
@@ -717,6 +856,87 @@ enum status hand_capture(uint32_t id, double x, double y, double width, double h
 	tw_agent_window_v1_capture(held->object, answer.serial, (int32_t)lround(x), (int32_t)lround(y), (int32_t)lround(width),
 		(int32_t)lround(height), fd, (uint32_t)to_width, (uint32_t)to_height);
 	return end(&answer, answer_limit);
+}
+
+bool hand_surface_supported(void) {
+	return agent_version >= TW_AGENT_WINDOW_V1_OBSERVE_SINCE_VERSION;
+}
+
+bool hand_input_scopes_supported(void) {
+	return agent_version >= TW_AGENT_WINDOW_V1_INPUT_SCOPE_SINCE_VERSION;
+}
+
+/* The request for a window holds its turn until this ends. A timeout
+ * still gets the final observation, including a drawing at the deadline. */
+bool hand_change(uint32_t id, const struct surface_observation *before, int limit, char *why) {
+	struct answer answer;
+	enum status status = FAILED;
+	struct held *held = hand_surface_supported() ? begin(id, &answer, &status) : NULL;
+	if (held != NULL) {
+		tw_agent_window_v1_notify_change(held->object, answer.serial, before->revision,
+			before->layout_revision, before->visual_revision);
+		main_again();
+		bool replied = wait_for(&answer.done, limit);
+		answer_drop(&answer);
+		if (!replied && (held = held_find(id)) != NULL && id_of(held) == answer.object) {
+			tw_agent_window_v1_notify_change(held->object, 0, 0, 0, 0);
+			main_again();
+		}
+		status = halted() ? STOPPED : replied ? (enum status)answer.status : DONE;
+	}
+	if (status != DONE) {
+		snprintf(why, why_most, "%s", status_words(status));
+		return false;
+	}
+	return true;
+}
+
+bool hand_surface(uint32_t id, struct surface_observation *out, char *why) {
+	struct answer answer;
+	enum status status = FAILED;
+	*out = (struct surface_observation){0};
+	if (!hand_surface_supported()) {
+		snprintf(why, why_most, "surface observation needs a newer tw compositor");
+		return false;
+	}
+	struct held *held = begin(id, &answer, &status);
+	if (held != NULL) {
+		answer.surface = out;
+		tw_agent_window_v1_observe(held->object, answer.serial);
+		status = end(&answer, answer_limit);
+	}
+	if (status != DONE || out->revision == 0) {
+		snprintf(why, why_most, "%s", status_words(status == DONE ? SILENT : status));
+		return false;
+	}
+	return true;
+}
+
+void hand_surface_put(struct text *line, const struct surface_observation *now, const struct surface_observation *before) {
+	text_format(line, ",\"surface\":{\"epoch\":%u,\"layoutRevision\":%u,\"visualRevision\":%u,\"commits\":%u,"
+		"\"damage\":%u,\"quietMs\":%u,\"width\":%d,\"height\":%d,\"scale\":%.3f,\"popups\":%u,\"popupBox\":[%d,%d,%d,%d],"
+		"\"seen\":%s,\"focused\":%s,\"geometry\":[%d,%d,%d,%d]}", now->revision, now->layout_revision, now->visual_revision, now->commits, now->damage,
+		now->quiet, now->width, now->height, now->scale / 120.0, now->popups, now->popup_x, now->popup_y, now->popup_width,
+		now->popup_height, now->flags & SURFACE_SEEN ? "true" : "false", now->flags & SURFACE_FOCUSED ? "true" : "false",
+		now->geometry_x, now->geometry_y, now->surface_width, now->surface_height);
+	if (before != NULL) {
+		bool comparable = before->revision == now->revision;
+		text_format(line, ",\"changes\":{\"comparable\":%s", comparable ? "true" : "false");
+		if (comparable) {
+			text_format(line, ",\"layout\":%s,\"visual\":%s,\"commits\":%u,\"damage\":%u,\"popups\":%s,\"visibility\":%s,\"focus\":%s",
+				now->layout_revision != before->layout_revision ? "true" : "false",
+				now->visual_revision != before->visual_revision ? "true" : "false", now->commits - before->commits,
+				now->damage - before->damage, now->popups != before->popups ? "true" : "false",
+				(now->flags ^ before->flags) & SURFACE_SEEN ? "true" : "false",
+				(now->flags ^ before->flags) & SURFACE_FOCUSED ? "true" : "false");
+		}
+		text_put(line, "}");
+	}
+}
+
+void hand_guard_surface(uint32_t id, const struct surface_observation *surface) {
+	surface_guard.window = id;
+	surface_guard.observation = *surface;
 }
 
 enum status hand_mark(uint32_t id, unsigned number, double x, double y, double width, double height) {
@@ -789,6 +1009,7 @@ static void on_summoned(void *data, struct tw_agent_v1 *object, uint32_t id) {
 
 static void on_stopped(void *data, struct tw_agent_v1 *object) {
 	stopped = true;
+	native_interrupt();
 	work_stopped();
 }
 
@@ -813,7 +1034,7 @@ bool hands_note(unsigned seconds) {
 	noting = seconds > 0;
 	tw_agent_v1_note(agent, seconds);
 	/* Where it does not begin tw has said so before it answers this. */
-	bool answered = windows_now(&windows, &count);
+	bool answered = windows_now(&windows, &count, NULL);
 	windows_free(windows, count);
 	return seconds == 0 || (answered && noting);
 }
@@ -828,6 +1049,10 @@ static const struct tw_agent_v1_listener agent_events = {
 };
 
 uint32_t hand_start(const char *command, unsigned workspace, int limit, bool *refused) {
+	if (stopped || halted()) {
+		*refused = true;
+		return 0;
+	}
 	struct answer answer;
 	answer_expect(&answer, 0);
 	tw_agent_v1_start(agent, answer.serial, command, workspace);
@@ -879,7 +1104,7 @@ void hands_resume(void) {
 
 static void on_global(void *data, struct wl_registry *registry, uint32_t name, const char *interface, uint32_t version) {
 	if (strcmp(interface, tw_agent_v1_interface.name) == 0) {
-		agent_version = version < 3 ? version : 3;
+		agent_version = version < (unsigned)tw_agent_v1_interface.version ? version : (unsigned)tw_agent_v1_interface.version;
 		agent = wl_registry_bind(registry, name, &tw_agent_v1_interface, agent_version);
 		tw_agent_v1_add_listener(agent, &agent_events, NULL);
 	} else if (strcmp(interface, tw_windows_v1_interface.name) == 0) {
@@ -912,9 +1137,6 @@ void hands_close(void) {
 	text_clear(&copying);
 	text_clear(&copied);
 	text_clear(&given);
-	windows_free(listed, listed_count);
-	windows_free(gathering, gathered);
-	listed = gathering = NULL;
 	if (lister != NULL) {
 		tw_windows_v1_destroy(lister);
 	}

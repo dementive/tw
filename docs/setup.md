@@ -161,6 +161,11 @@ build from, which `sudo rm -rf /var/lib/tw /var/log/tw-gate.log` does.
 
 ### Log in
 
+For native accessibility in tw-agent, start the session with `TW_A11Y=1 tw-session`.
+The system AT-SPI bus and accessibility support in the target application
+are needed. [Native window observation](native-observation.md) describes
+what the agent can use.
+
 Pick "tw" in the login screen's session list, or log in on a text console
 and type `tw-session`. The screen is black with a cursor until you open
 something: there is no wallpaper and no bar. Mod is the Super key; Mod+T

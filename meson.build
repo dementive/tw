@@ -436,6 +436,7 @@ agent_sources = files(
 	'apps/agent/main.c',
 	'apps/agent/channel.c',
 	'apps/agent/hands.c',
+	'apps/agent/native.c',
 	'apps/agent/page.c',
 	'apps/agent/picture.c',
 	'apps/agent/point.c',
@@ -445,6 +446,9 @@ agent_sources = files(
 	'apps/agent/rules.c',
 	'apps/agent/shell.c',
 	'apps/common/json.c',
+	'apps/common/bus.c',
+	'apps/common/dbus.c',
+	'apps/common/say.c',
 	'apps/common/mime.c',
 	'apps/common/path.c',
 	'apps/shot/encode.c',
@@ -472,7 +476,7 @@ firefox_hosts_dir = '/usr/lib/mozilla/native-messaging-hosts'
 agent_addon = custom_target(
 	'tw-agent-addon',
 	input: ['apps/agent/firefox/pack.py', 'apps/agent/firefox/manifest.json', 'apps/agent/firefox/back.js', 'apps/agent/firefox/pointing.js',
-		'apps/agent/firefox/page.js', 'apps/agent/firefox/what.js', 'apps/agent/firefox/point.js', 'apps/agent/firefox/show.js'],
+		'apps/agent/firefox/page.js', 'apps/agent/firefox/what.js', 'apps/agent/firefox/inspect.js', 'apps/agent/firefox/point.js', 'apps/agent/firefox/show.js'],
 	output: 'tw-agent@tw.xpi',
 	command: [find_program('python3'), '@INPUT0@', '@OUTPUT@'],
 	build_by_default: true,
@@ -1174,6 +1178,7 @@ test('agent-rules', executable(
 test('agent-helper', executable(
 	'agent-helper-test',
 	'tests/agent_test.c',
+	'apps/agent/channel.c',
 	'apps/agent/picture.c',
 	'apps/common/json.c',
 	'apps/shot/encode.c',
@@ -1330,6 +1335,9 @@ test_program = executable(
 	protocol_code['primary-selection-unstable-v1'],
 	dependencies: [wayland_client, xkbcommon],
 )
+
+test('agent-native', find_program('python3'), suite: 'tw', timeout: 90,
+	args: [files('tests/native/run.py'), tw, test_keys, agent_programs['tw-agent-tested']])
 
 # End-to-end on the headless backend, one compositor per test. In a sanitizer
 # build these are also the lifetime-bug and leak check. Each has a runtime

@@ -43,6 +43,8 @@ struct text {
 	bool failed;
 };
 
+/* Reserve space for more bytes without changing the length. */
+bool text_reserve(struct text *text, size_t more);
 void text_add(struct text *text, const char *bytes, size_t length);
 void text_put(struct text *text, const char *string);
 void text_format(struct text *text, const char *format, ...) __attribute__((format(printf, 2, 3)));

@@ -76,11 +76,18 @@ bool channel_flush(struct channel *channel) {
 }
 
 bool channel_read(struct channel *channel, void (*line)(const char *text, size_t length)) {
-	char bytes[65536];
+	enum { most = 65536 };
 	/* Only what is there: with a sender faster than this program the others would
 	 * never have their turn. */
 	for (int i = 0; i < 64; i++) {
-		ssize_t got = recv(channel->fd, bytes, sizeof(bytes), MSG_DONTWAIT);
+		struct text *in = &channel->in;
+		/* A short request should not allocate and wipe 64 KiB. */
+		if (!text_reserve(in, in->room == 0 ? 1023 : 1)) {
+			return false;
+		}
+		size_t space = in->room - in->length - 1;
+		size_t chunk = space < most ? space : most;
+		ssize_t got = recv(channel->fd, in->data + in->length, chunk, MSG_DONTWAIT);
 		if (got < 0 && errno == EINTR) {
 			continue;
 		}
@@ -90,32 +97,30 @@ bool channel_read(struct channel *channel, void (*line)(const char *text, size_t
 		if (got <= 0) {
 			return false;
 		}
-		text_add(&channel->in, bytes, (size_t)got);
-		explicit_bzero(bytes, (size_t)got);
-		if (channel->in.failed) {
-			return false;
-		}
+		in->length += (size_t)got;
+		in->data[in->length] = '\0';
 		char *end;
 		size_t from = 0;
-		while ((end = memchr(channel->in.data + channel->looked, '\n', channel->in.length - channel->looked)) != NULL) {
-			size_t at = (size_t)(end - channel->in.data);
-			line(channel->in.data + from, at - from);
+		while ((end = memchr(in->data + channel->looked, '\n', in->length - channel->looked)) != NULL) {
+			size_t at = (size_t)(end - in->data);
+			line(in->data + from, at - from);
 			if (channel->fd < 0) {
 				return true; /* closed by what the line said */
 			}
 			from = channel->looked = at + 1;
 		}
-		if (from == channel->in.length) {
-			text_clear(&channel->in);
+		if (from == in->length) {
+			text_clear(in);
 		} else if (from > 0) {
-			channel->in.length -= from;
-			memmove(channel->in.data, channel->in.data + from, channel->in.length);
+			in->length -= from;
+			memmove(in->data, in->data + from, in->length);
+			explicit_bzero(in->data + in->length, from);
 		}
-		channel->looked = channel->in.length;
-		if (channel->in.length > channel->line_most) {
+		channel->looked = in->length;
+		if (in->length > channel->line_most) {
 			return false;
 		}
-		if ((size_t)got < sizeof(bytes)) {
+		if ((size_t)got < chunk) {
 			break;
 		}
 	}

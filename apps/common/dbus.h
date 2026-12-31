@@ -29,6 +29,9 @@ enum dbus_bus {
  */
 bool dbus_open(enum dbus_bus bus, void (*incoming)(const struct bus_message *message),
 	void (*lost)(int fd));
+/* A named Unix bus, for callers who already received its address. */
+bool dbus_open_at(const char *address, void (*incoming)(const struct bus_message *message),
+	void (*lost)(int fd));
 /* The socket, to wait on; -1 when not open. */
 int dbus_fd(void);
 /* Reads what has come and hands it on. False once the bus is gone. */

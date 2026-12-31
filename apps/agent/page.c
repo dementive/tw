@@ -243,7 +243,7 @@ bool page_missing(void) {
 	struct window *windows;
 	size_t count;
 	bool same = false;
-	windows_now(&windows, &count);
+	windows_now(&windows, &count, NULL);
 	for (size_t i = 0; i < count; i++) {
 		for (size_t j = 0; j < sizeof(missed_in) / sizeof(missed_in[0]); j++) {
 			same = same || (missed_in[j] == windows[i].id && app_is(windows[i].app, firefox_apps, sizeof(firefox_apps) / sizeof(firefox_apps[0])));
@@ -262,7 +262,7 @@ bool page_call(char *why) {
 	struct window *windows;
 	size_t count, tried = 0;
 	bool pressed = false;
-	windows_now(&windows, &count);
+	windows_now(&windows, &count, NULL);
 	snprintf(why, why_most, "Firefox is not running");
 	for (int focused = 0; focused < 2; focused++) {
 		for (size_t i = 0; i < count && !(pressed && here) && tried < 3; i++) {
@@ -310,23 +310,25 @@ static bool wake(char *why) {
 
 bool page_ask(struct text *line, int limit, struct json *answer, char *why) {
 	*answer = (struct json){0};
-	if (line->length > question_most) {
+	if (line->length > question_most + 1) {
 		snprintf(why, why_most, "that is more text than Firefox takes at once");
 		text_clear(line);
 		return false;
 	}
-	if (halted() || !wake(why)) {
+	/* Waking Firefox releases the lock. Stop may have run as the add-on connected. */
+	if (halted() || !wake(why) || halted()) {
 		text_clear(line);
 		return false;
 	}
 	struct question question = {.next = questions, .id = ++last_question};
-	struct text whole = {0};
-	text_format(&whole, "{\"id\":%u,", question.id);
-	text_add(&whole, line->data != NULL ? line->data : "", line->length);
-	text_put(&whole, "}");
-	text_clear(line);
+	text_format(line, ",\"id\":%u}", question.id);
+	if (line->failed) {
+		text_clear(line);
+		snprintf(why, why_most, "there is no memory for a Firefox request");
+		return false;
+	}
 	questions = &question;
-	channel_send(&firefox, &whole);
+	channel_send(&firefox, line);
 	main_again();
 	bool in_time = wait_for(&question.done, limit);
 	struct question **at = &questions;
@@ -385,7 +387,7 @@ uint32_t page_window(double window) {
 	snprintf(mark, sizeof(mark), "tw-agent-%016llx%08llx ", (unsigned long long)chance[0], (unsigned long long)chance[1] >> 32);
 	struct text line = {0};
 	struct json answer;
-	text_format(&line, "\"do\":\"name\",\"window\":%.0f,\"title\":\"%s\"", window, mark);
+	text_format(&line, "{\"do\":\"name\",\"window\":%.0f,\"title\":\"%s\"", window, mark);
 	if (!page_ask(&line, answer_limit, &answer, why)) {
 		return 0;
 	}
@@ -397,7 +399,7 @@ uint32_t page_window(double window) {
 		if (tries > 0) {
 			wait_for(NULL, 25);
 		}
-		windows_now(&windows, &count);
+		windows_now(&windows, &count, NULL);
 		for (size_t i = 0; i < count; i++) {
 			if (strncmp(windows[i].title, mark, strlen(mark)) == 0) {
 				found = windows[i].id;

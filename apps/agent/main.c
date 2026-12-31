@@ -91,8 +91,8 @@ static void *work_run(void *data) {
 	return NULL;
 }
 
-bool work_begin(void (*function)(void *data), void *data) {
-	struct work *work = working < threads_most ? malloc(sizeof(*work)) : NULL;
+static bool work_start(void (*function)(void *data), void *data, unsigned limit) {
+	struct work *work = working < limit ? malloc(sizeof(*work)) : NULL;
 	if (work == NULL) {
 		return false;
 	}
@@ -110,6 +110,14 @@ bool work_begin(void (*function)(void *data), void *data) {
 	}
 	working++;
 	return true;
+}
+
+bool work_begin(void (*function)(void *data), void *data) {
+	return work_start(function, data, threads_most);
+}
+
+bool work_begin_control(void (*function)(void *data), void *data) {
+	return work_start(function, data, threads_most + 1);
 }
 
 /* --- The app --------------------------------------------------------------------------- */
@@ -133,7 +141,7 @@ void app_event(const char *format, ...) {
 /* --- Waiting for what comes --------------------------------------------------------------- */
 
 static bool turn(void) {
-	enum { TW, APP, AGAIN, LISTENER, FIREFOX, FIRST_PIPE };
+	enum { TW, APP, AGAIN, LISTENER, FIREFOX, NATIVE, FIRST_PIPE };
 	struct pollfd wait[FIRST_PIPE + 2];
 	size_t count = FIRST_PIPE;
 	int limit = hold_expire(), look = show_turn();
@@ -149,6 +157,7 @@ static bool turn(void) {
 	wait[AGAIN] = (struct pollfd){.fd = again, .events = POLLIN};
 	wait[LISTENER] = (struct pollfd){.fd = page_listener(), .events = POLLIN};
 	wait[FIREFOX] = (struct pollfd){.fd = page_fd(), .events = (short)(POLLIN | (page_waits() ? POLLOUT : 0))};
+	wait[NATIVE] = (struct pollfd){.fd = native_fd(), .events = POLLIN};
 	hands_fds(wait, &count);
 	pthread_mutex_unlock(&lock);
 	int ready = poll(wait, count, limit);
@@ -175,6 +184,9 @@ static bool turn(void) {
 	}
 	if (wait[LISTENER].revents != 0) {
 		page_accept();
+	}
+	if (wait[NATIVE].revents != 0 && wait[NATIVE].fd == native_fd()) {
+		native_ready();
 	}
 	if (count > FIRST_PIPE && wait[FIRST_PIPE].revents != 0) {
 		hands_fds(NULL, NULL);

@@ -2779,6 +2779,10 @@ static bool app_among(const char *app, const char *names) {
 	return false;
 }
 
+bool rules_native_accessible(const char *app) {
+	return !app_among(app, browser_apps) && !app_among(app, password_apps);
+}
+
 /* A window whose text may leave the computer, by a program that is no Firefox; NULL for any other. `trusted`: the
  * owner sent text there. */
 static bool leads_out(const struct rules *rules, const char *app, bool *trusted) {

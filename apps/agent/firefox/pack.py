@@ -6,7 +6,7 @@ import zipfile
 
 here = os.path.dirname(os.path.abspath(__file__))
 with zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED) as out:
-	for name in ("manifest.json", "back.js", "pointing.js", "page.js", "what.js", "point.js", "show.js"):
+	for name in ("manifest.json", "back.js", "pointing.js", "page.js", "what.js", "inspect.js", "point.js", "show.js"):
 		entry = zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0))
 		entry.compress_type = zipfile.ZIP_DEFLATED
 		entry.external_attr = 0o644 << 16

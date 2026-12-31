@@ -50,6 +50,8 @@ bool rules_given(struct rules *rules, const char *where, const enum privacy *pri
 /* Something as private as that was seen in which nobody can read what stands there: a picture of a page or a window, a
  * drawing. What looks like a number out of it is held back from then on. */
 void rules_unread(struct rules *rules, enum privacy privacy);
+/* App classes whose accessibility tree requires a more specific integration. */
+bool rules_native_accessible(const char *app);
 /* An address that is a link on a page that was seen, at `from`, which may be NULL. */
 void rules_link(struct rules *rules, const char *address, const char *from);
 /* The owner was at this address when they called the agent. Without `sure` it only seems so,

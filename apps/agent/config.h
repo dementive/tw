@@ -22,10 +22,13 @@ static const char *const terminal_apps[] = {
 	"org.kde.konsole", "xterm", "XTerm",
 };
 
+static const char browser_apps[] = "firefox chromium chrome brave vivaldi opera edge epiphany qutebrowser librewolf waterfox floorp falkon zen";
+static const char password_apps[] = "keepassxc keepass bitwarden 1password passbolt keyring kwallet pinentry seahorse";
+
 /* Programs in whose windows what is written may leave the computer: browsers whose page the add-on does not know, and where people talk. By a
  * part of the app's name ("firefox-esr", "org.mozilla.firefox"), and by the words that mean them. */
 static const struct { const char *apps, *words; bool talking; } leading_out[] = {
-	{"firefox chromium chrome brave vivaldi opera edge epiphany qutebrowser librewolf waterfox floorp falkon zen", "", false},
+	{browser_apps, "", false},
 	{"discord vesktop", "discord", true}, {"slack", "slack", true}, {"telegram", "telegram", true}, {"signal", "signal", true},
 	{"whatsapp zapzap", "whatsapp", true}, {"element riot fractal", "element matrix", true}, {"teams", "teams", true},
 	{"mattermost", "mattermost", true}, {"rocketchat rocket", "rocket", true}, {"zulip", "zulip", true}, {"skype", "skype", true},

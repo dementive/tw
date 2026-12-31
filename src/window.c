@@ -1014,6 +1014,7 @@ static struct wlr_ext_foreign_toplevel_handle_v1_state window_names(struct tw_wi
 
 static void handle_set_title(struct wl_listener *listener, void *data) {
 	struct tw_window *window = wl_container_of(listener, window, set_title);
+	agent_observe_layout(window->held);
 	if (window->handle != NULL) {
 		struct wlr_ext_foreign_toplevel_handle_v1_state names = window_names(window);
 		wlr_ext_foreign_toplevel_handle_v1_update_state(window->handle, &names);
@@ -1022,6 +1023,7 @@ static void handle_set_title(struct wl_listener *listener, void *data) {
 
 static void handle_set_app_id(struct wl_listener *listener, void *data) {
 	struct tw_window *window = wl_container_of(listener, window, set_app_id);
+	agent_observe_layout(window->held);
 	if (window->handle != NULL) {
 		struct wlr_ext_foreign_toplevel_handle_v1_state names = window_names(window);
 		wlr_ext_foreign_toplevel_handle_v1_update_state(window->handle, &names);

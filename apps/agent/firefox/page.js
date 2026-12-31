@@ -29,7 +29,7 @@ const parentOf = e => e.assignedSlot || e.parentElement || (e.getRootNode() inst
 const shadowOf = e => e.openOrClosedShadowRoot;
 
 /* What is in open and closed shadows is part of the page like all else. */
-let shadows = []; // those that were met, as they are watched
+const shadows = new Set(); // those that were met, as they are watched
 const deep = selector => [document, ...shadows].flatMap(r => [...r.querySelectorAll(selector)]);
 
 function closest(e, selector) {
@@ -244,30 +244,45 @@ const some = r => r.right - r.left > 1 && r.bottom - r.top > 1;
 const ticks = "input[type=checkbox],input[type=radio]";
 const popups = "[role=listbox],[role=menu],[role=tooltip],[role=alertdialog],[role=dialog],dialog,[popover]";
 
-/* The dialog that keeps everything behind it from being used, if there is one. What a page has moved out of the window is closed. */
+function firstBox(root, limit = Infinity, visible = false) {
+	const walk = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+	for (let e; limit-- > 0 && (e = walk.nextNode()); ) {
+		const box = e.getBoundingClientRect();
+		if (some(visible ? cross(box, view()) : box)) return box;
+	}
+	return null;
+}
+
+/* A dialog moved out of the window is closed. */
 function modal() {
-	const isSeen = e => some(cross(e.getBoundingClientRect(), view()));
-	const all = deep("dialog:modal,[aria-modal=true]").filter(e => e.checkVisibility({visibilityProperty: true, opacityProperty: true}) &&
-		(e.matches(":modal") || (some(e.getBoundingClientRect()) ? isSeen(e) : [...e.querySelectorAll("*")].slice(0, 50).some(isSeen))));
-	return all.pop() || null;
+	let last = null;
+	for (const e of deep("dialog:modal,[aria-modal=true]")) {
+		if (!e.checkVisibility({visibilityProperty: true, opacityProperty: true})) continue;
+		if (e.matches(":modal")) { last = e; continue; }
+		const box = e.getBoundingClientRect();
+		if (some(box) ? some(cross(box, view())) : firstBox(e, 50, true)) last = e;
+	}
+	return last;
 }
 
 /* Every element that can be acted on and every piece of text, in the order of the
  * page. `region` is what counts as seen. An item: {e, kind, box, where}, {text, box, where}
  * or {frame, box, clip}; `where`: 0 in view, 1 below, -1 above. */
 function survey(region) {
+	pruneShadows();
 	const items = [], boss = modal();
 	let line = null; // the text under way
 
 	const place = (box, clip) => some(cross(box, clip)) ? 0 : box.top >= clip.bottom - 1 || (box.left >= clip.right - 1 && box.bottom > clip.top) ? 1 : -1;
 	const flush = () => {
-		if (line && tidy(line.text)) {
+		const text = line && tidy(line.text);
+		if (text) {
 			if (line.kept) line.lines = line.text.replace(/[\u200b\u200e\u200f\u00ad\ufeff]/g, "").trimEnd().split("\n");
-			line.text = tidy(line.text);
+			const bare = tidy(line.bare);
 			const range = document.createRange();
 			range.selectNodeContents(line.first);
 			const box = range.getBoundingClientRect();
-			items.push({text: line.text, lines: line.lines, bare: tidy(line.bare), e: line.first.parentElement, box, where: place(box, line.clip), inner: !tidy(line.bare)});
+			items.push({text, lines: line.lines, bare, e: line.first.parentElement, box, where: place(box, line.clip), inner: !bare});
 		}
 		line = null;
 	};
@@ -280,18 +295,20 @@ function survey(region) {
 		}
 		const style = getComputedStyle(e);
 		if (style.display === "none" || style.contentVisibility === "hidden") {
+			if (!on) return;
 			/* Pages hide the field for a file behind a button of their own. */
-			for (const file of e.matches("input[type=file]") ? [e] : e.querySelectorAll("input[type=file]")) if (on) items.push({e: file, kind: "file", box: e.getBoundingClientRect(), where: 0, hidden: true});
+			for (const file of e.matches("input[type=file]") ? [e] : e.querySelectorAll("input[type=file]")) items.push({e: file, kind: "file", box: e.getBoundingClientRect(), where: 0, hidden: true});
 			/* And a tick box behind a drawn one, which is its label. */
-			for (const box of e.matches(ticks) ? [e] : e.querySelectorAll(ticks)) if (on) add(box, kindOf(box), clip);
+			for (const box of e.matches(ticks) ? [e] : e.querySelectorAll(ticks)) add(box, kindOf(box), clip);
 			return;
 		}
 		const tick = tag === "input" && /^(checkbox|radio|file)$/.test(e.type);
 		if (style.opacity === "0" && !tick) {
+			if (!on) return;
 			/* Nothing of it is seen, but a tick box may lie under a drawn one. */
-			for (const box of e.querySelectorAll(ticks + ",input[type=file]")) if (on) add(box, kindOf(box), clip);
+			for (const box of e.querySelectorAll(ticks + ",input[type=file]")) add(box, kindOf(box), clip);
 			/* Or a field over a drawn one: it is there if the pointer meets it. */
-			for (const box of e.matches("input,select,textarea") ? [e] : e.querySelectorAll("input,select,textarea")) if (on && !box.matches("[type=checkbox],[type=radio],[type=file]")) {
+			for (const box of e.matches("input,select,textarea") ? [e] : e.querySelectorAll("input,select,textarea")) if (!box.matches("[type=checkbox],[type=radio],[type=file]")) {
 				const r = box.getBoundingClientRect(), s = getComputedStyle(box);
 				if (!kindOf(box) || !some(r) || s.visibility !== "visible" || s.pointerEvents === "none") continue;
 				const at = elementAt((r.left + r.right) / 2, (r.top + r.bottom) / 2);
@@ -324,7 +341,10 @@ function survey(region) {
 			}
 			return;
 		}
-		if (on && seen && !kind && tag === "table" && e.rows.length > 2) items.push({e, table: true, box: e.getBoundingClientRect(), where: place(e.getBoundingClientRect(), clip)});
+		if (on && seen && !kind && tag === "table" && e.rows.length > 2) {
+			const box = e.getBoundingClientRect();
+			items.push({e, table: true, box, where: place(box, clip)});
+		}
 		if (tag === "select" || tag === "textarea" || tag === "input") return;
 		/* What has the hand as its cursor and nothing in it that can be pressed is pressed itself. */
 		const hand = style.cursor === "pointer";
@@ -356,13 +376,13 @@ function survey(region) {
 	const add = (e, kind, clip) => {
 		let box = e.getBoundingClientRect();
 		if (!some(box) || (e.matches(ticks + ",input[type=file]") && getComputedStyle(e).opacity === "0")) {
-			const label = e.labels && [...e.labels].find(l => some(l.getBoundingClientRect()));
-			if (label) box = label.getBoundingClientRect();
-			else if (!some(box)) {
+			for (const label of e.labels || []) {
+				const rect = label.getBoundingClientRect();
+				if (some(rect)) { box = rect; break; }
+			}
+			if (!some(box)) {
 				/* A link around a picture that hangs out of it. */
-				const child = [...e.querySelectorAll("*")].find(c => some(c.getBoundingClientRect()));
-				if (!child || e.localName === "input") return false;
-				box = child.getBoundingClientRect();
+				if (e.localName === "input" || !(box = firstBox(e))) return false;
 			}
 		}
 		items.push({e, kind, box, where: place(box, clip)});
@@ -389,7 +409,9 @@ function rowOf(e) {
 	/* Or whatever has more of its kind beside it. */
 	for (let at = parentOf(e), up = 0; !row && at && up < 5; at = parentOf(at), up++) {
 		const beside = at.parentElement?.children || [];
-		if (beside.length > 1 && beside.length < 2000 && !/^(a|button|input|p|span|label|td)$/.test(at.localName) && [...beside].filter(b => b.localName === at.localName && b.className === at.className).length > 1) row = at;
+		if (beside.length > 1 && beside.length < 2000 && !/^(a|button|input|p|span|label|td)$/.test(at.localName)) {
+			for (const b of beside) if (b !== at && b.localName === at.localName && b.className === at.className) { row = at; break; }
+		}
 	}
 	return row ? tidy(row.textContent).slice(0, 400) : "";
 }
@@ -438,9 +460,9 @@ function howMany(items) {
 }
 
 /* The page as lines. Those of frames are filled in by back.js, where {frame} stands. */
-async function list({part, find, clip, frames, fresh: after}) {
+async function list({part, find, clip, frames, fresh: after, preview}, scan) {
 	const region = regionOf(part, clip);
-	const {items, boss} = survey(region);
+	const {items, boss} = scan(region);
 	const actual = items.filter(i => i.kind && !(i.kind === "option" && closest(i.e, "select")));
 	const counts = new Map();
 	for (const i of actual) { i.name = nameOf(i.e, i.kind); const key = i.kind + "\n" + i.name; counts.set(key, (counts.get(key) || 0) + 1); }
@@ -457,33 +479,14 @@ async function list({part, find, clip, frames, fresh: after}) {
 		}
 		return i.line;
 	};
-	/* Besides what can be acted on: headings, what an alert or a dialog says. */
-	const told = new Set(), isLong = new Map();
-	const shown = items.filter(i => {
-		if (i.kind) return i.name !== undefined;
-		if (i.canvas || i.table || i.frame !== undefined) return true;
-		if (i.inner) return false;
-		const heading = closest(i.e, "h1,h2,h3,h4,h5,h6,[role=heading],legend,caption"), alert = heading ? null : alertOf(i.e, isLong);
-		const dialog = heading || alert ? null : closest(i.e, "dialog,[role=dialog],[role=alertdialog]");
-		const root = heading || alert;
-		if (root) {
-			if (told.has(root) || (heading && heading.localName === "caption")) return false;
-			told.add(root);
-			const text = wordsOf(root, 300);
-			i.line = (heading ? "heading " : "notice ") + quote(text, heading ? 100 : 240);
-			return text !== "" && !(heading && closest(heading, "a,button,summary"));
-		}
-		if (!dialog || closest(i.e, "label")?.control) return false;
-		i.line = "text " + quote(i.bare, 240);
-		return true;
-	});
-
+	/* Searching must not hide a modal or turn a partial result into a unique match. */
+	let incomplete = false, whole = false;
+	if (boss) lines.push(`dialog ${quote(byIds(boss, "aria-labelledby") || attribute(boss, "aria-label") || "", nameMost)}, in front of everything else:`);
 	if (words) {
-		const hits = [], all = s => words.every(w => s.toLowerCase().includes(w));
+		const hits = [], all = s => { const lower = s.toLowerCase(); return words.every(w => lower.includes(w)); };
 		const found = (i, k) => { i.found = true; i.place = besideOf(items, i, k); hits.push(i); };
-		let more = false;
 		for (const [k, i] of items.entries()) {
-			if (hits.length >= foundMost) { more = true; break; }
+			if (hits.length >= foundMost) { incomplete = true; break; }
 			if (i.frame !== undefined) { hits.push(i); continue; }
 			if (i.kind) {
 				if (i.name !== undefined && all(`${i.kind} ${i.name} ${placeOf(i.e, i.name)} ${valueOf(i.e, i.kind)}`)) found(i, k);
@@ -501,26 +504,46 @@ async function list({part, find, clip, frames, fresh: after}) {
 			}
 		}
 		await number(hits.filter(i => i.kind).map(i => i.e));
-		for (const i of hits) if (i.kind) called.set(numbers.get(i.e), asTold(i.e, i.name));
+		if (!preview) for (const i of hits) if (i.kind) called.set(numbers.get(i.e), asTold(i.e, i.name));
 		for (const i of hits) {
 			if (i.frame !== undefined) lines.push({frame: i.frame, title: i.title, clip: null});
 			else lines.push(describe(i) + (i.where > 0 ? " (further down)" : i.where < 0 ? " (further up)" : ""));
 			if (i.kind === "link") links.push(i.e.href);
 		}
-		if (more) lines.push("(and more: ask with more words)");
+		if (incomplete) lines.push("(and more: ask with more words)");
 	} else {
-		if (boss) lines.push(`dialog ${quote(byIds(boss, "aria-labelledby") || attribute(boss, "aria-label") || "", nameMost)}, in front of everything else:`);
+		/* Besides what can be acted on: headings, what an alert or a dialog says. */
+		const told = new Set(), isLong = new Map();
+		const shown = items.filter(i => {
+			if (i.kind) return i.name !== undefined;
+			if (i.canvas || i.table || i.frame !== undefined) return true;
+			if (i.inner) return false;
+			const heading = closest(i.e, "h1,h2,h3,h4,h5,h6,[role=heading],legend,caption"), alert = heading ? null : alertOf(i.e, isLong);
+			const dialog = heading || alert ? null : closest(i.e, "dialog,[role=dialog],[role=alertdialog]");
+			const root = heading || alert;
+			if (root) {
+				if (told.has(root) || (heading && heading.localName === "caption")) return false;
+				told.add(root);
+				const text = wordsOf(root, 300);
+				i.line = (heading ? "heading " : "notice ") + quote(text, heading ? 100 : 240);
+				return text !== "" && !(heading && closest(heading, "a,button,summary"));
+			}
+			if (!dialog || closest(i.e, "label")?.control) return false;
+			i.line = "text " + quote(i.bare, 240);
+			return true;
+		});
 		const at = w => shown.filter(i => i.where === w);
 		const real = shown.filter(i => i.frame === undefined);
-		const whole = !part && !clip && real.length <= wholeMost;
+		whole = !part && !clip && real.length <= wholeMost;
 		let here = at(0), left = 0;
 		if (here.length > viewMost) { left = here.length - viewMost; here = here.slice(0, viewMost); }
 		const down = at(1), up = at(-1);
+		incomplete = left > 0 || (!whole && down.length + up.length > 0);
 		const listed = whole ? [...here, ...down, ...up] : here;
 		for (const i of listed) if (i.kind) place(i);
 		await number(listed.filter(i => i.kind).map(i => i.e));
 		/* Behind a step only the lines that changed are told: a button that says the same in another row is not among them. */
-		for (const i of listed) if (i.kind) {
+		if (!preview) for (const i of listed) if (i.kind) {
 			const n = numbers.get(i.e), was = called.get(n), now = asTold(i.e, i.name);
 			if (!(after && was && was.name === now.name && was.row && !alike(was.row, now.row))) called.set(n, now);
 		}
@@ -547,27 +570,32 @@ async function list({part, find, clip, frames, fresh: after}) {
 			if (up.length) lines.push(`(further up: ${howMany(up) || "text"}${headings(up)})`);
 		}
 	}
-	return {lines, links, came, whole: !words && !part && !clip && shown.filter(i => i.frame === undefined).length <= wholeMost, ...find ? {below: below(), grows: grows()} : {}};
+	return {lines, links, came, modal: !!boss, incomplete, whole, ...find ? {below: below(), grows: grows(scan)} : {}};
 }
 
 /* The text of the page from where it is looked at. */
-function text({part, find, from = 0}) {
-	const {items} = survey(regionOf(part));
+function text({part, find, from = 0}, scan = survey) {
+	const {items} = scan(regionOf(part));
 	let texts = items.filter(i => i.text).flatMap(i => i.lines ? i.lines.map(text => ({text, where: i.where})) : i);
 	if (find) {
 		const words = tidy(find).toLowerCase().split(" ");
-		const hit = texts.map(i => words.every(w => i.text.toLowerCase().includes(w)));
+		const hit = texts.map(i => { const lower = i.text.toLowerCase(); return words.every(w => lower.includes(w)); });
 		texts = texts.filter((_, k) => hit[k - 1] || hit[k] || hit[k + 1]);
 	} else if (part) texts = texts.filter(i => i.where === 0);
 	else texts = [...texts.filter(i => i.where >= 0), ...texts.filter(i => i.where < 0)];
-	const all = texts.map(i => i.text + "\n").join("");
-	let out = all.slice(from, from + textMost), more = "";
-	if (from + textMost < all.length) {
+	let length = 0, out = "", more = "";
+	for (const i of texts) {
+		const end = length + i.text.length + 1;
+		if (end > from && length < from + textMost)
+			out += (i.text + "\n").slice(Math.max(0, from - length), from + textMost - length);
+		length = end;
+	}
+	if (from + textMost < length) {
 		const end = out.lastIndexOf("\n") + 1;
 		if (end > textMost / 2) out = out.slice(0, end);
-		more = `the text goes on, ${all.length - from - out.length} letters more: the same with "from": ${from + out.length}`;
+		more = `the text goes on, ${length - from - out.length} letters more: the same with "from": ${from + out.length}`;
 	}
-	return {text: out, more, ...find ? {below: below(), grows: grows()} : {}};
+	return {text: out, more, ...find ? {below: below(), grows: grows(scan)} : {}};
 }
 
 /* Whether the page looks as if somebody is logged in, or could be. */
@@ -645,12 +673,18 @@ const scrolls = new WeakMap();  // what scrolls -> when it last did
 const scrolling = new WeakSet(); // the shadows that tell of it
 const watching = {subtree: true, childList: true, attributes: true, characterData: true};
 function watch(shadow) {
-	if (shadows.includes(shadow)) return;
-	shadows = [...shadows.filter(s => s.host.isConnected), shadow];
+	if (shadows.has(shadow)) return;
+	shadows.add(shadow);
 	watcher.observe(shadow, watching);
 	if (!scrolling.has(shadow)) { scrolling.add(shadow); shadow.addEventListener("scroll", onScroll, {capture: true, passive: true}); }
 }
-function watchAll(root = document) { for (const e of root.querySelectorAll("*")) { const shadow = shadowOf(e); if (shadow) { watch(shadow); watchAll(shadow); } } }
+function pruneShadows() {
+	for (const shadow of shadows) if (!shadow.host.isConnected) shadows.delete(shadow);
+}
+function watchAll(root = document) {
+	if (root === document) pruneShadows();
+	for (const e of root.querySelectorAll("*")) { const shadow = shadowOf(e); if (shadow) { watch(shadow); watchAll(shadow); } }
+}
 function wake() {
 	if (ears) return;
 	ears = new AbortController();
@@ -668,12 +702,13 @@ function wake() {
 	for (const type of ["mousedown", "click", "dblclick", "contextmenu"]) addEventListener(type, onPress, {capture: true, signal});
 }
 function sleep() {
+	globalThis.twInspect?.stop();
 	ears?.abort();
 	ears = null;
 	watcher.disconnect();
 	touched = new Set();
 	restless = new WeakMap();
-	shadows = [];
+	shadows.clear();
 	expected = heard = seekIn = hovered = null;
 	disarm();
 	return true;
@@ -682,11 +717,11 @@ function sleep() {
 const pageHeight = () => Math.max(document.documentElement?.scrollHeight || 0, document.body?.scrollHeight || 0);
 const below = () => pageHeight() - scrollY - innerHeight > 2;
 /* Whether more comes as one scrolls: it has before, or what stands at the end says so. */
-let scrolledAt = 0, grew = false;
-const onScroll = event => { scrolls.set(event.target, Date.now()); const height = pageHeight(); if (scrolledAt && height > scrolledAt + innerHeight / 4) grew = true; scrolledAt = height; };
-function grows() {
+let scrolledAt = 0, grew = false, scrollVersion = 0;
+const onScroll = event => { scrollVersion++; scrolls.set(event.target, Date.now()); const height = pageHeight(); if (scrolledAt && height > scrolledAt + innerHeight / 4) grew = true; scrolledAt = height; };
+function grows(scan = survey) {
 	if (grew || document.querySelector("[role=feed],[aria-busy=true]")) return true;
-	const last = survey(view()).items.filter(i => i.text && i.where > 0).slice(-4);
+	const last = scan(view()).items.filter(i => i.text && i.where > 0).slice(-4);
 	return last.some(i => /\b(loading|(load|show|see|view) more|more results)\b/i.test(i.text) && i.text.length < 60);
 }
 
@@ -707,13 +742,13 @@ const isAmong = (e, all) => { for (let o = e; o; o = parentOf(o)) if (all.has(o)
 
 /* The text that came since the last look, without what a line of the list says: `whole` if that has all of the page. What
  * came where nobody looks is told too, as an error above the button that was pressed is, but not much of it. */
-function fresh(whole) {
+function fresh(whole, scan) {
 	const out = new Map(), isLong = new Map(), mostHere = 25, mostAway = 6;
 	let letters = 0, here = 0, away = 0, more = touched.size >= 400;
 	const all = new Set([...touched].filter(e => e.isConnected));
 	touched = new Set();
 	if (!all.size) return [];
-	for (const i of survey(view()).items) {
+	for (const i of scan(view()).items) {
 		if (!i.text || i.inner || i.e.isContentEditable || !isAmong(i.e, all)) continue;
 		const heading = closest(i.e, "h1,h2,h3,h4,h5,h6,[role=heading]"), alert = heading ? null : alertOf(i.e, isLong);
 		if ((heading || alert || closest(i.e, "dialog,[role=dialog]")) && (whole || i.where === 0)) continue;
@@ -875,7 +910,7 @@ function pointOf(e) {
 	let target = e;
 	if (!some(e.getBoundingClientRect()) || (e.localName === "input" && getComputedStyle(e).opacity === "0")) target = [...(e.labels || [])].find(l => some(l.getBoundingClientRect())) || e;
 	const boxes = [...target.getClientRects()].filter(some);
-	if (!boxes.length) { const child = [...target.querySelectorAll("*")].find(c => some(c.getBoundingClientRect())); if (child) boxes.push(child.getBoundingClientRect()); }
+	if (!boxes.length) { const box = firstBox(target); if (box) boxes.push(box); }
 	let hit = null, inside = false;
 	for (const box of boxes.slice(0, 3)) {
 		const b = cross(box, view());
@@ -1213,15 +1248,26 @@ const jobs = {
 		/* A page that is only just beginning. */
 		for (let i = 0; !document.documentElement && i < 40; i++) await wait(25);
 		const at = Date.now();
-		if (m.show !== "none") looked = {at, path: location.pathname};
+		if (!m.preview && m.show !== "none") looked = {at, path: location.pathname};
 		const out = {at, begun: performance.timeOrigin, address: location.href, title: document.title, scroll: [scrollX, scrollY], width: innerWidth, height: innerHeight, ...who()};
 		const corner = inWindow(0, 0);
 		Object.assign(out, {left: corner.x, top: corner.y, outerWidth: corner.outerWidth, outerHeight: corner.outerHeight, ratio: devicePixelRatio});
 		out.drawn = deep("canvas,embed,object").some(e => { const box = cross(e.getBoundingClientRect(), view()); return box.right - box.left > 100 && box.bottom - box.top > 60; });
-		if (m.show === "list") Object.assign(out, await list(m));
-		if (m.show === "text") Object.assign(out, text(m));
-		if (m.fresh) out.fresh = fresh(out.whole); else touched = new Set();
-		frozen();
+		/* Share only this look's full viewport. Numbering may yield to the page. */
+		let cached;
+		const scan = region => {
+			if (region.left || region.top || region.right !== innerWidth || region.bottom !== innerHeight) return survey(region);
+			if (!cached || cached.version !== seen || cached.x !== scrollX || cached.y !== scrollY ||
+					cached.width !== innerWidth || cached.height !== innerHeight || cached.scroll !== scrollVersion)
+				cached = {...survey(region), version: seen, x: scrollX, y: scrollY, width: innerWidth, height: innerHeight, scroll: scrollVersion};
+			return cached;
+		};
+		if (m.show === "list") Object.assign(out, await list(m, scan));
+		if (m.show === "text") Object.assign(out, text(m, scan));
+		if (!m.preview) {
+			if (m.fresh) out.fresh = fresh(out.whole, scan); else touched = new Set();
+			frozen();
+		}
 		return out;
 	},
 	where, bring, under, kept, lost, set, dial, seek, choose, options, tick, scroll, file: giveFile, selected,
@@ -1249,14 +1295,16 @@ const jobs = {
 
 browser.runtime.onMessage.addListener(async m => {
 	if (m.do === "sleep") return void sleep();
-	wake();
+	if (m.do === "inspectStop") return void globalThis.twInspect?.stop();
+	if (m.do === "inspect" && !globalThis.twInspect) return {load: true};
+	if (m.do !== "inspect") wake();
 	/* Another run of the background script counts from one again. */
 	if (m.visit !== visit) { visit = m.visit; known.clear(); called.clear(); numbers = new WeakMap(); }
-	try { return {is: await jobs[m.do](m)}; } catch (error) { return {why: error.message || String(error)}; }
+	try { return {is: m.do === "inspect" ? globalThis.twInspect.read(m) : await jobs[m.do](m)}; } catch (error) { return {why: error.message || String(error)}; }
 });
 /* For what.js and point.js, and for show.js: they are put beside it when the owner points at something, shows something or waits for it. */
 globalThis.twAgent = {attribute, awake: () => ears !== null, chosen, closest, cut, deep, elementAt, find, isAtWork: () => performance.now() < doing, isDial, isEditor,
 	isEmbedded: e => e.localName === "iframe" || e.localName === "frame", isField, isOn, jobs, kindOf, nameOf, parentOf, placeOf, placeWith, shadowOf, sleep,
-	textIn: text, tidy, valueOf, wake, wordsOf};
+	deepActive, isDisabled, pointOf, textIn: text, tidy, valueOf, wake, wordsOf};
 0; // Firefox takes the last value of a script to back.js, and refuses that of the line above
 }

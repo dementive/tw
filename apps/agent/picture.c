@@ -5,6 +5,7 @@
  * thing's size.
  */
 #define _GNU_SOURCE
+#include <fcntl.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -67,9 +68,13 @@ static void row(uint32_t *out, int y, void *data) {
 	memcpy(out, pixels->data + (size_t)y * (size_t)pixels->width, (size_t)pixels->width * sizeof(*out));
 }
 
-static void add_base64(struct text *out, const unsigned char *bytes, size_t length) {
+void add_base64(struct text *out, const unsigned char *bytes, size_t length) {
 	static const char letters[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-	char piece[4096];
+	/* Leave room for the closing fields and newline without doubling the image. */
+	if (!text_reserve(out, 4 * ((length + 2) / 3) + 128)) {
+		return;
+	}
+	char *piece = out->data + out->length;
 	size_t n = 0;
 	for (size_t i = 0; i < length; i += 3) {
 		unsigned three = (unsigned)bytes[i] << 16 | (i + 1 < length ? (unsigned)bytes[i + 1] << 8 : 0) |
@@ -78,50 +83,78 @@ static void add_base64(struct text *out, const unsigned char *bytes, size_t leng
 		piece[n++] = letters[three >> 12 & 63];
 		piece[n++] = i + 1 < length ? letters[three >> 6 & 63] : '=';
 		piece[n++] = i + 2 < length ? letters[three & 63] : '=';
-		if (n == sizeof(piece)) {
-			text_add(out, piece, n);
-			n = 0;
-		}
 	}
-	text_add(out, piece, n);
-	explicit_bzero(piece, sizeof(piece));
+	out->length += n;
+	out->data[out->length] = '\0';
 }
 
-bool picture_take(uint32_t id, double x, double y, double width, double height, int to_width, int to_height, struct text *out,
-		char *why) {
+static uint32_t *capture(uint32_t id, double x, double y, double width, double height, int to_width, int to_height, char *why) {
 	size_t size = (size_t)to_width * (size_t)to_height * 4;
-	int memory = memfd_create("capture", MFD_CLOEXEC);
+	/* A large capture can cost tw another six MiB. For small ones the
+	 * software renderer is quicker writing through its ordinary buffer. */
+	bool direct = size >= 2 * 1024 * 1024;
+	int memory = memfd_create("capture", MFD_CLOEXEC | (direct ? MFD_ALLOW_SEALING : 0));
 	if (memory < 0 || ftruncate(memory, (off_t)size) != 0) {
 		snprintf(why, why_most, "there is no memory for a picture");
 		close(memory);
-		return false;
+		return NULL;
+	}
+	if (direct) {
+		/* Without the seal tw safely falls back to pwrite. */
+		fcntl(memory, F_ADD_SEALS, F_SEAL_SHRINK);
 	}
 	enum status status = hand_capture(id, x, y, width, height, memory, to_width, to_height);
 	if (status != DONE) {
 		snprintf(why, why_most, "no picture: %s", status_words(status));
 		close(memory);
+		return NULL;
+	}
+	void *map = mmap(NULL, size, PROT_READ, MAP_SHARED, memory, 0);
+	close(memory);
+	if (map == MAP_FAILED) {
+		snprintf(why, why_most, "there is no memory for a picture");
+		return NULL;
+	}
+	return map;
+}
+
+uint64_t picture_fingerprint(uint32_t id, double x, double y, int width, int height) {
+	char why[why_most];
+	uint32_t *map = capture(id, x, y, width, height, width, height, why);
+	if (map == NULL) {
+		return 0;
+	}
+	/* Compare what a PNG would show. The high byte of XRGB is unspecified. */
+	uint64_t hash = 14695981039346656037ull ^ ((uint64_t)width << 32) ^ (unsigned)height;
+	size_t count = (size_t)width * (size_t)height;
+	for (size_t i = 0; i < count; i++) {
+		hash = (hash ^ (map[i] & 0xffffff)) * 1099511628211ull;
+	}
+	munmap(map, count * sizeof(*map));
+	return hash ? hash : 1;
+}
+
+bool picture_take(uint32_t id, double x, double y, double width, double height, int to_width, int to_height, struct text *out,
+		char *why) {
+	uint32_t *map = capture(id, x, y, width, height, to_width, to_height, why);
+	if (map == NULL) {
 		return false;
 	}
-	bool made = false;
-	void *map = mmap(NULL, size, PROT_READ, MAP_SHARED, memory, 0);
-	if (map != MAP_FAILED) {
-		size_t length;
-		struct pixels pixels = {map, to_width};
-		/* As little compressed as it can be: it goes next door and is taken apart at once. */
-		unsigned char *png = png_encode(row, &pixels, to_width, to_height, 1, &length);
-		if (png != NULL) {
-			add_base64(out, png, length);
-			explicit_bzero(png, length);
-			made = !out->failed;
-		}
+	size_t length;
+	struct pixels pixels = {map, to_width};
+	/* As little compressed as it can be: it goes next door and is taken apart at once. */
+	unsigned char *png = png_encode(row, &pixels, to_width, to_height, 1, &length);
+	munmap(map, (size_t)to_width * (size_t)to_height * sizeof(*map));
+	if (png != NULL) {
+		add_base64(out, png, length);
+		explicit_bzero(png, length);
 		free(png);
-		munmap(map, size);
+		if (!out->failed) {
+			return true;
+		}
 	}
-	close(memory);
-	if (!made) {
-		snprintf(why, why_most, "there is no memory for a picture");
-	}
-	return made;
+	snprintf(why, why_most, "there is no memory for a picture");
+	return false;
 }
 
 bool picture_good(const char *base64) {

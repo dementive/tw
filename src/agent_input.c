@@ -72,10 +72,12 @@ struct lent {
 static uint32_t serial_next(struct tw_agent *agent, struct wlr_seat_client *client) {
 	uint32_t serial = wlr_seat_client_next_serial(client);
 	struct tw_agent_burst *burst = &agent->bursts[agent->burst];
-	if (burst->last + 1 != serial || burst->client != client->client || burst->returned != 0) {
+	if (burst->last + 1 != serial || burst->client != client->client || burst->returned != 0 ||
+			burst->scope != agent->input_scope || burst->window != agent->input_window) {
 		agent->burst = (agent->burst + 1) % LENGTH(agent->bursts);
 		burst = &agent->bursts[agent->burst];
-		*burst = (struct tw_agent_burst){.first = serial, .client = client->client};
+		*burst = (struct tw_agent_burst){.first = serial, .client = client->client,
+			.scope = agent->input_scope, .window = agent->input_window};
 	}
 	burst->last = serial;
 	return serial;
@@ -89,6 +91,16 @@ static const struct tw_agent_burst *burst_find(const struct tw_agent *agent, uin
 		}
 	}
 	return NULL;
+}
+
+uint32_t agent_serial_scope(const struct tw_agent *agent, uint32_t serial) {
+	const struct tw_agent_burst *burst = burst_find(agent, serial);
+	return burst != NULL ? burst->scope : 0;
+}
+
+uint32_t agent_serial_window(const struct tw_agent *agent, uint32_t serial) {
+	const struct tw_agent_burst *burst = burst_find(agent, serial);
+	return burst != NULL ? burst->window : 0;
 }
 
 const struct wl_client *agent_serial(const struct tw_agent *agent, uint32_t serial) {
@@ -1079,6 +1091,8 @@ static uint32_t input_key(struct tw_agent_held *held, struct wlr_seat_client *cl
 
 int agent_input(struct tw_agent_held *held, struct tw_agent_request *request) {
 	struct tw_agent *agent = held->agent;
+	agent->input_scope = request->scope;
+	agent->input_window = held->window->id;
 	struct wlr_seat_client *client = wlr_seat_client_for_wl_client(agent_seat(agent), held->client);
 	bool keys = request->kind == TW_AGENT_KEY || request->kind == TW_AGENT_TEXT;
 	if (client == NULL || wl_list_empty(keys ? &client->keyboards : &client->pointers)) {

@@ -194,7 +194,7 @@ static void handle_copied_destroy(struct wl_listener *listener, void *data) {
 
 /* What was there is over, which its program is told. */
 static void copied_set(struct tw_agent *agent, struct wlr_data_source *source,
-		struct wl_client *by) {
+		const struct wl_client *by) {
 	if (agent->copied == source) {
 		return;
 	}
@@ -217,7 +217,7 @@ static void handle_selected_destroy(struct wl_listener *listener, void *data) {
 }
 
 static void selected_set(struct tw_agent *agent, struct wlr_primary_selection_source *source,
-		struct wl_client *by) {
+		const struct wl_client *by) {
 	if (agent->selected == source) {
 		return;
 	}
@@ -254,12 +254,31 @@ int agent_clip_ready(struct tw_agent_held *held, const struct tw_agent_request *
 	return taken > 0 || !pastes ? 0 : taken < 0 ? -1 : 20;
 }
 
+/* Even the same client can own windows used by different conversations.
+ * Offer an empty selection for a mismatch, including for a click that pastes. */
+static void offer_scope(struct tw_agent *agent, struct wlr_seat_client *client, uint32_t scope) {
+	offer_both(agent->server, client, agent->copied_scope == scope ? agent->copied : NULL,
+		agent->selected_scope == scope ? agent->selected : NULL);
+}
+
 void agent_clip_lend(struct tw_agent *agent, struct wlr_seat_client *client) {
-	if (agent->lent != client->client) {
-		lent_set(agent, client->client);
-		offer_both(agent->server, client, agent->copied, agent->selected);
+	/* Some toolkits read their own source directly until it is cancelled.
+	 * An empty offer alone cannot isolate input to another window they own. */
+	if (agent->copied_by == client->client && agent->copied_scope != agent->input_scope) {
+		copied_set(agent, NULL, NULL);
 	}
-	agent->deprived = agent->deprived || client == agent->server->seat->keyboard_state.focused_client;
+	if (agent->selected_by == client->client && agent->selected_scope != agent->input_scope) {
+		selected_set(agent, NULL, NULL);
+	}
+	if (agent->lent != client->client || agent->lent_scope != agent->input_scope) {
+		lent_set(agent, client->client);
+		agent->lent_scope = agent->input_scope;
+		offer_scope(agent, client, agent->input_scope);
+	}
+	if (client == agent->server->seat->keyboard_state.focused_client) {
+		agent->deprived = true;
+		agent->deprived_scope = agent->input_scope;
+	}
 }
 
 void agent_clip_return(struct tw_agent *agent, struct wl_client *client) {
@@ -288,7 +307,7 @@ void agent_clip_return(struct tw_agent *agent, struct wl_client *client) {
 static void lent_again(struct tw_agent *agent) {
 	struct wlr_seat_client *focused = agent->server->seat->keyboard_state.focused_client;
 	if (focused != NULL && agent->deprived) {
-		offer_both(agent->server, focused, agent->copied, agent->selected);
+		offer_scope(agent, focused, agent->deprived_scope);
 	}
 }
 
@@ -344,19 +363,6 @@ static const char *plainest(const struct wl_array *types) {
 	return count > 0 ? all[0] : NULL;
 }
 
-/* The window of the program that the agent last worked in. */
-static struct tw_agent_held *held_last(const struct tw_agent *agent,
-		const struct wl_client *client) {
-	struct tw_agent_held *held, *last = NULL;
-	wl_list_for_each(held, &agent->held, link) {
-		if (held->window != NULL && held->client == client && held->sent_ms != 0 &&
-				(last == NULL || held->sent_ms > last->sent_ms)) {
-			last = held;
-		}
-	}
-	return last;
-}
-
 bool agent_set_selection(struct tw_server *server, struct wlr_data_source *source,
 		uint32_t serial) {
 	struct tw_agent *agent = server->agent;
@@ -372,12 +378,24 @@ bool agent_set_selection(struct tw_server *server, struct wlr_data_source *sourc
 	if (source != NULL && source == server->seat->selection_source) {
 		return true; /* the user has it, and one source is in one place */
 	}
-	struct tw_agent_held *held = held_last(agent, client);
-	copied_set(agent, source, held != NULL ? held->client : NULL);
+	uint32_t scope = agent_serial_scope(agent, serial);
+	if (source != NULL && source == agent->copied && scope != agent->copied_scope) {
+		return true; /* a reused source still carries the text of its original conversation */
+	}
+	struct tw_window *window = window_by_id(server, agent_serial_window(agent, serial));
+	struct tw_agent_held *held = window != NULL ? window->held : NULL;
+	if (held != NULL && held->client != client) {
+		held = NULL;
+	}
+	agent->copied_scope = scope;
+	copied_set(agent, source, client);
 	const char *type = source != NULL ? plainest(&source->mime_types) : NULL;
 	int ends[2];
 	if (held == NULL || type == NULL || pipe2(ends, O_CLOEXEC) != 0) {
 		return true;
+	}
+	if (wl_resource_get_version(held->resource) >= TW_AGENT_WINDOW_V1_COPY_SCOPE_SINCE_VERSION) {
+		tw_agent_window_v1_send_copy_scope(held->resource, agent->copied_scope);
 	}
 	tw_agent_window_v1_send_copied(held->resource, type, ends[0]);
 	close(ends[0]);
@@ -399,10 +417,14 @@ bool agent_set_primary_selection(struct tw_server *server,
 	if (source != NULL && source == server->seat->primary_selection_source) {
 		return true;
 	}
+	uint32_t scope = agent_serial_scope(agent, serial);
+	if (source != NULL && source == agent->selected && scope != agent->selected_scope) {
+		return true;
+	}
 	/* Kept, not refused: a program takes the marking off what is selected if
 	 * its selection is not. */
-	struct tw_agent_held *held = held_last(agent, client);
-	selected_set(agent, source, held != NULL ? held->client : NULL);
+	agent->selected_scope = scope;
+	selected_set(agent, source, client);
 	return true;
 }
 
@@ -563,6 +585,7 @@ bool agent_paste(struct tw_agent_held *held, struct tw_agent_request *request) {
 		wlr_data_source_destroy(&pasted->base);
 		return false;
 	}
+	held->agent->copied_scope = request->scope;
 	copied_set(held->agent, &pasted->base, NULL);
 	return true;
 }

@@ -65,6 +65,8 @@ struct tw_agent_watch {
 	struct wlr_xdg_surface *xdg_surface; /* NULL for a subsurface */
 	bool also; /* of another window, which the agent's input opened */
 	bool menu; /* a popup of the window's, and open */
+	struct wlr_box observed_placement, observed_geometry;
+	const struct wl_list *observed_below; /* stacking predecessor or the parent's list head */
 	/* Small parts that were drawn lately, each with how often. */
 	struct {
 		pixman_box32_t box;
@@ -81,6 +83,71 @@ struct tw_agent_watch {
 };
 
 static void watch_add(struct tw_agent_held *held, struct wlr_surface *surface, bool also);
+
+void agent_observe_layout(struct tw_agent_held *held) {
+	if (held != NULL && held->observation.epoch != 0) {
+		held->observation.layout++;
+		agent_changed(held);
+		held->changed_ms = now_ms();
+	}
+}
+
+static void observe_visual(struct tw_agent_watch *watch) {
+	if (!watch->also && watch->held->observation.epoch != 0) {
+		watch->held->observation.visual++;
+		agent_changed(watch->held);
+		watch->held->changed_ms = now_ms();
+	}
+}
+
+/* A parent commit can move or restack buffers without damaging any of them. */
+static bool remember_placement(struct tw_agent_watch *watch) {
+	struct wlr_box placement = {0}, geometry = {0};
+	const struct wl_list *below = NULL;
+	struct wlr_subsurface *sub = wlr_subsurface_try_from_wlr_surface(watch->surface);
+	struct wlr_xdg_popup *popup = wlr_xdg_popup_try_from_wlr_surface(watch->surface);
+	if (sub != NULL) {
+		placement = (struct wlr_box){sub->current.x, sub->current.y,
+			watch->surface->current.width, watch->surface->current.height};
+		below = sub->current.link.prev;
+	} else if (popup != NULL) {
+		placement = popup->current.geometry;
+		geometry = popup->base->geometry;
+		below = popup->link.prev;
+	}
+	bool changed = !wlr_box_equal(&placement, &watch->observed_placement) ||
+		!wlr_box_equal(&geometry, &watch->observed_geometry) || below != watch->observed_below;
+	watch->observed_placement = placement;
+	watch->observed_geometry = geometry;
+	watch->observed_below = below;
+	return changed;
+}
+
+void agent_observe_tree(struct tw_agent_held *held) {
+	struct tw_agent_watch *watch;
+	wl_list_for_each(watch, &held->watches, link) {
+		if (!watch->also) {
+			remember_placement(watch);
+		}
+	}
+}
+
+static void observe_placement(struct tw_agent_watch *watch) {
+	struct wlr_surface *surface = watch->surface;
+	bool changed = remember_placement(watch);
+	if (!wl_list_empty(&surface->current.subsurfaces_below) || !wl_list_empty(&surface->current.subsurfaces_above)) {
+		struct tw_agent_watch *child;
+		wl_list_for_each(child, &watch->held->watches, link) {
+			struct wlr_subsurface *sub = wlr_subsurface_try_from_wlr_surface(child->surface);
+			if (sub != NULL && sub->parent == surface && remember_placement(child)) {
+				changed = true;
+			}
+		}
+	}
+	if (changed) {
+		agent_observe_layout(watch->held);
+	}
+}
 
 static void drew(struct tw_agent_held *held) {
 	if (!held->drawn && !wl_list_empty(&held->requests)) {
@@ -159,6 +226,7 @@ static void say_menus(struct tw_agent_held *held, bool first) {
 	struct wlr_box box = {reach.x1 - geometry.x, reach.y1 - geometry.y, reach.x2 - reach.x1,
 		reach.y2 - reach.y1};
 	if (first || reach.count != held->menu_count || !wlr_box_equal(&box, &held->reach)) {
+		agent_observe_layout(held);
 		held->menu_count = reach.count;
 		held->reach = box;
 		if (held->arrow != NULL) { /* a menu comes above what was there */
@@ -200,9 +268,18 @@ static void say_size(struct tw_agent_held *held, bool first) {
 	}
 	struct wlr_box geometry = window_geometry(held->window);
 	struct scale_look look = {.window = geometry, .scale = 1};
-	wlr_surface_for_each_surface(held->window->xdg_toplevel->base->surface, scale_surface, &look);
+	struct wlr_surface *root = held->window->xdg_toplevel->base->surface;
+	wlr_surface_for_each_surface(root, scale_surface, &look);
 	double scale = look.scale < 1 ? 1 : look.scale > 8 ? 8 : look.scale;
 	uint32_t parts = (uint32_t)lround(scale * 120);
+	if (held->observation.epoch != 0 && (!wlr_box_equal(&geometry, &held->observed_geometry) ||
+			parts != held->scale || root->current.width != held->observed_surface_width ||
+			root->current.height != held->observed_surface_height)) {
+		held->observed_geometry = geometry;
+		held->observed_surface_width = root->current.width;
+		held->observed_surface_height = root->current.height;
+		agent_observe_layout(held);
+	}
 	if (first || geometry.width != held->width || geometry.height != held->height ||
 			parts != held->scale) {
 		held->width = geometry.width;
@@ -215,7 +292,14 @@ static void say_size(struct tw_agent_held *held, bool first) {
 static void handle_commit(struct wl_listener *listener, void *data) {
 	struct tw_agent_watch *watch = wl_container_of(listener, watch, commit);
 	struct tw_agent_held *held = watch->held;
-	if (pixman_region32_not_empty(&watch->surface->buffer_damage) && !blinks(watch)) {
+	bool damaged = pixman_region32_not_empty(&watch->surface->buffer_damage);
+	if (!watch->also && held->observation.epoch != 0) {
+		held->commits++;
+		held->damage += damaged;
+		observe_placement(watch);
+	}
+	if (damaged && !blinks(watch)) {
+		observe_visual(watch);
 		drew(held);
 	}
 	if (!watch->also && watch->xdg_surface != NULL) {
@@ -231,6 +315,7 @@ static void handle_commit(struct wl_listener *listener, void *data) {
 
 static void handle_map(struct wl_listener *listener, void *data) {
 	struct tw_agent_watch *watch = wl_container_of(listener, watch, map);
+	observe_visual(watch);
 	drew(watch->held);
 	if (!watch->also) {
 		say_menus(watch->held, false);
@@ -240,6 +325,7 @@ static void handle_map(struct wl_listener *listener, void *data) {
 /* A menu that has gone is something drawn anew: what was under it shows. */
 static void handle_unmap(struct wl_listener *listener, void *data) {
 	struct tw_agent_watch *watch = wl_container_of(listener, watch, unmap);
+	observe_visual(watch);
 	drew(watch->held);
 	if (!watch->also) {
 		say_menus(watch->held, false);
@@ -267,6 +353,7 @@ static void watch_end(struct tw_agent_watch *watch) {
 
 static void handle_surface_destroy(struct wl_listener *listener, void *data) {
 	struct tw_agent_watch *watch = wl_container_of(listener, watch, destroy);
+	observe_visual(watch);
 	drew(watch->held);
 	watch_end(watch);
 }

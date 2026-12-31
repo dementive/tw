@@ -68,7 +68,7 @@ static bool pages_begin(char *why) {
 	struct json answer;
 	long long left = note_until - now_ms();
 	pages_tried = now_ms();
-	text_format(&line, "\"do\":\"show\",\"seconds\":%lld", (left + 999) / 1000);
+	text_format(&line, "{\"do\":\"show\",\"seconds\":%lld", (left + 999) / 1000);
 	bool begun = page_ask(&line, answer_limit, &answer, why);
 	json_free(&answer);
 	pages_told = begun && noting;
@@ -79,7 +79,7 @@ static void pages_end_run(void *data) {
 	struct text line = {0};
 	struct json answer;
 	char why[why_most];
-	text_put(&line, "\"do\":\"show\",\"seconds\":0");
+	text_put(&line, "{\"do\":\"show\",\"seconds\":0");
 	page_ask(&line, answer_limit, &answer, why);
 	json_free(&answer);
 }
@@ -343,12 +343,7 @@ static uint64_t picture_hash(const struct watch *watch) {
 	double width = fmin(240, held->width), height = fmin(80, held->height);
 	double x = fmax(0, fmin(watch->x * held->width / 1000 - width / 2, held->width - width));
 	double y = fmax(0, fmin(watch->y * held->height / 1000 - height / 2, held->height - height));
-	struct text png = {0};
-	char why[why_most];
-	bool taken = picture_take(watch->window, x, y, width, height, (int)width, (int)height, &png, why);
-	uint64_t hash = taken ? hash_of(png.data) : 0;
-	text_clear(&png);
-	return hash;
+	return picture_fingerprint(watch->window, x, y, (int)width, (int)height);
 }
 
 enum look { NOT_YET, IS_SO, SOONER /* it seems so: once more, before that is said */, FAILED_LOOK, TAB_GONE };
@@ -367,9 +362,9 @@ static enum look look_page(struct watch *watch, char *why) {
 	struct text line = {0};
 	struct json answer;
 	if (watch->kind == END) {
-		text_format(&line, "\"do\":\"about\",\"tab\":%.0f", watch->tab);
+		text_format(&line, "{\"do\":\"about\",\"tab\":%.0f", watch->tab);
 	} else {
-		text_format(&line, "\"do\":\"await\",\"tab\":%.0f%s", watch->tab, watch->anew && watch->checked ? ",\"anew\":true" : "");
+		text_format(&line, "{\"do\":\"await\",\"tab\":%.0f%s", watch->tab, watch->anew && watch->checked ? ",\"anew\":true" : "");
 		if (watch->text != NULL) {
 			text_put(&line, ",\"text\":");
 			text_json(&line, watch->text);
@@ -525,7 +520,7 @@ static bool is_near(const char *address) {
 static bool page_begin(struct watch *watch, bool *already, char *why) {
 	struct text line = {0};
 	struct json about;
-	text_format(&line, "\"do\":\"about\",\"tab\":%.0f", watch->tab);
+	text_format(&line, "{\"do\":\"about\",\"tab\":%.0f", watch->tab);
 	if (!page_ask(&line, answer_limit, &about, why)) {
 		return false;
 	}

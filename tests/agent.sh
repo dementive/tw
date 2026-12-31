@@ -89,6 +89,58 @@ answered 'summoned 2' "the key pressed again"
 ask hold 1
 answered 'size 1 640x720 120' "the size of the window"
 answered 'menus 1 0 0,0 640x720' "that no menu is open"
+ask observe 1
+answered 'surface 1 [1-9][0-9]* 1 1 0 0 [0-9]+ [0-9]+ 640x720 120 0 0,0 640x720' "the initial surface observation"
+initial=$(since agent "$asked" | awk '/^surface / {print $3, $4, $5}')
+ask notify 1 "$initial"
+before_paint=$asked
+ask if_observed 1 "$initial"
+do_it key 1 F2 0
+asked=$before_paint
+answered 'done notify ok' "the first change wakes the agent"
+painted() {
+	since agent "$asked" | grep -Eq '^surface 1 [1-9][0-9]* [1-9][0-9]* [2-9][0-9]* [1-9][0-9]* [1-9][0-9]* '
+}
+ask observe 1
+until painted; do
+	sleep .05
+	observe_waits=$((${observe_waits:-0} + 1))
+	[ "$observe_waits" -lt 60 ] || fail "the window never reported the paint"
+	ask observe 1
+done
+ask notify 1 "$initial"
+answered 'done notify ok' "a change before the wait is not lost"
+ask if_observed 1 "$initial"
+ask click 1 300 200 272 1 0
+answered 'done click came' "a click based on a stale observation"
+
+surface_now() {
+	ask observe 1
+	answered 'surface 1 .*' "the current surface"
+	snapshot=$(since agent "$asked" | awk '/^surface / {print $3, $4, $5}')
+	damage=$(since agent "$asked" | awk '/^surface / {print $7}')
+}
+surface_now
+ask notify 1 "$snapshot"
+before_subsurface=$asked
+do_it key 1 F9 2
+asked=$before_subsurface
+answered 'done notify ok' "mapping a subsurface to wake an observer"
+for change in F10 F11; do
+	surface_now
+	previous_damage=$damage
+	ask notify 1 "$snapshot"
+	before_subsurface=$asked
+	do_it key 1 "$change" 2
+	asked=$before_subsurface
+	answered 'done notify ok' "a subsurface move or restack to wake an observer"
+	ask if_observed 1 "$snapshot"
+	ask click 1 300 200 272 1 0
+	answered 'done click came' "a subsurface placement change to invalidate guarded input"
+	surface_now
+	[ "$damage" = "$previous_damage" ] || fail "the subsurface changed position with buffer damage"
+done
+do_it key 1 F12 2
 
 # Held, outlined and marked it costs nothing while nobody asks for anything.
 ask mark 1 1 10 10 40 40
@@ -318,6 +370,30 @@ answered 'copied text/plain;charset=utf-8 copied in a' "what the agent copied"
 [ "$(paste_user)" = 'copied in b' ] || fail "the agent's copy is in the user's clipboard"
 do_it key 1 v 2
 said two 'a pasted copied in a' "the agent to paste what it copied"
+ask scope 1 7
+mark two
+do_it click 1 550 20 272 1 0
+said two 'a pasted nothing' "a click in another conversation to be offered an empty clipboard"
+ask hold 2
+answered 'size 2 .*' "the second window of the same process"
+ask scope 2 8
+do_it key 2 F2 0
+do_it key 1 c 2
+answered 'copy_scope 7' "the input serial to identify the conversation that made the copy"
+answered 'copied text/plain;charset=utf-8 copied in a' "the new copy"
+do_it key 1 j 2
+before_copy=$asked
+do_it key 1 i 2
+asked=$before_copy
+answered 'copy_scope 8' "a delayed copy to keep the scope of the serial that caused it"
+answered 'copy_window 2' "a delayed copy to keep the originating window"
+answered 'copied text/plain;charset=utf-8 delayed copy in b' "the delayed copy to use its own source"
+[ "$(since agent "$asked" | grep -c '^copy_scope 8$')" -eq 1 ] || fail "a reused source crossed into another conversation"
+ask release 2
+ask scope 1 0
+mark two
+do_it key 1 v 2
+said two 'a pasted nothing' "the first conversation cannot paste the second one's copy"
 do_it paste 1 'text/plain;charset=utf-8' 'from the agent'
 do_it key 1 v 2
 said two 'a pasted from the agent' "the agent to paste what it was given"
@@ -422,6 +498,11 @@ do_it key "$kit" c 2
 mark kit
 do_it key "$kit" v 2
 said kit 'a pasted copied in a' "the agent to paste what it copied there"
+ask scope "$kit" 9
+mark kit
+do_it key "$kit" v 2
+said kit 'a pasted nothing' "a toolkit to stop using the copy it owned in the other conversation"
+ask scope "$kit" 0
 # The agent goes on to another program: this one has the user's all the same.
 press super+1
 do_it key 1 v 2
@@ -688,6 +769,8 @@ answered 'done text locked' "text while locked"
 ask capture 1 0 0 10 10 10 10 5,5
 answered 'done capture locked' "a picture while locked"
 answered 'pixel 5,5 000000' "nothing in it"
+ask observe 1
+answered 'done observe locked' "surface observations are unavailable while locked"
 ask settle 1 10 100 500
 answered 'settled restless [0-9]+' "a window behind the lock"
 ask pick

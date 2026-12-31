@@ -2,7 +2,7 @@
 <protocol name="tw_agent_v1">
   <!-- tw's own: how tw-agent works in the user's windows without taking their keyboard, mouse or focus. Only the
        tw-agent that tw itself started, over a connection made for it, is shown this global: docs/agent.md. -->
-  <interface name="tw_agent_v1" version="3">
+  <interface name="tw_agent_v1" version="4">
     <description summary="work in the user's windows beside the user">
       Windows are named by the ids of tw_windows_v1, which this client may also use to go to a window or a workspace
       without having the keyboard. While the session is locked nothing is sent to a window and nothing is captured:
@@ -139,7 +139,7 @@
     </event>
   </interface>
 
-  <interface name="tw_agent_window_v1" version="3">
+  <interface name="tw_agent_window_v1" version="4">
     <description summary="a window the agent works in">
       Points are in the window's own logical pixels, from the top left of its window geometry (so without a shadow).
       Every request with a serial is answered once, by done or by the event it names, in the order they were sent.
@@ -353,5 +353,78 @@
         theirs may have turned the window to another page, and tw does not know which one was meant.
       </description>
     </request>
+
+    <enum name="surface_flag" bitfield="true" since="4">
+      <entry name="seen" value="1" summary="the window is on a screen"/>
+      <entry name="focused" value="2"/>
+      <entry name="identifiable" value="4" summary="a native process with a unique nonempty window title"/>
+    </enum>
+
+    <request name="observe" since="4">
+      <description summary="report the held window's current surface and accumulated changes">
+        Observation starts on the first request and ends when this object goes. It sends no input
+        and turns on no timers. Answered by surface or done. A locked session returns locked.
+      </description>
+      <arg name="serial" type="uint"/>
+    </request>
+
+    <event name="surface" since="4">
+      <description summary="surface information in logical window coordinates"/>
+      <arg name="serial" type="uint"/>
+      <arg name="epoch" type="uint" summary="which observation lease these counts belong to"/>
+      <arg name="layout" type="uint" summary="size, scale, title, or popup geometry changed"/>
+      <arg name="visual" type="uint" summary="meaningful damage or a surface map or unmap"/>
+      <arg name="commits" type="uint"/>
+      <arg name="damage" type="uint" summary="commits which carried damage, including repeated small damage"/>
+      <arg name="quiet" type="uint" summary="milliseconds since the latest meaningful drawing or layout change"/>
+      <arg name="flags" type="uint" enum="surface_flag"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+      <arg name="scale" type="uint" summary="120ths"/>
+      <arg name="popups" type="uint"/>
+      <arg name="popup_x" type="int"/>
+      <arg name="popup_y" type="int"/>
+      <arg name="popup_width" type="int"/>
+      <arg name="popup_height" type="int"/>
+      <arg name="geometry_x" type="int" summary="window origin within its root surface"/>
+      <arg name="geometry_y" type="int"/>
+      <arg name="surface_width" type="int" summary="whole root surface including its shadow"/>
+      <arg name="surface_height" type="int"/>
+    </event>
+
+    <request name="only_if_observed" since="4">
+      <description summary="send the next input only while the observation is current">
+        Refused with came if its layout or visual revision has changed while the request waited.
+        May be combined with only_if_still.
+      </description>
+      <arg name="epoch" type="uint"/>
+      <arg name="layout" type="uint"/>
+      <arg name="visual" type="uint"/>
+    </request>
+
+    <request name="notify_change" since="4">
+      <description summary="wake once when the observed layout or drawing changes">
+        A done event comes as soon as the revisions differ, including a change
+        before the request arrived. One pending notification per held window.
+        A zero serial cancels it. No timer, picture or stream of events.
+      </description>
+      <arg name="serial" type="uint"/>
+      <arg name="epoch" type="uint"/>
+      <arg name="layout" type="uint"/>
+      <arg name="visual" type="uint"/>
+    </request>
+
+    <request name="input_scope" since="4">
+      <description summary="select the conversation for subsequent input to this window">
+        Requests already queued retain their scope. Only clipboard data made
+        within the same scope is offered for input. Zero is the default scope.
+      </description>
+      <arg name="scope" type="uint"/>
+    </request>
+
+    <event name="copy_scope" since="4">
+      <description summary="scope of the input serial that caused the following copied event"/>
+      <arg name="scope" type="uint"/>
+    </event>
   </interface>
 </protocol>

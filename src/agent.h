@@ -37,7 +37,7 @@ struct wlr_seat_client;
  * the agent is told from what it does for the user.
  */
 struct tw_agent_burst {
-	uint32_t first, last;
+	uint32_t first, last, scope, window;
 	const struct wl_client *client; /* who was sent them; compared, never followed */
 	uint32_t returned; /* the user's pointer came back with this one; 0 if not */
 };
@@ -97,11 +97,12 @@ struct tw_agent {
 
 	/* agent_clip.c: what the agent copied, and the program that has it as
 	 * its clipboard now in place of the user's. */
+	uint32_t input_scope, input_window, copied_scope, selected_scope, lent_scope, deprived_scope;
 	struct wlr_data_source *copied;
-	struct wl_client *copied_by; /* NULL: it came from the agent */
+	const struct wl_client *copied_by; /* NULL: it came from the agent */
 	struct wl_listener copied_destroy;
 	struct wlr_primary_selection_source *selected;
-	struct wl_client *selected_by;
+	const struct wl_client *selected_by;
 	struct wl_listener selected_destroy;
 	struct wl_list writers; /* writer.link: programs that read what it was given */
 	struct wl_client *lent; /* that was told of it last */
@@ -125,6 +126,7 @@ struct tw_agent {
 	bool recorded;     /* a screen is, as last looked at */
 	bool out_of_sight; /* the marks are, as a picture of the screen is taken */
 	struct wl_event_source *sight_timer;
+	uint32_t observation_epoch;
 };
 
 /* A program started for the agent, for as long as its windows are awaited. */
@@ -156,16 +158,22 @@ enum tw_agent_kind {
 	TW_AGENT_PASTE,
 	TW_AGENT_SETTLE,
 	TW_AGENT_CAPTURE,
+	TW_AGENT_OBSERVE,
+};
+
+struct tw_agent_revision {
+	uint32_t epoch, layout, visual;
 };
 
 /* What was asked of a window and is not answered yet. */
 struct tw_agent_request {
 	struct wl_list link; /* tw_agent_held.requests, the oldest last */
 	enum tw_agent_kind kind;
-	uint32_t serial;
+	uint32_t serial, scope;
 	bool cancelled; /* the user pressed stop before it was its turn */
 	bool if_still;  /* not if the user came since it was seen that they are still, */
 	bool sees;      /* which is what this one is for */
+	struct tw_agent_revision observed;
 	int64_t since;  /* when its turn came; 0 before */
 	int x, y;
 	int to_x, to_y; /* also a scroll's notches */
@@ -203,10 +211,17 @@ struct tw_agent_held {
 	int64_t program_acted_ms; /* did something there that may open a window */
 	bool came;      /* they did any of it in this window since `still` was answered */
 	bool next_if_still;
+	struct tw_agent_revision next_observed;
 
 	struct wl_list watches; /* tw_agent_watch.link */
 	bool drawn;             /* anew since the last input */
 	int64_t drawn_ms;
+	struct tw_agent_revision observation;
+	uint32_t notify_serial, input_scope;
+	uint32_t commits, damage;
+	int64_t changed_ms;
+	struct wlr_box observed_geometry;
+	int observed_surface_width, observed_surface_height;
 	int width, height; /* as last said, like what follows */
 	uint32_t scale;
 	uint32_t menu_count;
@@ -235,6 +250,8 @@ struct tw_agent_held {
 void agent_run(struct tw_agent_held *held);
 void agent_done(struct tw_agent_held *held, const struct tw_agent_request *request,
 	uint32_t status);
+void agent_changed(struct tw_agent_held *held);
+void agent_observe(struct tw_agent_held *held, uint32_t serial);
 /* The menu a surface is part of, if it is one the agent opened. */
 struct tw_agent_menu *agent_menu_of(struct tw_agent *agent, struct wlr_surface *surface);
 bool agent_menus_open(const struct tw_agent *agent, const struct wl_client *client);
@@ -251,6 +268,8 @@ void agent_pointer_again(struct tw_agent *agent);
 /* Lets go of everything: button, pointer and keyboard. */
 void agent_let_go(struct tw_agent *agent);
 /* Whom the agent's event with this serial was sent to; NULL: it was none. */
+uint32_t agent_serial_scope(const struct tw_agent *agent, uint32_t serial);
+uint32_t agent_serial_window(const struct tw_agent *agent, uint32_t serial);
 const struct wl_client *agent_serial(const struct tw_agent *agent, uint32_t serial);
 void agent_input_finish(struct tw_agent *agent);
 
@@ -270,6 +289,7 @@ void agent_clip_finish(struct tw_agent *agent);
 /* agent_look.c */
 bool agent_look_begin(struct tw_agent_held *held);
 void agent_look_end(struct tw_agent_held *held);
+void agent_observe_tree(struct tw_agent_held *held);
 void agent_look_finish(struct tw_agent *agent);
 /* Input is about to be sent: what is drawn from here on comes of it. */
 void agent_look_anew(struct tw_agent_held *held);

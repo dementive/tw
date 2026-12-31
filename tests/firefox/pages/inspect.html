@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diagnostic fixture</title>
+<style data-vite-dev-id="src/Fixture.css">
+  main { display: grid; grid-template-columns: minmax(0, 20rem) }
+  #query { color: rgb(10, 28, 47); padding: 4px }
+  @media (min-width: 1px) { #query { padding: 8px } }
+  @media (max-width: 1px) { #query { padding: 99px } }
+</style>
+<main>
+  <h1>Inspection fixture</h1>
+  <label>Search <input id="query" placeholder="Already recorded" value="Made-up words"></label>
+  <label>Password <input id="password" type="password" value="fixture-only-secret"></label>
+  <label><input id="verified" type="checkbox" checked disabled> Verified</label>
+  <label><input id="mixed" type="checkbox" checked> Mixed state</label>
+  <button id="change">Change fixture status</button>
+  <p id="result" role="status">Fixture ready</p>
+  <button id="fail" data-source="src/Fixture.tsx:12:5">Show fixture error</button>
+  <section id="shadow" role="feed"></section>
+</main>
+<script>
+  const host = document.getElementById("shadow");
+  host.attachShadow({mode: "closed"}).innerHTML = '<button id="inner">Inside the shadow</button>';
+  document.getElementById("mixed").indeterminate = true;
+  let changes = 0;
+  document.getElementById("change").addEventListener("click", () => {
+    const count = ++changes;
+    if (count === 3) document.title = 'Fixture "3"';
+    if (count === 4) history.pushState(null, "", "#4");
+    setTimeout(() => { document.getElementById("result").textContent = "Observed change " + count; }, 80);
+  });
+  document.getElementById("fail").addEventListener("click", () => {
+    fetch("/slow?ms=80&key=fixture-network-secret");
+    throw Error("Made-up runtime error");
+  });
+</script>

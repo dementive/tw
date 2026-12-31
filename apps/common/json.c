@@ -291,7 +291,7 @@ size_t json_count(const struct json *array) {
 
 /* --- Text ------------------------------------------------------------------------- */
 
-static bool make_room(struct text *text, size_t more) {
+bool text_reserve(struct text *text, size_t more) {
 	if (text->failed || more > SIZE_MAX / 4 - text->length) {
 		text->failed = true;
 		return false;
@@ -312,7 +312,7 @@ static bool make_room(struct text *text, size_t more) {
 }
 
 void text_add(struct text *text, const char *bytes, size_t length) {
-	if (make_room(text, length)) {
+	if (text_reserve(text, length)) {
 		if (length > 0) {
 			memcpy(text->data + text->length, bytes, length);
 		}
@@ -326,18 +326,27 @@ void text_put(struct text *text, const char *string) {
 }
 
 void text_format(struct text *text, const char *format, ...) {
-	va_list args, again;
-	va_start(args, format);
-	va_copy(again, args);
-	int length = vsnprintf(NULL, 0, format, args);
-	if (length < 0) {
-		text->failed = true;
-	} else if (make_room(text, (size_t)length)) {
-		vsnprintf(text->data + text->length, (size_t)length + 1, format, again);
-		text->length += (size_t)length;
+	if (text->failed) {
+		return;
 	}
-	va_end(again);
+	size_t left = text->room - text->length;
+	va_list args;
+	va_start(args, format);
+	int length = vsnprintf(left ? text->data + text->length : NULL, left, format, args);
 	va_end(args);
+	if (length < 0 || (size_t)length >= left) {
+		if (left) {
+			text->data[text->length] = '\0';
+		}
+		if (length < 0 || !text_reserve(text, (size_t)length)) {
+			text->failed = true;
+			return;
+		}
+		va_start(args, format);
+		vsnprintf(text->data + text->length, (size_t)length + 1, format, args);
+		va_end(args);
+	}
+	text->length += (size_t)length;
 }
 
 /* How many bytes of UTF-8 the character at `s` has, 0 if it is none. */

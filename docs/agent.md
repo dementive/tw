@@ -40,19 +40,23 @@ what others do there go first, and a tab may be looked at meanwhile.
 
 **Conversations.** Every line about one carries `"talk": "WORDS"`, a string of the app's own of at most 200 bytes. tw-agent keeps the owner's
 words, what was read and what was sent once for each, for up to 8 of them; then the one used longest ago is dropped and wiped. A line
-without `talk` is about the talk "". Only a `job` with `new`: true begins one. It goes with `job`, `read`, `may`, `open`, `look`, `act`, `copied`, `stop` and `forget`. If tw-agent
+without `talk` is about the talk "". Only a `job` with `new`: true begins one. It goes with `job`, `read`, `may`, `open`, `look`, `inspect`, `act`, `copied`, `stop` and `forget`. If tw-agent
 does not know the talk, as it was started again or has dropped it, nothing is done and nothing begun, also not by a `job` without `new`: `{"ok": false, "lost": true, "why": "..."}`. The app then tells
-the talk from its beginning, `job` lines and `read` lines, and asks once more. `windows`, `tabs`, `pick` and `point` are about no talk: what they
-show counts as read in each.
+the talk from its beginning, `job` lines and `read` lines, and asks once more. `tabs` lists only the tabs the conversation may work in,
+including when the talk name is empty or omitted. For the owner's own pointing and summon requests the app can send `tabs` with
+`"owner": true` and no `talk` to identify a tab in any conversation.
+`arrange` and `mark` accept a talk for work the agent does and can also be used without one for the owner. `stop` and `forget` still reach the named Firefox scope after its rules have been dropped.
+`windows`, `pick` and `point` can be used without a talk.
 
 | `do` | With | Answer |
 |---|---|---|
 | `job` | `said`: the owner's own words; `new`: true begins the talk, or empties its rules if there is one; `began`: the address the owner was at | the rules about where text may go start from these words |
-| `windows` | | `windows`: each `window`, `app`, `title`, `monitor`, `workspace`, `focused`, `seen`, `list` (true if it can be read as a list), and `own`: true for the app's own window, which is not for the model |
-| `tabs` | | the tabs of Firefox: `tab`, `window`, `title`, `address`, `mine` (the agent opened it) |
-| `open` | `address` (http or https; `example.org` alone will do), or `command`; `workspace`. Refused after the stop key | `window`, `tab` and a look at it. Without `new` false an address opens in the agent's own Firefox window |
+| `windows` | Optional `workspaceOf` narrows the reply to the matching window number and workspace, or an empty list if closed | `shown` (bit N for each workspace N on screen), `observe` (tw supports surface observation), `inputScopes` (tw isolates the clipboard between conversations), `windows`: each `window`, `app`, `title`, `monitor`, `workspace`, `focused`, `seen`, `list` (true if it can be read as a list), and `own`: true for the app's own window, which is not for the model |
+| `tabs` | `talk` for the conversation's view of Firefox | `tab`, `window`, `title`, `address`, `mine` (this conversation opened it), and whether the add-on supports scoped tabs |
+| `open` | `address` (http or https; `example.org` alone will do), or `command`; `workspace`. Refused after the stop key | `window`, `tab` and a look at it. Without `new` false an address opens in the conversation's Firefox window |
 | `look` | `window` or `tab`; `show`: `list`, `text`, `picture` or `both`; `part`: [x, y, width, height] in 0 to 1000; `find`; `from` | `view` (a number), `lines`, `text`, `picture`; of a page also `tab`, `window`, `title`, `address` |
-| `act` | `view`; `steps`; `show` | `view` (a new one), `done`, `of`, `stopped`, `changed`, `rest`, `took`, `opened`, `downloads`, `note`, and what a look has |
+| `inspect` | `view`, `kind`, optionally `on` or `query` | a read-only report. The Firefox reports are listed in [Firefox developer reports](firefox-inspect.md) |
+| `act` | `view`, `steps`, optional `show` and `expect` | `verified` when requested, `view` (a new one), `done`, `of`, `stopped`, `changed`, `rest`, `took`, `opened`, `downloads`, `note`, and what a look has |
 | `arrange` | `window`; `what`: `focus`, `workspace`, `width`, `fullscreen`, `close` or `order`; `value` as in the protocol, without which only `focus`, `close` and `fullscreen` go | refused if there is no such window, while the screen is locked and after the stop key |
 | `mark` | `window` or `view`, `at`: the number of a line or a box [x, y, width, height] in 0 to 1000 of a picture; `clear`: true takes all away, in that window or without one in every window. They go by themselves three minutes after the last | refused for a tab that is not in front |
 | `pick` | one after the other | `window`, `at` [x, y] in 0 to 1000 of it, and `tab`, `view`, `line` if it is in Firefox. With `show`: `picture` also a `picture` of what is around it and `spot`, the place in that in 0 to 1000, or `blind`: why there is none |
@@ -60,9 +64,9 @@ show counts as read in each.
 | `copied` | | `text`: what the agent last copied |
 | `may` | `address` | whether it may be fetched by the app itself: `ok`, or `why` not. Nothing is opened. It may first ask the owner, as below |
 | `read` | `where`: `file:/path`, `command`, an address or `window:APP`; `text`; `privacy`: `open` or `private` | the rules know of a text the model has from elsewhere |
-| `stop` | | all that is under way for the talk ends at once, also between and inside steps, and an open question counts as no: each is answered `ok: false`, "the owner stopped it", then `stop` itself |
-| `forget` | | `stop`, and the talk's rules are wiped |
-| `resume` | | after the owner pressed the stop key; `stop` needs none |
+| `stop` | | cancels work and open questions in the talk, including work that reached Firefox. Returns after the interrupted requests and Firefox cancellation have answered. Steps already completed still count |
+| `forget` | | `stop`, with the talk's rules and browser ownership released |
+| `resume` | `stopGeneration` from the last `stopped` event, if supplied | resumes after the stop key and after cancellation has finished. An earlier generation is refused |
 | `yes` | `ask`: the number of an `ask` event, `is` | what waited is done or refused |
 | `note` | `for`: seconds, 600 at most; 0 ends it. See *The owner shows something* | it has begun; `pages`: why nothing of pages is noted, if that is so. Refused while the screen is locked and without the app's own window |
 | `watch` | `for`: `text`, `gone`, `rest`, `end` or `change`; `window` or `tab`; more under *Waiting for something* | `watch`: its number, and `every`: how many seconds lie between two looks (0: tw says when); or `already`: true, and nothing is waited for |
@@ -71,13 +75,57 @@ show counts as read in each.
 | `event` | |
 |---|---|
 | `summoned` | `window` (0: none), at once. If that is one of Firefox a second `summoned` for the same window follows as soon as the add-on has answered, with `tab` and, if something is selected there, `selected`. Without the add-on none does. The rules know nothing of the text until the app tells it with `read`, behind the first `job` |
-| `stopped` | the owner pressed stop |
+| `stopped` | the owner pressed stop, with `stopGeneration` for the next `resume` |
 | `pointed` | `tab`, `window`, `title`, `address`; `thing`: what was clicked, below; `count`: 1 for the first since it began; `more`: true if they go on; `frame`: the address of the frame it is in; `picture`, or `blind`: why there is none |
 | `point` | `is`: `asked`, with `tab`, `window`, `title`, `address`: the owner pressed the key for it in that page, and the app sends `point` if it will. `is`: `over`, with `how`: `done`, `escape`, `key`, `asked` (by `end`), `closed` (the page takes no add-on), `gone` (Firefox went away) |
-| `ask` | `talk`; `ask`: a number, `what`: a sentence. The one question there is: see below |
+| `ask` | `talk`, `ask` (a number), `request` (the original request ID), `what` (a sentence), `action`, and `window` and `tab` when known |
 | `window` | `window`, `is`: `opened`, `closed` |
 | `noted` | `step`: what the owner has just done; or `over`: `asked`, `time`, `locked`, `stopped` (the stop key) or `closed` (the app's own window), after which no step comes |
 | `watched` | `watch`, `is`: `so`, or `over` with `why`: it can no longer come. Either is the last of it |
+
+**Parallel conversations.** The app chooses the workspace for new windows. A later
+open in a conversation's Firefox window leaves it where the owner moved it.
+The add-on keeps the conversation key out of page messages. Each conversation
+has its own pending events. The agent clipboard has one current selection.
+A copy belongs to the conversation of the input serial that caused it.
+A different conversation must make a fresh copy before reading or pasting it.
+When a program keeps using a clipboard source it owns, input from another
+conversation cancels that source before the program receives the input.
+
+**Observation.** The app asks for a picture with `preview` set to true.
+This returns `view` 0 and preserves the numbered controls, working views and
+change history for the next action. A Firefox list includes `modal` and
+`incomplete` even for a filtered search. A recipe requires both to be false
+before relying on a unique match. For compositor geometry
+use `inspect` with `kind` set to `surface`. For a comparison with the view use
+`changes`. Its optional `wait_ms` from 0 to 15000 waits for a layout change
+or drawing. A change already present returns immediately. No repeated capture
+is needed. A tab's surface describes its outer window. See
+[native window observation](native-observation.md) for the fields, AT-SPI
+setup, native references and fallback. The `accessibility` inspection gives
+a fresh native view. An action with `show` set to `none` can report compositor
+changes without returning a fresh native picture.
+
+**Checking a row.** An optional `expect` is checked for validity before input.
+For example, `{"what":"appears","text":"Saved","timeout_ms":3000}` asks
+for a visible result. The timeout defaults to 3000 ms and may be 0 to 15000.
+Use `appears` or `disappears` with text in a page or a native control list.
+In Firefox, `appearsAfter` requires a complete search that finds the text
+absent before the first step. If the first step waits for approval, it checks
+again when the owner agrees. It checks for the text after the last step
+with the same search. A busy or incomplete search prevents input.
+`addressAfter` and `titleAfter` apply the same before-and-after checks to
+the full address or title in Firefox. Each takes the expected value in `text`.
+Title matching uses the recipe convention of replacing double quotes with
+single quotes. A loading tab or a missing value cannot prove absence.
+Firefox additionally accepts `address` with an exact address, `equals` with
+`on` and `text`, or `enabled`, `checked` and `unchecked` with `on`.
+Firefox compares the full permitted field value inside the frame. A shortened
+inspection report cannot establish equality. Disappearance needs two complete
+negative observations. Skipped or unresponsive frames leave it unverified.
+`stable` waits for drawing to settle. A stopped row or a missing result
+returns `verified: false`. The steps counted in `done` may already have
+had an effect. Only the observation is repeated.
 
 **Pointing at something in a page.** While it goes on, what is under the pointer is framed and named in the page. A click takes it and ends it, one with Shift
 takes it and goes on; ↑ and ↓ (or the wheel with Alt) go to what it is in and back, ← and → to its neighbours, Enter takes what is framed, Escape ends it. The
@@ -97,7 +145,7 @@ built. `look`, `act`, `mark`, `pick` and `copied` are refused there, and of `arr
 **A step** is an array: `["click", TARGET]`, `["double", T]`, `["right", T]`, `["hover", T]`, `["fill", T, text]` (what was there goes), `["write", T, text]`
 (adds), `["pick", T, option]`, `["tick", T, true]`, `["key", "ctrl+s"]`, `["scroll", T, notches]`, `["drag", T, T]`, `["go", address]`,
 `["back"]`, `["close"]`, `["file", T, path]` (`~/` and `$HOME/` as in a shell), `["wait", ms or text]`, `["scroll", text]`. A target is the number of a line or `[x, y]` in 0 to 1000 across the picture of that view.
-Numbers belong to an element for as long as it lives and are never given to another; a dead one stops the row, and so does one that the page has
+In Firefox, numbers belong to an element for as long as it lives and are never given to another; a dead one stops the row, and so does one that the page has
 made something else of since it was told, such as a line of a list that now shows another mail: `stopped` says what it was and what it is. `["scroll", 5]` is the
 page, five notches down; less than nothing is up. In a terminal `fill` clears the line first with ctrl+e, ctrl+u.
 

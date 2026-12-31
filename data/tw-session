@@ -7,7 +7,7 @@
 #   TW_ALL_GPUS=1     use every GPU, whether or not a monitor is plugged into
 #                     the second one, and bring back one that tw-gpu switched
 #                     off; costs its power and memory all session
-#   TW_A11Y=1         keep the accessibility bus, for a screen reader
+#   TW_A11Y=1         keep the accessibility bus for a screen reader or tw-agent
 #   TW_SESSION_PRINT=1  print which GPUs would be used, and start nothing
 #
 # Options are handed on to tw: `tw-session -z 60` sleeps after a minute without
@@ -168,11 +168,12 @@ fi
 # remembers for as long as the user is logged in anywhere.
 service_env='WAYLAND_DISPLAY XDG_CURRENT_DESKTOP'
 forget=
-if [ -z "${TW_A11Y:-}" ]; then
+if [ "${TW_A11Y:-0}" != 1 ]; then
 	export NO_AT_BRIDGE=1 # GTK 3
 	export GTK_A11Y=none  # GTK 4
 	service_env="$service_env NO_AT_BRIDGE GTK_A11Y"
 else
+	unset NO_AT_BRIDGE GTK_A11Y
 	forget="$forget NO_AT_BRIDGE GTK_A11Y"
 fi
 # The GPU the programs are kept on, above, holds for the portals too: one

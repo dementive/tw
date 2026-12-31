@@ -1,0 +1,16 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Partial searches</title>
+<button>Only match</button>
+<script>
+  for (let i = 0; i < 11; i++) {
+    const frame = document.createElement("iframe");
+    frame.srcdoc = i === 10 ? "Last frame" : "Another frame";
+    document.body.append(frame);
+  }
+  for (let i = 0; i < 44; i++) {
+    const button = document.createElement("button");
+    button.textContent = "Repeated label";
+    document.body.append(button);
+  }
+</script>

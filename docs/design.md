@@ -1245,6 +1245,26 @@ client goes. A window it holds has a `tw_agent_held`, with one list of
 requests, done in order, and one timer that is set only while the first of
 them waits for something.
 
+[Native observation](native-observation.md) uses the held window's existing
+surface listeners for layout and drawing revisions. tw-agent reads native
+accessibility over a short-lived D-Bus connection when the session has opted in.
+During a walk it asks for the roles and states of up to four siblings under
+one deadline. All eight replies finish or the connection closes before the
+walk descends. Both checks precede reading a name or visiting children.
+Siblings reuse one child list per depth, freed when the walk ends.
+
+For one Firefox look the list, new text and check for more below can share a
+survey of the viewport. A different region, a mutation, scrolling or a resize
+calls for a new one. Nothing keeps the survey after the reply. Element numbers
+belong to ordered ranges, merged for successive batches in the same tab and
+frame and dropped on tab close. To report changes tw-agent sorts temporary
+indexes of the lines by number and wording and tells the changes in page order.
+
+Pictures and file uploads write base64 into the outgoing message, reserving
+space for its closing fields too. A window look only publishes its view after
+capture succeeds or a native list is available. Firefox questions get their
+request number at the end so the socket queue can take over the same buffer.
+
 **Input without focus** (`agent_input.c`). Programs take a click in a window
 that has no keyboard focus, so a click is an enter, a motion, a press, a
 release and a leave, sent to the `wl_pointer`s the program already has. A
@@ -2853,7 +2873,46 @@ alone, `click`, then `settle`, then `look`, and ends with the answer. One
 lock is held by whoever runs; a thread that waits for an answer gives it up.
 So nothing is shared by accident, two windows are worked in side by side, and
 at rest there is one thread that does not wake. Requests for the same window
-or tab take turns in the order they came.
+or tab take turns in the order they came. Waking Firefox can give up the
+lock while the add-on connects. The worker checks for a stop again with
+the lock held before it queues a message to the add-on. The same check guards
+a program launch and the first input after waiting for a window's size.
+A stopped request cannot use an approval that arrived with the stop.
+
+**Window lists.** tw answers in order. Each request owns its list and the
+bits telling which workspaces are shown. If the worker stops waiting, the
+remaining events for its number are discarded through the matching `done`.
+To identify a single app the listener checks its ID as it arrives, without
+copying any titles. A row checks the app once at entry. Only a key that
+could open Firefox's developer tools needs that particular check again.
+
+**Pictures and changes.** For a capture of at least 2 MiB, tw-agent seals
+the file against shrinking so tw can read pixels straight into it. This
+saves up to 6.125 MiB of temporary storage. Smaller pictures keep the
+ordinary write path, which was faster at 640 by 720 with the software
+renderer. A picture for the app goes into the answer as Base64 directly.
+A change watch compares the dimensions and RGB values of the patch,
+ignoring the unused byte of XRGB. It never encodes a PNG.
+
+**Changes on demand.** An observation starts counters on a held window.
+A single pending `notify_change` serial is enough per window because the
+helper takes requests for one window in order. The compositor compares the
+requested revisions as the wait begins, so it cannot miss a change between
+a look and the wait. The first meaningful drawing or layout change consumes
+the serial. A stop, lock or window close ends the wait too. The helper
+owns its deadline and cancels a timed-out wait. The compositor adds no
+timer or stream of events.
+
+**Conversation state.** The app's talk name selects a home window and event
+queues in Firefox. The helper sends an explicit empty name for the default
+conversation. An omitted scope lets the owner's own pointing and summon
+requests identify tabs across conversations. The helper uses a separate, short-lived number to
+tag input. tw carries it with queued input and its Wayland serials, so
+a late copy is attributed to the input that caused it. An input in
+another scope is offered an empty clipboard and primary selection, even
+when the same client owns both windows. The helper checks the selection
+again after a question to the owner. A new
+conversation cannot inherit clipboard rights from an evicted one.
 
 **The add-on is asleep** (`firefox/`, plain JavaScript, no build). Its
 background script is an event page: Firefox loads it when its key comes, and
@@ -2864,7 +2923,8 @@ secret from the owner: `about:addons` lists it.
 
 **The list is made where the page is** (`page.js`), in one walk over the
 elements, through shadow roots and what a component is given to show, in
-milliseconds for an ordinary page. What the walk leaves out matters as much as what it finds: what
+milliseconds for an ordinary page. A set holds the shadow roots. Each
+walk drops disconnected roots once, and sleep clears the set. What the walk leaves out matters as much as what it finds: what
 cannot be seen, what lies behind an open dialog, text (which `show` `text` has),
 and everything below the fold of a long page but for a line that counts it.
 Names come in the order a screen reader takes them. Many pages draw buttons

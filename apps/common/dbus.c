@@ -46,9 +46,7 @@ static int hex(char digit) {
  * "unix:abstract=..." with perhaps more after a comma, else the usual socket.
  * Returns the address's length, 0 if there is none.
  */
-static socklen_t bus_address(enum dbus_bus bus, struct sockaddr_un *address) {
-	const char *env = getenv(bus == DBUS_SYSTEM ? "DBUS_SYSTEM_BUS_ADDRESS" :
-		"DBUS_SESSION_BUS_ADDRESS");
+static socklen_t bus_address(enum dbus_bus bus, const char *env, struct sockaddr_un *address) {
 	const char *value = NULL;
 	char *path = address->sun_path;
 	size_t room = sizeof(address->sun_path) - 1, length = 0;
@@ -193,12 +191,12 @@ void dbus_match(const char *rule) {
 	dbus_send(NULL, NULL);
 }
 
-bool dbus_open(enum dbus_bus bus, void (*incoming)(const struct bus_message *message),
+static bool open_bus(enum dbus_bus bus, const char *name, void (*incoming)(const struct bus_message *message),
 		void (*lost)(int fd)) {
 	incoming_handler = incoming;
 	lost_handler = NULL;
 	struct sockaddr_un address;
-	socklen_t length = bus_address(bus, &address);
+	socklen_t length = bus_address(bus, name, &address);
 	fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
 	if (length == 0 || fd < 0 || connect(fd, (struct sockaddr *)&address, length) < 0) {
 		dbus_close();
@@ -227,6 +225,16 @@ bool dbus_open(enum dbus_bus bus, void (*incoming)(const struct bus_message *mes
 		lost_handler = lost;
 	}
 	return fd >= 0;
+}
+
+bool dbus_open(enum dbus_bus bus, void (*incoming)(const struct bus_message *message), void (*lost)(int fd)) {
+	const char *name = getenv(bus == DBUS_SYSTEM ? "DBUS_SYSTEM_BUS_ADDRESS" : "DBUS_SESSION_BUS_ADDRESS");
+	return open_bus(bus, name, incoming, lost);
+}
+
+bool dbus_open_at(const char *address, void (*incoming)(const struct bus_message *message), void (*lost)(int fd)) {
+	return address != NULL && strncmp(address, "unix:", 5) == 0 &&
+		open_bus(DBUS_SESSION, address, incoming, lost);
 }
 
 int dbus_fd(void) {

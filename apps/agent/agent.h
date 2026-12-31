@@ -35,6 +35,7 @@ void app_say(struct text *line);
 void app_event(const char *format, ...) __attribute__((format(printf, 1, 2)));
 /* Does something that waits, in a thread of its own. */
 bool work_begin(void (*work)(void *data), void *data);
+bool work_begin_control(void (*work)(void *data), void *data);
 /* Has the main thread look again at what there is to wait for. */
 void main_again(void);
 
@@ -78,7 +79,12 @@ int hands_fd(void);
 bool hands_flush(void);        /* false: tw is gone */
 bool hands_ready(bool readable);
 /* The windows there are now; windows_free() them. */
-bool windows_now(struct window **windows, size_t *count);
+bool windows_now(struct window **windows, size_t *count, unsigned *shown);
+struct classification {
+	bool found, own, firefox, terminal;
+};
+/* Only the requested app ID is examined. Optional where receives "window:APP". */
+struct classification window_classify(uint32_t window, char *where, size_t size);
 void windows_free(struct window *windows, size_t count);
 bool app_is(const char *app, const char *const *apps, size_t count);
 
@@ -88,6 +94,7 @@ struct held {
 	struct held *next;
 	uint32_t id;
 	struct tw_agent_window_v1 *object;
+	uint32_t writer, copy_scope; /* the latest input and the one that caused a copy */
 	int width, height, scale; /* scale in 120ths */
 	bool sized, closed;
 	unsigned menus;           /* open over it, and the box around it and them */
@@ -124,6 +131,18 @@ enum status hand_paste(uint32_t id, const char *text);
 /* `rest`: quiet, unchanged, restless or gone. */
 enum status hand_settle(uint32_t id, int quiet, int first, int limit, const char **rest, unsigned *took);
 enum status hand_capture(uint32_t id, double x, double y, double width, double height, int fd, int to_width, int to_height);
+enum surface_flags { SURFACE_SEEN = 1, SURFACE_FOCUSED = 2, SURFACE_IDENTIFIABLE = 4 };
+struct surface_observation {
+	uint32_t revision, layout_revision, visual_revision, commits, damage, quiet, popups, flags;
+	int32_t width, height, scale, popup_x, popup_y, popup_width, popup_height;
+	int32_t geometry_x, geometry_y, surface_width, surface_height;
+};
+bool hand_surface_supported(void);
+bool hand_input_scopes_supported(void);
+bool hand_change(uint32_t id, const struct surface_observation *before, int limit, char *why);
+bool hand_surface(uint32_t window, struct surface_observation *out, char *why);
+void hand_surface_put(struct text *line, const struct surface_observation *now, const struct surface_observation *before);
+void hand_guard_surface(uint32_t window, const struct surface_observation *surface);
 enum status hand_mark(uint32_t id, unsigned number, double x, double y, double width, double height);
 /* Starts a command; its first window, or 0. */
 uint32_t hand_start(const char *command, unsigned workspace, int limit, bool *refused); /* the window; `refused` if tw does not do it */
@@ -150,8 +169,31 @@ const char *hands_copied(uint32_t *window);
 struct clip { const char *data; bool text, given; };
 struct clip hands_clip(void);
 unsigned hands_copies(void);
+uint32_t hands_copy_window(void);
+uint32_t hands_clip_owner(bool given);
+unsigned hands_clip_version(void);
+uint32_t work_writer(void);
 void hands_fds(struct pollfd *add, size_t *count); /* pipes to be watched */
 
+/* --- native.c: optional window-scoped AT-SPI observations ----------------------------------- */
+
+struct native_view;
+bool native_enabled(void);
+int native_fd(void);
+void native_ready(void);
+void native_interrupt(void);
+bool native_look(uint32_t window, const char *title, const struct surface_observation *identity,
+	const char *query, struct native_view **out, struct text *line, long long deadline, char *why);
+/* A complete, current tree did or did not contain the string. */
+bool native_matches(const struct native_view *view, const char *text, bool *found);
+struct native_view *native_view_keep(struct native_view *view);
+void native_view_free(struct native_view *view);
+const char *native_view_text(const struct native_view *view);
+struct surface_observation native_view_surface(const struct native_view *view);
+bool native_place(uint32_t window, const char *title, const struct surface_observation *identity,
+	const struct native_view *view, unsigned ref, double *x, double *y, char *why);
+bool native_region(uint32_t window, const struct native_view *view, unsigned ref, double box[4], char *why);
+const char *native_pick(struct native_view *view, int x, int y, struct text *line);
 /* --- page.c: the add-on --------------------------------------------------------------- */
 
 bool page_open(void);
@@ -162,8 +204,8 @@ bool page_waits(void);
 void page_accept(void);
 void page_ready(bool readable, bool writable);
 bool page_here(void);
-/* Asks the add-on, waking it if need be: `line` is the members of an object without
- * its braces, and is taken over. False with `why`; the answer is freed by the caller. */
+/* Asks the add-on, waking it if need be: `line` is an object missing only
+ * its closing brace, and is taken over. False with `why`; the answer is freed by the caller. */
 bool page_ask(struct text *line, int limit, struct json *answer, char *why);
 /* Tells it something that has no answer. The whole line, which is taken over. */
 void page_tell(struct text *line);
@@ -183,10 +225,13 @@ void picture_shape(double width, double height, int *to_width, int *to_height);
 /* Makes a part as wide or high as it has to be to have the shape of the whole, within
  * the whole. */
 void picture_part(double whole_width, double whole_height, double *x, double *y, double *width, double *height);
+/* A change watch compares RGB pixels without encoding a picture. Zero on failure. */
+uint64_t picture_fingerprint(uint32_t id, double x, double y, int width, int height);
 /* Adds a PNG of a part of a window to `out`, in base64. False with `why`. */
 bool picture_take(uint32_t id, double x, double y, double width, double height, int to_width, int to_height, struct text *out,
 	char *why);
 /* Whether that is what a PNG in base64 looks like, and nothing else. */
+void add_base64(struct text *out, const unsigned char *bytes, size_t length);
 bool picture_good(const char *base64);
 
 /* --- work.c: what the app asks for ----------------------------------------------------------- */

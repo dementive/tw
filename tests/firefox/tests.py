@@ -104,6 +104,8 @@ def test_dialogs():
 	answer = act(["click", n("Open the dialog")])
 	names = [l[2:] for l in answer["changed"]]
 	assert any("in front of everything else" in l for l in names), answer
+	found = look(find="New name")
+	assert found["modal"] and found["lines"][0].startswith("dialog "), found
 	stopped = act(["click", n("Behind")], whole=False)["stopped"]
 	assert "covered" in stopped, stopped
 	answer = act(["fill", number(names, "New name"), "b.txt"], ["click", number(names, 'button "Rename"')])
@@ -215,6 +217,170 @@ def test_opened():
 	assert gone["done"] == 1 and "gone" in json.dumps(gone), gone
 	tabs = app.do("tabs")["tabs"]
 	assert all(t["mine"] for t in tabs if t["title"] == "Menus"), tabs
+
+
+def test_scoped_browser():
+	"""Conversations keep independent Firefox windows, own tabs and popup reports."""
+	first, second = "test-scope-first", "test-scope-second"
+	windows = set()
+	for talk in (first, second):
+		app.do("job", talk=talk, said="Open the fixture and use its new-tab button", new=True)
+	try:
+		a = app.do("open", talk=first, address=site + "/opens.html")
+		windows.add(a["window"])
+		b = app.do("open", talk=second, address=site + "/form.html")
+		windows.add(b["window"])
+		assert a["window"] and b["window"] and a["window"] != b["window"], (a, b)
+		c = app.do("open", talk=first, address=site + "/react.html")
+		assert c["window"] == a["window"] and c["tab"] != a["tab"], (a, c)
+		app.do("job", said="Use the default conversation", new=True)
+		for args in ({}, {"talk": ""}):
+			assert not {a["tab"], b["tab"], c["tab"]}.intersection(t["tab"] for t in app.do("tabs", **args)["tabs"])
+		assert a["tab"] in {t["tab"] for t in app.do("tabs", owner=True)["tabs"]}
+		for verb, args in (("look", {"tab": a["tab"]}), ("inspect", {"view": a["view"], "kind": "dom"})):
+			try:
+				app.do(verb, **args)
+			except Refused as error:
+				assert "another conversation" in str(error), error
+			else:
+				raise AssertionError("the unnamed conversation crossed a scope")
+		for talk, yes, no in ((first, a, b), (second, b, a)):
+			names = {t["tab"]: t for t in app.do("tabs", talk=talk)["tabs"]}
+			assert names[yes["tab"]]["mine"] and no["tab"] not in names, names
+			try:
+				app.do("look", talk=talk, tab=no["tab"])
+			except Refused as error:
+				assert "another conversation" in str(error), error
+			else:
+				raise AssertionError("look crossed a scope")
+		action = app.do("act", talk=first, view=a["view"], steps=[["click", number(a["lines"], "In a new tab")]])
+		assert action["opened"][0]["title"] == "Order form", action
+		assert not app.do("act", talk=second, view=b["view"], steps=[["wait", 100]]).get("opened")
+		# A scoped stop must cross the native messaging channel as well as
+		# interrupt the helper. The other conversation keeps its working view.
+		waiting = app.begin("act", talk=first, view=c["view"], steps=[["wait", 10000]])
+		continuing = app.begin("act", talk=second, view=b["view"], steps=[["wait", 10]])
+		app.do("stop", talk=first)
+		try:
+			app.end(waiting)
+		except Refused as error:
+			assert "stopped" in str(error), error
+		else:
+			raise AssertionError("stopped work completed")
+		assert app.end(continuing)["done"] == 1
+		assert app.do("look", talk=first, tab=c["tab"])["view"] > 0
+		# Firefox still owns the tabs when the helper evicts the older rules.
+		# Forget must reach the add-on even after that eviction.
+		for i in range(8):
+			app.do("job", talk=f"eviction-{i}", said="Synthetic conversation", new=True)
+		try:
+			app.do("job", talk=first, said="Continue")
+		except Refused as error:
+			assert "no longer remembered" in str(error), error
+		else:
+			raise AssertionError("the helper still remembers the old conversation")
+		app.do("forget", talk=first)
+		app.do("job", talk=first, said="Open a different fixture", new=True)
+		d = app.do("open", talk=first, address=site + "/form.html")
+		windows.add(d["window"])
+		assert d["window"] != a["window"], d
+	finally:
+		for window in windows - {0}:
+			app.do("arrange", window=window, what="close")
+		for talk in (first, second, *(f"eviction-{i}" for i in range(8))):
+			app.do("forget", talk=talk)
+
+
+def test_browser_inspection():
+	"""Read diagnostics in a fresh page without revealing credential values or changing controls."""
+	a = go("/inspect.html")
+	inspect = lambda kind, **what: app.do("inspect", view=a["view"], kind=kind, **what)["text"]
+	assert "Inside the shadow" in inspect("dom", query="#shadow >>> #inner")
+	css = inspect("css", query="#query")
+	assert "rgb(10, 28, 47)" in css and "src/Fixture.css" in css and "8px" in css and "99px" not in css, css
+	assert "display: grid" in inspect("layout", query="main")
+	assert "src/Fixture.tsx:12:5" in inspect("source", query="#fail")
+	assert "Inspection fixture" in inspect("accessibility")
+	assert "Made-up words" in inspect("state", query="#query")
+	assert "Checked: true" in inspect("state", query="#verified")
+	assert "fixture-only-secret" not in inspect("state", query="#password")
+	assert "fixture-only-secret" not in inspect("dom", query="main")
+	try:
+		inspect("dom", query="input[value]")
+	except Refused:
+		pass
+	else:
+		raise AssertionError("a selector matched a concealed value")
+	assert "Time to first byte" in inspect("performance")
+	assert "matches" in inspect("responsive", query="(min-width: 1px)")
+	assert "No matching events" in inspect("console")
+	act(["click", number(a["lines"], "Show fixture error")])
+	assert "Made-up runtime error" in inspect("console")
+	net = inspect("network", query="/slow")
+	assert "/slow" in net and "fixture-network-secret" not in net, net
+
+
+def test_browser_expect():
+	"""Check the outcome of real input, including conditions that must stay unverified."""
+	page = go("/inspect.html")
+	lines = page["lines"]
+	change = number(lines, "Change fixture status")
+	for what, text in (("addressAfter", page["address"]), ("titleAfter", page["title"])):
+		try:
+			act(["click", change], expect={"what": what, "text": text})
+		except Refused as error:
+			assert "already there" in str(error), error
+		else:
+			raise AssertionError("the page already matched before the click")
+	# The placeholder is absent from the numbered list but present to the verifier.
+	assert not any("Already recorded" in line for line in lines)
+	try:
+		act(["click", change], expect={"what": "appearsAfter", "text": "Already recorded"})
+	except Refused as error:
+		assert "already there" in str(error), error
+	else:
+		raise AssertionError("the pre-existing confirmation allowed a click")
+	# On a growing page the no-match hint quotes the query. It is not page content.
+	hint = look(find="Observed change 1")["lines"]
+	assert any("scroll" in line and "Observed change 1" in line for line in hint), hint
+	change = number(look(find="Change fixture status")["lines"], "Change fixture status")
+	answer = act(["click", change], expect={"what": "appearsAfter", "text": "Observed change 1"})
+	assert answer["verified"] is True, answer
+	search = number(lines, "textbox", "Search")
+	answer = act(["fill", search, "New fixture value"], expect={"what": "equals", "on": search, "text": "New fixture value"})
+	assert answer["verified"] is True, answer
+	answer = act(["click", change], expect={"what": "appears", "text": "A result that never exists", "timeout_ms": 0})
+	assert answer["verified"] is False and "expected result was not observed" in answer["note"], answer
+	assert "Observed change 2" in look(show="text")["text"], answer
+	mixed = number(lines, "Mixed state")
+	for what in ("checked", "unchecked"):
+		answer = act(["wait", 10], expect={"what": what, "on": mixed, "timeout_ms": 0})
+		assert answer["verified"] is False, answer
+	secret = number(lines, "Password")
+	answer = act(["wait", 10], expect={"what": "equals", "on": secret, "text": "fixture-only-secret", "timeout_ms": 0})
+	assert not answer["verified"], answer
+	long = "a" * 499 + "bc"
+	answer = act(["fill", search, long], expect={"what": "equals", "on": search, "text": long, "timeout_ms": 0})
+	assert answer["verified"], answer
+	answer = act(["wait", 10], expect={"what": "equals", "on": search, "text": long[:499] + "…", "timeout_ms": 0})
+	assert not answer["verified"], answer
+	for count, what, text in ((3, "titleAfter", "Fixture '3'"), (4, "addressAfter", page["address"] + "#4")):
+		answer = act(["click", change], expect={"what": what, "text": text})
+		assert answer["verified"] is True, (count, answer)
+
+
+def test_incomplete():
+	"""A partial search proves neither uniqueness nor disappearance."""
+	go("/partial.html")
+	found = look(find="Repeated label")
+	assert found["incomplete"] and not found["modal"], found
+	found = look(find="Only match")
+	assert not found["incomplete"] and not found["modal"], found
+	answer = act(["wait", 10], expect={"what": "disappears", "text": "Last frame", "timeout_ms": 500})
+	assert answer["verified"] is False, answer
+	go("/inspect.html")
+	answer = act(["wait", 10], expect={"what": "disappears", "text": "Not on this page", "timeout_ms": 1000})
+	assert answer["verified"], answer
 
 
 def test_close():
@@ -932,6 +1098,9 @@ def test_reused():
 	n = lambda *words: number(lines, *words)
 	boat, statement, archive = n("the boat"), n("your statement"), [int(l.split()[0]) for l in lines if '"Archive"' in l][0]
 	time.sleep(1.8)
+	# The owner's preview must not rebind the numbers given to the model.
+	preview = app.do("look", tab=tab, show="picture", preview=True)
+	assert "picture" in preview, preview
 	for target in (boat, archive):
 		stopped = act(["click", target], whole=False)["stopped"]
 		assert "something else" in stopped and "boat" in stopped and "Casino" in stopped, stopped
@@ -1089,7 +1258,8 @@ def test_dearer():
 	"""The sum becomes another while the owner is asked: they are asked about that."""
 	lines = go("/dear.html")["lines"]
 	app.do("job", said="What does it cost")
-	row = app.begin("act", view=view, steps=[["click", number(lines, "Pay now")]])
+	row = app.begin("act", view=view, steps=[["click", number(lines, "Pay now")]],
+		expect={"what": "appearsAfter", "text": "paid"})
 	asks = lambda: [e for e in app.events if e["event"] == "ask"]
 	first = until("a question", lambda: asks()[:1])[0]
 	assert "10 EUR" in first["what"], first
