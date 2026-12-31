@@ -216,7 +216,7 @@ static const struct wl_keyboard_listener keyboard_listener = {
 bool keys_open(const struct keys_app *with) {
 	app = with;
 	context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-	repeat_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
+	repeat_fd = timer_open();
 	return context != NULL && repeat_fd >= 0;
 }
 

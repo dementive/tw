@@ -81,14 +81,13 @@ void view_draw(struct view *view, int ox, int oy);
 long view_hit(const struct view *view, int x, int y);
 /* The detailed list's column header at x,y, or COLUMN_NONE. */
 enum column view_header_hit(const struct view *view, int x, int y);
-/* The area an entry takes, relative to the view. */
-void view_item_rect(const struct view *view, long index, int *x, int *y, int *width, int *height);
 void view_scroll_by(struct view *view, int delta, bool wheel);
 void view_reveal(struct view *view, long index);
 void view_zoom(struct view *view, int step); /* +1 larger, -1 smaller, 0 back to the default */
 void view_set_mode(struct view *view, enum view_mode mode);
 
 /* The selection. */
+long view_selection(const struct view *view, off_t *bytes);
 long view_selected_count(const struct view *view);
 /* First selected, or the only one selected, respectively. Neither falls back to the cursor. */
 long view_selected_first(const struct view *view);

@@ -45,7 +45,7 @@ static const uint8_t *take(struct bus_reader *reader, size_t alignment, size_t s
 	return bytes;
 }
 
-uint8_t bus_read_byte(struct bus_reader *reader) {
+static uint8_t bus_read_byte(struct bus_reader *reader) {
 	const uint8_t *bytes = take(reader, 1, 1);
 	return bytes != NULL ? bytes[0] : 0;
 }

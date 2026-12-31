@@ -288,7 +288,7 @@ static void layer_configure(void *data, struct zwlr_layer_surface_v1 *layer, uin
 	if (first) {
 		wl_surface_attach(veil->wl, veil->live ? color_buffer(0) : veil->screen->grab.buffer, 0, 0);
 		wl_surface_damage_buffer(veil->wl, 0, 0, INT32_MAX, INT32_MAX);
-		say("%s %s at %dx%d", veil->live ? "over" : "showing", veil->screen->name, veil->width,
+		say("%s %s at %dx%d", veil->live ? "over" : "showing", veil->screen->monitor.name, veil->width,
 			veil->height);
 	}
 	veil_update(veil);
@@ -352,7 +352,7 @@ struct veil *veil_open(struct screen *screen, bool live,
 	}
 	wl_region_destroy(none);
 	veil->layer = zwlr_layer_shell_v1_get_layer_surface(layer_shell, veil->wl,
-		screen->output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "tw-shot");
+		screen->monitor.output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "tw-shot");
 	zwlr_layer_surface_v1_set_anchor(veil->layer, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP |
 		ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
 		ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);

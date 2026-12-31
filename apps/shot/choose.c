@@ -3,12 +3,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wayland-client.h>
 
 #include "monotonic.h"
 #include "choose.h"
 #include "config.h"
 #include "keys.h"
 #include "say.h"
+#include "once.h"
 #include "seat.h"
 #include "veil.h"
 
@@ -440,5 +442,10 @@ struct choice choose(bool stay) {
 	}
 	veil_count = 0;
 	over = held_on = NULL;
+	if (chosen.end == CHOOSE_NONE) {
+		wl_display_flush(display);
+		only_one_done();
+		say("cancelled");
+	}
 	return chosen;
 }

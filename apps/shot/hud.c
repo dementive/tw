@@ -120,7 +120,7 @@ static struct wl_buffer *rounded(struct picture *picture, int radius) {
 }
 
 static bool begin(struct picture *picture, int width, int height, int scale) {
-	if (!picture_open(picture, (width * scale + 60) / 120, (height * scale + 60) / 120)) {
+	if (!picture_open(picture, scaled_px(width, scale), scaled_px(height, scale))) {
 		return false;
 	}
 	ui_begin(picture, scale);

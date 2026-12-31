@@ -286,7 +286,8 @@ void action_set_level(struct tw_server *server, const union tw_arg *arg) {
 	*level = (struct tw_level){server, pid, source};
 }
 
-void levels_finish(struct tw_server *server) {
+/* Stops watching those still running. */
+static void levels_finish(struct tw_server *server) {
 	/* What still runs finishes on its own; init reaps it. */
 	for (size_t i = 0; i < LENGTH(server->levels); i++) {
 		if (server->levels[i].exit != NULL) {
@@ -581,7 +582,7 @@ int main(int argc, char *argv[]) {
 	wlr_ext_data_control_manager_v1_create(server.display, 1);
 
 	output_init(&server);
-	hdr_init(&server);
+	hdr_init();
 	/* Logical output geometry, which screenshot tools and some toolkits use. */
 	wlr_xdg_output_manager_v1_create(server.display, server.output_layout);
 	layer_init(&server);

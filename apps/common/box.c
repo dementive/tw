@@ -10,6 +10,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
+#include "frontend.h"
 #include "length.h"
 #include "watch.h"
 #include "monotonic.h"
@@ -23,8 +24,6 @@
 
 static const struct box_app *app;
 
-static struct wl_display *display;
-static struct wl_registry *registry;
 static struct zwlr_layer_shell_v1 *layer_shell;
 static struct xdg_activation_v1 *activation;
 
@@ -33,7 +32,6 @@ static struct zwlr_layer_surface_v1 *layer_surface;
 static bool configured, dirty, running;
 static bool closed; /* the compositor closed the box; acted on after the dispatch */
 static bool lost;   /* closed before it was shown: there is no screen to open on */
-static int timer_fd = -1;
 
 int box_px(int logical) {
 	return surface_px(&box, logical);
@@ -58,10 +56,8 @@ static void paint(void) {
 	if (!configured) {
 		return;
 	}
-	font_open(app->font); /* once */
 	struct picture picture;
-	if (!picture_open(&picture, box_px(app->width), box_px(app->height))) {
-		fprintf(stderr, "%s: no memory for the picture\n", program_invocation_short_name);
+	if (!frontend_picture(&picture, app->font, box_px(app->width), box_px(app->height))) {
 		running = false;
 		return;
 	}
@@ -129,13 +125,9 @@ static void key(xkb_keysym_t sym, const char *text, unsigned mods) {
 	app->key(sym, text, (mods & KEYS_CTRL) != 0, (mods & KEYS_ALT) != 0);
 }
 
-static void keyboard_entered(void) {
-	say("keyboard");
-}
-
 static const struct keys_app keys = {
 	.key = key,
-	.entered = keyboard_entered,
+	.entered = say_keyboard,
 };
 
 static void button(int x, int y, uint32_t which, bool pressed) {
@@ -186,8 +178,7 @@ void box_token(void (*done)(const char *token)) {
 
 static void registry_global(void *data, struct wl_registry *from, uint32_t name,
 		const char *interface, uint32_t version) {
-	if (surface_global(from, name, interface, version) ||
-			seat_global(&seat, from, name, interface, version)) {
+	if (frontend_global(&seat, from, name, interface, version)) {
 		return;
 	}
 	if (strcmp(interface, zwlr_layer_shell_v1_interface.name) == 0) {
@@ -202,9 +193,6 @@ static void registry_global(void *data, struct wl_registry *from, uint32_t name,
 	}
 }
 
-static void registry_global_remove(void *data, struct wl_registry *from, uint32_t name) {
-}
-
 static const struct wl_registry_listener registry_listener = {
 	.global = registry_global,
 	.global_remove = registry_global_remove,
@@ -212,17 +200,10 @@ static const struct wl_registry_listener registry_listener = {
 
 bool box_connect(const struct box_app *with) {
 	app = with;
-	bool keys_ready = keys_open(&keys);
-	timer_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
-	display = wl_display_connect(NULL);
-	if (display == NULL) {
-		fprintf(stderr, "%s: no Wayland compositor\n", program_invocation_short_name);
+	if (!frontend_connect(&keys, &registry_listener)) {
 		return false;
 	}
-	registry = wl_display_get_registry(display);
-	wl_registry_add_listener(registry, &registry_listener, NULL);
-	if (wl_display_roundtrip(display) < 0 || !surface_globals() ||
-			seat_get() == NULL || layer_shell == NULL || !keys_ready) {
+	if (layer_shell == NULL) {
 		fprintf(stderr, "%s: this compositor has no layer shell\n", program_invocation_short_name);
 		return false;
 	}
@@ -236,7 +217,7 @@ bool box_roundtrip(void) {
 static struct watch watched[4];
 
 void box_watch(int fd, void (*ready)(void)) {
-	watch_set(watched, LENGTH(watched), fd, ready);
+	watch_set(WATCHES(watched), fd, ready);
 }
 
 pid_t box_compositor_pid(void) {
@@ -256,7 +237,7 @@ void box_run(void) {
 			paint();
 		}
 		struct pollfd fds[watch_base + LENGTH(watched)];
-		int ready = watch_wait(display, timer_fd, watched, LENGTH(watched), fds, LENGTH(fds));
+		int ready = watch_wait(display, timer_fd, WATCHES(watched), fds, LENGTH(fds));
 		if (ready < 0) {
 			break;
 		}
@@ -277,7 +258,7 @@ void box_run(void) {
 				say("waiting for a screen");
 			}
 		}
-		watch_dispatch(watched, LENGTH(watched), fds, &running, app->timer);
+		watch_dispatch(WATCHES(watched), fds, &running, app->timer);
 	}
 }
 
@@ -288,23 +269,7 @@ void box_disconnect(void) {
 			(struct wl_proxy *)layer_shell, (struct wl_proxy *)activation,
 			(struct wl_proxy *)registry,
 		};
-		/* Only our side of each: the compositor drops its own with the
-		 * connection. */
-		seat_finish();
-		surfaces_finish();
-		for (size_t i = 0; i < LENGTH(proxies); i++) {
-			if (proxies[i] != NULL) {
-				wl_proxy_destroy(proxies[i]);
-			}
-		}
-		wl_display_flush(display);
-		wl_display_disconnect(display);
-		display = NULL;
+		frontend_disconnect(proxies, LENGTH(proxies));
 	}
-	keys_close();
-	if (timer_fd >= 0) {
-		close(timer_fd);
-	}
-	timer_fd = -1;
-	font_close();
+	frontend_finish();
 }

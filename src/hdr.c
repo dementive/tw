@@ -351,7 +351,7 @@ void action_hdr(struct tw_server *server, const union tw_arg *arg) {
 	spawn(output->hdr != on ? hdr_refused_command : on ? hdr_on_command : hdr_off_command);
 }
 
-void hdr_init(struct tw_server *server) {
+void hdr_init(void) {
 	wlr_color_pq_reference = hdr_sdr_white;
 }
 

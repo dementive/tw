@@ -47,47 +47,34 @@
 #include "proc.h"
 #include "say.h"
 #include "seat.h"
+#include "snapshot.h"
 #include "sound.h"
 #include "take.h"
 #include "tw-windows-v1-client-protocol.h"
 
 enum {
 	setup_seconds = 10, /* a compositor that has said nothing by then never will */
-	screens_most = 16,
 	hung_seconds = 5,
 	without_seconds = 5, /* a card that is behind catches up long before */
 	settle_us = 150000, /* a screen that shows nothing new for this long stands still */
 	check_us = 2000000, /* how often the room on the drive is looked at */
 };
 
-struct screen {
-	struct wl_output *output;
-	uint32_t global;
-	char name[64];
-	int width, height; /* its mode */
-};
-
 static struct wl_display *display;
 static struct tw_windows_v1 *windows;
-static struct screen screens[screens_most];
+static struct capture_output screens[screens_most];
 static size_t screen_count;
 
 /* What is recorded. */
 static struct plan_choice choice;
 static bool whole; /* a screen, not a part of one */
-static struct screen *screen;
+static struct capture_output *screen;
 static int white; /* how bright it shows that, if it is in HDR; else 0 */
 static char identifier[64];
 
 /* Of the windows, as tw says them: the one that has the focus, or the one
  * that was chosen. */
-static char active_name[64];
-static struct {
-	uint32_t id;
-	bool ours;
-	char monitor[64], identifier[64];
-} latest;
-static bool windows_said;
+static struct capture_snapshot latest;
 
 /* What the process that waits has to know of the one that records. */
 static struct shared {
@@ -161,7 +148,7 @@ static void end(const char *why) {
 
 /* --- The windows ------------------------------------------------------------------------ */
 
-static struct screen *screen_named(const char *name) {
+static struct capture_output *screen_named(const char *name) {
 	for (size_t i = 0; i < screen_count; i++) {
 		if (strcmp(screens[i].name, name) == 0) {
 			return &screens[i];
@@ -170,43 +157,24 @@ static struct screen *screen_named(const char *name) {
 	return NULL;
 }
 
-static void windows_monitor(void *data, struct tw_windows_v1 *proxy, const char *name,
-		uint32_t shown) {
-}
-
-static void windows_window(void *data, struct tw_windows_v1 *proxy, uint32_t id,
-		const char *monitor, uint32_t workspace, uint32_t flags, const char *app_id,
-		const char *title) {
-	latest.id = id;
-	latest.ours = choice.window && (choice.id != 0 ? id == choice.id :
-		(flags & TW_WINDOWS_V1_FLAGS_FOCUSED) != 0);
-	snprintf(latest.monitor, sizeof(latest.monitor), "%s", monitor);
+static bool chosen_window(uint32_t id) {
+	return id == latest.id && choice.window && (choice.id != 0 ? id == choice.id :
+		(latest.flags & TW_WINDOWS_V1_FLAGS_FOCUSED) != 0);
 }
 
 static void windows_identifier(void *data, struct tw_windows_v1 *proxy, uint32_t id,
 		const char *text) {
-	if (id == latest.id && latest.ours) {
+	if (chosen_window(id)) {
 		snprintf(identifier, sizeof(identifier), "%s", text);
 	}
 }
 
 static void windows_place(void *data, struct tw_windows_v1 *proxy, uint32_t id,
 		int32_t x, int32_t y, int32_t width, int32_t height) {
-	if (id == latest.id && latest.ours) {
+	if (chosen_window(id)) {
 		snprintf(choice.output, sizeof(choice.output), "%s", latest.monitor);
 		choice.box = (struct plan_box){x, y, width, height};
 	}
-}
-
-static void windows_active(void *data, struct tw_windows_v1 *proxy, const char *monitor) {
-	snprintf(active_name, sizeof(active_name), "%s", monitor);
-}
-
-static void windows_done(void *data, struct tw_windows_v1 *proxy) {
-	windows_said = true;
-}
-
-static void windows_levels(void *data, struct tw_windows_v1 *proxy) {
 }
 
 static void windows_locked(void *data, struct tw_windows_v1 *proxy) {
@@ -220,56 +188,14 @@ static void windows_colors(void *data, struct tw_windows_v1 *proxy, const char *
 	}
 }
 
-static const struct tw_windows_v1_listener windows_listener = {
-	.monitor = windows_monitor,
-	.window = windows_window,
-	.done = windows_done,
-	.levels_changed = windows_levels,
+static struct tw_windows_v1_listener windows_listener = {
 	.place = windows_place,
-	.active = windows_active,
 	.identifier = windows_identifier,
 	.locked = windows_locked,
 	.colors = windows_colors,
 };
 
 /* --- The globals ----------------------------------------------------------------- */
-
-static void output_geometry(void *data, struct wl_output *output, int32_t x, int32_t y,
-		int32_t width, int32_t height, int32_t subpixel, const char *make, const char *model,
-		int32_t transform) {
-}
-
-static void output_mode(void *data, struct wl_output *output, uint32_t flags,
-		int32_t width, int32_t height, int32_t refresh) {
-	struct screen *of = data;
-	if ((flags & WL_OUTPUT_MODE_CURRENT) != 0) {
-		of->width = width;
-		of->height = height;
-	}
-}
-
-static void output_done(void *data, struct wl_output *output) {
-}
-
-static void output_scale(void *data, struct wl_output *output, int32_t factor) {
-}
-
-static void output_name(void *data, struct wl_output *output, const char *name) {
-	struct screen *of = data;
-	snprintf(of->name, sizeof(of->name), "%s", name);
-}
-
-static void output_description(void *data, struct wl_output *output, const char *text) {
-}
-
-static const struct wl_output_listener output_listener = {
-	.geometry = output_geometry,
-	.mode = output_mode,
-	.done = output_done,
-	.scale = output_scale,
-	.name = output_name,
-	.description = output_description,
-};
 
 static const struct seat_app no_input = {0}; /* the seat for its clipboard only */
 
@@ -282,15 +208,12 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t n
 			seat_global(&no_input, registry, name, interface, version)) {
 		return;
 	}
-	if (strcmp(interface, tw_windows_v1_interface.name) == 0 && version >= 4) {
-		windows = wl_registry_bind(registry, name, &tw_windows_v1_interface, 4);
-		tw_windows_v1_add_listener(windows, &windows_listener, NULL);
+	if (strcmp(interface, tw_windows_v1_interface.name) == 0 &&
+			version >= TW_WINDOWS_V1_IDENTIFIER_SINCE_VERSION) {
+		windows = snapshot_bind(&latest, registry, name, TW_WINDOWS_V1_IDENTIFIER_SINCE_VERSION, &windows_listener);
 	} else if (strcmp(interface, wl_output_interface.name) == 0 && version >= 4 &&
 			screen_count < screens_most) {
-		struct screen *of = &screens[screen_count++];
-		of->global = name;
-		of->output = wl_registry_bind(registry, name, &wl_output_interface, 4);
-		wl_output_add_listener(of->output, &output_listener, of);
+		capture_bind(&screens[screen_count++], registry, name);
 	}
 }
 
@@ -371,7 +294,7 @@ static void begin_taking(void) {
 		}
 		return;
 	}
-	screen = screen_named(whole ? active_name : choice.output);
+	screen = screen_named(whole ? latest.active : choice.output);
 	if (screen == NULL && whole && screen_count > 0) {
 		screen = &screens[0];
 	}
@@ -586,7 +509,7 @@ static void film_begin(const char *path, bool sound) {
 
 /* A dot where it is not recorded: beside what is, else on another screen. */
 static void mark_beside(void) {
-	struct screen *at = screen_named(choice.output);
+	struct capture_output *at = screen_named(choice.output);
 	if (!whole && at != NULL) {
 		int corner = plan_corner(choice.box, at->width, at->height, 3 * (dot_size + dot_margin));
 		if (corner >= 0) {
@@ -634,10 +557,10 @@ static int record(void) {
 	if (!take_globals() || windows == NULL) {
 		refuse("the compositor gives no pictures of its screens");
 	}
-	tw_windows_v1_list(windows);
-	while (!windows_said && wl_display_dispatch(display) >= 0) {
+	if (!snapshot_read(&latest, display, windows)) {
+		refuse("the compositor is gone");
 	}
-	timer = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
+	timer = timer_open();
 
 	begin_taking();
 	int width, height;
@@ -650,7 +573,7 @@ static int record(void) {
 
 	/* The dot is there while the encoder gets ready, and gone before the
 	 * first picture is asked for. */
-	struct screen *at = whole ? screen : screen_named(choice.output);
+	struct capture_output *at = whole ? screen : screen_named(choice.output);
 	if (start_ms > 0 && at != NULL) {
 		mark_show(at->output, -1, start_dot_size, 0, dot_color);
 		wl_display_roundtrip(display);

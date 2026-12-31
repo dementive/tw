@@ -1,17 +1,13 @@
 #define _GNU_SOURCE
-#include <errno.h>
-#include <fcntl.h>
 #include <math.h>
-#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 #include "../common/path.h"
 #include "dxf.h"
+#include "load.h"
 
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
@@ -22,14 +18,6 @@ enum {
 	block_depth_max = 64,
 	arc_steps_full = 96,
 };
-
-static void fail(char *error, size_t length, const char *format, ...) __attribute__((format(printf, 3, 4)));
-static void fail(char *error, size_t length, const char *format, ...) {
-	va_list args;
-	va_start(args, format);
-	vsnprintf(error, length, format, args);
-	va_end(args);
-}
 
 bool dxf_supported(const char *path) {
 	return strcasecmp(path_extension(path), "dxf") == 0;
@@ -510,40 +498,16 @@ void dxf_free(struct drawing *drawing) {
 
 bool dxf_load(const char *path, struct drawing *out, char *error, size_t error_length) {
 	memset(out, 0, sizeof(*out));
-	int fd = open(path, O_RDONLY | O_CLOEXEC);
-	struct stat info;
-	if (fd < 0 || fstat(fd, &info) != 0) {
-		fail(error, error_length, "Cannot read it: %s", strerror(errno));
-		if (fd >= 0) {
-			close(fd);
-		}
-		return false;
-	}
-	if (info.st_size <= 0 || info.st_size > file_max) {
-		fail(error, error_length, info.st_size <= 0 ? "The file is empty" : "The file is too big");
-		close(fd);
-		return false;
-	}
-	char *text = malloc((size_t)info.st_size + 2);
-	size_t used = 0;
-	while (text != NULL && used < (size_t)info.st_size) {
-		ssize_t got = read(fd, text + used, (size_t)info.st_size - used);
-		if (got <= 0) {
-			break;
-		}
-		used += (size_t)got;
-	}
-	close(fd);
-	if (text == NULL || used != (size_t)info.st_size) {
-		free(text);
-		fail(error, error_length, "Cannot read it");
+	size_t used;
+	char *text = load_bytes(path, file_max, 2, &used, error, error_length);
+	if (text == NULL) {
 		return false;
 	}
 	text[used] = '\n';
 	text[used + 1] = '\0';
 	if (used >= 22 && memcmp(text, "AutoCAD Binary DXF", 18) == 0) {
 		free(text);
-		fail(error, error_length, "This is a binary DXF; only the text form is read");
+		decode_fail(error, error_length, "This is a binary DXF; only the text form is read");
 		return false;
 	}
 	struct reader r = {.text = text, .at = text};
@@ -666,7 +630,7 @@ bool dxf_load(const char *path, struct drawing *out, char *error, size_t error_l
 	free(text);
 	if (!ok || out->count == 0) {
 		dxf_free(out);
-		fail(error, error_length, out->count == 0 && ok ? "The drawing has nothing in it that is shown (only the text form of DXF is read)" : "Out of memory");
+		decode_fail(error, error_length, out->count == 0 && ok ? "The drawing has nothing in it that is shown (only the text form of DXF is read)" : "Out of memory");
 		return false;
 	}
 	/* Its box. */

@@ -109,7 +109,6 @@ void core_timer_fired(void);
 /* The window, or the one the viewer is inside, is to close: the viewer ends,
  * now or once what has to be asked is answered. */
 void core_close(void);
-const char *core_current_path(void);
 int core_width(void);
 int core_height(void);
 /* Shown inside the file manager, not in a window of its own. */

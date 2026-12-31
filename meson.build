@@ -496,6 +496,7 @@ configure_file(
 # the quick ones wait for no font: what does is tw-shot-edit, below.
 shot_sources = files(
 	'apps/shot/screens.c',
+	'apps/common/snapshot.c',
 	'apps/common/white.c',
 	'apps/shot/veil.c',
 	'apps/shot/choose.c',
@@ -564,6 +565,7 @@ if build_clip
 	tw_clip = executable(
 		'tw-clip',
 		'apps/clip/clip.c',
+		'apps/common/snapshot.c',
 		'apps/clip/bright.c',
 		'apps/common/white.c',
 		'apps/clip/film.c',
@@ -879,6 +881,7 @@ if apps_draw
 		'apps/view/mesh.c',
 		'apps/common/json.c',
 		'apps/view/raster.c',
+		'apps/view/load.c',
 		'apps/view/decode.c',
 		'apps/view/exif.c',
 		'apps/view/highlight.c',
@@ -1082,6 +1085,7 @@ test('view-parts', executable(
 	'apps/view/module.c',
 	'apps/view/highlight.c',
 	'apps/view/proto.c',
+	'apps/view/load.c',
 	'apps/view/decode.c',
 	'apps/view/exif.c',
 	'apps/view/mesh.c',
@@ -1210,8 +1214,8 @@ if get_option('fuzz')
 	fuzzed = {
 		'exif': ['apps/view/exif.c'],
 		'json': ['apps/common/json.c'],
-		'mesh': ['apps/view/mesh.c', 'apps/common/json.c', 'apps/common/path.c'],
-		'dxf': ['apps/view/dxf.c', 'apps/common/path.c'],
+		'mesh': ['apps/view/mesh.c', 'apps/view/load.c', 'apps/common/json.c', 'apps/common/path.c'],
+		'dxf': ['apps/view/dxf.c', 'apps/view/load.c', 'apps/common/path.c'],
 		'markdown': ['apps/view/markdown.c', 'apps/view/mdlive.c', 'apps/view/highlight.c', 'apps/common/path.c'],
 		'bus': ['apps/common/bus.c'],
 		'proto': ['apps/view/proto.c'],

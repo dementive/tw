@@ -46,19 +46,7 @@ void menu_separator(struct menu *menu) {
 	}
 }
 
-void menu_submenu(struct menu *menu, const char *label, struct menu *sub) {
-	struct menu_item *item = menu_next(menu);
-	if (item != NULL) {
-		item->label = strdup(label);
-		item->enabled = sub != NULL && sub->count > 0;
-		item->sub = sub;
-		item->id = -1;
-	} else {
-		menu_free(sub);
-	}
-}
-
-void menu_free(struct menu *menu) {
+static void menu_free(struct menu *menu) {
 	if (menu == NULL) {
 		return;
 	}
@@ -69,6 +57,18 @@ void menu_free(struct menu *menu) {
 	}
 	free(menu->items);
 	free(menu);
+}
+
+void menu_submenu(struct menu *menu, const char *label, struct menu *sub) {
+	struct menu_item *item = menu_next(menu);
+	if (item != NULL) {
+		item->label = strdup(label);
+		item->enabled = sub != NULL && sub->count > 0;
+		item->sub = sub;
+		item->id = -1;
+	} else {
+		menu_free(sub);
+	}
 }
 
 enum {

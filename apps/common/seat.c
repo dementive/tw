@@ -2,6 +2,7 @@
 #include <string.h>
 #include <wayland-client.h>
 
+#include "proxies.h"
 #include "cursor-shape-v1-client-protocol.h"
 #include "seat.h"
 
@@ -231,14 +232,7 @@ void seat_finish(void) {
 		(struct wl_proxy *)cursor, (struct wl_proxy *)pointer, (struct wl_proxy *)keyboard,
 		(struct wl_proxy *)seat, (struct wl_proxy *)cursor_shapes,
 	};
-	/* Only our side of each: the compositor drops its own with the
-	 * connection, and a request to some of these is an error at the
-	 * versions bound. */
-	for (size_t i = 0; i < sizeof(proxies) / sizeof(proxies[0]); i++) {
-		if (proxies[i] != NULL) {
-			wl_proxy_destroy(proxies[i]);
-		}
-	}
+	proxies_drop(proxies, LENGTH(proxies));
 	cursor = NULL;
 	pointer = NULL;
 	keyboard = NULL;

@@ -14,6 +14,7 @@
 #include "../common/path.h"
 #include "../common/ui.h"
 #include "config.h"
+#include "zoom.h"
 #include "core.h"
 #include "dxf.h"
 #include "reader.h"
@@ -23,11 +24,10 @@
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 
 struct reply {
-	int32_t ok;
+	struct reader_status status;
 	uint64_t count, layers, blocks, skipped;
 	float lower[2], upper[2];
 	int32_t units, truncated;
-	char error[160];
 };
 
 enum state {
@@ -57,13 +57,13 @@ static void child_work(const char *path, int socket) {
 	struct drawing drawing;
 	struct reply reply = {0};
 	int fd = -1;
-	if (dxf_load(path, &drawing, reply.error, sizeof(reply.error))) {
+	if (dxf_load(path, &drawing, reply.status.error, sizeof(reply.status.error))) {
 		size_t bytes = drawing.count * sizeof(struct segment);
 		fd = reader_memory("tw-view-drawing", drawing.segments, bytes);
 		if (fd < 0) {
-			snprintf(reply.error, sizeof(reply.error), "Could not hand the drawing over");
+			snprintf(reply.status.error, sizeof(reply.status.error), "Could not hand the drawing over");
 		} else {
-			reply.ok = 1;
+			reply.status.ok = 1;
 			reply.count = drawing.count;
 			reply.layers = drawing.layers;
 			reply.blocks = drawing.blocks;
@@ -74,7 +74,7 @@ static void child_work(const char *path, int socket) {
 			reply.truncated = drawing.truncated;
 		}
 	}
-	reader_reply(socket, &reply, sizeof(reply), reply.ok ? fd : -1);
+	reader_reply(socket, &reply, sizeof(reply), reply.status.ok ? fd : -1);
 }
 
 static void ready(void) {
@@ -84,17 +84,13 @@ static void ready(void) {
 	}
 	struct reply reply;
 	int fd = -1;
-	int got = reader_receive(&v->reader, &reply, sizeof(reply), &fd);
+	int got = reader_geometry(&v->reader, &reply, sizeof(reply), &fd, "drawing",
+		v->error, sizeof(v->error));
 	if (got == 0) {
 		return;
 	}
 	v->state = DRAWING_FAILED;
-	if (got < 0) {
-		snprintf(v->error, sizeof(v->error), "The reader ended without a drawing (it may have crashed on this file)");
-	} else if (!reply.ok) {
-		reply.error[sizeof(reply.error) - 1] = '\0';
-		snprintf(v->error, sizeof(v->error), "%s", reply.error);
-	} else if (fd >= 0) {
+	if (got > 0) {
 		size_t bytes = 0;
 		void *map = reply.count > 0 && reply.count <= dxf_segments_max ?
 			reader_map(fd, &bytes, (size_t)dxf_segments_max * sizeof(struct segment), (size_t)reply.count, sizeof(struct segment), 1) : MAP_FAILED;
@@ -111,8 +107,6 @@ static void ready(void) {
 		} else {
 			snprintf(v->error, sizeof(v->error), "Could not map the drawing");
 		}
-	}
-	if (fd >= 0) {
 		close(fd);
 	}
 	if (v->state == DRAWING_FAILED) {
@@ -277,10 +271,10 @@ static void unfit(struct view *v) {
 /* Zooms by a factor keeping the point (x, y) of the window where it is. */
 static void zoom_by(struct view *v, double factor, double x, double y) {
 	unfit(v);
-	double wx = v->centre_x + (x - v->area_width / 2.0) / v->scale, wy = v->centre_y - (y - v->area_height / 2.0) / v->scale;
-	v->scale = MIN(MAX(v->scale * factor, 1e-9), 1e9);
-	v->centre_x = wx - (x - v->area_width / 2.0) / v->scale;
-	v->centre_y = wy + (y - v->area_height / 2.0) / v->scale;
+	double before = v->scale;
+	v->scale = MIN(MAX(before * factor, 1e-9), 1e9);
+	v->centre_x = zoom_centre(v->centre_x, x - v->area_width / 2.0, before, v->scale);
+	v->centre_y = zoom_centre(v->centre_y, v->area_height / 2.0 - y, before, v->scale);
 }
 
 static bool drawing_key(void *state, xkb_keysym_t sym, const char *text, unsigned mods) {
@@ -308,11 +302,11 @@ static bool drawing_key(void *state, xkb_keysym_t sym, const char *text, unsigne
 	case XKB_KEY_equal:
 	case XKB_KEY_plus:
 	case XKB_KEY_KP_Add:
-		zoom_by(v, 1.25, v->area_width / 2.0, v->area_height / 2.0);
+		zoom_by(v, zoom_step, v->area_width / 2.0, v->area_height / 2.0);
 		break;
 	case XKB_KEY_minus:
 	case XKB_KEY_KP_Subtract:
-		zoom_by(v, 0.8, v->area_width / 2.0, v->area_height / 2.0);
+		zoom_by(v, 1.0 / zoom_step, v->area_width / 2.0, v->area_height / 2.0);
 		break;
 	default:
 		return false;
@@ -355,7 +349,7 @@ static bool drawing_scroll(void *state, int x, int y, int delta, bool wheel, uns
 		return false;
 	}
 	if (wheel) {
-		zoom_by(v, pow(1.2, -delta), ui_px(x), ui_px(y));
+		zoom_by(v, pow(zoom_wheel, -delta), ui_px(x), ui_px(y));
 	} else {
 		unfit(v);
 		v->centre_y += delta / v->scale;

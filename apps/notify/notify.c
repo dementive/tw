@@ -26,6 +26,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
+#include "proxies.h"
 #include "length.h"
 #include "utf8.h"
 #include "monotonic.h"
@@ -611,16 +612,9 @@ static void wayland_disconnect(void) {
 		(struct wl_proxy *)token, (struct wl_proxy *)layer_shell,
 		(struct wl_proxy *)activation, (struct wl_proxy *)registry,
 	};
-	/* Only our side of each: the compositor drops its own with the
-	 * connection, and a request to some of these is an error at the
-	 * versions bound. */
 	seat_finish();
 	surfaces_finish();
-	for (size_t i = 0; i < LENGTH(proxies); i++) {
-		if (proxies[i] != NULL) {
-			wl_proxy_destroy(proxies[i]);
-		}
-	}
+	proxies_drop(proxies, LENGTH(proxies));
 	wl_display_flush(display);
 	wl_display_disconnect(display);
 	display = NULL;

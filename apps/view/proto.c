@@ -1,5 +1,8 @@
 #define _GNU_SOURCE
 #include <errno.h>
+#include <stdlib.h>
+#include <sys/mman.h>
+#include "../common/memory.h"
 #include <stddef.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -84,4 +87,71 @@ int vp_recv(int socket, struct vp_msg *message, int *fds, int *fd_count) {
 	}
 	message->text[message->text_length] = '\0';
 	return 1;
+}
+
+void vp_send_simple(int socket, enum vp_type type, int value) {
+	struct vp_msg message = vp_make(type, value, 0, 0, 0, 0);
+	vp_send(socket, &message, NULL, 0);
+}
+
+void vp_send_clip(int socket, enum vp_type type, const char *text, size_t length) {
+	int fd = text != NULL && length > 0 && length <= vp_clip_max ?
+		memory_copy("tw-clip-text", text, length, type == VP_CLIP_SET ? MFD_ALLOW_SEALING : 0) : -1;
+	if (fd >= 0) {
+		struct vp_msg message = vp_make(type, (int)length, 0, 0, 0, 0);
+		vp_send(socket, &message, &fd, 1);
+		close(fd);
+	} else if (type == VP_CLIP_DATA) {
+		vp_send_simple(socket, type, 0);
+	}
+}
+
+char *vp_read_clip(int fd, const struct vp_msg *message) {
+	int length = message->a;
+	if (length <= 0 || length > vp_clip_max) {
+		return NULL;
+	}
+	/* The file manager checks the viewer's offer. Its own reply may be unsealable. */
+	struct stat info;
+	if (message->type == VP_CLIP_SET ? !memory_check(fd, (size_t)length) :
+			fstat(fd, &info) != 0 || info.st_size < length) {
+		return NULL;
+	}
+	char *text = malloc((size_t)length + 1);
+	if (text == NULL || pread(fd, text, (size_t)length, 0) != length) {
+		free(text);
+		return NULL;
+	}
+	text[length] = '\0';
+	return text;
+}
+
+char **vp_read_files(int fd, int count) {
+	struct stat info;
+	if (count <= 0 || fstat(fd, &info) != 0 || info.st_size < count) {
+		return NULL;
+	}
+	size_t size = (size_t)info.st_size;
+	char *map = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
+	if (map == MAP_FAILED) {
+		return NULL;
+	}
+	char **list = calloc((size_t)count + 1, sizeof(*list));
+	const char *at = map;
+	for (int i = 0; list != NULL && i < count; i++) {
+		const char *end = memchr(at, 0, (size_t)(map + size - at));
+		size_t bytes = end == NULL ? 0 : (size_t)(end - at) + 1;
+		if (bytes == 0 || (list[i] = malloc(bytes)) == NULL) {
+			while (i > 0) {
+				free(list[--i]);
+			}
+			free(list);
+			list = NULL;
+			break;
+		}
+		memcpy(list[i], at, bytes);
+		at = end + 1;
+	}
+	munmap(map, size);
+	return list;
 }

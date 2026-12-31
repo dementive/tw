@@ -148,6 +148,11 @@ static struct wlr_scene_tree *layer_popup_parent(struct tw_server *server, uint3
 		server->layer_trees[ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY] : server->popup_tree;
 }
 
+static void layer_changed(struct tw_server *server) {
+	layers_arrange(server);
+	strip_arrange(server);
+}
+
 static void handle_map(struct wl_listener *listener, void *data) {
 	/* Its place was settled at its initial commit, which arranges; what
 	 * mapping changes is who may have the keyboard. And the room it keeps:
@@ -169,8 +174,7 @@ static void handle_unmap(struct wl_listener *listener, void *data) {
 	struct tw_layer_surface *surface = wl_container_of(listener, surface, unmap);
 	surface->awaiting_initial_commit = true;
 	surface->configured = false;
-	layers_arrange(surface->server);
-	strip_arrange(surface->server);
+	layer_changed(surface->server);
 }
 
 static void handle_commit(struct wl_listener *listener, void *data) {
@@ -204,8 +208,7 @@ static void handle_commit(struct wl_listener *listener, void *data) {
 		wlr_scene_node_reparent(&surface->popup_tree->node,
 			layer_popup_parent(surface->server, layer_surface->current.layer));
 	}
-	layers_arrange(surface->server);
-	strip_arrange(surface->server);
+	layer_changed(surface->server);
 }
 
 static void handle_new_popup(struct wl_listener *listener, void *data) {

@@ -47,14 +47,9 @@ bool screen_lost;
 
 /* What tw said of the windows (tw-windows-v1.xml): each window's place comes
  * right after it. */
-static char active_name[64];
-static struct {
-	uint32_t id, flags;
-	char monitor[64];
-} latest;
+static struct capture_snapshot latest;
 static struct screen *focused_screen;
 static struct pick_window focused;
-static bool windows_said;
 
 void fail(const char *why) {
 	only_one_done();
@@ -66,23 +61,11 @@ void fail(const char *why) {
 
 static struct screen *screen_named(const char *name) {
 	for (size_t i = 0; i < screen_count; i++) {
-		if (strcmp(screens[i]->name, name) == 0) {
+		if (strcmp(screens[i]->monitor.name, name) == 0) {
 			return screens[i];
 		}
 	}
 	return NULL;
-}
-
-static void windows_monitor(void *data, struct tw_windows_v1 *proxy, const char *name,
-		uint32_t shown) {
-}
-
-static void windows_window(void *data, struct tw_windows_v1 *proxy, uint32_t id,
-		const char *monitor, uint32_t workspace, uint32_t flags, const char *app_id,
-		const char *title) {
-	latest.id = id;
-	latest.flags = flags;
-	snprintf(latest.monitor, sizeof(latest.monitor), "%s", monitor);
 }
 
 static void windows_place(void *data, struct tw_windows_v1 *proxy, uint32_t id,
@@ -105,24 +88,8 @@ static void windows_place(void *data, struct tw_windows_v1 *proxy, uint32_t id,
 	}
 }
 
-static void windows_active(void *data, struct tw_windows_v1 *proxy, const char *monitor) {
-	snprintf(active_name, sizeof(active_name), "%s", monitor);
-}
-
-static void windows_done(void *data, struct tw_windows_v1 *proxy) {
-	windows_said = true;
-}
-
-static void windows_levels(void *data, struct tw_windows_v1 *proxy) {
-}
-
-static const struct tw_windows_v1_listener windows_listener = {
-	.monitor = windows_monitor,
-	.window = windows_window,
-	.done = windows_done,
-	.levels_changed = windows_levels,
+static struct tw_windows_v1_listener windows_listener = {
 	.place = windows_place,
-	.active = windows_active,
 };
 
 void screens_windows(void) {
@@ -133,22 +100,17 @@ void screens_windows(void) {
 		screens[i]->window_count = 0;
 	}
 	focused_screen = NULL;
-	active_name[0] = '\0';
-	windows_said = false;
-	tw_windows_v1_list(windows);
-	while (!windows_said) {
-		if (wl_display_dispatch(display) < 0) {
-			fail("the compositor is gone");
-		}
+	if (!snapshot_read(&latest, display, windows)) {
+		fail("the compositor is gone");
 	}
 }
 
 bool screens_locked(void) {
-	return windows != NULL && active_name[0] == '\0';
+	return windows != NULL && latest.active[0] == '\0';
 }
 
 struct screen *screens_active(void) {
-	struct screen *active = screen_named(active_name);
+	struct screen *active = screen_named(latest.active);
 	return active != NULL ? active : focused_screen != NULL ? focused_screen : screens[0];
 }
 
@@ -158,38 +120,6 @@ const struct pick_window *screens_focused(struct screen **screen) {
 }
 
 /* --- The globals ----------------------------------------------------------------- */
-
-static void output_geometry(void *data, struct wl_output *output, int32_t x, int32_t y,
-		int32_t width, int32_t height, int32_t subpixel, const char *make, const char *model,
-		int32_t transform) {
-}
-
-static void output_mode(void *data, struct wl_output *output, uint32_t flags,
-		int32_t width, int32_t height, int32_t refresh) {
-}
-
-static void output_done(void *data, struct wl_output *output) {
-}
-
-static void output_scale(void *data, struct wl_output *output, int32_t factor) {
-}
-
-static void output_name(void *data, struct wl_output *output, const char *name) {
-	struct screen *screen = data;
-	snprintf(screen->name, sizeof(screen->name), "%s", name);
-}
-
-static void output_description(void *data, struct wl_output *output, const char *text) {
-}
-
-static const struct wl_output_listener output_listener = {
-	.geometry = output_geometry,
-	.mode = output_mode,
-	.done = output_done,
-	.scale = output_scale,
-	.name = output_name,
-	.description = output_description,
-};
 
 static void place_position(void *data, struct zxdg_output_v1 *place, int32_t x, int32_t y) {
 	struct screen *screen = data;
@@ -224,7 +154,7 @@ static void colors_done(void *data, int white) {
 	if (white > 0) {
 		screen->grab.white = white;
 		pick_white(screen->grab.white);
-		say("%s is in HDR, white at %d", screen->name, screen->grab.white);
+		say("%s is in HDR, white at %d", screen->monitor.name, screen->grab.white);
 	} else {
 		wp_image_description_v1_destroy(screen->colors);
 		screen->colors = NULL;
@@ -259,7 +189,7 @@ static const struct wp_image_description_v1_listener colors_listener = {
 
 static void colors_ask(struct screen *screen) {
 	struct wp_color_management_output_v1 *output =
-		wp_color_manager_v1_get_output(color_manager, screen->output);
+		wp_color_manager_v1_get_output(color_manager, screen->monitor.output);
 	screen->colors = wp_color_management_output_v1_get_image_description(output);
 	wp_image_description_v1_add_listener(screen->colors, &colors_listener, screen);
 	wp_color_management_output_v1_destroy(output);
@@ -294,9 +224,9 @@ static void registry_global(void *data, struct wl_registry *from, uint32_t name,
 			&zwlr_virtual_pointer_manager_v1_interface, 1);
 	} else if (strcmp(interface, zxdg_output_manager_v1_interface.name) == 0) {
 		places = wl_registry_bind(from, name, &zxdg_output_manager_v1_interface, 1);
-	} else if (strcmp(interface, tw_windows_v1_interface.name) == 0 && version >= 3) {
-		windows = wl_registry_bind(from, name, &tw_windows_v1_interface, 3);
-		tw_windows_v1_add_listener(windows, &windows_listener, NULL);
+	} else if (strcmp(interface, tw_windows_v1_interface.name) == 0 &&
+			version >= TW_WINDOWS_V1_ACTIVE_SINCE_VERSION) {
+		windows = snapshot_bind(&latest, from, name, TW_WINDOWS_V1_ACTIVE_SINCE_VERSION, &windows_listener);
 	} else if (strcmp(interface, wl_output_interface.name) == 0 && version >= 4 &&
 			screen_count < screens_most) {
 		struct screen *screen = calloc(1, sizeof(*screen));
@@ -304,8 +234,7 @@ static void registry_global(void *data, struct wl_registry *from, uint32_t name,
 			fail("out of memory");
 		}
 		screen->global = name;
-		screen->output = wl_registry_bind(from, name, &wl_output_interface, 4);
-		wl_output_add_listener(screen->output, &output_listener, screen);
+		capture_bind(&screen->monitor, from, name);
 		screens[screen_count++] = screen;
 	}
 }
@@ -340,7 +269,7 @@ void screens_connect(const struct seat_app *seat, const struct keys_app *keys) {
 		 * somewhere on all of them together. */
 		for (size_t i = 0; i < screen_count; i++) {
 			struct zxdg_output_v1 *place =
-				zxdg_output_manager_v1_get_xdg_output(places, screens[i]->output);
+				zxdg_output_manager_v1_get_xdg_output(places, screens[i]->monitor.output);
 			zxdg_output_v1_add_listener(place, &place_listener, screens[i]);
 		}
 	}
@@ -365,7 +294,7 @@ void screens_capture(struct screen *only) {
 	alarm(capture_seconds);
 	for (size_t i = 0; i < screen_count; i++) {
 		if (only == NULL || screens[i] == only) {
-			grab_begin(&screens[i]->grab, screens[i]->output, shm);
+			grab_begin(&screens[i]->grab, screens[i]->monitor.output, shm);
 		}
 	}
 	for (;;) {

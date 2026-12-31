@@ -19,6 +19,23 @@ enum {
 	image_pixels_usual = 64 * 1000 * 1000, /* the most of a picture an app takes in itself */
 };
 
+/* Average straight-alpha pixels in a rectangle inside the image. */
+static inline uint32_t image_average(const uint32_t *source, int stride, long x0, long y0, long x1, long y1) {
+	uint64_t a = 0, r = 0, g = 0, b = 0;
+	for (long y = y0; y < y1; y++) {
+		for (long x = x0; x < x1; x++) {
+			uint32_t p = source[(size_t)y * (size_t)stride + (size_t)x], alpha = p >> 24;
+			a += alpha;
+			r += (p >> 16 & 0xff) * alpha;
+			g += (p >> 8 & 0xff) * alpha;
+			b += (p & 0xff) * alpha;
+		}
+	}
+	uint64_t count = (uint64_t)(x1 - x0) * (uint64_t)(y1 - y0);
+	return a == 0 ? 0 : (uint32_t)(a / count) << 24 | (uint32_t)(r / a) << 16 |
+		(uint32_t)(g / a) << 8 | (uint32_t)(b / a);
+}
+
 /* A PNG file as a picture, or NULL if it is not one, is too big, or cannot be
  * read. */
 struct image *image_load(const char *path);

@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "ui.h"
+#include "watch.h"
 
 static int failures;
 
@@ -89,7 +90,36 @@ static void wrapped(void) {
 	}
 }
 
+static int calls;
+
+static void ready(void) {
+	calls++;
+}
+
+static void watches(void) {
+	struct watch list[2] = {0};
+	struct pollfd fds[2];
+	bool running = true;
+	watch_set(WATCHES(list), 3, ready);
+	watch_poll(WATCHES(list), fds);
+	CHECK(fds[0].fd == 3 && fds[1].fd == -1);
+	fds[0].revents = POLLIN;
+	/* Dispatching Wayland may have removed and reused the slot since poll. */
+	watch_set(WATCHES(list), 3, NULL);
+	watch_set(WATCHES(list), 5, ready);
+	watch_ready_all(WATCHES(list), fds, &running);
+	CHECK(calls == 0);
+	watch_poll(WATCHES(list), fds);
+	fds[0].revents = POLLIN;
+	watch_ready_all(WATCHES(list), fds, &running);
+	CHECK(calls == 1);
+	running = false;
+	watch_ready_all(WATCHES(list), fds, &running);
+	CHECK(calls == 1);
+}
+
 int main(void) {
+	watches();
 	font_open("sans-serif");
 	long_text();
 	clicks();

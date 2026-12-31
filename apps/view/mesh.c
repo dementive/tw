@@ -1,20 +1,16 @@
 #define _GNU_SOURCE
 #include <ctype.h>
-#include <errno.h>
-#include <fcntl.h>
 #include <limits.h>
 #include <math.h>
-#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 #include "../common/json.h"
 #include "../common/path.h"
 #include "mesh.h"
+#include "load.h"
 
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
@@ -22,14 +18,6 @@
 enum {
 	file_max = 1 << 30,
 };
-
-static void fail(char *error, size_t length, const char *format, ...) __attribute__((format(printf, 3, 4)));
-static void fail(char *error, size_t length, const char *format, ...) {
-	va_list args;
-	va_start(args, format);
-	vsnprintf(error, length, format, args);
-	va_end(args);
-}
 
 void mesh_free(struct meshdata *mesh) {
 	free(mesh->positions);
@@ -101,37 +89,10 @@ static void soup_free(struct soup *soup) {
 
 /* A file whole, with a NUL after it so that text can be read as strings. */
 static char *file_text(const char *path, size_t *size, char *error, size_t error_length) {
-	int fd = open(path, O_RDONLY | O_CLOEXEC);
-	struct stat info;
-	if (fd < 0 || fstat(fd, &info) != 0) {
-		fail(error, error_length, "Cannot read it: %s", strerror(errno));
-		if (fd >= 0) {
-			close(fd);
-		}
-		return NULL;
+	char *data = load_bytes(path, file_max, 1, size, error, error_length);
+	if (data != NULL) {
+		data[*size] = '\0';
 	}
-	if (info.st_size <= 0 || info.st_size > file_max) {
-		fail(error, error_length, info.st_size <= 0 ? "The file is empty" : "The file is too big");
-		close(fd);
-		return NULL;
-	}
-	char *data = malloc((size_t)info.st_size + 1);
-	size_t used = 0;
-	while (data != NULL && used < (size_t)info.st_size) {
-		ssize_t got = read(fd, data + used, (size_t)info.st_size - used);
-		if (got <= 0) {
-			break;
-		}
-		used += (size_t)got;
-	}
-	close(fd);
-	if (data == NULL || used != (size_t)info.st_size) {
-		free(data);
-		fail(error, error_length, "Cannot read it");
-		return NULL;
-	}
-	data[used] = '\0';
-	*size = used;
 	return data;
 }
 
@@ -170,7 +131,7 @@ static bool stl_load(const char *path, struct soup *soup, char *error, size_t er
 	 * (some writers leave a little over), else text. */
 	bool binary = size >= 84 && (size_t)count * 50 + 84 <= size && (size_t)count * 50 + 84 + 1024 >= size;
 	if (!binary && !(size > 5 && strncasecmp(text, "solid", 5) == 0)) {
-		fail(error, error_length, "Not an STL it can read");
+		decode_fail(error, error_length, "Not an STL it can read");
 		free(text);
 		return false;
 	}
@@ -219,7 +180,7 @@ static bool stl_load(const char *path, struct soup *soup, char *error, size_t er
 	}
 	free(text);
 	if (soup->count == 0) {
-		fail(error, error_length, "The STL has no triangles");
+		decode_fail(error, error_length, "The STL has no triangles");
 		return false;
 	}
 	return true;
@@ -429,7 +390,7 @@ static bool obj_load(const char *path, struct soup *soup, char *error, size_t er
 	free(folder);
 	free(text);
 	if (soup->count == 0) {
-		fail(error, error_length, "The OBJ has no faces");
+		decode_fail(error, error_length, "The OBJ has no faces");
 		return false;
 	}
 	return true;
@@ -540,7 +501,7 @@ static bool ply_load(const char *path, struct soup *soup, struct meshdata *mesh,
 	bool binary = false, big = false;
 	char *header_end = strstr(data, "end_header");
 	if (elements == NULL || size < 10 || strncmp(data, "ply", 3) != 0 || header_end == NULL) {
-		fail(error, error_length, "Not a PLY it can read");
+		decode_fail(error, error_length, "Not a PLY it can read");
 		goto out;
 	}
 	char *body = strchr(header_end, '\n');
@@ -555,7 +516,7 @@ static bool ply_load(const char *path, struct soup *soup, struct meshdata *mesh,
 			big = strcmp(a, "binary_big_endian") == 0;
 		} else if (got >= 3 && strcmp(word, "element") == 0) {
 			if (element_count == ply_elements_max) {
-				fail(error, error_length, "The PLY has more kinds of things in it than can be read");
+				decode_fail(error, error_length, "The PLY has more kinds of things in it than can be read");
 				goto out;
 			}
 			struct ply_element *element = &elements[element_count++];
@@ -566,7 +527,7 @@ static bool ply_load(const char *path, struct soup *soup, struct meshdata *mesh,
 			struct ply_element *element = &elements[element_count - 1];
 			if (element->property_count == ply_properties_max) {
 				/* Left out, all that follows would be read from the wrong place. */
-				fail(error, error_length, "The PLY says more of each thing than can be read");
+				decode_fail(error, error_length, "The PLY says more of each thing than can be read");
 				goto out;
 			} else {
 				struct ply_property *property = &element->properties[element->property_count++];
@@ -593,7 +554,7 @@ static bool ply_load(const char *path, struct soup *soup, struct meshdata *mesh,
 		bool is_vertex = strcmp(element->name, "vertex") == 0, is_face = strcmp(element->name, "face") == 0;
 		if (is_vertex) {
 			if (element->count > (size_t)mesh_triangles_max * 3) {
-				fail(error, error_length, "The PLY has too many vertices");
+				decode_fail(error, error_length, "The PLY has too many vertices");
 				goto out;
 			}
 			free(vertices); /* of an element that was said before */
@@ -601,7 +562,7 @@ static bool ply_load(const char *path, struct soup *soup, struct meshdata *mesh,
 			vertices = malloc(MAX(element->count, 1) * 3 * sizeof(float));
 			vertex_colours = calloc(MAX(element->count, 1), sizeof(uint32_t));
 			if (vertices == NULL || vertex_colours == NULL) {
-				fail(error, error_length, "Out of memory");
+				decode_fail(error, error_length, "Out of memory");
 				goto out;
 			}
 			vertex_count = 0; /* as many as are read */
@@ -622,7 +583,7 @@ static bool ply_load(const char *path, struct soup *soup, struct meshdata *mesh,
 								face_room = face_room == 0 ? 64 : face_room * 2;
 								long *grown = realloc(face, face_room * sizeof(*grown));
 								if (grown == NULL) {
-									fail(error, error_length, "Out of memory");
+									decode_fail(error, error_length, "Out of memory");
 									goto out;
 								}
 								face = grown;
@@ -686,7 +647,7 @@ static bool ply_load(const char *path, struct soup *soup, struct meshdata *mesh,
 		vertex_colours = NULL;
 		ok = true;
 	} else if (soup->count == 0) {
-		fail(error, error_length, "The PLY has no faces and no points");
+		decode_fail(error, error_length, "The PLY has no faces and no points");
 	} else {
 		ok = true;
 	}
@@ -1027,7 +988,7 @@ static bool gltf_load(const char *path, struct soup *soup, char *error, size_t e
 			at += 8 + ((size_t)length + 3) / 4 * 4;
 		}
 		if (json_start == NULL) {
-			fail(error, error_length, "The GLB has no model in it");
+			decode_fail(error, error_length, "The GLB has no model in it");
 			free(data);
 			return false;
 		}
@@ -1041,7 +1002,7 @@ static bool gltf_load(const char *path, struct soup *soup, char *error, size_t e
 	bool ok = false;
 	struct gltf g = {.root = &root, .soup = soup};
 	if (!read || root.kind != JSON_OBJECT) {
-		fail(error, error_length, "Not a glTF it can read");
+		decode_fail(error, error_length, "Not a glTF it can read");
 		goto out;
 	}
 	const struct json *buffers = json_get(&root, "buffers");
@@ -1090,7 +1051,7 @@ static bool gltf_load(const char *path, struct soup *soup, char *error, size_t e
 	}
 	free(g.shown);
 	if (soup->count == 0) {
-		fail(error, error_length, "The glTF has no triangles it can show");
+		decode_fail(error, error_length, "The glTF has no triangles it can show");
 	} else {
 		ok = true;
 	}
@@ -1332,7 +1293,7 @@ bool mesh_load(const char *path, struct meshdata *out, char *error, size_t error
 		out->up = 1;
 		snprintf(out->format, sizeof(out->format), "glTF");
 	} else {
-		fail(error, error_length, "Not a mesh file it knows");
+		decode_fail(error, error_length, "Not a mesh file it knows");
 	}
 	if (!ok) {
 		soup_free(&soup);

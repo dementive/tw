@@ -506,7 +506,7 @@ struct same_title {
 	bool duplicate;
 };
 
-static void compare_title(const struct tw_window *window, void *data) {
+static void compare_title(struct tw_window *window, void *data) {
 	struct same_title *same = data;
 	const char *title = window->xdg_toplevel->title;
 	if (same->duplicate || window == same->window || title == NULL ||
@@ -750,8 +750,7 @@ void agent_token_used(struct tw_window *window, struct wlr_xdg_activation_token_
 				strip_send(window, start->workspace);
 			}
 			if (server->focused == window && server->previous != NULL) {
-				window_focus(server, server->previous);
-				strip_arrange(server);
+				window_focus(server->previous);
 			}
 			agent_window_mapped(window);
 		}
@@ -869,7 +868,7 @@ bool agent_popup_box(const struct tw_window *window, const struct wlr_xdg_popup 
 	struct wlr_box area, full;
 	*box = window_geometry(window);
 	if ((wanted->width > box->width || wanted->height > box->height) &&
-			window->workspace != NULL && output_boxes(window->workspace->desk->output, &area, &full)) {
+			window->workspace != NULL && output_boxes(window_output(window), &area, &full)) {
 		box->x -= (area.width - box->width) / 2;
 		box->y -= (area.height - box->height) / 2;
 		box->width = area.width;
@@ -1098,8 +1097,7 @@ static void agent_arrange(struct wl_client *client, struct wl_resource *resource
 	switch (what) {
 	case TW_AGENT_V1_ARRANGE_FOCUS:
 		strip_overview_close(server);
-		window_focus(server, window);
-		strip_arrange(server);
+		window_focus(window);
 		break;
 	case TW_AGENT_V1_ARRANGE_WORKSPACE:
 		if (value >= 1 && value <= TW_WORKSPACES) {
@@ -1138,7 +1136,7 @@ static void agent_identify(struct wl_client *client, struct wl_resource *resourc
 	const struct tw_agent *agent = wl_resource_get_user_data(resource);
 	const struct tw_server *server = agent->server;
 	const struct tw_window *window = server->locked ? NULL : window_by_id(server, id);
-	if (window == NULL || window->workspace->desk->output == NULL) {
+	if (window == NULL || window_output(window) == NULL) {
 		tw_agent_v1_send_identified(resource, serial, 0, 0, NULL, NULL);
 		return;
 	}
@@ -1222,14 +1220,14 @@ static void handle_client_destroy(struct wl_listener *listener, void *data) {
 	wlr_log(WLR_DEBUG, "the agent has gone");
 }
 
+static bool agent_client(const struct tw_server *server, const struct wl_client *client) {
+	return server->agent != NULL && server->agent->client == client;
+}
+
 bool agent_shows(const struct tw_server *server, const struct wl_client *client,
 		const struct wl_global *global) {
 	return wl_global_get_interface(global) != &tw_agent_v1_interface ||
 		agent_client(server, client);
-}
-
-bool agent_client(const struct tw_server *server, const struct wl_client *client) {
-	return server->agent != NULL && server->agent->client == client;
 }
 
 bool agent_may_go(const struct tw_server *server, const struct wl_client *client) {
@@ -1269,10 +1267,10 @@ static bool agent_connect(struct tw_server *server, int fd) {
 
 struct program_look {
 	const char *app_id;
-	const struct tw_window *window;
+	struct tw_window *window;
 };
 
-static void program_visit(const struct tw_window *window, void *data) {
+static void program_visit(struct tw_window *window, void *data) {
 	struct program_look *look = data;
 	const char *app_id = window->xdg_toplevel->app_id;
 	if (app_id != NULL && strcmp(app_id, look->app_id) == 0) {
@@ -1291,8 +1289,7 @@ void action_agent(struct tw_server *server, const union tw_arg *arg) {
 	struct program_look look = {.app_id = agent_program.app_id};
 	windows_each(server, program_visit, &look);
 	if (look.window != NULL) {
-		window_focus(server, window_by_id(server, look.window->id));
-		strip_arrange(server);
+		window_focus(look.window);
 		return;
 	}
 	if (!program_installed(agent_program.command) || !program_installed("tw-agent")) {

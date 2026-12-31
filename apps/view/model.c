@@ -27,13 +27,12 @@
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 
 struct reply {
-	int32_t ok;
+	struct reader_status status;
 	uint64_t triangles, points;
 	float lower[3], upper[3];
 	int32_t up, has_colours, truncated;
 	double volume, area;
 	char format[24];
-	char error[160];
 };
 
 enum state {
@@ -65,15 +64,15 @@ static void child_work(const char *path, int socket) {
 	struct meshdata mesh;
 	struct reply reply = {0};
 	int fd = -1;
-	if (mesh_load(path, &mesh, reply.error, sizeof(reply.error))) {
+	if (mesh_load(path, &mesh, reply.status.error, sizeof(reply.status.error))) {
 		size_t corners = mesh.triangles > 0 ? mesh.triangles * 3 : mesh.points;
 		fd = reader_memory("tw-view-mesh", mesh.positions, corners * 12);
 		bool ok = fd >= 0 && (!mesh.triangles || memory_write(fd, mesh.normals, corners * 12)) &&
 			(!mesh.colours || memory_write(fd, mesh.colours, corners * 4));
 		if (!ok) {
-			snprintf(reply.error, sizeof(reply.error), "Could not hand the model over");
+			snprintf(reply.status.error, sizeof(reply.status.error), "Could not hand the model over");
 		} else {
-			reply.ok = 1;
+			reply.status.ok = 1;
 			reply.triangles = mesh.triangles;
 			reply.points = mesh.points;
 			memcpy(reply.lower, mesh.lower, sizeof(reply.lower));
@@ -86,7 +85,7 @@ static void child_work(const char *path, int socket) {
 			snprintf(reply.format, sizeof(reply.format), "%s", mesh.format);
 		}
 	}
-	reader_reply(socket, &reply, sizeof(reply), reply.ok ? fd : -1);
+	reader_reply(socket, &reply, sizeof(reply), reply.status.ok ? fd : -1);
 }
 
 static void ready(void) {
@@ -96,17 +95,13 @@ static void ready(void) {
 	}
 	struct reply reply;
 	int fd = -1;
-	int got = reader_receive(&m->reader, &reply, sizeof(reply), &fd);
+	int got = reader_geometry(&m->reader, &reply, sizeof(reply), &fd, "model",
+		m->error, sizeof(m->error));
 	if (got == 0) {
 		return;
 	}
 	m->state = MODEL_FAILED;
-	if (got < 0) {
-		snprintf(m->error, sizeof(m->error), "The reader ended without a model (it may have crashed on this file)");
-	} else if (!reply.ok) {
-		reply.error[sizeof(reply.error) - 1] = '\0';
-		snprintf(m->error, sizeof(m->error), "%s", reply.error);
-	} else if (fd >= 0) {
+	if (got > 0) {
 		/* Counts the child gives are held to what a mesh may be before they are multiplied. */
 		bool counts_ok = reply.triangles <= (uint64_t)mesh_triangles_max && reply.points <= (uint64_t)mesh_triangles_max * 3;
 		size_t corners = !counts_ok ? 0 : reply.triangles > 0 ? (size_t)reply.triangles * 3 : (size_t)reply.points;
@@ -137,8 +132,6 @@ static void ready(void) {
 		} else {
 			snprintf(m->error, sizeof(m->error), "Could not map the model");
 		}
-	}
-	if (fd >= 0) {
 		close(fd);
 	}
 	if (m->state == MODEL_FAILED) {

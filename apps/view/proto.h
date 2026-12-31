@@ -13,6 +13,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define VP_EMBED "--embed="
+
 enum vp_type {
 	/* To the viewer. */
 	VP_FILES = 1,   /* fd: a memfd of NUL-ended paths; a = how many, b = the one to show */
@@ -42,7 +44,9 @@ enum vp_type {
 
 enum {
 	vp_text_max = 240,
-	vp_fds_max = 2,
+	vp_buffers = 2,
+	vp_fds_max = vp_buffers,
+	vp_clip_max = 1 << 30,
 };
 
 struct vp_msg {
@@ -55,6 +59,11 @@ struct vp_msg {
 /* Sends a message, with up to vp_fds_max descriptors. False if the other end
  * is gone or its queue is full. */
 bool vp_send(int socket, const struct vp_msg *message, const int *fds, int fd_count);
+void vp_send_simple(int socket, enum vp_type type, int value);
+/* Send a clipboard offer or reply. Receiving helpers borrow their descriptor. */
+void vp_send_clip(int socket, enum vp_type type, const char *text, size_t length);
+char *vp_read_clip(int fd, const struct vp_msg *message);
+char **vp_read_files(int fd, int count);
 /* Receives one: 1 for a message, 0 for the end of the conversation, -1 if
  * none is waiting. `fds` has room for vp_fds_max; `*fd_count` says how many
  * came. */

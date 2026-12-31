@@ -27,9 +27,6 @@ void look_prefetch(const struct folder *folder, struct entry *entry, int px);
 /* Another folder, `folder`, is shown: thumbnails waited for elsewhere are let
  * go, and those of this one asked for anew. */
 void look_leave(struct folder *folder);
-/* What was being made is ready or failed: asks again for the entries that
- * waited. */
-void look_retry(struct folder *folder);
 /* Lets go of the thumbnails of entries outside `first` to `last` (and a page
  * each way) when there are many. */
 void look_trim(struct folder *folder, long first, long last);

@@ -13,6 +13,8 @@
 #include "thumbs.h"
 #include "proc.h"
 
+static void look_retry(struct folder *folder);
+
 static void changed(void) {
 	say("thumbnails ready");
 	look_retry(&view->folder);
@@ -177,7 +179,9 @@ void look_prefetch(const struct folder *folder, struct entry *entry, int px) {
 	free(path);
 }
 
-void look_retry(struct folder *folder) {
+/* What was being made is ready or failed: asks again for the entries that
+ * waited. */
+static void look_retry(struct folder *folder) {
 	for (size_t i = 0; i < folder->count; i++) {
 		if (folder->entries[i].thumb_state == THUMB_PENDING) {
 			folder->entries[i].thumb_state = THUMB_UNKNOWN;

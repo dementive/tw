@@ -104,7 +104,7 @@ struct tw_agent {
 	struct wlr_primary_selection_source *selected;
 	const struct wl_client *selected_by;
 	struct wl_listener selected_destroy;
-	struct wl_list writers; /* writer.link: programs that read what it was given */
+	struct wl_list writers; /* tw_paste.link: programs that read what it was given */
 	struct wl_client *lent; /* that was told of it last */
 	struct wl_listener lent_gone;
 	/* The program with the user's keyboard was told of the agent's, this one

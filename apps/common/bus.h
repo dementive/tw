@@ -49,7 +49,6 @@ long bus_message_size(const uint8_t *data, size_t size);
 bool bus_message_parse(const uint8_t *data, size_t size, struct bus_message *message);
 
 void bus_read_align(struct bus_reader *reader, size_t alignment);
-uint8_t bus_read_byte(struct bus_reader *reader);
 int16_t bus_read_i16(struct bus_reader *reader);
 uint32_t bus_read_u32(struct bus_reader *reader);
 /* A string or an object path, and a signature. "" if it is not there. */

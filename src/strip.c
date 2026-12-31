@@ -46,17 +46,15 @@ struct tw_column {
 	int x, w, off_x, cut;
 };
 
-static struct tw_workspace *active_workspace(struct tw_server *server) {
-	return server->active;
-}
-
-struct tw_output *workspace_output(const struct tw_workspace *workspace) {
+/* The output in use that shows this workspace, or NULL if it is hidden. It
+ * may have no mode yet; output_boxes() then fails. */
+static struct tw_output *workspace_output(const struct tw_workspace *workspace) {
 	const struct tw_desk *desk = workspace->desk;
 	return desk->output != NULL && desk->shown == workspace_index(workspace) ?
 		desk->output : NULL;
 }
 
-bool workspace_boxes(struct tw_server *server, const struct tw_workspace *workspace,
+bool workspace_boxes(const struct tw_workspace *workspace,
 		struct wlr_box *area, struct wlr_box *full) {
 	return output_boxes(workspace_output(workspace), area, full);
 }
@@ -113,43 +111,62 @@ struct tw_window *workspace_fullscreen(const struct tw_workspace *workspace) {
 	return NULL;
 }
 
-void windows_each(const struct tw_server *server,
-		void (*each)(const struct tw_window *window, void *data), void *data) {
+/* A lookup stops at its first match. */
+static struct tw_window *walk_list(struct wl_list *list, uint32_t id,
+		void (*visit)(struct tw_window *, void *), void *data) {
+	struct tw_window *window;
+	wl_list_for_each(window, list, link) {
+		if (visit != NULL) {
+			visit(window, data);
+		} else if (window->id == id) {
+			return window;
+		}
+	}
+	return NULL;
+}
+
+/* Tiled windows in strip order, then dialogs. */
+static struct tw_window *workspace_walk(struct tw_workspace *workspace, uint32_t id,
+		void (*visit)(struct tw_window *, void *), void *data) {
+	struct tw_column *column;
+	wl_list_for_each(column, &workspace->columns, link) {
+		struct tw_window *found = walk_list(&column->windows, id, visit, data);
+		if (found != NULL) {
+			return found;
+		}
+	}
+	return walk_list(&workspace->floating, id, visit, data);
+}
+
+static struct tw_window *walk(const struct tw_server *server, bool connected, uint32_t id,
+		void (*visit)(struct tw_window *, void *), void *data) {
 	struct tw_desk *desk;
 	wl_list_for_each(desk, &server->desks, link) {
+		if (connected && desk->output == NULL) {
+			continue;
+		}
 		for (size_t i = 0; i < LENGTH(desk->workspaces); i++) {
-			struct tw_column *column;
-			struct tw_window *window;
-			wl_list_for_each(column, &desk->workspaces[i].columns, link) {
-				wl_list_for_each(window, &column->windows, link) {
-					each(window, data);
-				}
-			}
-			wl_list_for_each(window, &desk->workspaces[i].floating, link) {
-				each(window, data);
+			struct tw_window *found = workspace_walk(&desk->workspaces[i], id, visit, data);
+			if (found != NULL) {
+				return found;
 			}
 		}
 	}
+	return NULL;
 }
 
-struct id_look {
-	uint32_t id;
-	struct tw_window *found;
-};
+void windows_each(const struct tw_server *server,
+		void (*visit)(struct tw_window *, void *), void *data) {
+	walk(server, false, 0, visit, data);
+}
 
-static void id_visit(const struct tw_window *window, void *data) {
-	struct id_look *look = data;
-	if (window->id == look->id) {
-		look->found = (struct tw_window *)window;
-	}
+void strip_each_window(struct tw_server *server,
+		void (*visit)(struct tw_window *, void *), void *data) {
+	walk(server, true, 0, visit, data);
 }
 
 struct tw_window *window_by_id(const struct tw_server *server, uint32_t id) {
-	struct id_look look = {.id = id};
-	if (id != 0) {
-		windows_each(server, id_visit, &look);
-	}
-	return look.found;
+	return id == 0 ? NULL : walk(server, false, id, NULL, NULL);
 }
 
 bool workspace_holds_idle(const struct tw_workspace *workspace) {
@@ -375,7 +392,7 @@ static int column_margin(const struct tw_column *column) {
  * one is used. */
 static struct tw_workspace *rule_workspace(struct tw_server *server,
 		const struct tw_rule *rule) {
-	struct tw_workspace *active = active_workspace(server);
+	struct tw_workspace *active = server->active;
 	if (rule == NULL) {
 		return active;
 	}
@@ -404,7 +421,7 @@ static struct tw_window *opening_beside(const struct tw_window *window) {
 static struct tw_workspace *opening_workspace(const struct tw_window *window) {
 	const struct tw_opening *opening = &window->opening;
 	const struct tw_window *beside = opening_beside(window);
-	struct tw_workspace *active = active_workspace(window->server);
+	struct tw_workspace *active = window->server->active;
 	if (beside != NULL) {
 		return beside->workspace;
 	}
@@ -725,21 +742,6 @@ static void workspace_suspend(struct tw_workspace *workspace) {
  * went out of sight.
  */
 
-/* Visits every window of a workspace: the strip's, then the dialogs. */
-static void workspace_each(struct tw_workspace *workspace,
-		void (*visit)(struct tw_window *window, void *data), void *data) {
-	struct tw_column *column;
-	struct tw_window *window;
-	wl_list_for_each(column, &workspace->columns, link) {
-		wl_list_for_each(window, &column->windows, link) {
-			visit(window, data);
-		}
-	}
-	wl_list_for_each(window, &workspace->floating, link) {
-		visit(window, data);
-	}
-}
-
 static int motion_time(const struct tw_server *server, int ms) {
 	return ms > 0 && server->motion_ms >= 0 ? server->motion_ms : ms;
 }
@@ -873,7 +875,7 @@ static void motion_switch(struct tw_server *server, struct tw_desk *desk,
 			workspace->leaving = false;
 			workspace->out = 0;
 		}
-		workspace_each(workspace, motion_window, &start);
+		workspace_walk(workspace, 0, motion_window, &start);
 	}
 }
 
@@ -913,7 +915,7 @@ static void motion_overview(struct tw_server *server, struct tw_desk *desk, bool
 		}
 		workspace->leaving = start.leaves;
 		workspace->out = start.leaves ? below : 0;
-		workspace_each(workspace, motion_window, &start);
+		workspace_walk(workspace, 0, motion_window, &start);
 	}
 }
 
@@ -1119,7 +1121,9 @@ static bool overview_layout_make(struct tw_output *output, struct wlr_box *area,
 	return true;
 }
 
-bool overview_cells_for(struct tw_output *output, struct tw_box cells[TW_WORKSPACES],
+/* The column for an output's desk, and the output's box; false if it has no
+ * output to show it on. */
+static bool overview_cells_for(struct tw_output *output, struct tw_box cells[TW_WORKSPACES],
 		struct wlr_box *full) {
 	struct overview_layout layout;
 	struct wlr_box area;
@@ -1417,7 +1421,7 @@ static bool motion_step(struct tw_output *output, int64_t now) {
 	desk->motion.shade = (desk->drawn_overview ? 1 : 0) + left * desk->motion.shade_away;
 	overview_backdrop(output, &full, desk->motion.shade);
 	for (size_t i = 0; i < TW_SLOTS; i++) {
-		workspace_each(&desk->workspaces[i], motion_visit, NULL);
+		workspace_walk(&desk->workspaces[i], 0, motion_visit, NULL);
 	}
 	overview_mark(server);
 	return true;
@@ -1489,7 +1493,7 @@ static double swipe_seconds(const struct tw_workspace *workspace, uint32_t time_
 }
 
 void strip_swipe_begin(struct tw_server *server, uint32_t time_msec) {
-	struct tw_workspace *workspace = active_workspace(server);
+	struct tw_workspace *workspace = server->active;
 	struct tw_output *output = output_focused(server);
 	struct tw_workspace *earlier = swiping_workspace(server);
 	if (earlier != NULL) {
@@ -1507,7 +1511,7 @@ void strip_swipe_update(struct tw_server *server, double dx, uint32_t time_msec)
 	struct tw_workspace *workspace = swiping_workspace(server);
 	struct wlr_box area, full;
 	if (server->overview_open || workspace == NULL ||
-			!workspace_boxes(server, workspace, &area, &full)) {
+			!workspace_boxes(workspace, &area, &full)) {
 		return;
 	}
 	/* The strip follows the fingers, so the view moves the other way. Keep a
@@ -1610,7 +1614,7 @@ void strip_swipe_end(struct tw_server *server, bool cancelled, uint32_t time_mse
 	workspace->view_velocity = tw_swipe_release(workspace->view_velocity,
 		swipe_seconds(workspace, time_msec));
 	/* A cancelled swipe glides back to where it started. */
-	if (!cancelled && workspace_boxes(server, workspace, &area, &full)) {
+	if (!cancelled && workspace_boxes(workspace, &area, &full)) {
 		workspace_snap(workspace, &area);
 	}
 	focus_update(server);
@@ -1624,7 +1628,7 @@ void focus_update(struct tw_server *server) {
 	 * the overview tw draws nothing to mark it: its client is told, and
 	 * shows it in its own way (a text cursor, a brighter title). It stays
 	 * the active window while a layer surface borrows the keyboard. */
-	struct tw_window *window = active_workspace(server)->focused;
+	struct tw_window *window = server->active->focused;
 	if (server->focused != window) {
 		if (server->focused != NULL) {
 			wlr_xdg_toplevel_set_activated(server->focused->xdg_toplevel, false);
@@ -1705,7 +1709,8 @@ static bool workspace_activate(struct tw_server *server, struct tw_workspace *wo
 	return true;
 }
 
-void window_focus(struct tw_server *server, struct tw_window *window) {
+static void focus_only(struct tw_window *window) {
+	struct tw_server *server = window->server;
 	struct tw_workspace *workspace = window->workspace;
 	/* Out of sight with its monitor (asked for by a program): it stays
 	 * there until its windows come over to a monitor that is here. */
@@ -1721,6 +1726,11 @@ void window_focus(struct tw_server *server, struct tw_window *window) {
 		window->column->active = window;
 	}
 	focus_update(server);
+}
+
+void window_focus(struct tw_window *window) {
+	focus_only(window);
+	strip_arrange(window->server);
 }
 
 /* --- Windows coming and going ----------------------------------------------- */
@@ -2037,18 +2047,18 @@ static struct tw_output *output_beside(struct tw_server *server, int direction) 
 /* The strip's focused window, whether or not a dialog has the keyboard.
  * Moving focus along the strip starts from here and leaves the dialog. */
 static struct tw_window *strip_window(struct tw_server *server) {
-	return active_workspace(server)->tiled;
+	return server->active->tiled;
 }
 
 /* The same, but only if it really is the focused window: actions that change
  * a window do nothing while a dialog is in front. */
 static struct tw_window *focused_tiled(struct tw_server *server) {
-	struct tw_workspace *workspace = active_workspace(server);
+	struct tw_workspace *workspace = server->active;
 	return workspace->focused == workspace->tiled ? workspace->tiled : NULL;
 }
 
 void action_close(struct tw_server *server, const union tw_arg *arg) {
-	struct tw_window *window = active_workspace(server)->focused;
+	struct tw_window *window = server->active->focused;
 	if (window != NULL) {
 		wlr_xdg_toplevel_send_close(window->xdg_toplevel);
 	}
@@ -2069,28 +2079,25 @@ void action_focus(struct tw_server *server, const union tw_arg *arg) {
 			return;
 		}
 	}
-	window_focus(server, column != NULL ? column->active : window);
-	strip_arrange(server);
+	window_focus(column != NULL ? column->active : window);
 }
 
 void action_focus_column(struct tw_server *server, const union tw_arg *arg) {
 	struct tw_window *window = strip_window(server);
 	struct tw_column *column = window != NULL ? column_neighbour(window->column, arg->i) : NULL;
 	if (column != NULL) {
-		window_focus(server, column->active);
-		strip_arrange(server);
+		window_focus(column->active);
 	}
 }
 
 void action_focus_edge(struct tw_server *server, const union tw_arg *arg) {
-	struct tw_workspace *workspace = active_workspace(server);
+	struct tw_workspace *workspace = server->active;
 	if (wl_list_empty(&workspace->columns)) {
 		return;
 	}
 	struct wl_list *link = arg->i < 0 ? workspace->columns.next : workspace->columns.prev;
 	struct tw_column *column = wl_container_of(link, column, link);
-	window_focus(server, column->active);
-	strip_arrange(server);
+	window_focus(column->active);
 }
 
 void action_focus_window(struct tw_server *server, const union tw_arg *arg) {
@@ -2099,34 +2106,7 @@ void action_focus_window(struct tw_server *server, const union tw_arg *arg) {
 		return;
 	}
 	struct tw_window *sibling = window_sibling(window, arg->i);
-	window_focus(server, sibling != NULL ? sibling : window);
-	strip_arrange(server);
-}
-
-/* Monitor by monitor (those that are here), workspace by workspace with the
- * scratchpad last, each strip left to right and top to bottom, then its
- * dialogs: an order the same each time. */
-void strip_each_window(struct tw_server *server,
-		void (*visit)(struct tw_window *window, void *data), void *data) {
-	struct tw_desk *desk;
-	wl_list_for_each(desk, &server->desks, link) {
-		if (desk->output == NULL) {
-			continue;
-		}
-		for (size_t i = 0; i < TW_SLOTS; i++) {
-			struct tw_workspace *workspace = &desk->workspaces[i];
-			struct tw_column *column;
-			struct tw_window *window;
-			wl_list_for_each(column, &workspace->columns, link) {
-				wl_list_for_each(window, &column->windows, link) {
-					visit(window, data);
-				}
-			}
-			wl_list_for_each(window, &workspace->floating, link) {
-				visit(window, data);
-			}
-		}
-	}
+	window_focus(sibling != NULL ? sibling : window);
 }
 
 /* Looking for the window raise-or-spawn goes to. Pressing the key again goes
@@ -2166,8 +2146,7 @@ void action_raise_or_spawn(struct tw_server *server, const union tw_arg *arg) {
 		spawn_installed(arg->raise->command);
 		return;
 	}
-	window_focus(server, target);
-	strip_arrange(server);
+	window_focus(target);
 }
 
 /* Past either end of the strip the column goes on to the monitor on that
@@ -2310,7 +2289,7 @@ void action_expand_width(struct tw_server *server, const union tw_arg *arg) {
 	struct tw_window *window = focused_tiled(server);
 	struct wlr_box area, full;
 	if (window == NULL || window->fullscreen ||
-			!workspace_boxes(server, window->workspace, &area, &full)) {
+			!workspace_boxes(window->workspace, &area, &full)) {
 		return;
 	}
 	struct tw_workspace *workspace = window->workspace;
@@ -2342,7 +2321,7 @@ void action_center_column(struct tw_server *server, const union tw_arg *arg) {
 	struct tw_window *window = focused_tiled(server);
 	struct wlr_box area, full;
 	if (window == NULL || window->fullscreen ||
-			!workspace_boxes(server, window->workspace, &area, &full)) {
+			!workspace_boxes(window->workspace, &area, &full)) {
 		return;
 	}
 	struct tw_workspace *workspace = window->workspace;
@@ -2396,7 +2375,7 @@ void strip_focus_output(struct tw_server *server, struct tw_output *output) {
 }
 
 bool strip_focus_box(struct tw_server *server, struct tw_window **window, struct wlr_box *box) {
-	struct tw_workspace *workspace = active_workspace(server);
+	struct tw_workspace *workspace = server->active;
 	struct wlr_box area, full;
 	if (server->overview_open) {
 		/* Follow the overview's own geometry: the cursor follows the
@@ -2417,7 +2396,7 @@ bool strip_focus_box(struct tw_server *server, struct tw_window **window, struct
 		}
 		return true;
 	}
-	if (!workspace_boxes(server, workspace, &area, &full)) {
+	if (!workspace_boxes(workspace, &area, &full)) {
 		return false;
 	}
 	*window = workspace->focused;
@@ -2443,7 +2422,7 @@ bool strip_focus_box(struct tw_server *server, struct tw_window **window, struct
 /* Sends the focused column (or the focused dialog) to another workspace and
  * follows it there. */
 static void workspace_take_column(struct tw_server *server, struct tw_workspace *to) {
-	struct tw_window *window = active_workspace(server)->focused;
+	struct tw_window *window = server->active->focused;
 	if (window == NULL || to == NULL || to == server->active) {
 		return;
 	}
@@ -2520,8 +2499,7 @@ void action_workspace_previous(struct tw_server *server, const union tw_arg *arg
 void action_focus_previous(struct tw_server *server, const union tw_arg *arg) {
 	struct tw_window *window = server->previous;
 	if (window != NULL && window->workspace != NULL) {
-		window_focus(server, window);
-		strip_arrange(server);
+		window_focus(window);
 	}
 }
 
@@ -2536,8 +2514,7 @@ void action_focus_urgent(struct tw_server *server, const union tw_arg *arg) {
 	struct tw_window *window = NULL;
 	strip_each_window(server, urgent_visit, &window);
 	if (window != NULL) {
-		window_focus(server, window);
-		strip_arrange(server);
+		window_focus(window);
 	}
 }
 
@@ -2725,7 +2702,7 @@ static void overview_go_back(struct tw_server *server) {
 	struct tw_window *window = server->overview_return_window;
 	if (window != NULL && (workspace_index(window->workspace) != TW_SCRATCH ||
 			to->overview_shown == TW_SCRATCH)) {
-		window_focus(server, window);
+		focus_only(window);
 	}
 }
 
@@ -2847,8 +2824,7 @@ void action_focus_window_or_workspace(struct tw_server *server, const union tw_a
 			return;
 		}
 	}
-	window_focus(server, to);
-	strip_arrange(server);
+	window_focus(to);
 }
 
 static bool box_contains_window(const struct tw_window *window, double lx, double ly) {
@@ -2906,7 +2882,7 @@ bool overview_focus_under(struct tw_server *server, double lx, double ly) {
 	}
 	struct tw_window *window = overview_window_at(output, index, lx, ly);
 	if (window != NULL) {
-		window_focus(server, window);
+		focus_only(window);
 	} else {
 		workspace_show(server, &output->desk->workspaces[index]);
 	}
@@ -2928,7 +2904,7 @@ void overview_click(struct tw_server *server, double lx, double ly) {
 	}
 	struct tw_window *window = overview_window_at(output, index, lx, ly);
 	if (window != NULL) {
-		window_focus(server, window);
+		focus_only(window);
 	} else {
 		workspace_show(server, &output->desk->workspaces[index]);
 	}
@@ -3095,7 +3071,7 @@ static void desks_merge(struct tw_server *server) {
 		}
 	}
 	if (bring_window != NULL) {
-		window_focus(server, bring_window);
+		focus_only(bring_window);
 	} else if (bring != NULL) {
 		workspace_activate(server, bring);
 	}
@@ -3259,7 +3235,7 @@ void strip_output_enter(struct tw_output *output) {
 		}
 	}
 	if (focused != NULL && focused->workspace->desk == desk) {
-		window_focus(server, focused);
+		focus_only(focused);
 	} else if (server->active->desk->output == NULL) {
 		/* The first monitor here: the focus falls to it, as from a monitor
 		 * that leaves while another stays (one swapped for another in one

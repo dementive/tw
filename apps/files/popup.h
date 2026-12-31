@@ -37,7 +37,6 @@ void menu_add(struct menu *menu, const char *label, const char *hint, int id, bo
 void menu_separator(struct menu *menu);
 /* Adds an entry that opens `sub`, which the menu takes over. */
 void menu_submenu(struct menu *menu, const char *label, struct menu *sub);
-void menu_free(struct menu *menu);
 
 /* Shows the menu, which is taken over, with its corner at x,y or as near as
  * the window of this size allows. */

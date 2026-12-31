@@ -26,7 +26,12 @@ bool picture_open(struct picture *picture, int width, int height);
 /* Hands the picture to the compositor as a buffer and lets go of our view of
  * it, so the program holds no pixels between two pictures. NULL on failure. */
 struct wl_buffer *picture_finish(struct picture *picture, struct wl_shm *shm, uint32_t format);
-struct wl_buffer *picture_close(struct picture *picture, struct wl_shm *shm);
+void picture_drop(struct picture *picture);
+
+static inline int scaled_px(int logical, int scale) {
+	return (int)(((int64_t)logical * scale + 60) / 120);
+}
+
 void picture_fill(struct picture *picture, int x, int y, int width, int height,
 	uint32_t colour);
 

@@ -4,20 +4,15 @@
 #include <string.h>
 
 #include "pick.h"
+#include "../common/clip_box.h"
 
 static int within(int value, int most) {
 	return value < 0 ? 0 : value > most ? most : value;
 }
 
 struct pick_box pick_clip(struct pick_box box, int width, int height) {
-	int64_t right = (int64_t)box.x + box.width, bottom = (int64_t)box.y + box.height;
-	int x0 = within(box.x, width), y0 = within(box.y, height);
-	int x1 = right > width ? width : within((int)right, width);
-	int y1 = bottom > height ? height : within((int)bottom, height);
-	if (x1 <= x0 || y1 <= y0) {
-		return (struct pick_box){0};
-	}
-	return (struct pick_box){x0, y0, x1 - x0, y1 - y0};
+	return clip_axis(&box.x, &box.width, width) && clip_axis(&box.y, &box.height, height) ?
+		box : (struct pick_box){0};
 }
 
 struct pick_box pick_between(int x0, int y0, int x1, int y1, int width, int height) {

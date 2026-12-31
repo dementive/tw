@@ -10,6 +10,7 @@
 #include <stdint.h>
 
 #include "white.h"
+#include "snapshot.h"
 #include "grab.h"
 #include "pick.h"
 
@@ -18,13 +19,11 @@ struct seat_app;
 
 enum {
 	windows_most = 256,
-	screens_most = 16,
 };
 
 struct screen {
-	struct wl_output *output;
+	struct capture_output monitor;
 	uint32_t global;
-	char name[64];
 	struct pick_box place; /* among the screens, logical; 0 wide if not said */
 	/* What its colours are, if the compositor says and it is in HDR; else NULL. */
 	struct wp_image_description_v1 *colors;

@@ -53,7 +53,7 @@ static enum tw_graphics window_wants(const struct tw_window *window) {
 		TW_GRAPHICS_FREE : TW_GRAPHICS_TAKEN;
 }
 
-static void window_look(const struct tw_window *window, void *data) {
+static void window_look(struct tw_window *window, void *data) {
 	enum tw_graphics *most = data, wants = window_wants(window);
 	*most = wants > *most ? wants : *most;
 }

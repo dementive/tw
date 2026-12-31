@@ -96,7 +96,7 @@ static int handle_time(void *data) {
 	return 0;
 }
 
-static void own_visit(const struct tw_window *window, void *data) {
+static void own_visit(struct tw_window *window, void *data) {
 	*(bool *)data = *(bool *)data || (window->mapped && agent_window_own(window));
 }
 

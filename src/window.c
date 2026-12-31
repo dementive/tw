@@ -81,7 +81,7 @@ static struct tw_window *node_window(struct wlr_scene_node *node,
 static bool window_covers(struct tw_window *window, double lx, double ly,
 		struct wlr_surface **surface, double *sx, double *sy) {
 	struct wlr_box area, full, geometry = window_geometry(window);
-	if (!window->seen || !output_boxes(window->workspace->desk->output, &area, &full) ||
+	if (!window->seen || !output_boxes(window_output(window), &area, &full) ||
 			!wlr_box_contains_point(&full, lx, ly)) {
 		return false;
 	}
@@ -1199,7 +1199,7 @@ static void handle_commit(struct wl_listener *listener, void *data) {
 		/* Re-place it in its card; a dialog that resized must not go back
 		 * to its normal position for a frame. */
 		strip_arrange(window->server);
-	} else if (workspace_boxes(window->server, window->workspace, &area, &full)) {
+	} else if (workspace_boxes(window->workspace, &area, &full)) {
 		/* Its size is its own: put back in the middle, or in its corner,
 		 * when it changes. */
 		window_place_floating(window, &area);
@@ -1375,8 +1375,7 @@ static void handle_request_activate(struct wl_listener *listener, void *data) {
 		}
 		return;
 	}
-	window_focus(server, window);
-	strip_arrange(server);
+	window_focus(window);
 }
 
 /* --- tw_windows_v1 ------------------------------------------------------------ */
@@ -1403,7 +1402,7 @@ const char *window_shortened(const char *text, char (*to)[256]) {
 
 /* Where a window on screen is, in the pixels of its monitor. */
 static void windows_send_place(struct wl_resource *resource, struct tw_window *window) {
-	const struct tw_output *output = window->workspace->desk->output;
+	const struct tw_output *output = window_output(window);
 	struct wlr_box monitor;
 	wlr_output_layout_get_box(window->server->output_layout, output->wlr_output, &monitor);
 	if (!window->seen || wlr_box_empty(&monitor)) {
@@ -1474,28 +1473,14 @@ static bool windows_may_go(struct tw_server *server, struct wl_client *client) {
 		(focus != NULL && wl_resource_get_client(focus->resource) == client));
 }
 
-struct window_find {
-	uint32_t id;
-	struct tw_window *window;
-};
-
-static void windows_match(struct tw_window *window, void *data) {
-	struct window_find *find = data;
-	if (window->id == find->id) {
-		find->window = window;
-	}
-}
-
 static void windows_focus(struct wl_client *client, struct wl_resource *resource, uint32_t id) {
 	struct tw_server *server = wl_resource_get_user_data(resource);
-	struct window_find find = {.id = id};
 	if (!windows_may_go(server, client)) {
 		return;
 	}
-	strip_each_window(server, windows_match, &find);
-	if (find.window != NULL) {
-		window_focus(server, find.window);
-		strip_arrange(server);
+	struct tw_window *window = window_by_id(server, id);
+	if (window != NULL && window_output(window) != NULL) {
+		window_focus(window);
 	}
 }
 
@@ -1627,7 +1612,7 @@ static void popup_unconstrain(struct tw_popup *popup) {
 		 * opened while the window is off screen, or the screen is off, is
 		 * kept on the output all the same. */
 		if (window->workspace != NULL &&
-				workspace_boxes(popup->server, window->workspace, &area, &full)) {
+				workspace_boxes(window->workspace, &area, &full)) {
 			int lx, ly;
 			wlr_scene_node_coords(&window->popup_tree->node, &lx, &ly);
 			struct wlr_box geometry = window_geometry(window);
@@ -1745,7 +1730,8 @@ void window_init(struct tw_server *server) {
 	wl_signal_add(&server->activation->events.new_token, &server->new_token);
 
 	wl_list_init(&server->window_listers);
-	server->windows = wl_global_create(server->display, &tw_windows_v1_interface, 4, server,
+	server->windows = wl_global_create(server->display, &tw_windows_v1_interface,
+		tw_windows_v1_interface.version, server,
 		windows_bind);
 	wl_list_init(&server->captured);
 	server->toplevel_list = wlr_ext_foreign_toplevel_list_v1_create(server->display, 1);

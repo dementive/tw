@@ -348,7 +348,7 @@ bool scroll_take(struct screen *screen, uint32_t window, struct pick_box box, in
 		if (x < 0 && veils[i] != NULL &&
 				choose_pointer(veil_surface(veils[i]), &had_x, &had_y)) {
 			had = screens[i];
-			say("the mouse is at %d,%d of %s", had_x, had_y, had->name);
+			say("the mouse is at %d,%d of %s", had_x, had_y, had->monitor.name);
 		}
 		if (veils[i] != cover) {
 			veil_close(veils[i]);

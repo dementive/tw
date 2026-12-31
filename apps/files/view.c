@@ -301,7 +301,8 @@ void view_layout(struct view *view, int width, int height) {
 	clamp_scroll(view);
 }
 
-void view_item_rect(const struct view *view, long index, int *x, int *y, int *width, int *height) {
+/* The area an entry takes, relative to the view. */
+static void view_item_rect(const struct view *view, long index, int *x, int *y, int *width, int *height) {
 	const struct metrics *m = &view->m;
 	switch (view->mode) {
 	case VIEW_ICONS:
@@ -411,12 +412,24 @@ void view_set_mode(struct view *view, enum view_mode mode) {
 
 /* --- Selection ---------------------------------------------------------------- */
 
-long view_selected_count(const struct view *view) {
+long view_selection(const struct view *view, off_t *bytes) {
+	off_t total = 0;
 	long count = 0;
 	for (size_t i = 0; i < view->folder.count; i++) {
-		count += view->folder.entries[i].selected;
+		const struct entry *entry = &view->folder.entries[i];
+		count += entry->selected;
+		if (bytes != NULL && entry->selected && !entry_is_dir(entry)) {
+			total += entry->size;
+		}
+	}
+	if (bytes != NULL) {
+		*bytes = total;
 	}
 	return count;
+}
+
+long view_selected_count(const struct view *view) {
+	return view_selection(view, NULL);
 }
 
 long view_selected_first(const struct view *view) {

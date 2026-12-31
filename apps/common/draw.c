@@ -36,16 +36,16 @@ bool picture_open(struct picture *picture, int width, int height) {
 	return true;
 }
 
-struct wl_buffer *picture_close(struct picture *picture, struct wl_shm *shm) {
-	return picture_finish(picture, shm, WL_SHM_FORMAT_XRGB8888);
+void picture_drop(struct picture *picture) {
+	munmap(picture->pixels, picture->size);
+	close(picture->fd);
+	*picture = (struct picture){.fd = -1};
 }
 
 struct wl_buffer *picture_finish(struct picture *picture, struct wl_shm *shm, uint32_t format) {
 	struct wl_buffer *buffer = shm_buffer(shm, picture->fd, (int32_t)picture->size,
 		picture->width, picture->height, picture->width * 4, format);
-	munmap(picture->pixels, picture->size);
-	close(picture->fd);
-	*picture = (struct picture){.fd = -1};
+	picture_drop(picture);
 	return buffer;
 }
 

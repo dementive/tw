@@ -23,6 +23,7 @@
 #include <unistd.h>
 
 #include "say.h"
+#include "utf8.h"
 #include "text_parts.h"
 
 /* --- What is there, from the file or from the editor ---------------------------------------------------- */
@@ -229,26 +230,6 @@ static uint8_t state_at(struct text *t, size_t line) {
 
 /* --- Opening ------------------------------------------------------------------------------------------ */
 
-static bool utf8_valid(const unsigned char *s, size_t n) {
-	for (size_t i = 0; i < n;) {
-		unsigned char c = s[i];
-		size_t more = c < 0x80 ? 0 : c >= 0xf0 && c < 0xf8 ? 3 : c >= 0xe0 ? 2 : c >= 0xc2 && c < 0xe0 ? 1 : 99;
-		if (c >= 0xf8 || more == 99) {
-			return false;
-		}
-		if (i + more >= n && more > 0) {
-			return true; /* cut by the end of what was looked at */
-		}
-		for (size_t k = 1; k <= more; k++) {
-			if ((s[i + k] & 0xc0) != 0x80) {
-				return false;
-			}
-		}
-		i += more + 1;
-	}
-	return true;
-}
-
 static void text_close(void *state);
 
 /* Reads the file named in `t->path`: maps it, looks at what it is, splits the first of it into lines. */
@@ -294,7 +275,7 @@ static bool text_load(struct text *t, char *error, size_t error_length) {
 	/* Bytes, not text, if there is a NUL (a 16-bit text has them) or the
 	 * characters are not UTF-8 for the most part. */
 	t->hex = head > 0 && memchr(bytes, 0, head) != NULL;
-	t->valid_utf8 = head == 0 || utf8_valid(bytes, head);
+	t->valid_utf8 = head == 0 || utf8_valid(bytes, head, true);
 	if (!t->valid_utf8) {
 		size_t bad = 0;
 		for (size_t i = 0; i < head; i++) {

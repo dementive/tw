@@ -13,6 +13,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
+#include "frontend.h"
 #include "length.h"
 #include "watch.h"
 #include "monotonic.h"
@@ -27,8 +28,6 @@
 
 static const struct win_app *app;
 
-static struct wl_display *display;
-static struct wl_registry *registry;
 static struct xdg_wm_base *wm_base;
 static struct zwp_idle_inhibit_manager_v1 *inhibit_manager;
 static struct zwp_idle_inhibitor_v1 *inhibitor;
@@ -46,7 +45,6 @@ static bool configured, dirty, running, closing;
 static bool suspended; /* nobody can see the window, the compositor says */
 static bool painted;   /* a picture has been shown: the window is mapped */
 static int width, height; /* logical, as the compositor sized the window */
-static int timer_fd = -1;
 
 int win_px(int logical) {
 	return surface_px(&window, logical);
@@ -170,10 +168,8 @@ static void paint(void) {
 	if (!configured) {
 		return;
 	}
-	font_open(app->font); /* once */
 	struct picture picture;
-	if (!picture_open(&picture, win_px(width), win_px(height))) {
-		fprintf(stderr, "%s: no memory for the picture\n", program_invocation_short_name);
+	if (!frontend_picture(&picture, app->font, win_px(width), win_px(height))) {
 		running = false;
 		return;
 	}
@@ -280,19 +276,6 @@ void win_open(void) {
 }
 
 /* --- Keys and the mouse ------------------------------------------------------ */
-
-static void key(xkb_keysym_t sym, const char *text, unsigned mods) {
-	app->key(sym, text, mods);
-}
-
-static void keyboard_entered(void) {
-	say("keyboard");
-}
-
-static const struct keys_app keys = {
-	.key = key,
-	.entered = keyboard_entered,
-};
 
 void win_cursor(enum seat_cursor shape) {
 	seat_cursor(shape);
@@ -690,8 +673,7 @@ char *win_clipboard_get(const char *type, size_t *length) {
 
 static void registry_global(void *data, struct wl_registry *from, uint32_t name,
 		const char *interface, uint32_t version) {
-	if (surface_global(from, name, interface, version) ||
-			seat_global(&seat, from, name, interface, version)) {
+	if (frontend_global(&seat, from, name, interface, version)) {
 		return;
 	}
 	if (strcmp(interface, xdg_wm_base_interface.name) == 0) {
@@ -710,9 +692,6 @@ static void registry_global(void *data, struct wl_registry *from, uint32_t name,
 	}
 }
 
-static void registry_global_remove(void *data, struct wl_registry *from, uint32_t name) {
-}
-
 static const struct wl_registry_listener registry_listener = {
 	.global = registry_global,
 	.global_remove = registry_global_remove,
@@ -723,17 +702,12 @@ bool win_connect(const struct win_app *with) {
 	 * the end of this one. Those started from here get the signal back. */
 	signal(SIGPIPE, SIG_IGN);
 	app = with;
-	bool keys_ready = keys_open(&keys);
-	timer_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
-	display = wl_display_connect(NULL);
-	if (display == NULL) {
-		fprintf(stderr, "%s: no Wayland compositor\n", program_invocation_short_name);
+	static struct keys_app keys;
+	keys = (struct keys_app){.key = app->key, .entered = say_keyboard};
+	if (!frontend_connect(&keys, &registry_listener)) {
 		return false;
 	}
-	registry = wl_display_get_registry(display);
-	wl_registry_add_listener(registry, &registry_listener, NULL);
-	if (wl_display_roundtrip(display) < 0 || !surface_globals() ||
-			seat_get() == NULL || wm_base == NULL || !keys_ready) {
+	if (wm_base == NULL) {
 		fprintf(stderr, "%s: this compositor is missing a Wayland interface\n",
 			program_invocation_short_name);
 		return false;
@@ -751,7 +725,7 @@ bool win_connect(const struct win_app *with) {
 static struct watch watched[12];
 
 void win_watch(int fd, void (*ready)(void)) {
-	watch_set(watched, LENGTH(watched), fd, ready);
+	watch_set(WATCHES(watched), fd, ready);
 }
 
 void win_run(void) {
@@ -766,7 +740,7 @@ void win_run(void) {
 			readers[i] = (struct pollfd){sending[i].data != NULL ? sending[i].fd : -1, POLLOUT, 0};
 		}
 		/* Idle is a poll with no timeout: zero wakeups. */
-		int ready = watch_wait(display, timer_fd, watched, LENGTH(watched), fds, LENGTH(fds));
+		int ready = watch_wait(display, timer_fd, WATCHES(watched), fds, LENGTH(fds));
 		if (ready < 0) {
 			break;
 		}
@@ -781,7 +755,7 @@ void win_run(void) {
 				running = false;
 			}
 		}
-		watch_dispatch(watched, LENGTH(watched), fds, &running, app->timer);
+		watch_dispatch(WATCHES(watched), fds, &running, app->timer);
 		for (size_t i = 0; i < LENGTH(sending); i++) {
 			if (readers[i].revents != 0 && sending[i].data != NULL) {
 				sending_write(&sending[i]);
@@ -823,24 +797,8 @@ void win_disconnect(void) {
 			(struct wl_proxy *)data_device, (struct wl_proxy *)data_manager,
 			(struct wl_proxy *)wm_base, (struct wl_proxy *)registry,
 		};
-		/* Only our side of each: the compositor drops its own with the
-		 * connection. */
-		seat_finish();
-		surfaces_finish();
-		for (size_t i = 0; i < LENGTH(proxies); i++) {
-			if (proxies[i] != NULL) {
-				wl_proxy_destroy(proxies[i]);
-			}
-		}
-		wl_display_flush(display);
-		wl_display_disconnect(display);
-		display = NULL;
+		frontend_disconnect(proxies, LENGTH(proxies));
 	}
 	sending_finish();
-	keys_close();
-	if (timer_fd >= 0) {
-		close(timer_fd);
-	}
-	timer_fd = -1;
-	font_close();
+	frontend_finish();
 }

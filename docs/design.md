@@ -34,9 +34,13 @@ Two files. `strip.c` decides where windows go: the workspaces, their
 columns, the focus, the view that scrolls and the key actions. `window.c`
 is one window: its client, its nodes in the scene, its menus and title bar.
 It carries out what `strip.c` decides (`window_place()`, `window_show()`)
-and sends the client only what changed. Each calls the other through
-`tw.h`: a window that maps or unmaps goes to `strip_add()` and
-`strip_remove()`.
+and sends the client only what changed. A call to `window_focus()` includes
+the arrangement. Within a larger move, `focus_only()` lets the move finish
+before arranging once. Listing, searching by id and stepping an animation
+walk each workspace in the same order, tiled windows first and dialogs last.
+The public list skips desks whose monitor is away. A search by id can find
+a window on such a desk and stops at the match. When a window maps or
+unmaps, `window.c` calls `strip_add()` or `strip_remove()` through `tw.h`.
 
 **Workspaces and columns.** There are `TW_WORKSPACES` (9) workspaces, each a
 strip: a list of columns, left to right. A column (`struct tw_column`) is a
@@ -1183,7 +1187,9 @@ program exited first.
   more than what is kept.
 - Nothing blocks: tw's end of every pipe is non-blocking, when it reads and
   when it serves a paste from a copy it keeps, and a paste larger than the
-  reader's pipe goes on as the reader takes it (`tw_paste`).
+  reader's pipe goes on as the reader takes it (`tw_paste`). The agent uses
+  the same writer with a separate list of pending writes and its own bytes.
+  A paste that fits in the first write allocates nothing for the transfer.
 - A paste under way holds its format until the reader has it all or closes
   the pipe, even if the copy is replaced meanwhile: cutting it would give the
   reader part of the data as if it were whole, which no program does to a
@@ -1653,7 +1659,8 @@ events (one `poll` with no timeout; the timers are one-shots).
 
 **The parts.** `apps/common/win.c` is an ordinary xdg-shell toplevel the
 compositor sizes, with its surface from `surface.c`, the clipboard, and keys
-and the mouse from `keys.c` and `seat.c`. It shares `watch.h` with `box.c`
+and the mouse from `keys.c` and `seat.c`. It shares connection setup, picture
+allocation and teardown with `box.c` in `frontend.h`. Both use `watch.h`
 for the display, key repeat, timer and descriptors the app watches. Each
 handles its own close requests. What it has on the clipboard is
 written to each program that asks as that one takes it, from the same `poll`
@@ -2054,6 +2061,13 @@ either side's list may have changed since (a folder read again, a picture
 deleted). Wayland cannot share a surface between processes, so this is
 what embedded has to be; tw-view's memory (decoders, a text mapped into
 memory) never joins tw-files, and it is gone when Quick Look is.
+
+`proto.c` reads the list within the bounds of the file and handles clipboard
+text in both directions. The receiver closes the descriptors after handling
+the message. The embedded loop uses the same descriptor watches as a window,
+with its socket in place of the Wayland connection. Image, mesh and DXF
+readers use `load.c` for whole files, each with its own size limit and room
+for the terminators its parser needs.
 
 **Frames.** The viewer draws only when something changed (a key, the mouse, a
 timer) and only into a picture the file manager is not showing: the one on
@@ -2637,6 +2651,12 @@ the pointer, as Left and Right do, but switches nothing on or off (Wi-Fi,
 Bluetooth, the microphone): a wheel passes over rows it does not mean.
 
 ## Pictures of the screen: tw-shot
+
+`apps/common/snapshot.c` reads the output names and modes and the window
+list for both tw-shot and tw-clip. It keeps only the last window's id, flags
+and monitor for the placement and identifier that follow it. The chooser
+keeps the placements it needs. The recorder takes just its target and also
+listens for the session locking and the monitor changing colour mode.
 
 | Key | What it runs |
 | --- | --- |

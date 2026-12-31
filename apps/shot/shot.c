@@ -101,9 +101,6 @@ int main(int argc, char *argv[]) {
 	if (region) {
 		part = choose(false);
 		if (part.end == CHOOSE_NONE) {
-			wl_display_flush(display);
-			only_one_done(); /* the key chooses again as soon as this is said */
-			say("cancelled");
 			return 1;
 		}
 		only_one_done(); /* the next may be chosen while this one is written */
@@ -121,7 +118,7 @@ int main(int argc, char *argv[]) {
 		} else {
 			printf("region ");
 		}
-		printf("%s %d %d %d %d\n", part.screen->name, part.box.x, part.box.y, part.box.width,
+		printf("%s %d %d %d %d\n", part.screen->monitor.name, part.box.x, part.box.y, part.box.width,
 			part.box.height);
 		return fflush(stdout) == 0 ? 0 : 1;
 	}

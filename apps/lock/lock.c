@@ -42,6 +42,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
+#include "proxies.h"
 #include "length.h"
 #include "utf8.h"
 #include "file.h"
@@ -717,13 +718,9 @@ static void key(xkb_keysym_t sym, const char *text, unsigned mods) {
 	key_handle(sym, text, (mods & KEYS_CTRL) != 0);
 }
 
-static void keyboard_entered(void) {
-	say("keyboard");
-}
-
 static const struct keys_app keys = {
 	.key = key,
-	.entered = keyboard_entered,
+	.entered = say_keyboard,
 };
 
 /* The mouse does nothing here; it has no cursor either (main()). */
@@ -960,11 +957,7 @@ out:
 		};
 		seat_finish();
 		surfaces_finish();
-		for (size_t i = 0; i < LENGTH(proxies); i++) {
-			if (proxies[i] != NULL) {
-				wl_proxy_destroy(proxies[i]);
-			}
-		}
+		proxies_drop(proxies, LENGTH(proxies));
 		wl_display_flush(display);
 		wl_display_disconnect(display);
 	}

@@ -1434,7 +1434,7 @@ static void global(struct wl_registry *registry, uint32_t name, const char *inte
 		uint32_t version) {
 	if (strcmp(interface, tw_windows_v1_interface.name) == 0) {
 		windows_proxy = wl_registry_bind(registry, name, &tw_windows_v1_interface,
-			version < 2 ? version : 2);
+			version < TW_WINDOWS_V1_LEVELS_CHANGED_SINCE_VERSION ? version : TW_WINDOWS_V1_LEVELS_CHANGED_SINCE_VERSION);
 		tw_windows_v1_add_listener(windows_proxy, &windows_listener, NULL);
 	}
 }

@@ -30,7 +30,7 @@ bool take(const struct screen *screen, struct pick_box box) {
 	if (png == NULL) {
 		fail("out of memory");
 	}
-	say("%dx%d at %d,%d of %s, %zu bytes", box.width, box.height, box.x, box.y, screen->name, size);
+	say("%dx%d at %d,%d of %s, %zu bytes", box.width, box.height, box.x, box.y, screen->monitor.name, size);
 	/* On the clipboard first: writing to the disk may take longer. */
 	bool copied = copy_offer(seat_get(), "image/png", png, size);
 	wl_display_flush(display);

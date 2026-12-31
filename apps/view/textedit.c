@@ -906,14 +906,38 @@ static size_t offset_at(struct text *t, int x, int y) {
 	return buffer_line_start(t->buf, line) + byte_of(s, n, col);
 }
 
-void edit_select_word(struct text *t, size_t offset) {
+static void edit_select_word(struct text *t, size_t offset) {
 	buffer_word_at(t->buf, offset, &t->anchor, &t->caret);
 }
 
-void edit_select_line(struct text *t, size_t offset) {
+static void edit_select_line(struct text *t, size_t offset) {
 	size_t line = buffer_line_of(t->buf, offset);
 	t->anchor = buffer_line_start(t->buf, line);
 	t->caret = line + 1 < buffer_lines(t->buf) ? buffer_line_start(t->buf, line + 1) : buffer_length(t->buf);
+}
+
+static bool click_again(const struct text *t, long long now) {
+	return t->click_time != 0 && now - t->click_time < 450;
+}
+
+void edit_click(struct text *t, size_t at, unsigned mods) {
+	long long now = now_ms();
+	bool again = click_again(t, now);
+	t->clicks = again && at == t->click_at ? MIN(t->clicks + 1, 3) : 1;
+	t->click_time = now;
+	t->click_at = at;
+	if (t->clicks == 2) {
+		edit_select_word(t, at);
+	} else if (t->clicks == 3) {
+		edit_select_line(t, at);
+	} else if ((mods & KEYS_SHIFT) != 0) {
+		t->caret = at;
+	} else {
+		t->caret = t->anchor = at;
+	}
+	t->selecting = true;
+	t->want_col = -1;
+	buffer_break(t->buf);
 }
 
 bool text_button(void *state, int x, int y, unsigned button, bool pressed, unsigned mods) {
@@ -957,9 +981,9 @@ bool text_button(void *state, int x, int y, unsigned button, bool pressed, unsig
 	if (t->hex || t->prompt != PROMPT_NONE || t->confirm != CONFIRM_NONE) {
 		return false;
 	}
-	long long now = now_ms();
-	bool again = t->click_time != 0 && now - t->click_time < 450;
 	if (t->buf == NULL) {
+		long long now = now_ms();
+		bool again = click_again(t, now);
 		/* A double click on text turns the viewer into an editor there. */
 		t->click_time = again ? 0 : now;
 		if (again && edit_enter(t)) {
@@ -970,21 +994,7 @@ bool text_button(void *state, int x, int y, unsigned button, bool pressed, unsig
 		return true;
 	}
 	size_t at = offset_at(t, x, y);
-	t->clicks = again && at == t->click_at ? MIN(t->clicks + 1, 3) : 1;
-	t->click_time = now;
-	t->click_at = at;
-	if (t->clicks == 2) {
-		edit_select_word(t, at);
-	} else if (t->clicks == 3) {
-		edit_select_line(t, at);
-	} else if ((mods & KEYS_SHIFT) != 0) {
-		t->caret = at;
-	} else {
-		t->caret = t->anchor = at;
-	}
-	t->selecting = true;
-	t->want_col = -1;
-	buffer_break(t->buf);
+	edit_click(t, at, mods);
 	core_redraw();
 	return true;
 }

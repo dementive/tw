@@ -11,6 +11,7 @@
 
 #include "monotonic.h"
 #include "../common/draw.h"
+#include "../common/image.h"
 #include "../common/path.h"
 #include "../common/ui.h"
 #include "../common/win.h"
@@ -156,19 +157,8 @@ static void image_child(const char *path, int socket) {
 		if (pixels != NULL) {
 			for (int y = 0; y < out_h; y++) {
 				for (int x = 0; x < out_w; x++) {
-					uint64_t a = 0, r = 0, g = 0, b = 0, count = 0;
-					for (int sy = y * factor; sy < MIN(h, (y + 1) * factor); sy++) {
-						for (int sx = x * factor; sx < MIN(w, (x + 1) * factor); sx++) {
-							uint32_t p = decoded.pixels[(size_t)sy * (size_t)w + (size_t)sx], alpha = p >> 24;
-							a += alpha;
-							r += (p >> 16 & 0xff) * alpha;
-							g += (p >> 8 & 0xff) * alpha;
-							b += (p & 0xff) * alpha;
-							count++;
-						}
-					}
-					pixels[(size_t)y * (size_t)out_w + (size_t)x] = a == 0 ? 0 :
-						(uint32_t)(a / count) << 24 | (uint32_t)(r / a) << 16 | (uint32_t)(g / a) << 8 | (uint32_t)(b / a);
+					pixels[(size_t)y * (size_t)out_w + (size_t)x] = image_average(decoded.pixels, w,
+						x * factor, y * factor, MIN(w, (x + 1) * factor), MIN(h, (y + 1) * factor));
 				}
 			}
 			fd = reader_memory("tw-view-md-image", pixels, (size_t)out_w * (size_t)out_h * 4);

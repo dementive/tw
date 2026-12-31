@@ -1,7 +1,37 @@
 #ifndef TW_UTF8_H
 #define TW_UTF8_H
 
+#include <stdbool.h>
 #include <string.h>
+
+/* A sample checks only sequence shape and may end inside a character.
+ * An editable buffer needs complete scalar values and no NUL. */
+static inline bool utf8_valid(const unsigned char *text, size_t length, bool sample) {
+	for (size_t i = 0; i < length;) {
+		unsigned char c = text[i];
+		size_t more = c < 0x80 ? 0 : c < 0xc2 ? 99 : c < 0xe0 ? 1 :
+			c < 0xf0 ? 2 : c < (sample ? 0xf8 : 0xf5) ? 3 : 99;
+		if ((!sample && c == 0) || more == 99) {
+			return false;
+		}
+		if (i + more >= length) {
+			return sample;
+		}
+		for (size_t k = 1; k <= more; k++) {
+			if ((text[i + k] & 0xc0) != 0x80) {
+				return false;
+			}
+		}
+		if (!sample && more == 2 && ((c == 0xe0 && text[i + 1] < 0xa0) || (c == 0xed && text[i + 1] >= 0xa0))) {
+			return false; /* overlong, surrogate */
+		}
+		if (!sample && more == 3 && ((c == 0xf0 && text[i + 1] < 0x90) || (c == 0xf4 && text[i + 1] >= 0x90))) {
+			return false;
+		}
+		i += more + 1;
+	}
+	return true;
+}
 
 /* A byte limit may fall partway through a character. */
 static inline size_t utf8_fit(const char *text, size_t length, size_t most) {

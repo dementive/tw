@@ -39,7 +39,6 @@ enum timer {
 	TIMER_COUNT,
 };
 void timer_set(enum timer which, int ms);
-bool is_directory(const char *path);
 /* Does what an action says: the window's own (tabs, going back, the zoom) as
  * well as what actions.c does. */
 void act(enum action action);
@@ -81,9 +80,6 @@ void actions_timer(enum timer which);
 void actions_draw(void);
 /* Does what an action in config.h says, if it is one of these. */
 bool actions_run(enum action action);
-/* The menu of what is selected (or of the folder, if nothing is), with its
- * corner at x,y. */
-void actions_menu(int x, int y);
 /* The menu of a folder of the side pane, with its corner at x,y; `pinned` if it
  * is one the person pinned (and can rename or let go of). */
 void actions_place_menu(int x, int y, const char *path, bool pinned);

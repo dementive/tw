@@ -169,7 +169,7 @@ static void unwatch(int fd) {
 int proc_fd(void) {
 	if (poller < 0) {
 		poller = epoll_create1(EPOLL_CLOEXEC);
-		timer = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
+		timer = timer_open();
 		if (poller < 0 || timer < 0 || !watch(timer, 0, FROM_TIMER)) {
 			close(poller);
 			close(timer);

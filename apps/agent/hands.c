@@ -235,7 +235,8 @@ void windows_free(struct window *windows, size_t count) {
 
 bool windows_now(struct window **windows, size_t *count, unsigned *shown) {
 	struct listing mine = {0};
-	struct tw_windows_v1 *object = wl_registry_bind(globals, windows_name, &tw_windows_v1_interface, 3);
+	struct tw_windows_v1 *object = wl_registry_bind(globals, windows_name, &tw_windows_v1_interface,
+		TW_WINDOWS_V1_ACTIVE_SINCE_VERSION);
 	bool ok = false;
 	if (object != NULL) {
 		tw_windows_v1_add_listener(object, &windows_events, &mine);
@@ -1116,7 +1117,8 @@ static void on_global(void *data, struct wl_registry *registry, uint32_t name, c
 	if (strcmp(interface, tw_agent_v1_interface.name) == 0 && version >= TW_AGENT_V1_IDENTIFY_SINCE_VERSION) {
 		agent = wl_registry_bind(registry, name, &tw_agent_v1_interface, TW_AGENT_V1_IDENTIFY_SINCE_VERSION);
 		tw_agent_v1_add_listener(agent, &agent_events, NULL);
-	} else if (strcmp(interface, tw_windows_v1_interface.name) == 0 && version >= 3) {
+	} else if (strcmp(interface, tw_windows_v1_interface.name) == 0 &&
+			version >= TW_WINDOWS_V1_ACTIVE_SINCE_VERSION) {
 		windows_name = name;
 	}
 }

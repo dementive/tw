@@ -80,6 +80,10 @@ void info_add(struct infobuf *out, const char *label, const char *format, ...) {
 	}
 }
 
+static const char *core_current_path(void) {
+	return file_index < file_count ? files[file_index] : NULL;
+}
+
 static void info_draw(void) {
 	struct infobuf out = {0};
 	const char *path = core_current_path();
@@ -132,10 +136,6 @@ static void info_draw(void) {
 }
 
 /* --- Opening a file ----------------------------------------------------------------------------- */
-
-const char *core_current_path(void) {
-	return file_index < file_count ? files[file_index] : NULL;
-}
 
 static bool unsaved;
 

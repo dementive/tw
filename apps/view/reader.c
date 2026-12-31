@@ -3,6 +3,7 @@
 #include <fcntl.h>
 #include <linux/close_range.h>
 #include <signal.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
@@ -90,6 +91,25 @@ int reader_receive(struct reader *reader, void *data, size_t size, int *fd) {
 		return -1;
 	}
 	return 1;
+}
+
+int reader_geometry(struct reader *reader, void *reply, size_t size, int *fd,
+		const char *kind, char *error, size_t length) {
+	int got = reader_receive(reader, reply, size, fd);
+	const struct reader_status *status = reply;
+	if (got == 0 || (got > 0 && status->ok && *fd >= 0)) {
+		return got;
+	}
+	if (got < 0 || status->ok) {
+		snprintf(error, length, "The reader ended without a %s (it may have crashed on this file)", kind);
+	} else {
+		snprintf(error, length, "%.*s", (int)sizeof(status->error) - 1, status->error);
+	}
+	if (*fd >= 0) {
+		close(*fd);
+		*fd = -1;
+	}
+	return -1;
 }
 
 void *reader_map(int fd, size_t *bytes, size_t limit, size_t a, size_t b, size_t c) {

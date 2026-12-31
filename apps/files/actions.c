@@ -954,16 +954,11 @@ static const char *permissions_text(mode_t mode, char *out) {
 }
 
 static void properties(void) {
-	long selected_count = view_selected_count(view);
+	off_t total;
+	long selected_count = view_selection(view, &total);
 	char *text = NULL, *title = NULL;
 	time_t now = time(NULL);
 	if (selected_count > 1) {
-		off_t total = 0;
-		for (size_t i = 0; i < view->folder.count; i++) {
-			if (view->folder.entries[i].selected && !entry_is_dir(&view->folder.entries[i])) {
-				total += view->folder.entries[i].size;
-			}
-		}
 		char size[32];
 		size_format(size, sizeof(size), total);
 		if (asprintf(&text, "%ld items selected\nTotal size of the files: %s\nLocation: %s", selected_count,
@@ -1261,7 +1256,9 @@ static struct menu *arrange_menu(void) {
 	return sub;
 }
 
-void actions_menu(int x, int y) {
+/* The menu of what is selected (or of the folder, if nothing is), with its
+ * corner at x,y. */
+static void actions_menu(int x, int y) {
 	struct menu *menu = menu_new();
 	long selected = view_selected_count(view);
 	long first = selected == 1 ? view_selected_first(view) : -1;

@@ -7,6 +7,7 @@
 #define TW_VIEW_DECODE_PARTS_H
 
 #include "decode.h"
+#include "load.h"
 
 enum {
 	pixels_max = 400 * 1000 * 1000,       /* a picture bigger than this is refused */
@@ -21,7 +22,6 @@ struct decode_module {
 };
 extern const struct decode_module tw_decode_module;
 
-void decode_fail(char *error, size_t length, const char *format, ...) __attribute__((format(printf, 3, 4)));
 /* Room for the frames of a picture, which the caller fills. */
 bool decode_allocate(struct decoded *d, int width, int height, int frames, char *error, size_t error_length);
 /* A whole file, in new memory. */

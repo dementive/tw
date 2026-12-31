@@ -409,7 +409,7 @@ static void place_add(const char *label, const char *path, const char *icon, boo
 	places_list[places_count++] = (struct place){strdup(label), path != NULL ? strdup(path) : NULL, icon, pinned};
 }
 
-bool is_directory(const char *path) {
+static bool is_directory(const char *path) {
 	struct stat info;
 	return stat(path, &info) == 0 && S_ISDIR(info.st_mode);
 }
@@ -845,7 +845,8 @@ static void status_text(char *out, size_t length) {
 		snprintf(out, length, "%s", message);
 		return;
 	}
-	long selected = view_selected_count(view);
+	off_t total;
+	long selected = view_selection(view, &total);
 	char size[32];
 	if (selected == 0) {
 		bool asked = space_path != NULL && view->folder.path != NULL &&
@@ -876,12 +877,6 @@ static void status_text(char *out, size_t length) {
 			snprintf(out, length, "\"%s\" (%s) %s", entry->name, size, entry_type_name(entry));
 		}
 	} else {
-		off_t total = 0;
-		for (size_t i = 0; i < view->folder.count; i++) {
-			if (view->folder.entries[i].selected && !entry_is_dir(&view->folder.entries[i])) {
-				total += view->folder.entries[i].size;
-			}
-		}
 		size_format(size, sizeof(size), total);
 		snprintf(out, length, "%ld items selected: %s", selected, size);
 	}

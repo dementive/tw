@@ -27,14 +27,6 @@
 #include "tw.h"
 #include "config.h"
 
-/* The bytes of one format. Programs offer the same text under several
- * names, so formats with the same bytes share one of these. */
-struct tw_blob {
-	size_t users;
-	size_t size;
-	unsigned char data[];
-};
-
 struct tw_format {
 	char *mime;
 	struct tw_blob *blob; /* NULL if it was not read */
@@ -62,7 +54,7 @@ enum {
 };
 
 struct tw_paste {
-	struct wl_list link; /* tw_clipboard.pastes */
+	struct wl_list link; /* tw_clipboard.pastes or tw_agent.writers */
 	struct wl_event_source *writable;
 	struct tw_blob *blob;
 	size_t sent;
@@ -93,7 +85,7 @@ struct tw_clipboard {
 
 static void read_next(struct tw_clipboard *clip);
 
-static void blob_release(struct tw_blob *blob) {
+void blob_release(struct tw_blob *blob) {
 	if (blob != NULL && --blob->users == 0) {
 		bool large = blob->size >= 128 * 1024;
 		free(blob);
@@ -342,6 +334,35 @@ static int handle_writable(int fd, uint32_t mask, void *data) {
 	return 0;
 }
 
+bool paste_send(struct tw_server *server, struct wl_list *pastes, struct tw_blob *blob, int fd) {
+	/* tw must never wait for a program to read, so its end does not block.
+	 * A short text is written right here and that is all. */
+	size_t sent = 0;
+	int flags = fcntl(fd, F_GETFL);
+	if (blob == NULL || flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0 ||
+			paste_write(fd, blob, &sent)) {
+		close(fd);
+		return false;
+	}
+	/* More than the reader takes at once: the rest follows as it reads. */
+	struct tw_paste *paste = calloc(1, sizeof(*paste));
+	if (paste != NULL) {
+		paste->writable = wl_event_loop_add_fd(server->loop, fd,
+			WL_EVENT_WRITABLE, handle_writable, paste);
+	}
+	if (paste == NULL || paste->writable == NULL) {
+		free(paste);
+		close(fd);
+		return false;
+	}
+	paste->fd = fd;
+	paste->blob = blob;
+	paste->sent = sent;
+	blob->users++;
+	wl_list_insert(pastes, &paste->link);
+	return true;
+}
+
 /* A program pastes from the copy tw offers. */
 static void copy_send(struct wlr_data_source *source, const char *mime, int32_t fd) {
 	struct tw_copy *copy = wl_container_of(source, copy, source);
@@ -352,32 +373,7 @@ static void copy_send(struct wlr_data_source *source, const char *mime, int32_t 
 			blob = copy->formats[i].blob;
 		}
 	}
-	/* tw must never wait for a program to read, so its end does not block.
-	 * A short text is written right here and that is all. */
-	size_t sent = 0;
-	int flags = fcntl(fd, F_GETFL);
-	if (blob == NULL || flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0 ||
-			paste_write(fd, blob, &sent)) {
-		close(fd);
-		return;
-	}
-	/* More than the reader takes at once: the rest follows as it reads. */
-	struct tw_paste *paste = calloc(1, sizeof(*paste));
-	if (paste != NULL) {
-		paste->writable = wl_event_loop_add_fd(copy->server->loop, fd,
-			WL_EVENT_WRITABLE, handle_writable, paste);
-	}
-	if (paste == NULL || paste->writable == NULL) {
-		free(paste);
-		close(fd);
-		return;
-	}
-	paste->fd = fd;
-	paste->blob = blob;
-	paste->sent = sent;
-	blob->users++;
-	wl_list_insert(&clip->pastes, &paste->link);
-	if (wl_list_length(&clip->pastes) > pastes_most) {
+	if (paste_send(copy->server, &clip->pastes, blob, fd) && wl_list_length(&clip->pastes) > pastes_most) {
 		struct tw_paste *oldest = wl_container_of(clip->pastes.prev, oldest, link);
 		paste_end(oldest);
 	}
@@ -525,6 +521,13 @@ void clipboard_init(struct tw_server *server) {
 	server->clipboard = clip;
 }
 
+void pastes_finish(struct wl_list *pastes) {
+	struct tw_paste *paste, *tmp;
+	wl_list_for_each_safe(paste, tmp, pastes, link) {
+		paste_end(paste);
+	}
+}
+
 void clipboard_finish(struct tw_server *server) {
 	struct tw_clipboard *clip = server->clipboard;
 	if (clip == NULL) {
@@ -532,10 +535,7 @@ void clipboard_finish(struct tw_server *server) {
 	}
 	wl_list_remove(&clip->set_selection.link);
 	forget(clip);
-	struct tw_paste *paste, *tmp;
-	wl_list_for_each_safe(paste, tmp, &clip->pastes, link) {
-		paste_end(paste);
-	}
+	pastes_finish(&clip->pastes);
 	server->clipboard = NULL;
 	free(clip);
 }

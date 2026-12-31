@@ -265,6 +265,36 @@ static void messages(void) {
 	/* Nothing waiting is not the end. */
 	CHECK(vp_recv(pair[1], &in, fds, &count) == -1);
 
+	vp_send_simple(pair[0], VP_RELEASE, 1);
+	CHECK(vp_recv(pair[1], &in, fds, &count) == 1 && count == 0 && in.type == VP_RELEASE && in.a == 1);
+	vp_send_clip(pair[0], VP_CLIP_DATA, NULL, 0);
+	CHECK(vp_recv(pair[1], &in, fds, &count) == 1 && count == 0 && in.type == VP_CLIP_DATA && in.a == 0);
+	vp_send_clip(pair[0], VP_CLIP_SET, "hello", 5);
+	CHECK(vp_recv(pair[1], &in, fds, &count) == 1 && count == 1 && in.type == VP_CLIP_SET && in.a == 5);
+	char *clip = vp_read_clip(fds[0], &in);
+	CHECK(clip != NULL && strcmp(clip, "hello") == 0);
+	free(clip);
+	in.a = 6;
+	CHECK(vp_read_clip(fds[0], &in) == NULL);
+	in.a = -1;
+	CHECK(vp_read_clip(fds[0], &in) == NULL);
+	close(fds[0]);
+	vp_send_clip(pair[0], VP_CLIP_DATA, "reply", 5);
+	CHECK(vp_recv(pair[1], &in, fds, &count) == 1 && count == 1 && in.type == VP_CLIP_DATA);
+	clip = vp_read_clip(fds[0], &in);
+	CHECK(clip != NULL && strcmp(clip, "reply") == 0);
+	free(clip);
+	close(fds[0]);
+
+	int list = memory_copy("files", "a\0bc\0d", 6, 0);
+	CHECK(list >= 0 && vp_read_files(list, 3) == NULL && vp_read_files(list, -1) == NULL);
+	char **paths = vp_read_files(list, 2);
+	CHECK(paths != NULL && strcmp(paths[0], "a") == 0 && strcmp(paths[1], "bc") == 0 && paths[2] == NULL);
+	free(paths[0]);
+	free(paths[1]);
+	free(paths);
+	close(list);
+
 	/* Two file descriptors go with a message, and what is in them is shared. */
 	int shared[2];
 	for (int i = 0; i < 2; i++) {

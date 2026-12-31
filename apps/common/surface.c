@@ -2,6 +2,7 @@
 #include <string.h>
 #include <wayland-client.h>
 
+#include "proxies.h"
 #include "fractional-scale-v1-client-protocol.h"
 #include "surface.h"
 #include "viewporter-client-protocol.h"
@@ -40,7 +41,7 @@ uint32_t surface_scale(const struct surface *surface) {
 }
 
 int surface_px(const struct surface *surface, int logical) {
-	return (logical * (int)surface_scale(surface) + 60) / 120;
+	return scaled_px(logical, (int)surface_scale(surface));
 }
 
 static void scale_preferred(void *data, struct wp_fractional_scale_v1 *object, uint32_t value) {
@@ -71,7 +72,7 @@ void surface_open(struct surface *surface, void (*rescaled)(void *data), void *d
 }
 
 void surface_show(struct surface *surface, struct picture *picture, int width, int height) {
-	struct wl_buffer *drawn = picture_close(picture, shm);
+	struct wl_buffer *drawn = picture_finish(picture, shm, WL_SHM_FORMAT_XRGB8888);
 	wl_surface_attach(surface->wl, drawn, 0, 0);
 	if (surface->viewport != NULL) {
 		wp_viewport_set_destination(surface->viewport, width, height);
@@ -105,14 +106,7 @@ void surfaces_finish(void) {
 		(struct wl_proxy *)compositor, (struct wl_proxy *)shm,
 		(struct wl_proxy *)viewporter, (struct wl_proxy *)scales,
 	};
-	/* Only our side of each: the compositor drops its own with the
-	 * connection, and a request to some of these is an error at the
-	 * versions bound. */
-	for (size_t i = 0; i < sizeof(proxies) / sizeof(proxies[0]); i++) {
-		if (proxies[i] != NULL) {
-			wl_proxy_destroy(proxies[i]);
-		}
-	}
+	proxies_drop(proxies, LENGTH(proxies));
 	compositor = NULL;
 	shm = NULL;
 	viewporter = NULL;

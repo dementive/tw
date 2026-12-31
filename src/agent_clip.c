@@ -428,69 +428,12 @@ bool agent_set_primary_selection(struct tw_server *server,
 
 /* --- Given by the agent ------------------------------------------------------------------ */
 
-/* The contents, which last until nobody reads them any more. */
-struct contents {
-	unsigned users;
-	size_t size;
-	char bytes[];
-};
-
 /* A file of the agent's, to be read by whoever pastes. */
 struct pasted {
 	struct wlr_data_source base;
 	struct tw_agent *agent;
-	struct contents *contents;
+	struct tw_blob *contents;
 };
-
-/* One program reading; it goes on also if the agent copies something else. */
-struct writer {
-	struct wl_list link; /* tw_agent.writers */
-	struct contents *contents;
-	int fd;
-	size_t at;
-	struct wl_event_source *source;
-};
-
-static void contents_leave(struct contents *contents) {
-	if (contents != NULL && --contents->users == 0) {
-		free(contents);
-	}
-}
-
-static void writer_end(struct writer *writer) {
-	wl_list_remove(&writer->link);
-	if (writer->source != NULL) {
-		wl_event_source_remove(writer->source);
-	}
-	close(writer->fd);
-	contents_leave(writer->contents);
-	free(writer);
-}
-
-/* True once there is no more to do. */
-static bool writer_write(struct writer *writer) {
-	const struct contents *contents = writer->contents;
-	while (writer->at < contents->size) {
-		ssize_t wrote = write(writer->fd, contents->bytes + writer->at,
-			contents->size - writer->at);
-		if (wrote < 0 && errno == EINTR) {
-			continue;
-		}
-		if (wrote < 0) {
-			return errno != EAGAIN;
-		}
-		writer->at += (size_t)wrote;
-	}
-	return true;
-}
-
-static int handle_writable(int fd, uint32_t mask, void *data) {
-	struct writer *writer = data;
-	if ((mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR)) != 0 || writer_write(writer)) {
-		writer_end(writer);
-	}
-	return 0;
-}
 
 static void pasted_send(struct wlr_data_source *source, const char *mime_type, int32_t fd) {
 	struct pasted *pasted = wl_container_of(source, pasted, base);
@@ -499,30 +442,12 @@ static void pasted_send(struct wlr_data_source *source, const char *mime_type, i
 	wl_array_for_each(type, &source->mime_types) {
 		known = known || strcmp(*type, mime_type) == 0;
 	}
-	struct writer *writer = known ? calloc(1, sizeof(*writer)) : NULL;
-	int flags = fcntl(fd, F_GETFL);
-	if (writer == NULL || flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) {
-		free(writer);
-		close(fd);
-		return;
-	}
-	*writer = (struct writer){.contents = pasted->contents, .fd = fd};
-	pasted->contents->users++;
-	wl_list_insert(&pasted->agent->writers, &writer->link);
-	if (writer_write(writer)) {
-		writer_end(writer);
-		return;
-	}
-	writer->source = wl_event_loop_add_fd(pasted->agent->server->loop, fd, WL_EVENT_WRITABLE,
-		handle_writable, writer);
-	if (writer->source == NULL) {
-		writer_end(writer);
-	}
+	paste_send(pasted->agent->server, &pasted->agent->writers, known ? pasted->contents : NULL, fd);
 }
 
 static void pasted_destroy(struct wlr_data_source *source) {
 	struct pasted *pasted = wl_container_of(source, pasted, base);
-	contents_leave(pasted->contents);
+	blob_release(pasted->contents);
 	free(pasted);
 }
 
@@ -558,7 +483,7 @@ bool agent_paste(struct tw_agent_held *held, struct tw_agent_request *request) {
 	}
 	wlr_data_source_init(&pasted->base, &pasted_impl);
 	pasted->agent = held->agent;
-	struct contents *contents = calloc(1, sizeof(*contents) + request->size);
+	struct tw_blob *contents = calloc(1, sizeof(*contents) + request->size);
 	pasted->contents = contents;
 	bool ok = contents != NULL && type_add(&pasted->base, request->text);
 	/* Programs that ask for text ask by one of several names. */
@@ -574,7 +499,7 @@ bool agent_paste(struct tw_agent_held *held, struct tw_agent_request *request) {
 		contents->users = 1;
 	}
 	while (ok && contents->size < request->size) {
-		ssize_t got = pread(request->fd, contents->bytes + contents->size,
+		ssize_t got = pread(request->fd, contents->data + contents->size,
 			request->size - contents->size, (off_t)contents->size);
 		ok = got > 0;
 		contents->size += ok ? (size_t)got : 0;
@@ -592,10 +517,7 @@ void agent_clip_finish(struct tw_agent *agent) {
 	wl_list_remove(&agent->selection_set.link);
 	wl_list_remove(&agent->primary_selection_set.link);
 	wl_list_remove(&agent->keyboard_focus.link);
-	struct writer *writer, *next;
-	wl_list_for_each_safe(writer, next, &agent->writers, link) {
-		writer_end(writer);
-	}
+	pastes_finish(&agent->writers);
 	/* A program left with the agent's clipboard has the user's again. */
 	struct wlr_seat_client *focused = agent->server->seat->keyboard_state.focused_client;
 	if (focused != NULL) {

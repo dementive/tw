@@ -693,6 +693,11 @@ static inline struct tw_workspace *output_workspace(const struct tw_output *outp
 	return output->desk != NULL ? &output->desk->workspaces[output->desk->shown] : NULL;
 }
 
+/* The desk's monitor, even when another workspace is shown. */
+static inline struct tw_output *window_output(const struct tw_window *window) {
+	return window->workspace->desk->output;
+}
+
 /* Nothing is on screen while the outputs are off or the session is locked. */
 static inline bool screen_on(const struct tw_server *server) {
 	return !server->blanked && !server->locked;
@@ -819,8 +824,6 @@ void action_spawn(struct tw_server *server, const union tw_arg *arg);
 /* action_spawn() for a command that sets a level (the volume, a backlight):
  * whoever has bound tw_windows_v1 is told when it has ended. */
 void action_set_level(struct tw_server *server, const union tw_arg *arg);
-/* Stops watching those still running. */
-void levels_finish(struct tw_server *server);
 void action_quit(struct tw_server *server, const union tw_arg *arg);
 
 /* output.c */
@@ -864,7 +867,7 @@ bool output_set_power(struct tw_output *output, bool on);
 void outputs_lid(struct tw_server *server, bool closed);
 
 /* hdr.c */
-void hdr_init(struct tw_server *server);
+void hdr_init(void);
 void hdr_finish(struct tw_server *server);
 /* Whether programs are shown this global now (main.c). */
 bool hdr_shows(const struct tw_server *server, const struct wl_global *global);
@@ -1034,7 +1037,7 @@ void strip_set_width(struct tw_window *window, int thousandths);
 void strip_shift(struct tw_window *window, int places);
 /* The output boxes for a workspace: `area` is what its windows may use,
  * `full` the whole output (for fullscreen). False if no output shows it. */
-bool workspace_boxes(struct tw_server *server, const struct tw_workspace *workspace,
+bool workspace_boxes(const struct tw_workspace *workspace,
 	struct wlr_box *area, struct wlr_box *full);
 /*
  * A fullscreen window is alone in its column, so one that shares a column
@@ -1043,8 +1046,8 @@ bool workspace_boxes(struct tw_server *server, const struct tw_workspace *worksp
  * leaves fullscreen. Follow with strip_arrange().
  */
 void window_set_fullscreen(struct tw_window *window, bool fullscreen);
-/* Makes the window the focused one of its workspace. Follow with strip_arrange(). */
-void window_focus(struct tw_server *server, struct tw_window *window);
+/* Focuses the window and arranges the strip. */
+void window_focus(struct tw_window *window);
 /*
  * Re-derives which window is the active one and which surface has the
  * keyboard, from the active workspace, server->keyboard_layer and the lock.
@@ -1067,7 +1070,7 @@ void strip_each_window(struct tw_server *server,
 void strip_show_workspace(struct tw_server *server, const char *monitor, unsigned number);
 /* Every open window, on whichever workspace, in no order of use. */
 void windows_each(const struct tw_server *server,
-	void (*each)(const struct tw_window *window, void *data), void *data);
+	void (*each)(struct tw_window *window, void *data), void *data);
 /* A fullscreen window of this workspace that is on screen, or NULL. */
 struct tw_window *workspace_fullscreen(const struct tw_workspace *workspace);
 /* Whether a window of this workspace that a rule has keep the screen on
@@ -1075,9 +1078,6 @@ struct tw_window *workspace_fullscreen(const struct tw_workspace *workspace);
 bool workspace_holds_idle(const struct tw_workspace *workspace);
 /* Moves the focus to the workspace this output shows. */
 void strip_focus_output(struct tw_server *server, struct tw_output *output);
-/* The output in use that shows this workspace, or NULL if it is hidden. It
- * may have no mode yet; output_boxes() then fails. */
-struct tw_output *workspace_output(const struct tw_workspace *workspace);
 /*
  * An output comes into use: it gets its monitor's desk, made now if this is
  * the first time, and shows the workspace that desk showed last. Windows
@@ -1171,10 +1171,6 @@ void action_overview_cancel(struct tw_server *server, const union tw_arg *arg);
 void action_focus_window_or_workspace(struct tw_server *server, const union tw_arg *arg);
 /* Closes the overview if it is open, putting every window back. */
 void strip_overview_close(struct tw_server *server);
-/* The column for an output's desk, and the output's box; false if it has no
- * output to show it on. */
-bool overview_cells_for(struct tw_output *output, struct tw_box cells[TW_WORKSPACES],
-	struct wlr_box *full);
 /* The workspace index under a point on the output, or -1. */
 int overview_workspace_at(struct tw_output *output, double lx, double ly);
 /* The window under the point in that workspace, or NULL. */
@@ -1230,6 +1226,18 @@ void action_shortcuts_override(struct tw_server *server, const union tw_arg *arg
 size_t keyboard_held(struct tw_server *server, uint32_t keys[], size_t most, bool *typing);
 
 /* clipboard.c */
+/* The bytes of one format. Programs offer the same text under several
+ * names, so formats with the same bytes share one of these. */
+struct tw_blob {
+	size_t users;
+	size_t size;
+	unsigned char data[];
+};
+
+void blob_release(struct tw_blob *blob);
+/* Takes fd. True if a blocked write retained the bytes on the owner's list. */
+bool paste_send(struct tw_server *server, struct wl_list *pastes, struct tw_blob *blob, int fd);
+void pastes_finish(struct wl_list *pastes);
 /* Keeps what is copied for when its program exits. Call after input_init(). */
 void clipboard_init(struct tw_server *server);
 void clipboard_finish(struct tw_server *server);
@@ -1304,11 +1312,9 @@ void power_finish(struct tw_server *server);
 /* Starts it, or says that the user calls. */
 void action_agent(struct tw_server *server, const union tw_arg *arg);
 void action_agent_stop(struct tw_server *server, const union tw_arg *arg);
-/* Whether this client is shown the global; whether it is tw-agent; whether it
- * may go to a window or workspace. */
+/* Which globals this client sees and whether it may go to a window or workspace. */
 bool agent_shows(const struct tw_server *server, const struct wl_client *client,
 	const struct wl_global *global);
-bool agent_client(const struct tw_server *server, const struct wl_client *client);
 bool agent_may_go(const struct tw_server *server, const struct wl_client *client);
 /* The session has just been locked. */
 void agent_lock_changed(struct tw_server *server);

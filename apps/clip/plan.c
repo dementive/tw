@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "plan.h"
+#include "../common/clip_box.h"
 
 enum { video_most = 4096 };
 
@@ -35,14 +36,8 @@ struct plan_box plan_fit(int width, int height, int video_width, int video_heigh
 }
 
 struct plan_box plan_clip(struct plan_box box, int width, int height) {
-	int64_t right = (int64_t)box.x + box.width, bottom = (int64_t)box.y + box.height;
-	int x = box.x > 0 ? box.x : 0, y = box.y > 0 ? box.y : 0;
-	right = right < width ? right : width;
-	bottom = bottom < height ? bottom : height;
-	if (right <= x || bottom <= y) {
-		return (struct plan_box){0};
-	}
-	return (struct plan_box){x, y, (int)(right - x), (int)(bottom - y)};
+	return clip_axis(&box.x, &box.width, width) && clip_axis(&box.y, &box.height, height) ?
+		box : (struct plan_box){0};
 }
 
 int64_t plan_due(int64_t due, int64_t came, int64_t interval) {

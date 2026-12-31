@@ -24,6 +24,7 @@
 #include "../common/trash.h"
 #include "../common/ui.h"
 #include "config.h"
+#include "zoom.h"
 #include "core.h"
 #include "decode.h"
 #include "reader.h"
@@ -535,12 +536,10 @@ static void zoom_by(struct pic *p, double factor, double x, double y) {
 	double before = p->zoom;
 	double dx = x - p->area_width / 2.0, dy = y - p->area_height / 2.0;
 	double ix, iy;
-	to_picture(p, dx, dy, before, &ix, &iy);
-	double px = p->centre_x + ix, py = p->centre_y + iy;
+	to_picture(p, dx, dy, 1, &ix, &iy);
 	p->zoom = MIN(MAX(before * factor, 1.0 / 64), 64.0);
-	to_picture(p, dx, dy, p->zoom, &ix, &iy);
-	p->centre_x = px - ix;
-	p->centre_y = py - iy;
+	p->centre_x = zoom_centre(p->centre_x, ix, before, p->zoom);
+	p->centre_y = zoom_centre(p->centre_y, iy, before, p->zoom);
 	clamp_centre(p, p->zoom);
 }
 
@@ -699,11 +698,11 @@ static bool pic_key(void *state, xkb_keysym_t sym, const char *text, unsigned mo
 	case XKB_KEY_plus:
 	case XKB_KEY_equal:
 	case XKB_KEY_KP_Add:
-		zoom_by(p, 1.25, cx, cy);
+		zoom_by(p, zoom_step, cx, cy);
 		break;
 	case XKB_KEY_minus:
 	case XKB_KEY_KP_Subtract:
-		zoom_by(p, 0.8, cx, cy);
+		zoom_by(p, 1.0 / zoom_step, cx, cy);
 		break;
 	case XKB_KEY_0:
 		p->fit = true;
@@ -841,7 +840,7 @@ static bool pic_scroll(void *state, int x, int y, int delta, bool wheel, unsigne
 	}
 	if (wheel) {
 		/* The wheel zooms, about the pointer. */
-		zoom_by(p, pow(1.2, -delta), ui_px(x), ui_px(y));
+		zoom_by(p, pow(zoom_wheel, -delta), ui_px(x), ui_px(y));
 	} else if ((mods & KEYS_CTRL) != 0) {
 		zoom_by(p, pow(1.01, -delta), ui_px(x), ui_px(y));
 	} else {

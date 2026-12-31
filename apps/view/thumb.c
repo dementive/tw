@@ -94,8 +94,7 @@ static bool drawing_thumbnail(const char *path, int size, const char *output) {
 		}
 	}
 	bool ok = save(picture.pixels, size, output);
-	munmap(picture.pixels, picture.size);
-	close(picture.fd);
+	picture_drop(&picture);
 	dxf_free(&drawing);
 	return ok;
 }
@@ -164,8 +163,7 @@ static bool text_thumbnail(const char *path, int size, const char *output) {
 		}
 	}
 	bool ok = save(picture.pixels, size, output);
-	munmap(picture.pixels, picture.size);
-	close(picture.fd);
+	picture_drop(&picture);
 	font_close();
 	free(text);
 	return ok;

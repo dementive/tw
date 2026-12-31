@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include "buffer.h"
+#include "utf8.h"
 
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 
@@ -254,29 +255,6 @@ static bool lines_replace(struct buffer *buffer, size_t position, size_t remove,
 
 /* --- Loading ---------------------------------------------------------------------------- */
 
-static bool utf8_valid(const unsigned char *text, size_t length) {
-	for (size_t i = 0; i < length;) {
-		unsigned char c = text[i];
-		size_t more = c < 0x80 ? 0 : c >= 0xc2 && c < 0xe0 ? 1 : c >= 0xe0 && c < 0xf0 ? 2 : c >= 0xf0 && c < 0xf5 ? 3 : 99;
-		if (c == 0 || more == 99 || i + more >= length) {
-			return false;
-		}
-		for (size_t k = 1; k <= more; k++) {
-			if ((text[i + k] & 0xc0) != 0x80) {
-				return false;
-			}
-		}
-		if (more == 2 && ((c == 0xe0 && text[i + 1] < 0xa0) || (c == 0xed && text[i + 1] >= 0xa0))) {
-			return false; /* overlong, surrogate */
-		}
-		if (more == 3 && ((c == 0xf0 && text[i + 1] < 0x90) || (c == 0xf4 && text[i + 1] >= 0x90))) {
-			return false;
-		}
-		i += more + 1;
-	}
-	return true;
-}
-
 bool buffer_load(struct buffer *buffer, const char *data, size_t length) {
 	history_clear(buffer);
 	buffer->revision++;
@@ -287,7 +265,7 @@ bool buffer_load(struct buffer *buffer, const char *data, size_t length) {
 	buffer->gap_end = buffer->capacity;
 	buffer->line_count = 1;
 	buffer->lines[0] = 0;
-	if (!utf8_valid((const unsigned char *)data, length)) {
+	if (!utf8_valid((const unsigned char *)data, length, false)) {
 		return false;
 	}
 	/* Every line break CR LF: held as LF, written back as it was. A mix is kept as it is. */
@@ -338,7 +316,7 @@ static bool boundary(const struct buffer *buffer, size_t offset) {
 /* Does the change keep the text valid UTF-8 at its edges? `text` is whole characters,
  * or the caller would be putting half of one in. */
 static bool whole(const char *text, size_t length) {
-	return utf8_valid((const unsigned char *)text, length);
+	return utf8_valid((const unsigned char *)text, length, false);
 }
 
 static struct edit *push(struct edit **stack, size_t *count, size_t *room) {

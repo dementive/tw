@@ -25,11 +25,10 @@ static int socket_fd = -1;
 static struct {
 	uint32_t *pixels;
 	size_t size;
-} buffers[2];
+} buffers[vp_buffers];
 static int buffer_width, buffer_height;
 enum {
 	quick_pixels_max = 16384, /* of a picture the viewer draws: a side */
-	quick_clip_max = 1 << 30, /* of the text the viewer copies */
 };
 static int shown = -1;                 /* the buffer on show, which the viewer may not draw on */
 static int sent_width, sent_height, sent_scale;
@@ -51,8 +50,7 @@ bool quick_modified(void) {
 
 void quick_ask_close(void) {
 	if (child != 0 && socket_fd >= 0) {
-		struct vp_msg message = vp_make(VP_ASK_CLOSE, 0, 0, 0, 0, 0);
-		vp_send(socket_fd, &message, NULL, 0);
+		vp_send_simple(socket_fd, VP_ASK_CLOSE, 0);
 	}
 }
 
@@ -60,8 +58,7 @@ void quick_ask_close(void) {
  * seen from here. (A viewer is opened with a key, so one is never born unseen.) */
 void quick_suspended(bool on) {
 	if (child != 0 && socket_fd >= 0) {
-		struct vp_msg message = vp_make(VP_SUSPENDED, on, 0, 0, 0, 0);
-		vp_send(socket_fd, &message, NULL, 0);
+		vp_send_simple(socket_fd, VP_SUSPENDED, on);
 	}
 }
 
@@ -86,8 +83,7 @@ void quick_close(void) {
 		return;
 	}
 	if (socket_fd >= 0) {
-		struct vp_msg message = vp_make(VP_CLOSE, 0, 0, 0, 0, 0);
-		vp_send(socket_fd, &message, NULL, 0);
+		vp_send_simple(socket_fd, VP_CLOSE, 0);
 		win_watch(socket_fd, NULL);
 		close(socket_fd);
 	}
@@ -143,7 +139,7 @@ static void ready(void) {
 			/* Both ways at most as big as a screen can be, so that the size is no overflow. */
 			buffer_width = message.a > 0 && message.a <= quick_pixels_max ? message.a : 0;
 			buffer_height = message.b > 0 && message.b <= quick_pixels_max ? message.b : 0;
-			for (int i = 0; i < fd_count && i < 2 && buffer_width > 0 && buffer_height > 0; i++) {
+			for (int i = 0; i < fd_count && i < vp_buffers && buffer_width > 0 && buffer_height > 0; i++) {
 				size_t size = (size_t)buffer_width * (size_t)buffer_height * 4;
 				void *pixels = memory_check(fds[i], size) ? mmap(NULL, size, PROT_READ, MAP_SHARED, fds[i], 0) : MAP_FAILED;
 				if (pixels != MAP_FAILED) {
@@ -153,11 +149,10 @@ static void ready(void) {
 			}
 			break;
 		case VP_FRAME:
-			if (message.a >= 0 && message.a < 2 && buffers[message.a].pixels != NULL) {
+			if (message.a >= 0 && message.a < vp_buffers && buffers[message.a].pixels != NULL) {
 				/* The one on show before is the viewer's again. */
 				if (shown >= 0 && shown != message.a) {
-					struct vp_msg release = vp_make(VP_RELEASE, shown, 0, 0, 0, 0);
-					vp_send(socket_fd, &release, NULL, 0);
+					vp_send_simple(socket_fd, VP_RELEASE, shown);
 				}
 				if (shown < 0) {
 					say("quick frame");
@@ -185,28 +180,18 @@ static void ready(void) {
 		case VP_MODIFIED:
 			modified = message.a != 0;
 			break;
-		case VP_CLIP_SET:
-			if (fd_count == 1 && message.a > 0 && message.a <= quick_clip_max && memory_check(fds[0], (size_t)message.a)) {
-				char *text = malloc((size_t)message.a + 1);
-				if (text != NULL && pread(fds[0], text, (size_t)message.a, 0) == (ssize_t)message.a) {
-					text[message.a] = '\0';
-					win_text_set(text);
-				}
+		case VP_CLIP_SET: {
+			char *text = fd_count == 1 ? vp_read_clip(fds[0], &message) : NULL;
+			if (text != NULL) {
+				win_text_set(text);
 				free(text);
 			}
 			break;
+		}
 		case VP_CLIP_GET: {
 			size_t length = 0;
 			char *text = win_text_get(&length);
-			int fd = -1;
-			if (text != NULL && length > 0 && length < (size_t)1 << 30) {
-				fd = memory_copy("tw-files-clip", text, length, 0);
-			}
-			struct vp_msg answer = vp_make(VP_CLIP_DATA, fd >= 0 ? (int)length : 0, 0, 0, 0, 0);
-			vp_send(socket_fd, &answer, fd >= 0 ? &fd : NULL, fd >= 0 ? 1 : 0);
-			if (fd >= 0) {
-				close(fd);
-			}
+			vp_send_clip(socket_fd, VP_CLIP_DATA, text, length);
 			free(text);
 			break;
 		}
@@ -312,7 +297,7 @@ bool quick_open(void) {
 		close(pair[0]);
 		fcntl(pair[1], F_SETFD, 0);
 		char embed[32];
-		snprintf(embed, sizeof(embed), "--embed=%d", pair[1]);
+		snprintf(embed, sizeof(embed), VP_EMBED "%d", pair[1]);
 		if (verbose) {
 			execlp("tw-view", "tw-view", "-d", embed, (char *)NULL);
 		} else {

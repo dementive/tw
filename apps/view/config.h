@@ -15,6 +15,9 @@ enum {
 	first_height = 720,
 };
 
+static const double zoom_step = 1.25;
+static const double zoom_wheel = 1.2;
+
 /* Sizes, in logical pixels. */
 enum {
 	font_size = 13,      /* of text and of the panels */

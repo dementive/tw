@@ -21,8 +21,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include "length.h"
+#include "watch.h"
 #include "../common/path.h"
-#include "../common/memory.h"
 #include "monotonic.h"
 
 #include "../common/format.h"
@@ -166,21 +166,17 @@ static const struct win_app window_app = {
 static struct {
 	struct picture picture;
 	bool busy;      /* the file manager has not said it is done with it */
-	bool exists;
-} buffers[2];
+} buffers[vp_buffers];
 static int timer_fd = -1;
 static bool dirty;
 static bool sent; /* a picture of this size is with the file manager */
-static int watched_fd[8];
-static void (*watched_ready[8])(void);
+static struct watch watched[8];
 
 static void buffers_free(void) {
 	for (size_t i = 0; i < LENGTH(buffers); i++) {
-		if (buffers[i].exists) {
-			munmap(buffers[i].picture.pixels, buffers[i].picture.size);
-			close(buffers[i].picture.fd);
+		if (buffers[i].picture.pixels != NULL) {
+			picture_drop(&buffers[i].picture);
 		}
-		buffers[i].exists = false;
 		buffers[i].busy = false;
 	}
 }
@@ -189,66 +185,17 @@ static void buffers_free(void) {
 static void buffers_make(int width, int height, int scale) {
 	buffers_free();
 	sent = false;
-	int pixels_w = (width * scale + 60) / 120, pixels_h = (height * scale + 60) / 120;
-	int fds[2];
+	int pixels_w = scaled_px(width, scale), pixels_h = scaled_px(height, scale);
+	int fds[vp_buffers];
 	for (size_t i = 0; i < LENGTH(buffers); i++) {
 		if (!picture_open(&buffers[i].picture, pixels_w, pixels_h)) {
 			buffers_free();
 			return;
 		}
-		buffers[i].exists = true;
 		fds[i] = buffers[i].picture.fd;
 	}
 	struct vp_msg message = vp_make(VP_BUFFERS, pixels_w, pixels_h, 0, 0, 0);
-	vp_send(socket_fd, &message, fds, 2);
-}
-
-static void send_simple(enum vp_type type, int a) {
-	if (socket_fd >= 0) {
-		struct vp_msg message = vp_make(type, a, 0, 0, 0, 0);
-		vp_send(socket_fd, &message, NULL, 0);
-	}
-}
-
-static void files_received(const struct vp_msg *message, int fd) {
-	struct stat info;
-	if (fstat(fd, &info) != 0 || info.st_size <= 0) {
-		close(fd);
-		return;
-	}
-	char *map = mmap(NULL, (size_t)info.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
-	close(fd);
-	if (map == MAP_FAILED) {
-		return;
-	}
-	size_t count = (size_t)message->a, at = 0;
-	char **list = calloc(count + 1, sizeof(*list));
-	size_t used = 0;
-	for (; list != NULL && used < count && at < (size_t)info.st_size; used++) {
-		list[used] = strndup(map + at, (size_t)info.st_size - at);
-		at += strlen(map + at) + 1;
-	}
-	munmap(map, (size_t)info.st_size);
-	if (list != NULL) {
-		core_files(list, used, (size_t)message->b);
-	}
-}
-
-/* The text of a memfd, in a new string. */
-static char *memfd_text(int fd, size_t length) {
-	struct stat info;
-	if (fstat(fd, &info) != 0 || (size_t)info.st_size < length) {
-		return NULL;
-	}
-	char *text = malloc(length + 1);
-	if (text != NULL && pread(fd, text, length, 0) != (ssize_t)length) {
-		free(text);
-		return NULL;
-	}
-	if (text != NULL) {
-		text[length] = '\0';
-	}
-	return text;
+	vp_send(socket_fd, &message, fds, vp_buffers);
 }
 
 static void (*clipboard_done)(const char *text, size_t length);
@@ -258,7 +205,7 @@ static void embedded_message(const struct vp_msg *message, int *fds, int fd_coun
 	case VP_CLIP_DATA: {
 		void (*done)(const char *, size_t) = clipboard_done;
 		clipboard_done = NULL;
-		char *text = fd_count == 1 && message->a > 0 ? memfd_text(fds[0], (size_t)message->a) : NULL;
+		char *text = fd_count == 1 ? vp_read_clip(fds[0], message) : NULL;
 		if (done != NULL) {
 			done(text, text != NULL ? (size_t)message->a : 0);
 		}
@@ -266,9 +213,11 @@ static void embedded_message(const struct vp_msg *message, int *fds, int fd_coun
 		break;
 	}
 	case VP_FILES:
-		if (fd_count == 1) {
-			files_received(message, fds[0]);
-			fd_count = 0;
+		if (fd_count == 1 && message->b >= 0 && message->b < message->a) {
+			char **list = vp_read_files(fds[0], message->a);
+			if (list != NULL) {
+				core_files(list, (size_t)message->a, (size_t)message->b);
+			}
 		}
 		break;
 	case VP_SIZE:
@@ -318,13 +267,13 @@ static void embedded_paint(void) {
 		return;
 	}
 	for (size_t i = 0; i < LENGTH(buffers); i++) {
-		if (buffers[i].exists && !buffers[i].busy) {
+		if (buffers[i].picture.pixels != NULL && !buffers[i].busy) {
 			dirty = false;
 			core_draw(&buffers[i].picture);
 			buffers[i].busy = true;
 			sent = true;
 			say("viewer frame");
-			send_simple(VP_FRAME, (int)i);
+			vp_send_simple(socket_fd, VP_FRAME, (int)i);
 			return;
 		}
 	}
@@ -332,15 +281,13 @@ static void embedded_paint(void) {
 
 static void embedded_run(void) {
 	running = true;
-	timer_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
+	timer_fd = timer_open();
 	while (running) {
 		embedded_paint();
-		struct pollfd fds[2 + LENGTH(watched_fd)];
+		struct pollfd fds[2 + LENGTH(watched)];
 		fds[0] = (struct pollfd){socket_fd, POLLIN, 0};
 		fds[1] = (struct pollfd){timer_fd, POLLIN, 0};
-		for (size_t i = 0; i < LENGTH(watched_fd); i++) {
-			fds[2 + i] = (struct pollfd){watched_ready[i] != NULL ? watched_fd[i] : -1, POLLIN, 0};
-		}
+		watch_poll(WATCHES(watched), fds + 2);
 		/* No timeout: when nothing is happening, nothing runs. */
 		if (poll(fds, LENGTH(fds), -1) < 0) {
 			if (errno == EINTR) {
@@ -350,8 +297,8 @@ static void embedded_run(void) {
 		}
 		if (fds[0].revents != 0) {
 			struct vp_msg message;
-			int got, taken[vp_fds_max], fd_count;
-			while ((got = vp_recv(socket_fd, &message, taken, &fd_count)) == 1 && running) {
+			int got = -1, taken[vp_fds_max], fd_count;
+			while (running && (got = vp_recv(socket_fd, &message, taken, &fd_count)) == 1) {
 				embedded_message(&message, taken, fd_count);
 			}
 			if (got == 0) {
@@ -362,11 +309,7 @@ static void embedded_run(void) {
 		if ((fds[1].revents & POLLIN) != 0 && read(timer_fd, &fired, sizeof(fired)) == sizeof(fired)) {
 			core_timer_fired();
 		}
-		for (size_t i = 0; i < LENGTH(watched_fd); i++) {
-			if (fds[2 + i].revents != 0 && watched_ready[i] != NULL) {
-				watched_ready[i]();
-			}
-		}
+		watch_ready_all(WATCHES(watched), fds + 2, &running);
 	}
 	if (timer_fd >= 0) {
 		close(timer_fd);
@@ -396,7 +339,7 @@ void core_title(const char *title) {
 
 void core_cursor(enum seat_cursor shape) {
 	if (embedded) {
-		send_simple(VP_CURSOR, (int)shape);
+		vp_send_simple(socket_fd, VP_CURSOR, (int)shape);
 	} else {
 		win_cursor(shape);
 	}
@@ -415,24 +358,12 @@ void core_watch(int fd, void (*ready)(void)) {
 		win_watch(fd, ready);
 		return;
 	}
-	for (size_t i = 0; i < LENGTH(watched_fd); i++) {
-		if (watched_ready[i] != NULL && watched_fd[i] == fd) {
-			watched_ready[i] = ready;
-			return;
-		}
-	}
-	for (size_t i = 0; ready != NULL && i < LENGTH(watched_fd); i++) {
-		if (watched_ready[i] == NULL) {
-			watched_fd[i] = fd;
-			watched_ready[i] = ready;
-			return;
-		}
-	}
+	watch_set(WATCHES(watched), fd, ready);
 }
 
 void core_inhibit(bool on) {
 	if (embedded) {
-		send_simple(VP_INHIBIT, on ? 1 : 0);
+		vp_send_simple(socket_fd, VP_INHIBIT, on ? 1 : 0);
 	} else {
 		win_inhibit(on);
 		win_content_video(on);
@@ -447,7 +378,7 @@ void core_fullscreen_toggle(void) {
 
 void core_quit(void) {
 	if (embedded) {
-		send_simple(VP_QUIT, 0);
+		vp_send_simple(socket_fd, VP_QUIT, 0);
 		running = false;
 	} else {
 		win_quit();
@@ -461,12 +392,7 @@ void core_clipboard_set(const char *text, size_t length) {
 		win_text_set(text);
 		return;
 	}
-	int fd = memory_copy("tw-view-clip", text, length, MFD_ALLOW_SEALING);
-	if (fd >= 0) {
-		struct vp_msg message = vp_make(VP_CLIP_SET, (int)length, 0, 0, 0, 0);
-		vp_send(socket_fd, &message, &fd, 1);
-		close(fd);
-	}
+	vp_send_clip(socket_fd, VP_CLIP_SET, text, length);
 }
 
 void core_clipboard_get(void (*done)(const char *text, size_t length)) {
@@ -478,18 +404,18 @@ void core_clipboard_get(void (*done)(const char *text, size_t length)) {
 		return;
 	}
 	clipboard_done = done;
-	send_simple(VP_CLIP_GET, 0);
+	vp_send_simple(socket_fd, VP_CLIP_GET, 0);
 }
 
 void core_unsaved(bool on) {
 	if (embedded) {
-		send_simple(VP_MODIFIED, on ? 1 : 0);
+		vp_send_simple(socket_fd, VP_MODIFIED, on ? 1 : 0);
 	}
 }
 
 void core_selected(size_t index) {
 	if (embedded) {
-		send_simple(VP_SELECT, (int)index);
+		vp_send_simple(socket_fd, VP_SELECT, (int)index);
 	}
 }
 
@@ -564,9 +490,9 @@ int main(int argc, char **argv) {
 	for (int i = 1; i < argc; i++) {
 		if (strcmp(argv[i], "-d") == 0) {
 			verbose = true;
-		} else if (strncmp(argv[i], "--embed=", 8) == 0) {
+		} else if (strncmp(argv[i], VP_EMBED, sizeof(VP_EMBED) - 1) == 0) {
 			embedded = true;
-			socket_fd = atoi(argv[i] + 8);
+			socket_fd = atoi(argv[i] + sizeof(VP_EMBED) - 1);
 		} else if (argv[i][0] == '-' && argv[i][1] != '\0') {
 			fprintf(stderr, "usage: tw-view [-d] file...\n");
 			return 2;

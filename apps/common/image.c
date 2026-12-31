@@ -298,24 +298,8 @@ struct image *image_fit(const struct image *image, int box_width, int box_height
 			if (x1 <= x0) {
 				x1 = x0 + 1;
 			}
-			unsigned long long a = 0, r = 0, g = 0, b = 0, count = 0;
-			for (long sy = y0; sy < y1 && sy < image->height; sy++) {
-				for (long sx = x0; sx < x1 && sx < image->width; sx++) {
-					uint32_t p = image->pixels[(size_t)sy * (size_t)image->width + (size_t)sx];
-					unsigned alpha = p >> 24;
-					a += alpha;
-					r += (p >> 16 & 0xff) * alpha;
-					g += (p >> 8 & 0xff) * alpha;
-					b += (p & 0xff) * alpha;
-					count++;
-				}
-			}
-			if (count == 0 || a == 0) {
-				out->pixels[(size_t)y * (size_t)out->width + (size_t)x] = 0;
-				continue;
-			}
-			out->pixels[(size_t)y * (size_t)out->width + (size_t)x] = (uint32_t)(a / count) << 24 |
-				(uint32_t)(r / a) << 16 | (uint32_t)(g / a) << 8 | (uint32_t)(b / a);
+			out->pixels[(size_t)y * (size_t)out->width + (size_t)x] =
+				image_average(image->pixels, image->width, x0, y0, x1, y1);
 		}
 	}
 	return out;

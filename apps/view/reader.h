@@ -33,6 +33,13 @@ void reader_reply(int socket, const void *data, size_t size, int fd) __attribute
  * went without answering. Either way but 0 the child is done with and its
  * socket closed. */
 int reader_receive(struct reader *reader, void *data, size_t size, int *fd);
+/* Geometry replies start with this status and carry one descriptor on success. */
+struct reader_status {
+	int ok;
+	char error[160];
+};
+int reader_geometry(struct reader *reader, void *reply, size_t size, int *fd,
+	const char *kind, char *error, size_t length);
 /* In the viewer: the memfd a child handed over, mapped read-only, of `a * b * c`
  * bytes (all of them, at most `limit`). MAP_FAILED, with `*bytes` unset, if
  * that does not fit in a size, is more than `limit` or more than the memfd

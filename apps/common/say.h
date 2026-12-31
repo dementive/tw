@@ -11,4 +11,8 @@ extern bool verbose; /* -d: every app sets it from its options */
 #define say(...) do { if (verbose) say_line(__VA_ARGS__); } while (0)
 void say_line(const char *format, ...) __attribute__((format(printf, 1, 2)));
 
+static inline void say_keyboard(void) {
+	say("keyboard");
+}
+
 #endif

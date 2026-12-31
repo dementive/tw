@@ -9,6 +9,10 @@ static inline struct timespec milliseconds(long long ms) {
 	return (struct timespec){ms / 1000, (long)(ms % 1000) * 1000000};
 }
 
+static inline int timer_open(void) {
+	return timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
+}
+
 static inline void timer_after(int fd, int ms) {
 	if (fd >= 0) {
 		struct itimerspec spec = {.it_value = milliseconds(ms)};

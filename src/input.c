@@ -889,8 +889,7 @@ static void focus_follow(struct tw_server *server, struct tw_window *under,
 	}
 	if (under != NULL) {
 		if (under != hovered && under != server->focused) {
-			window_focus(server, under);
-			strip_arrange(server);
+			window_focus(under);
 		}
 		return;
 	}
@@ -1306,8 +1305,7 @@ static void click_focus(struct tw_server *server) {
 	struct tw_window *window = window_at(server,
 		server->cursor->x, server->cursor->y, &surface, &sx, &sy);
 	if (window != NULL) {
-		window_focus(server, window);
-		strip_arrange(server);
+		window_focus(window);
 	} else if (!server->locked) {
 		struct tw_output *output = output_at(server, server->cursor->x, server->cursor->y);
 		if (output != NULL) {
@@ -1345,8 +1343,7 @@ static bool move_begin(struct tw_server *server, uint32_t button, uint32_t time_
 			return false;
 		}
 		server->moved = window;
-		window_focus(server, window);
-		strip_arrange(server);
+		window_focus(window);
 	} else {
 		click_focus(server);
 		strip_swipe_begin(server, time_msec);
