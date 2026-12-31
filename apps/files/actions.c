@@ -49,15 +49,6 @@ static size_t selected_indexes(long **indexes) {
 	return count;
 }
 
-static char *uri_of(const char *path) {
-	char *escaped = trash_escape(path), *uri = NULL;
-	if (escaped != NULL && asprintf(&uri, "file://%s", escaped) < 0) {
-		uri = NULL;
-	}
-	free(escaped);
-	return uri;
-}
-
 /* --- Undo ------------------------------------------------------------------------------ */
 
 struct history {
@@ -409,7 +400,7 @@ static void clipboard_put(bool cut) {
 	}
 	for (size_t i = 0, put = 0; open && i < count; i++) {
 		char *path = entry_path(&view->folder, &view->folder.entries[indexes[i]]);
-		char *uri = path != NULL ? uri_of(path) : NULL;
+		char *uri = path != NULL ? file_uri(path) : NULL;
 		if (uri != NULL) {
 			fprintf(gnome, "\n%s", uri);
 			fprintf(uris, "%s\r\n", uri);
@@ -559,7 +550,7 @@ static void rename_end(void) {
 	view->edit_field = NULL;
 	free(rename_from);
 	rename_from = NULL;
-	win_cursor(WIN_CURSOR_DEFAULT);
+	win_cursor(SEAT_CURSOR_DEFAULT);
 	win_redraw();
 }
 
@@ -1603,7 +1594,7 @@ bool actions_key(xkb_keysym_t sym, const char *text, unsigned mods) {
 		} else if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) {
 			rename_commit();
 		} else if (!field_edit_key(&rename_field, sym, mods) && text[0] != '\0' &&
-				(mods & (WIN_CTRL | WIN_ALT)) == 0) {
+				(mods & (KEYS_CTRL | KEYS_ALT)) == 0) {
 			field_insert(&rename_field, text);
 		}
 		win_redraw();
@@ -1626,7 +1617,7 @@ bool actions_key(xkb_keysym_t sym, const char *text, unsigned mods) {
 
 bool actions_button(int x, int y, unsigned button, unsigned mods) {
 	if (button == BTN_LEFT && renaming && !dialog_is_open() && !menu_is_open() &&
-			!picker_is_open() && field_click(&rename_field, x, y, (mods & WIN_SHIFT) != 0)) {
+			!picker_is_open() && field_click(&rename_field, x, y, (mods & KEYS_SHIFT) != 0)) {
 		win_redraw();
 		return true;
 	}

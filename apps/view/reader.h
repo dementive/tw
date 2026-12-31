@@ -15,6 +15,8 @@
 /* Runs `work(path, socket)` in a child; `work` ends with reader_reply(). The
  * socket is the viewer's end. False if the child cannot be made. */
 bool reader_start(const char *path, void (*work)(const char *path, int socket), pid_t *pid, int *socket);
+/* In the child, a sealable memfd holding the whole payload, or -1. */
+int reader_memory(const char *name, const void *data, size_t size);
 /* In the child: sends the answer (`size` bytes) and the descriptor if >= 0, and exits. */
 void reader_reply(int socket, const void *data, size_t size, int fd) __attribute__((noreturn));
 /* In the viewer, when the socket can be read: 1 with the answer, and the

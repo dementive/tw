@@ -15,9 +15,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/eventfd.h>
-#include <time.h>
 #include <unistd.h>
 
+#include "monotonic.h"
 #include "../common/path.h"
 #include "../common/ui.h"
 #include "config.h"
@@ -343,12 +343,6 @@ static void video_draw(void *state, int width, int height) {
 
 /* --- Input --------------------------------------------------------------------------------------------------- */
 
-static long long now_ms(void) {
-	struct timespec now;
-	clock_gettime(CLOCK_MONOTONIC, &now);
-	return (long long)now.tv_sec * 1000 + now.tv_nsec / 1000000;
-}
-
 static void seek_to(struct video *v, double seconds, bool exact) {
 	char text[32];
 	snprintf(text, sizeof(text), "%.3f", MAX(0, seconds));
@@ -385,11 +379,11 @@ static void volume_by(struct video *v, double step) {
 static bool video_key(void *state, xkb_keysym_t sym, const char *text, unsigned mods) {
 	struct video *v = state;
 	(void)text;
-	if ((mods & WIN_SHIFT) != 0 && (sym == XKB_KEY_Left || sym == XKB_KEY_Right)) {
+	if ((mods & KEYS_SHIFT) != 0 && (sym == XKB_KEY_Left || sym == XKB_KEY_Right)) {
 		seek_by(v, sym == XKB_KEY_Left ? -10 : 10);
 		return true;
 	}
-	if ((mods & ~(unsigned)WIN_SHIFT) != 0) {
+	if ((mods & ~(unsigned)KEYS_SHIFT) != 0) {
 		return false;
 	}
 	switch (sym) {

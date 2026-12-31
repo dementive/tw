@@ -2,10 +2,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
 
+#include "monotonic.h"
 #include "choose.h"
 #include "config.h"
 #include "say.h"
@@ -46,12 +46,6 @@ static void stop(void) {
 
 static void stop_signal(int number) {
 	stopped = 1;
-}
-
-static int64_t now_ms(void) {
-	struct timespec at;
-	clock_gettime(CLOCK_MONOTONIC, &at);
-	return (int64_t)at.tv_sec * 1000 + at.tv_nsec / 1000000;
 }
 
 /* The shade is a pixel away from what is taken: at a scale of 1.25 its edge is

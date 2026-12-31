@@ -6,19 +6,13 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
-#include <time.h>
 
+#include "monotonic.h"
 #include "../common/fuzzy.h"
 #include "../common/path.h"
 #include "jump.h"
 
 /* --- The index --------------------------------------------------------------------------- */
-
-static long long now_ms(void) {
-	struct timespec time;
-	clock_gettime(CLOCK_MONOTONIC, &time);
-	return (long long)time.tv_sec * 1000 + time.tv_nsec / 1000000;
-}
 
 static bool push(struct jump *jump, char *path, int boost) {
 	if (jump->count == jump->room) {

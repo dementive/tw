@@ -73,11 +73,8 @@ static int score(const char *path, const char *mime, const unsigned char *head, 
 static void child_work(const char *path, int socket) {
 	struct meshdata mesh;
 	struct reply reply = {0};
-	char error[160];
 	int fd = -1;
-	if (!mesh_load(path, &mesh, error, sizeof(error))) {
-		snprintf(reply.error, sizeof(reply.error), "%s", error);
-	} else {
+	if (mesh_load(path, &mesh, reply.error, sizeof(reply.error))) {
 		size_t corners = mesh.triangles > 0 ? mesh.triangles * 3 : mesh.points;
 		fd = memfd_create("tw-view-mesh", MFD_CLOEXEC | MFD_ALLOW_SEALING);
 		bool ok = fd >= 0 && write(fd, mesh.positions, corners * 12) == (ssize_t)(corners * 12);
@@ -279,13 +276,13 @@ static bool model_key(void *state, xkb_keysym_t sym, const char *text, unsigned 
 		return false;
 	}
 	const float pi = 3.14159265f;
-	if ((mods & WIN_SHIFT) != 0 && (sym == XKB_KEY_Left || sym == XKB_KEY_Right || sym == XKB_KEY_Up || sym == XKB_KEY_Down)) {
+	if ((mods & KEYS_SHIFT) != 0 && (sym == XKB_KEY_Left || sym == XKB_KEY_Right || sym == XKB_KEY_Up || sym == XKB_KEY_Down)) {
 		m->camera.yaw += sym == XKB_KEY_Left ? -pi / 12 : sym == XKB_KEY_Right ? pi / 12 : 0;
 		m->camera.pitch = MIN(MAX(m->camera.pitch + (sym == XKB_KEY_Up ? -pi / 12 : sym == XKB_KEY_Down ? pi / 12 : 0), -1.55f), 1.55f);
 		changed(m);
 		return true;
 	}
-	if ((mods & ~(unsigned)WIN_SHIFT) != 0) {
+	if ((mods & ~(unsigned)KEYS_SHIFT) != 0) {
 		return false;
 	}
 	switch (sym) {
@@ -348,7 +345,7 @@ static bool model_button(void *state, int x, int y, unsigned button, bool presse
 	/* Left turns, the right and middle buttons (or Shift) move it. */
 	if (button == 0x110 || button == 0x111 || button == 0x112) {
 		m->dragging = true;
-		m->panning = button != 0x110 || (mods & WIN_SHIFT) != 0;
+		m->panning = button != 0x110 || (mods & KEYS_SHIFT) != 0;
 		m->drag_x = x;
 		m->drag_y = y;
 		core_timer(0);

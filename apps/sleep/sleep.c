@@ -32,6 +32,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "monotonic.h"
 #include "dbus.h"
 #include "say.h"
 
@@ -59,12 +60,6 @@ static bool person;        /* woke the machine */
 static bool lost;
 
 /* Stands still while the machine sleeps. */
-static int64_t now_ms(void) {
-	struct timespec now;
-	clock_gettime(CLOCK_MONOTONIC, &now);
-	return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
-}
-
 static bool line_read(const char *path, char *line, size_t size) {
 	FILE *stream = fopen(path, "r");
 	bool found = stream != NULL && fgets(line, (int)size, stream) != NULL;

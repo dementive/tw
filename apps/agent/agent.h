@@ -12,6 +12,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "monotonic.h"
 #include "../common/json.h"
 #include "length.h"
 
@@ -44,7 +45,6 @@ void wake_waiters(void);
  * around a wait asks halted(). */
 void halt_with(const bool *flag);
 bool halted(void);
-long long now_ms(void);
 /* A line for the app, which is taken over. */
 void app_say(struct text *line);
 /* An event for the app that takes nothing but numbers and words already in JSON. */

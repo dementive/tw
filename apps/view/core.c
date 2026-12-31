@@ -306,7 +306,7 @@ void core_key(xkb_keysym_t sym, const char *text, unsigned mods) {
 			renderer->key(state, sym, text, mods)) {
 		return;
 	}
-	if ((mods & WIN_CTRL) != 0 && (sym == XKB_KEY_q || sym == XKB_KEY_w)) {
+	if ((mods & KEYS_CTRL) != 0 && (sym == XKB_KEY_q || sym == XKB_KEY_w)) {
 		core_quit();
 		return;
 	}

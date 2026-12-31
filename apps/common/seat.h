@@ -9,24 +9,12 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "input.h"
+
 struct wl_keyboard;
 struct wl_registry;
 struct wl_seat;
 struct wl_surface;
-
-/* A cursor by name, which the compositor's theme draws, or none at all. */
-enum seat_cursor {
-	SEAT_CURSOR_DEFAULT,
-	SEAT_CURSOR_POINTER, /* a hand */
-	SEAT_CURSOR_TEXT,
-	SEAT_CURSOR_RESIZE_COLUMN, /* between two columns */
-	SEAT_CURSOR_CROSSHAIR,
-	SEAT_CURSOR_NONE,
-	SEAT_CURSOR_MOVE,
-	SEAT_CURSOR_RESIZE_ROW,     /* between two rows */
-	SEAT_CURSOR_RESIZE_FALLING, /* a corner: the upper left, the lower right */
-	SEAT_CURSOR_RESIZE_RISING,  /* the other two */
-};
 
 struct seat_app {
 	/* The seat's keyboard, once it has one. NULL: none is asked for. */

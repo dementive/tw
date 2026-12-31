@@ -556,6 +556,12 @@ static void test_stitch(void) {
 
 static void test_grips(void) {
 	const struct pick_box box = {100, 100, 200, 100};
+	assert(pick_cursor(PICK_LEFT) == SEAT_CURSOR_RESIZE_COLUMN);
+	assert(pick_cursor(PICK_BOTTOM) == SEAT_CURSOR_RESIZE_ROW);
+	assert(pick_cursor(PICK_LEFT | PICK_TOP) == SEAT_CURSOR_RESIZE_FALLING);
+	assert(pick_cursor(PICK_RIGHT | PICK_TOP) == SEAT_CURSOR_RESIZE_RISING);
+	assert(pick_cursor(PICK_MOVE) == SEAT_CURSOR_MOVE);
+	assert(pick_cursor(0) == SEAT_CURSOR_CROSSHAIR);
 	assert(pick_grip(box, 100, 150, 8) == PICK_LEFT);
 	assert(pick_grip(box, 306, 150, 8) == PICK_RIGHT);
 	assert(pick_grip(box, 95, 95, 8) == (PICK_LEFT | PICK_TOP));

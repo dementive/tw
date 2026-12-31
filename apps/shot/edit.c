@@ -1012,7 +1012,7 @@ static void leave(bool sure) {
 	if (!sure && unsaved()) {
 		asking = true;
 		hover = ACT_NONE;
-		win_cursor(WIN_CURSOR_DEFAULT);
+		win_cursor(SEAT_CURSOR_DEFAULT);
 		win_redraw();
 		return;
 	}
@@ -1101,50 +1101,30 @@ static int grip_at(int x, int y) {
 	return of == PICK_MOVE ? 0 : of;
 }
 
-static enum win_cursor grip_cursor(int of) {
-	switch (of) {
-	case PICK_LEFT:
-	case PICK_RIGHT:
-		return WIN_CURSOR_RESIZE_COLUMN;
-	case PICK_TOP:
-	case PICK_BOTTOM:
-		return WIN_CURSOR_RESIZE_ROW;
-	case PICK_LEFT | PICK_TOP:
-	case PICK_RIGHT | PICK_BOTTOM:
-		return WIN_CURSOR_RESIZE_FALLING;
-	case PICK_RIGHT | PICK_TOP:
-	case PICK_LEFT | PICK_BOTTOM:
-		return WIN_CURSOR_RESIZE_RISING;
-	case PICK_MOVE:
-		return WIN_CURSOR_MOVE;
-	}
-	return WIN_CURSOR_CROSSHAIR;
-}
-
 static bool in_area(int y) {
 	int at = win_px(y);
 	return at >= area_top && at < area_top + area_height;
 }
 
 static void cursor_set(int x, int y) {
-	enum win_cursor shape = WIN_CURSOR_DEFAULT;
+	enum seat_cursor shape = SEAT_CURSOR_DEFAULT;
 	if (doing == PANNING || doing == CHANGING) {
-		shape = WIN_CURSOR_MOVE;
+		shape = SEAT_CURSOR_MOVE;
 	} else if (asking || !in_area(y)) {
-		shape = hover != ACT_NONE ? WIN_CURSOR_POINTER : WIN_CURSOR_DEFAULT;
+		shape = hover != ACT_NONE ? SEAT_CURSOR_POINTER : SEAT_CURSOR_DEFAULT;
 	} else if (tool == ACT_CROP) {
-		shape = grip_cursor(doing == PULLING_CROP ? grip :
+		shape = pick_cursor(doing == PULLING_CROP ? grip :
 			pick_grip(to_window(crop), x, y, grip_reach));
 	} else if (tool == ACT_TEXT) {
-		shape = WIN_CURSOR_TEXT;
+		shape = SEAT_CURSOR_TEXT;
 	} else if (tool == ACT_SELECT) {
 		int of = grip_at(x, y);
 		const struct marks *marks = history_now(&history);
 		bool line = of != 0 && is_line(marks->all[selected]);
-		shape = line ? WIN_CURSOR_POINTER : of != 0 ? grip_cursor(of) :
-			mark_under(on_picture(x, y)) >= 0 ? WIN_CURSOR_MOVE : WIN_CURSOR_DEFAULT;
+		shape = line ? SEAT_CURSOR_POINTER : of != 0 ? pick_cursor(of) :
+			mark_under(on_picture(x, y)) >= 0 ? SEAT_CURSOR_MOVE : SEAT_CURSOR_DEFAULT;
 	} else {
-		shape = WIN_CURSOR_CROSSHAIR;
+		shape = SEAT_CURSOR_CROSSHAIR;
 	}
 	win_cursor(shape);
 }
@@ -1226,7 +1206,7 @@ static void motion(int x, int y, unsigned mods) {
 		pan_x = x;
 		pan_y = y;
 	} else if (doing == DRAWING && draft != NULL) {
-		drag(at, (mods & WIN_SHIFT) != 0);
+		drag(at, (mods & KEYS_SHIFT) != 0);
 		win_redraw();
 	} else if (doing == CHANGING) {
 		change(at);
@@ -1393,12 +1373,12 @@ static void scroll(int x, int y, int delta, bool wheel, unsigned mods) {
 	if (asking || zoom == 0) {
 		return;
 	}
-	if ((mods & WIN_CTRL) != 0) {
+	if ((mods & KEYS_CTRL) != 0) {
 		zoom_to(zoom * pow(1.2, wheel ? -delta : -delta / 40.0), win_px(x), win_px(y) - area_top);
 		return;
 	}
 	double by = win_px(wheel ? delta * 90 : delta);
-	pan((mods & WIN_SHIFT) != 0 ? by : 0, (mods & WIN_SHIFT) != 0 ? 0 : by);
+	pan((mods & KEYS_SHIFT) != 0 ? by : 0, (mods & KEYS_SHIFT) != 0 ? 0 : by);
 }
 
 static void sideways(int x, int y, int delta, bool wheel, unsigned mods) {
@@ -1411,12 +1391,12 @@ static void sideways(int x, int y, int delta, bool wheel, unsigned mods) {
 
 static void type_key(xkb_keysym_t sym, const char *text, unsigned mods) {
 	if (sym == XKB_KEY_Escape || ((sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) &&
-			(mods & WIN_SHIFT) == 0)) {
+			(mods & KEYS_SHIFT) == 0)) {
 		typing_end();
 	} else if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) {
 		field_insert(&field, "\n");
 		typed();
-	} else if ((mods & WIN_CTRL) != 0 && sym == XKB_KEY_v) {
+	} else if ((mods & KEYS_CTRL) != 0 && sym == XKB_KEY_v) {
 		size_t length = 0;
 		char *pasted = win_clipboard_get("text/plain;charset=utf-8", &length);
 		if (pasted != NULL) {
@@ -1426,7 +1406,7 @@ static void type_key(xkb_keysym_t sym, const char *text, unsigned mods) {
 		}
 	} else if (field_key(&field, sym, mods)) {
 		typed();
-	} else if (text[0] != '\0' && (mods & (WIN_CTRL | WIN_ALT)) == 0) {
+	} else if (text[0] != '\0' && (mods & (KEYS_CTRL | KEYS_ALT)) == 0) {
 		field_insert(&field, text);
 		typed();
 	}
@@ -1434,7 +1414,7 @@ static void type_key(xkb_keysym_t sym, const char *text, unsigned mods) {
 }
 
 static void nudge(int dx, int dy, unsigned mods) {
-	int step = (mods & WIN_SHIFT) != 0 ? 10 : 1;
+	int step = (mods & KEYS_SHIFT) != 0 ? 10 : 1;
 	const struct marks *marks = history_now(&history);
 	if (cropping) {
 		crop = pick_pull(crop, PICK_MOVE, dx * step, dy * step, base->width, base->height);
@@ -1458,7 +1438,7 @@ static void nudge(int dx, int dy, unsigned mods) {
 static void ctrl_key(xkb_keysym_t sym, unsigned mods) {
 	switch (sym) {
 	case XKB_KEY_z:
-		act_do((mods & WIN_SHIFT) != 0 ? ACT_REDO : ACT_UNDO);
+		act_do((mods & KEYS_SHIFT) != 0 ? ACT_REDO : ACT_UNDO);
 		break;
 	case XKB_KEY_y:
 		act_do(ACT_REDO);
@@ -1483,7 +1463,7 @@ static void key(xkb_keysym_t sym, const char *text, unsigned mods) {
 	}
 	if (keys_repeated() && (asking || (!typing && (sym == XKB_KEY_Return ||
 			sym == XKB_KEY_KP_Enter || sym == XKB_KEY_Escape)) ||
-			((mods & WIN_CTRL) != 0 && (sym == XKB_KEY_s || (sym == XKB_KEY_c && !typing))))) {
+			((mods & KEYS_CTRL) != 0 && (sym == XKB_KEY_s || (sym == XKB_KEY_c && !typing))))) {
 		return; /* held down it is still done once */
 	}
 	if (asking) {
@@ -1500,12 +1480,12 @@ static void key(xkb_keysym_t sym, const char *text, unsigned mods) {
 		}
 		return; /* what is under the hand is finished first */
 	}
-	bool ours = (mods & WIN_CTRL) != 0 && (sym == XKB_KEY_s || sym == XKB_KEY_w || sym == XKB_KEY_q);
+	bool ours = (mods & KEYS_CTRL) != 0 && (sym == XKB_KEY_s || sym == XKB_KEY_w || sym == XKB_KEY_q);
 	if (typing && !ours) {
 		type_key(sym, text, mods);
 		return;
 	}
-	if ((mods & WIN_CTRL) != 0) {
+	if ((mods & KEYS_CTRL) != 0) {
 		ctrl_key(sym, mods);
 		return;
 	}

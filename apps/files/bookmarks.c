@@ -12,9 +12,7 @@
 #include "bookmarks.h"
 
 char *bookmarks_file(void) {
-	const char *config = getenv("XDG_CONFIG_HOME"), *home = getenv("HOME");
-	char *base = config != NULL && config[0] == '/' ? strdup(config) :
-		home != NULL && home[0] != '\0' ? path_join(home, ".config") : NULL;
+	char *base = path_home("XDG_CONFIG_HOME", ".config");
 	char *dir = base != NULL ? path_join(base, "gtk-3.0") : NULL;
 	char *file = dir != NULL ? path_join(dir, "bookmarks") : NULL;
 	free(base);
@@ -137,9 +135,8 @@ bool bookmarks_add(const char *file, const char *path) {
 			}
 		}
 	}
-	char *escaped = trash_escape(path), *line = NULL;
-	bool ok = escaped != NULL && asprintf(&line, "file://%s", escaped) >= 0;
-	free(escaped);
+	char *line = file_uri(path);
+	bool ok = line != NULL;
 	if (ok) {
 		char **grown = realloc(lines, (count + 1) * sizeof(*grown));
 		if (grown != NULL) {

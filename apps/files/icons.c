@@ -37,29 +37,7 @@ static void bases_load(void) {
 		bases[base_count++] = path_join(test_data, "icons");
 		return;
 	}
-	const char *data = getenv("XDG_DATA_HOME"), *home = getenv("HOME");
-	if (data != NULL && data[0] == '/') {
-		bases[base_count++] = path_join(data, "icons");
-	} else if (home != NULL && home[0] != '\0') {
-		char *share = path_join(home, ".local/share");
-		bases[base_count++] = share != NULL ? path_join(share, "icons") : NULL;
-		free(share);
-	}
-	if (home != NULL && home[0] != '\0') {
-		bases[base_count++] = path_join(home, ".icons");
-	}
-	const char *list = getenv("XDG_DATA_DIRS");
-	char *copy = strdup(list != NULL && list[0] != '\0' ? list : "/usr/local/share:/usr/share");
-	for (char *at = copy, *next; copy != NULL && at != NULL && base_count < LENGTH(bases); at = next) {
-		next = strchr(at, ':');
-		if (next != NULL) {
-			*next++ = '\0';
-		}
-		if (at[0] == '/') {
-			bases[base_count++] = path_join(at, "icons");
-		}
-	}
-	free(copy);
+	base_count = path_data_dirs(bases, LENGTH(bases), "icons");
 }
 
 /* --- Themes ------------------------------------------------------------------------------ */
@@ -363,7 +341,7 @@ static struct slot {
 } slots[96];
 static size_t slot_count;
 
-static struct slot *slot_for(const char *file, int px, bool create) {
+static struct slot *slot_for(const char *file, int px) {
 	char *key = NULL;
 	if (asprintf(&key, "%s@%d", file, px) < 0) {
 		return NULL;
@@ -373,10 +351,6 @@ static struct slot *slot_for(const char *file, int px, bool create) {
 			free(key);
 			return &slots[i];
 		}
-	}
-	if (!create) {
-		free(key);
-		return NULL;
 	}
 	if (slot_count == LENGTH(slots)) {
 		/* The oldest that is not being drawn goes. */
@@ -397,9 +371,7 @@ static char *cache_dir(void) {
 	if (test_cache != NULL) {
 		return path_join(test_cache, "tw-files/icons");
 	}
-	const char *cache = getenv("XDG_CACHE_HOME"), *home = getenv("HOME");
-	char *base = cache != NULL && cache[0] == '/' ? strdup(cache) :
-		home != NULL && home[0] != '\0' ? path_join(home, ".cache") : NULL;
+	char *base = path_home("XDG_CACHE_HOME", ".cache");
 	char *dir = base != NULL ? path_join(base, "tw-files/icons") : NULL;
 	free(base);
 	return dir;
@@ -412,6 +384,13 @@ struct drawing {
 	char *temporary;
 	char *final;
 };
+
+static void drawing_free(struct drawing *drawing) {
+	free(drawing->key);
+	free(drawing->temporary);
+	free(drawing->final);
+	free(drawing);
+}
 
 static void drawn(enum proc_end end, const char *output, void *data) {
 	struct drawing *drawing = data;
@@ -436,10 +415,7 @@ static void drawn(enum proc_end end, const char *output, void *data) {
 			break;
 		}
 	}
-	free(drawing->key);
-	free(drawing->temporary);
-	free(drawing->final);
-	free(drawing);
+	drawing_free(drawing);
 	if (changed_callback != NULL) {
 		changed_callback();
 	}
@@ -448,8 +424,8 @@ static void drawn(enum proc_end end, const char *output, void *data) {
 /* The picture of a file at a size: from memory, from the cache of what was
  * drawn before, or by drawing it now in the background. */
 static const struct image *picture(const char *file, int px) {
-	struct slot *slot = slot_for(file, px, true);
-	if (slot == NULL || slot->failed) {
+	struct slot *slot = slot_for(file, px);
+	if (slot == NULL || slot->failed || slot->pending) {
 		return NULL;
 	}
 	if (slot->image != NULL) {
@@ -487,30 +463,28 @@ static const struct image *picture(const char *file, int px) {
 		free(cached);
 		return slot->image;
 	}
-	if (!slot->pending && proc_found("rsvg-convert") && file_make_path(dir, 0700)) {
+	if (!proc_found("rsvg-convert")) {
+		slot->failed = true;
+	} else if (file_make_path(dir, 0700)) {
 		struct drawing *drawing = calloc(1, sizeof(*drawing));
 		char size[16];
 		snprintf(size, sizeof(size), "%d", px);
 		if (drawing != NULL && asprintf(&drawing->temporary, "%s/.%s.%d.tmp", dir,
 				hex, (int)getpid()) >= 0) { /* another window may be drawing it too */
 			drawing->key = strdup(slot->key);
-			drawing->final = strdup(cached);
+			drawing->final = cached;
+			cached = NULL;
 			const char *argv[] = {"rsvg-convert", "-w", size, "-h", size, "-a", "-o", drawing->temporary,
 				file, NULL};
-			if (drawing->key != NULL && drawing->final != NULL && proc_run(argv, drawing_limit_ms, 0, drawn, drawing)) {
+			if (drawing->key != NULL && proc_run(argv, drawing_limit_ms, 0, drawn, drawing)) {
 				slot->pending = true;
 				drawing = NULL;
 			}
 		}
 		if (drawing != NULL) {
-			free(drawing->key);
-			free(drawing->temporary);
-			free(drawing->final);
-			free(drawing);
+			drawing_free(drawing);
 			slot->failed = true;
 		}
-	} else if (!slot->pending && !proc_found("rsvg-convert")) {
-		slot->failed = true; /* nothing draws SVGs here */
 	}
 	free(dir);
 	free(cached);
@@ -540,9 +514,7 @@ bool icons_busy(void) {
 
 /* gtk-icon-theme-name from the GTK 3 settings, in a new string. */
 static char *gtk_theme(void) {
-	const char *config = getenv("XDG_CONFIG_HOME"), *home = getenv("HOME");
-	char *base = config != NULL && config[0] == '/' ? strdup(config) :
-		home != NULL && home[0] != '\0' ? path_join(home, ".config") : NULL;
+	char *base = path_home("XDG_CONFIG_HOME", ".config");
 	char *file = base != NULL ? path_join(base, "gtk-3.0/settings.ini") : NULL;
 	free(base);
 	FILE *in = file != NULL ? fopen(file, "r") : NULL;

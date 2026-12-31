@@ -3,8 +3,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
+#include "monotonic.h"
 #include "choose.h"
 #include "config.h"
 #include "keys.h"
@@ -42,12 +42,6 @@ static struct pick_box gripped;
 static int hover;            /* the bar's button under the mouse */
 static enum choose_do hover_does;
 static int64_t clicked_ms;
-
-static int64_t now_ms(void) {
-	struct timespec now;
-	clock_gettime(CLOCK_MONOTONIC, &now);
-	return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
-}
 
 static const struct pick_window *window_under(const struct veil *veil) {
 	const struct screen *screen = veil_screen(veil);
@@ -178,26 +172,6 @@ static void act(enum choose_do what) {
 
 /* --- The mouse and the keys ------------------------------------------------------ */
 
-static enum seat_cursor grip_cursor(int of) {
-	switch (of) {
-	case PICK_LEFT:
-	case PICK_RIGHT:
-		return SEAT_CURSOR_RESIZE_COLUMN;
-	case PICK_TOP:
-	case PICK_BOTTOM:
-		return SEAT_CURSOR_RESIZE_ROW;
-	case PICK_LEFT | PICK_TOP:
-	case PICK_RIGHT | PICK_BOTTOM:
-		return SEAT_CURSOR_RESIZE_FALLING;
-	case PICK_RIGHT | PICK_TOP:
-	case PICK_LEFT | PICK_BOTTOM:
-		return SEAT_CURSOR_RESIZE_RISING;
-	case PICK_MOVE:
-		return SEAT_CURSOR_MOVE;
-	}
-	return SEAT_CURSOR_CROSSHAIR;
-}
-
 static void hover_find(void) {
 	struct pick_box bar = over != NULL ? veil_bar(over) : (struct pick_box){0};
 	hover = 0;
@@ -218,7 +192,7 @@ static void cursor_set(void) {
 	int of = grip != 0 ? grip : held_on != NULL && over == held_on && !on_bar() ?
 		pick_grip(held, at_x, at_y, grip_reach) : 0;
 	seat_cursor(hover != 0 ? SEAT_CURSOR_POINTER : on_bar() ? SEAT_CURSOR_DEFAULT :
-		grip_cursor(of));
+		pick_cursor(of));
 }
 
 static void show_all(void) {

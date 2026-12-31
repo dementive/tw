@@ -37,27 +37,7 @@ static size_t mime_dirs(char **dirs, size_t max) {
 		free(copy);
 		return count;
 	}
-	const char *data = getenv("XDG_DATA_HOME"), *home = getenv("HOME");
-	if (data != NULL && data[0] == '/') {
-		dirs[count++] = path_join(data, "mime");
-	} else if (home != NULL && home[0] != '\0') {
-		char *share = path_join(home, ".local/share");
-		dirs[count++] = share != NULL ? path_join(share, "mime") : NULL;
-		free(share);
-	}
-	const char *list = getenv("XDG_DATA_DIRS");
-	char *copy = strdup(list != NULL && list[0] != '\0' ? list : "/usr/local/share:/usr/share");
-	for (char *at = copy, *next; copy != NULL && at != NULL && count < max; at = next) {
-		next = strchr(at, ':');
-		if (next != NULL) {
-			*next++ = '\0';
-		}
-		if (at[0] == '/') {
-			dirs[count++] = path_join(at, "mime");
-		}
-	}
-	free(copy);
-	return count;
+	return path_data_dirs(dirs, max, "mime");
 }
 
 /* A file of the database, whole, from the first directory that has it. */

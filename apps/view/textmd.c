@@ -188,7 +188,7 @@ bool textmd_live_button(struct text *t, int x, int y, unsigned button, bool pres
 		return true;
 	}
 	textmd_live_sync(t);
-	if ((mods & WIN_CTRL) != 0 && mdview_follow_link_at(t->md, x, y)) {
+	if ((mods & KEYS_CTRL) != 0 && mdview_follow_link_at(t->md, x, y)) {
 		return true;
 	}
 	size_t task;
@@ -197,7 +197,7 @@ bool textmd_live_button(struct text *t, int x, int y, unsigned button, bool pres
 		return true;
 	}
 	size_t at = mdview_live_offset_at(t->md, x, y);
-	long long now = text_now_ms();
+	long long now = now_ms();
 	bool again = t->click_time != 0 && now - t->click_time < 450;
 	t->clicks = again && at == t->click_at ? MIN(t->clicks + 1, 3) : 1;
 	t->click_time = now;
@@ -206,7 +206,7 @@ bool textmd_live_button(struct text *t, int x, int y, unsigned button, bool pres
 		edit_select_word(t, at);
 	} else if (t->clicks == 3) {
 		edit_select_line(t, at);
-	} else if ((mods & WIN_SHIFT) != 0) {
+	} else if ((mods & KEYS_SHIFT) != 0) {
 		t->caret = at;
 	} else {
 		t->caret = t->anchor = at;
@@ -223,7 +223,7 @@ bool textmd_live_button(struct text *t, int x, int y, unsigned button, bool pres
 void textmd_live_motion(struct text *t, int x, int y) {
 	if (!t->text_cursor) {
 		t->text_cursor = true;
-		core_cursor(WIN_CURSOR_TEXT);
+		core_cursor(SEAT_CURSOR_TEXT);
 	}
 	if (t->selecting) {
 		textmd_live_sync(t);

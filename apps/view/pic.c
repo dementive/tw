@@ -19,6 +19,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "monotonic.h"
 #include "../common/path.h"
 #include "../common/trash.h"
 #include "../common/ui.h"
@@ -90,24 +91,11 @@ static bool crowded;
 static void child_work(const char *path, int socket) {
 	struct decoded decoded;
 	struct result result = {0};
-	char error[256];
 	int fd = -1;
-	if (!decode_file(path, &decoded, error, sizeof(error))) {
-		snprintf(result.error, sizeof(result.error), "%s", error);
-	} else {
+	if (decode_file(path, &decoded, result.error, sizeof(result.error))) {
 		size_t bytes = (size_t)decoded.width * (size_t)decoded.height * (size_t)decoded.frames * 4;
-		fd = memfd_create("tw-view-pixels", MFD_CLOEXEC | MFD_ALLOW_SEALING);
-		size_t done = 0;
-		bool ok = fd >= 0;
-		while (ok && done < bytes) {
-			ssize_t wrote = write(fd, (const char *)decoded.pixels + done, bytes - done);
-			if (wrote <= 0) {
-				ok = false;
-			} else {
-				done += (size_t)wrote;
-			}
-		}
-		if (!ok) {
+		fd = reader_memory("tw-view-pixels", decoded.pixels, bytes);
+		if (fd < 0) {
 			snprintf(result.error, sizeof(result.error), "Could not hand the picture over");
 		} else {
 			result.ok = 1;
@@ -379,12 +367,6 @@ static struct pic *shown;
 
 static struct slot *current_slot(void) {
 	return shown != NULL ? shown->slot : NULL;
-}
-
-static long long now_ms(void) {
-	struct timespec now;
-	clock_gettime(CLOCK_MONOTONIC, &now);
-	return (long long)now.tv_sec * 1000 + now.tv_nsec / 1000000;
 }
 
 static int score(const char *path, const char *mime, const unsigned char *head, size_t head_length) {
@@ -714,7 +696,7 @@ static bool pic_key(void *state, xkb_keysym_t sym, const char *text, unsigned mo
 		core_redraw();
 	}
 	double cx = p->area_width / 2.0, cy = p->area_height / 2.0;
-	if ((mods & WIN_SHIFT) != 0 && (sym == XKB_KEY_Left || sym == XKB_KEY_Right || sym == XKB_KEY_Up || sym == XKB_KEY_Down)) {
+	if ((mods & KEYS_SHIFT) != 0 && (sym == XKB_KEY_Left || sym == XKB_KEY_Right || sym == XKB_KEY_Up || sym == XKB_KEY_Down)) {
 		unfit(p);
 		double step = (sym == XKB_KEY_Left || sym == XKB_KEY_Right ? p->area_width : p->area_height) / 8.0;
 		double dx = sym == XKB_KEY_Left ? -step : sym == XKB_KEY_Right ? step : 0;
@@ -726,7 +708,7 @@ static bool pic_key(void *state, xkb_keysym_t sym, const char *text, unsigned mo
 		core_redraw();
 		return true;
 	}
-	if ((mods & ~(unsigned)WIN_SHIFT) != 0) {
+	if ((mods & ~(unsigned)KEYS_SHIFT) != 0) {
 		return false;
 	}
 	switch (sym) {
@@ -825,7 +807,7 @@ static bool pic_button(void *state, int x, int y, unsigned button, bool pressed,
 	}
 	if (!pressed) {
 		p->dragging = false;
-		core_cursor(WIN_CURSOR_DEFAULT);
+		core_cursor(SEAT_CURSOR_DEFAULT);
 		return true;
 	}
 	long long now = now_ms();
@@ -876,7 +858,7 @@ static bool pic_scroll(void *state, int x, int y, int delta, bool wheel, unsigne
 	if (wheel) {
 		/* The wheel zooms, about the pointer. */
 		zoom_by(p, pow(1.2, -delta), ui_px(x), ui_px(y));
-	} else if ((mods & WIN_CTRL) != 0) {
+	} else if ((mods & KEYS_CTRL) != 0) {
 		zoom_by(p, pow(1.01, -delta), ui_px(x), ui_px(y));
 	} else {
 		/* A finger moves the picture. */

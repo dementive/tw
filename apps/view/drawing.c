@@ -64,24 +64,11 @@ static int score(const char *path, const char *mime, const unsigned char *head, 
 static void child_work(const char *path, int socket) {
 	struct drawing drawing;
 	struct reply reply = {0};
-	char error[160];
 	int fd = -1;
-	if (!dxf_load(path, &drawing, error, sizeof(error))) {
-		snprintf(reply.error, sizeof(reply.error), "%s", error);
-	} else {
+	if (dxf_load(path, &drawing, reply.error, sizeof(reply.error))) {
 		size_t bytes = drawing.count * sizeof(struct segment);
-		fd = memfd_create("tw-view-drawing", MFD_CLOEXEC | MFD_ALLOW_SEALING);
-		size_t done = 0;
-		bool ok = fd >= 0;
-		while (ok && done < bytes) {
-			ssize_t wrote = write(fd, (const char *)drawing.segments + done, bytes - done);
-			if (wrote <= 0) {
-				ok = false;
-			} else {
-				done += (size_t)wrote;
-			}
-		}
-		if (!ok) {
+		fd = reader_memory("tw-view-drawing", drawing.segments, bytes);
+		if (fd < 0) {
 			snprintf(reply.error, sizeof(reply.error), "Could not hand the drawing over");
 		} else {
 			reply.ok = 1;
@@ -317,7 +304,7 @@ static bool drawing_key(void *state, xkb_keysym_t sym, const char *text, unsigne
 	if (v->state != DRAWING_READY) {
 		return false;
 	}
-	if ((mods & WIN_SHIFT) != 0 && (sym == XKB_KEY_Left || sym == XKB_KEY_Right || sym == XKB_KEY_Up || sym == XKB_KEY_Down)) {
+	if ((mods & KEYS_SHIFT) != 0 && (sym == XKB_KEY_Left || sym == XKB_KEY_Right || sym == XKB_KEY_Up || sym == XKB_KEY_Down)) {
 		unfit(v);
 		double step = 0.12 * (sym == XKB_KEY_Left || sym == XKB_KEY_Right ? v->area_width : v->area_height) / v->scale;
 		v->centre_x += sym == XKB_KEY_Left ? -step : sym == XKB_KEY_Right ? step : 0;
@@ -325,7 +312,7 @@ static bool drawing_key(void *state, xkb_keysym_t sym, const char *text, unsigne
 		core_redraw();
 		return true;
 	}
-	if ((mods & ~(unsigned)WIN_SHIFT) != 0) {
+	if ((mods & ~(unsigned)KEYS_SHIFT) != 0) {
 		return false;
 	}
 	switch (sym) {

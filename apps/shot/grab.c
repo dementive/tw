@@ -4,6 +4,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
+#include "capture.h"
 #include "ext-image-capture-source-v1-client-protocol.h"
 #include "ext-image-copy-capture-v1-client-protocol.h"
 #include "grab.h"
@@ -155,13 +156,9 @@ static void session_done(void *data, struct ext_image_copy_capture_session_v1 *s
 	int64_t stride = grab->format_known ? (int64_t)grab->width *
 		(int64_t)pick_format_bytes(grab->format) : 0;
 	int64_t size = stride * grab->height;
-	int fd = size > 0 && size <= INT32_MAX ? memfd_create("tw-shot", MFD_CLOEXEC) : -1;
-	void *map = fd >= 0 && ftruncate(fd, (off_t)size) == 0 ?
-		mmap(NULL, (size_t)size, PROT_READ, MAP_SHARED, fd, 0) : MAP_FAILED;
+	int fd;
+	void *map = capture_map("tw-shot", size, &fd);
 	if (map == MAP_FAILED) {
-		if (fd >= 0) {
-			close(fd);
-		}
 		grab_end(grab, false);
 		return;
 	}

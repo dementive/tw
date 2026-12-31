@@ -3,7 +3,18 @@
 #ifndef TW_PATH_H
 #define TW_PATH_H
 
+#include <stdbool.h>
 #include <stddef.h>
+
+/* After the last dot in the final component, or "". */
+const char *path_extension(const char *path);
+/* A case-insensitive match in a NULL-terminated list. */
+bool extension_in(const char *const *list, const char *ext);
+
+/* An absolute XDG home or its fallback below HOME, in a new string. */
+char *path_home(const char *variable, const char *fallback);
+/* Up to max folders in XDG search order, each in a new string. */
+size_t path_data_dirs(char **dirs, size_t max, const char *name);
 
 /* A path's last part, as a pointer into it ("/" for the root). */
 const char *path_base(const char *path);

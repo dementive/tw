@@ -968,6 +968,8 @@ static struct {
 	size_t order_count;
 } bt;
 
+static bool have_bluetooth_command, have_monitors_command;
+
 static bool bluetooth_driver(void) {
 	char path[4096];
 	snprintf(path, sizeof(path), "%s/class/bluetooth", sys_root());
@@ -1164,7 +1166,7 @@ static void bluetooth_switch(bool on) {
 	if (bt.switching) {
 		return;
 	}
-	if (installed(bluetooth_command)) {
+	if (have_bluetooth_command) {
 		const char *const argv[] = {bluetooth_command, on ? "on" : "off", NULL};
 		if (command_switch(bluetooth_switched, argv)) {
 			bt.switching = true;
@@ -1465,7 +1467,7 @@ static bool item_shown(enum item item) {
 	case ITEM_WINDOWS:
 		return windows_proxy != NULL;
 	case ITEM_BLUETOOTH:
-		return bt.driver || installed(bluetooth_command);
+		return bt.driver || have_bluetooth_command;
 	case ITEM_VOLUME:
 		return sound.speakers != ANSWER_NONE;
 	case ITEM_OUTPUT:
@@ -1481,7 +1483,7 @@ static bool item_shown(enum item item) {
 	case ITEM_MODEL:
 		return model[0] != '\0';
 	case ITEM_MONITORS:
-		return installed(monitors_command);
+		return have_monitors_command;
 	default:
 		return true;
 	}
@@ -2110,6 +2112,8 @@ int main(int argc, char *argv[]) {
 	if (!only_one("tw-control")) {
 		return 0;
 	}
+	have_bluetooth_command = installed(bluetooth_command);
+	have_monitors_command = installed(monitors_command);
 	proc_at_once(8); /* none of them is heavy, and one that hangs holds its place */
 	sound.speakers = sound.mic = installed("wpctl") ? ANSWER_PENDING : ANSWER_NONE;
 	copy(profile, sizeof(profile), installed(profile_command) ? "…" : "");

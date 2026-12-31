@@ -37,7 +37,7 @@ static int sent_width, sent_height, sent_scale;
  * shows by its place there, and the folder may be read again meanwhile. */
 static uint32_t *listed;
 static size_t listed_count;
-static enum win_cursor viewer_cursor;   /* what the viewer asked the pointer to look like over it */
+static enum seat_cursor viewer_cursor;   /* what the viewer asked the pointer to look like over it */
 static bool modified;                  /* the viewer is editing and has changes not saved */
 static unsigned held;                  /* buttons down that were pressed over the viewer, from BTN_LEFT up */
 
@@ -110,11 +110,11 @@ void quick_close(void) {
 	sent_width = sent_height = 0;
 	modified = false;
 	held = 0;
-	viewer_cursor = WIN_CURSOR_DEFAULT;
+	viewer_cursor = SEAT_CURSOR_DEFAULT;
 	title_restore();
 	win_inhibit(false);
 	win_content_video(false);
-	win_cursor(WIN_CURSOR_DEFAULT);
+	win_cursor(SEAT_CURSOR_DEFAULT);
 	say("quick closed");
 	win_redraw();
 }
@@ -181,8 +181,8 @@ static void ready(void) {
 		case VP_CURSOR:
 			/* The viewer has read a file from anywhere: a number out of
 			 * range is not looked up. */
-			if (message.a >= 0 && message.a <= WIN_CURSOR_RESIZE_COLUMN) {
-				viewer_cursor = (enum win_cursor)message.a;
+			if (message.a >= 0 && message.a <= SEAT_CURSOR_RESIZE_COLUMN) {
+				viewer_cursor = (enum seat_cursor)message.a;
 				win_cursor(viewer_cursor);
 			}
 			break;

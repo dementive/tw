@@ -4,10 +4,10 @@
 #include <poll.h>
 #include <string.h>
 #include <sys/ioctl.h>
-#include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
 
+#include "monotonic.h"
 #include "copy.h"
 #include "ext-data-control-v1-client-protocol.h"
 
@@ -104,12 +104,6 @@ bool copy_offer_types(struct wl_seat *seat, const struct copy_type *types, size_
 	}
 	ext_data_control_device_v1_set_selection(device, source);
 	return true;
-}
-
-static int64_t now_ms(void) {
-	struct timespec now;
-	clock_gettime(CLOCK_MONOTONIC, &now);
-	return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
 }
 
 /*

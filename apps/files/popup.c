@@ -327,7 +327,7 @@ int menu_key(xkb_keysym_t sym, bool *used) {
 /* --- Fields -------------------------------------------------------------------- */
 
 bool field_edit_key(struct field *field, xkb_keysym_t sym, unsigned mods) {
-	if ((mods & (WIN_CTRL | WIN_ALT)) == WIN_CTRL && (sym == XKB_KEY_c || sym == XKB_KEY_x)) {
+	if ((mods & (KEYS_CTRL | KEYS_ALT)) == KEYS_CTRL && (sym == XKB_KEY_c || sym == XKB_KEY_x)) {
 		char *text = field_selection(field);
 		if (text != NULL) {
 			const struct win_mime types[] = {{"text/plain;charset=utf-8", text}, {"text/plain", text}};
@@ -338,7 +338,7 @@ bool field_edit_key(struct field *field, xkb_keysym_t sym, unsigned mods) {
 		}
 		return true;
 	}
-	if ((mods & (WIN_CTRL | WIN_ALT)) == WIN_CTRL && sym == XKB_KEY_v) {
+	if ((mods & (KEYS_CTRL | KEYS_ALT)) == KEYS_CTRL && sym == XKB_KEY_v) {
 		size_t length;
 		char *text = win_clipboard_get("text/plain;charset=utf-8", &length);
 		if (text == NULL) {
@@ -540,10 +540,10 @@ bool dialog_key(xkb_keysym_t sym, const char *text, unsigned mods) {
 	} else if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) {
 		dialog_finish(current.focus);
 	} else if (sym == XKB_KEY_Tab || sym == XKB_KEY_ISO_Left_Tab || (!current.field && (sym == XKB_KEY_Right || sym == XKB_KEY_Left))) {
-		bool back = (mods & WIN_SHIFT) != 0 || sym == XKB_KEY_ISO_Left_Tab || sym == XKB_KEY_Left;
+		bool back = (mods & KEYS_SHIFT) != 0 || sym == XKB_KEY_ISO_Left_Tab || sym == XKB_KEY_Left;
 		current.focus = (current.focus + (back ? count - 1 : 1)) % count;
 	} else if (current.field) {
-		if (!field_edit_key(&current.edit, sym, mods) && text[0] != '\0' && (mods & (WIN_CTRL | WIN_ALT)) == 0) {
+		if (!field_edit_key(&current.edit, sym, mods) && text[0] != '\0' && (mods & (KEYS_CTRL | KEYS_ALT)) == 0) {
 			field_insert(&current.edit, text);
 		}
 	}
@@ -767,9 +767,9 @@ bool picker_key(xkb_keysym_t sym, const char *text, unsigned mods) {
 		picker_pick();
 	} else if (sym == XKB_KEY_Tab && picker.check_label != NULL) {
 		picker.checked = !picker.checked;
-	} else if (sym == XKB_KEY_Down || (sym == XKB_KEY_n && (mods & WIN_CTRL) != 0)) {
+	} else if (sym == XKB_KEY_Down || (sym == XKB_KEY_n && (mods & KEYS_CTRL) != 0)) {
 		picker.selected = picker.shown_count > 0 ? (picker.selected + 1) % picker.shown_count : 0;
-	} else if (sym == XKB_KEY_Up || (sym == XKB_KEY_p && (mods & WIN_CTRL) != 0)) {
+	} else if (sym == XKB_KEY_Up || (sym == XKB_KEY_p && (mods & KEYS_CTRL) != 0)) {
 		picker.selected = picker.shown_count > 0 ? (picker.selected + picker.shown_count - 1) % picker.shown_count : 0;
 	} else if (sym == XKB_KEY_Page_Down) {
 		picker.selected = MIN(picker.selected + picker_rows, picker.shown_count > 0 ? picker.shown_count - 1 : 0);
@@ -777,7 +777,7 @@ bool picker_key(xkb_keysym_t sym, const char *text, unsigned mods) {
 		picker.selected = picker.selected > picker_rows ? picker.selected - picker_rows : 0;
 	} else if (field_edit_key(&picker.field, sym, mods)) {
 		picker_filter();
-	} else if (text[0] != '\0' && (mods & (WIN_CTRL | WIN_ALT)) == 0) {
+	} else if (text[0] != '\0' && (mods & (KEYS_CTRL | KEYS_ALT)) == 0) {
 		field_insert(&picker.field, text);
 		picker_filter();
 	}

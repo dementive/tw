@@ -14,6 +14,7 @@
 #include <sys/types.h>
 #include <time.h>
 
+#include "monotonic.h"
 #include "../common/buffer.h"
 #include "../common/ui.h"
 #include "config.h"
@@ -168,7 +169,6 @@ void edit_search(struct text *t, bool backward);
 void edit_replace_all(struct text *t);
 
 /* textedit.c */
-long long text_now_ms(void);
 extern struct text *text_paste_target;
 void edit_notice(struct text *t, const char *format, ...);
 void edit_selection(const struct text *t, size_t *from, size_t *to);

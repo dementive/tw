@@ -26,6 +26,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
+#include "monotonic.h"
 #include "dbus.h"
 #include "seat.h"
 #include "surface.h"
@@ -64,12 +65,6 @@ static int timeout_ms = default_timeout_ms;
 
 _Noreturn static void quit(int status);
 _Noreturn static void die(const char *why);
-
-static int64_t now_ms(void) {
-	struct timespec now;
-	clock_gettime(CLOCK_MONOTONIC, &now);
-	return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
-}
 
 /* --- The bus ---------------------------------------------------------------- */
 

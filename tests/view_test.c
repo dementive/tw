@@ -24,6 +24,7 @@
 #include "dxf.h"
 #include "exif.h"
 #include "highlight.h"
+#include "input.h"
 #include "mesh.h"
 #include "image.h"
 #include "markdown.h"
@@ -1863,11 +1864,12 @@ static int sealed_memfd(size_t size, unsigned flags) {
 
 static void reader_maps(void) {
 	size_t bytes = 0;
-	int fd = sealed_memfd(4096, MFD_ALLOW_SEALING);
+	unsigned char payload[4096] = {[0] = 42, [4095] = 12};
+	int fd = reader_memory("reader-test", payload, sizeof(payload));
 	CHECK(fd >= 0);
 	/* As much as it holds: taken, whole. */
 	void *map = reader_map(fd, &bytes, 1 << 20, 32, 32, 4);
-	CHECK(map != MAP_FAILED && bytes == 4096);
+	CHECK(map != MAP_FAILED && bytes == sizeof(payload) && memcmp(map, payload, bytes) == 0);
 	if (map != MAP_FAILED) {
 		munmap(map, bytes);
 	}
@@ -2058,10 +2060,10 @@ static void click_past_the_end(const char *viewer) {
 		return;
 	}
 	viewer_open(&v);
-	enum { ctrl = 1 /* WIN_CTRL */, key_end = 0xff57 /* XKB_KEY_End */ };
+	enum { key_end = 0xff57 /* XKB_KEY_End */ };
 	viewer_tell(&v, VP_KEY, key_end, 0, 0, 0);
 	viewer_tell(&v, VP_KEY, 'e', 0, 0, 0);
-	viewer_tell(&v, VP_KEY, 'a', ctrl, 0, 0); /* everything, typed over */
+	viewer_tell(&v, VP_KEY, 'a', KEYS_CTRL, 0, 0); /* everything, typed over */
 	struct vp_msg typed = vp_make(VP_KEY, 'x', 0, 0, 0, 0);
 	vp_text(&typed, "xy");
 	CHECK(vp_send(v.socket, &typed, NULL, 0));
@@ -2069,7 +2071,7 @@ static void click_past_the_end(const char *viewer) {
 	viewer_tell(&v, VP_BUTTON, 0, 0, BTN_LEFT, 0);
 	vp_text(&typed, "z");
 	CHECK(vp_send(v.socket, &typed, NULL, 0));
-	viewer_tell(&v, VP_KEY, 's', ctrl, 0, 0);
+	viewer_tell(&v, VP_KEY, 's', KEYS_CTRL, 0, 0);
 	CHECK(viewer_said(&v, "saved "));
 	char saved[16] = "";
 	FILE *file = fopen(v.path, "r");

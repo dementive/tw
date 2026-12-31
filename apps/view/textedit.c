@@ -465,7 +465,7 @@ static void field_pasted(const char *text, size_t length) {
 }
 
 bool edit_field_clipboard_key(struct text *t, xkb_keysym_t sym, unsigned mods) {
-	if ((mods & (WIN_CTRL | WIN_ALT)) != WIN_CTRL || (sym != XKB_KEY_c && sym != XKB_KEY_x && sym != XKB_KEY_v)) {
+	if ((mods & (KEYS_CTRL | KEYS_ALT)) != KEYS_CTRL || (sym != XKB_KEY_c && sym != XKB_KEY_x && sym != XKB_KEY_v)) {
 		return false;
 	}
 	if (sym == XKB_KEY_v) {
@@ -588,7 +588,7 @@ static bool edit_enter_checked(struct text *t) {
 	t->prompt = PROMPT_NONE;
 	indent_detect(t);
 	t->text_cursor = true;
-	core_cursor(WIN_CURSOR_TEXT);
+	core_cursor(SEAT_CURSOR_TEXT);
 	t->source_mode = false;
 	t->preview_rev = (unsigned long)-1;
 	t->preview_line = (size_t)-1;
@@ -733,7 +733,7 @@ static void edit_finish(struct text *t, bool quit) {
 	}
 	if (t->text_cursor) {
 		t->text_cursor = false;
-		core_cursor(WIN_CURSOR_DEFAULT);
+		core_cursor(SEAT_CURSOR_DEFAULT);
 	}
 	core_redraw();
 }
@@ -881,12 +881,6 @@ void edit_over(struct text *t, const char *s, size_t n, size_t line, size_t line
 
 /* --- The mouse --- */
 
-long long text_now_ms(void) {
-	struct timespec time;
-	clock_gettime(CLOCK_MONOTONIC, &time);
-	return (long long)time.tv_sec * 1000 + time.tv_nsec / 1000000;
-}
-
 /* The byte offset a position in the picture is at. */
 static size_t offset_at(struct text *t, int x, int y) {
 	int rows = MAX(1, t->rows), row = MIN(MAX((y - t->area_top) / MAX(1, t->line_h), 0), rows - 1);
@@ -937,7 +931,7 @@ void edit_select_line(struct text *t, size_t offset) {
 bool text_button(void *state, int x, int y, unsigned button, bool pressed, unsigned mods) {
 	struct text *t = state;
 	if (pressed && button == BTN_LEFT && t->prompt != PROMPT_NONE &&
-			field_click(&t->field, x, y, (mods & WIN_SHIFT) != 0)) {
+			field_click(&t->field, x, y, (mods & KEYS_SHIFT) != 0)) {
 		core_redraw(); /* the caret in the bar that finds, replaces or goes to a line */
 		return true;
 	}
@@ -975,7 +969,7 @@ bool text_button(void *state, int x, int y, unsigned button, bool pressed, unsig
 	if (t->hex || t->prompt != PROMPT_NONE || t->confirm != CONFIRM_NONE) {
 		return false;
 	}
-	long long now = text_now_ms();
+	long long now = now_ms();
 	bool again = t->click_time != 0 && now - t->click_time < 450;
 	if (t->buf == NULL) {
 		/* A double click on text turns the viewer into an editor there. */
@@ -995,7 +989,7 @@ bool text_button(void *state, int x, int y, unsigned button, bool pressed, unsig
 		edit_select_word(t, at);
 	} else if (t->clicks == 3) {
 		edit_select_line(t, at);
-	} else if ((mods & WIN_SHIFT) != 0) {
+	} else if ((mods & KEYS_SHIFT) != 0) {
 		t->caret = at;
 	} else {
 		t->caret = t->anchor = at;
@@ -1048,7 +1042,7 @@ void edit_run_editor(struct text *t) {
 
 bool edit_key(struct text *t, xkb_keysym_t sym, const char *text, unsigned mods) {
 	t->notice[0] = '\0';
-	bool ctrl = (mods & WIN_CTRL) != 0, shift = (mods & WIN_SHIFT) != 0, alt = (mods & WIN_ALT) != 0;
+	bool ctrl = (mods & KEYS_CTRL) != 0, shift = (mods & KEYS_SHIFT) != 0, alt = (mods & KEYS_ALT) != 0;
 	if (sym >= XKB_KEY_A && sym <= XKB_KEY_Z) {
 		sym += XKB_KEY_a - XKB_KEY_A;
 	}

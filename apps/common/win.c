@@ -14,6 +14,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
+#include "monotonic.h"
 #include "content-type-v1-client-protocol.h"
 #include "idle-inhibit-unstable-v1-client-protocol.h"
 #include "keys.h"
@@ -284,13 +285,6 @@ void win_open(void) {
 
 /* --- Keys and the mouse ------------------------------------------------------ */
 
-_Static_assert(WIN_CTRL == (int)KEYS_CTRL && WIN_ALT == (int)KEYS_ALT &&
-	WIN_SHIFT == (int)KEYS_SHIFT, "what is held is handed on as it is");
-_Static_assert(WIN_CURSOR_DEFAULT == (int)SEAT_CURSOR_DEFAULT &&
-	WIN_CURSOR_POINTER == (int)SEAT_CURSOR_POINTER && WIN_CURSOR_TEXT == (int)SEAT_CURSOR_TEXT &&
-	WIN_CURSOR_RESIZE_COLUMN == (int)SEAT_CURSOR_RESIZE_COLUMN &&
-	WIN_CURSOR_RESIZE_RISING == (int)SEAT_CURSOR_RESIZE_RISING, "the cursors are the seat's");
-
 static void key(xkb_keysym_t sym, const char *text, unsigned mods) {
 	app->key(sym, text, mods);
 }
@@ -304,8 +298,8 @@ static const struct keys_app keys = {
 	.entered = keyboard_entered,
 };
 
-void win_cursor(enum win_cursor shape) {
-	seat_cursor((enum seat_cursor)shape);
+void win_cursor(enum seat_cursor shape) {
+	seat_cursor(shape);
 }
 
 static void motion(int x, int y) {
@@ -648,13 +642,9 @@ char *win_clipboard_get(const char *type, size_t *length) {
 	char *text = NULL;
 	size_t used = 0, room = 0;
 	bool whole = false;
-	struct timespec started;
-	clock_gettime(CLOCK_MONOTONIC, &started);
+	long long until = now_ms() + paste_ms;
 	for (;;) {
-		struct timespec now;
-		clock_gettime(CLOCK_MONOTONIC, &now);
-		long left = paste_ms - (now.tv_sec - started.tv_sec) * 1000 -
-			(now.tv_nsec - started.tv_nsec) / 1000000;
+		long long left = until - now_ms();
 		struct pollfd wait = {fds[0], POLLIN, 0};
 		/* A program that does not answer, or hands it over too slowly, is not
 		 * waited for. */
@@ -750,10 +740,6 @@ bool win_connect(const struct win_app *with) {
 	 * and the repeat settings with the next. */
 	wl_display_roundtrip(display);
 	return true;
-}
-
-bool win_roundtrip(void) {
-	return wl_display_roundtrip(display) >= 0;
 }
 
 static struct {

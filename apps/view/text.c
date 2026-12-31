@@ -1050,7 +1050,7 @@ static bool text_key(void *state, xkb_keysym_t sym, const char *text, unsigned m
 			}
 			t->prompt = PROMPT_NONE;
 		} else if (edit_field_clipboard_key(t, sym, mods)) {
-		} else if (!field_key(&t->field, sym, mods) && text[0] != '\0' && (mods & (WIN_CTRL | WIN_ALT)) == 0) {
+		} else if (!field_key(&t->field, sym, mods) && text[0] != '\0' && (mods & (KEYS_CTRL | KEYS_ALT)) == 0) {
 			field_insert(&t->field, text);
 			if (t->prompt == PROMPT_SEARCH) {
 				/* Looking as it is typed, from where the search began. */
@@ -1067,22 +1067,22 @@ static bool text_key(void *state, xkb_keysym_t sym, const char *text, unsigned m
 		return true;
 	}
 	long page = MAX(1, t->rows - 1);
-	if ((mods & WIN_CTRL) != 0 && (sym == XKB_KEY_g)) {
+	if ((mods & KEYS_CTRL) != 0 && (sym == XKB_KEY_g)) {
 		t->prompt = PROMPT_GOTO;
 		field_set(&t->field, "");
 		core_redraw();
 		return true;
 	}
-	if ((mods & WIN_CTRL) != 0 && (mods & WIN_ALT) == 0 && zoom_key(t, sym)) {
+	if ((mods & KEYS_CTRL) != 0 && (mods & KEYS_ALT) == 0 && zoom_key(t, sym)) {
 		return true;
 	}
-	if (text_rendering(t) && (mods & WIN_CTRL) != 0 && mdview_key(t->md, sym, mods)) {
+	if (text_rendering(t) && (mods & KEYS_CTRL) != 0 && mdview_key(t->md, sym, mods)) {
 		return true; /* copy and select all, on the words of the page */
 	}
 	if (t->buf != NULL) {
 		return edit_key(t, sym, text, mods);
 	}
-	if (mods != 0 && mods != WIN_SHIFT) {
+	if (mods != 0 && mods != KEYS_SHIFT) {
 		return false;
 	}
 	if (zoom_key(t, sym)) {
@@ -1128,13 +1128,13 @@ static bool text_key(void *state, xkb_keysym_t sym, const char *text, unsigned m
 		find_end(t);
 		break;
 	case XKB_KEY_Left:
-		if ((mods & WIN_SHIFT) != 0 && !t->wrap) {
+		if ((mods & KEYS_SHIFT) != 0 && !t->wrap) {
 			t->left = MAX(0, t->left - 8);
 			break;
 		}
 		return false;
 	case XKB_KEY_Right:
-		if ((mods & WIN_SHIFT) != 0 && !t->wrap) {
+		if ((mods & KEYS_SHIFT) != 0 && !t->wrap) {
 			t->left += 8;
 			break;
 		}
@@ -1182,7 +1182,7 @@ static bool text_scroll(void *state, int x, int y, int delta, bool wheel, unsign
 	(void)y;
 	text_refresh(t);
 	find_stop(t);
-	if ((mods & WIN_CTRL) != 0) {
+	if ((mods & KEYS_CTRL) != 0) {
 		/* Ctrl and the wheel: the size of the text (up is bigger). A touchpad's pixels gather into steps. */
 		if (wheel) {
 			zoom_text(t, delta < 0 ? 1 : -1);
@@ -1198,7 +1198,7 @@ static bool text_scroll(void *state, int x, int y, int delta, bool wheel, unsign
 	if (text_rendering(t) || text_live(t) || (text_preview_split(t) && x > t->last_width / 2)) {
 		return mdview_scroll(t->md, delta, wheel);
 	}
-	if ((mods & WIN_SHIFT) != 0 && !t->wrap) {
+	if ((mods & KEYS_SHIFT) != 0 && !t->wrap) {
 		t->left = MAX(0, t->left + delta * (wheel ? 8 : 1));
 		core_redraw();
 		return true;

@@ -6,9 +6,9 @@
 #include <string.h>
 #include <sys/prctl.h>
 #include <sys/wait.h>
-#include <time.h>
 #include <unistd.h>
 
+#include "monotonic.h"
 #include "plan.h"
 #include "proc.h"
 #include "say.h"
@@ -32,12 +32,6 @@ static struct stream streams[sound_streams] = {{.fd = -1}, {.fd = -1}};
 static int32_t mix[ring][sound_channels];
 static int64_t start = -1; /* microseconds; -1: not yet */
 static int64_t taken;      /* samples handed over */
-
-static int64_t now_us(void) {
-	struct timespec now;
-	clock_gettime(CLOCK_MONOTONIC, &now);
-	return (int64_t)now.tv_sec * 1000000 + now.tv_nsec / 1000;
-}
 
 static int64_t sample_at(int64_t time) {
 	return (time - start) * sound_rate / 1000000;

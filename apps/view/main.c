@@ -406,7 +406,7 @@ void core_title(const char *title) {
 	}
 }
 
-void core_cursor(enum win_cursor shape) {
+void core_cursor(enum seat_cursor shape) {
 	if (embedded) {
 		send_simple(VP_CURSOR, (int)shape);
 	} else {

@@ -10,6 +10,7 @@
 #include <wayland-client.h>
 #include <xf86drm.h>
 
+#include "capture.h"
 #include "ext-foreign-toplevel-list-v1-client-protocol.h"
 #include "ext-image-capture-source-v1-client-protocol.h"
 #include "ext-image-copy-capture-v1-client-protocol.h"
@@ -198,13 +199,9 @@ static void places_drop(void) {
 static bool shm_place(struct place *place) {
 	int each = wants.shm_format == DRM_FORMAT_RGB888 || wants.shm_format == DRM_FORMAT_BGR888 ? 3 : 4;
 	int64_t stride = (int64_t)wants.width * each, size = stride * wants.height;
-	int fd = size > 0 && size <= INT32_MAX ? memfd_create("tw-clip", MFD_CLOEXEC) : -1;
-	void *map = fd >= 0 && ftruncate(fd, (off_t)size) == 0 ?
-		mmap(NULL, (size_t)size, PROT_READ, MAP_SHARED, fd, 0) : MAP_FAILED;
+	int fd;
+	void *map = capture_map("tw-clip", size, &fd);
 	if (map == MAP_FAILED) {
-		if (fd >= 0) {
-			close(fd);
-		}
 		return false;
 	}
 	place->map = map;

@@ -285,7 +285,13 @@ control b
 whole b
 press Up Up Up Up Up Up Up Up Up Up Up Up
 for n in 1 2 3 4 5 6 7 8 9 10 11; do press Down; done
+press Right Right
+expect_row b "Session: Restart"
+# Losing a helper must not move the session row under the cursor.
+mv "$bin_dir/tw-monitors" "$run_dir/monitors.real"
+press Left Left
 expect_row b "Session: Lock"
+mv "$run_dir/monitors.real" "$bin_dir/tw-monitors"
 press Return
 wait_until "the locker to be run" was_run "tw-lock"
 wait_until "the box to go" gone "$box"

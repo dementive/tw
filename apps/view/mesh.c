@@ -1302,13 +1302,8 @@ void mesh_finish(struct meshdata *mesh, bool have_normals, float degrees) {
 
 /* --- Which --------------------------------------------------------------------------------------------------- */
 
-static const char *extension_of(const char *path) {
-	const char *dot = strrchr(path, '.');
-	return dot != NULL && strchr(dot, '/') == NULL ? dot + 1 : "";
-}
-
 bool mesh_supported(const char *path) {
-	const char *ext = extension_of(path);
+	const char *ext = path_extension(path);
 	return strcasecmp(ext, "stl") == 0 || strcasecmp(ext, "obj") == 0 || strcasecmp(ext, "ply") == 0 ||
 		strcasecmp(ext, "gltf") == 0 || strcasecmp(ext, "glb") == 0;
 }
@@ -1316,7 +1311,7 @@ bool mesh_supported(const char *path) {
 bool mesh_load(const char *path, struct meshdata *out, char *error, size_t error_length) {
 	memset(out, 0, sizeof(*out));
 	error[0] = '\0';
-	const char *ext = extension_of(path);
+	const char *ext = path_extension(path);
 	struct soup soup = {0};
 	bool ok = false;
 	if (strcasecmp(ext, "stl") == 0) {

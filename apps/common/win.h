@@ -13,30 +13,10 @@
 #include <sys/types.h>
 #include <xkbcommon/xkbcommon.h>
 
+#include "input.h"
 #include "draw.h"
 
 struct wl_registry;
-
-/* Held down with a key or a button. */
-enum {
-	WIN_CTRL = 1,
-	WIN_ALT = 2,
-	WIN_SHIFT = 4,
-};
-
-/* The mouse cursor, by name: the compositor's theme draws it. */
-enum win_cursor {
-	WIN_CURSOR_DEFAULT,
-	WIN_CURSOR_POINTER, /* a hand */
-	WIN_CURSOR_TEXT,
-	WIN_CURSOR_RESIZE_COLUMN, /* between two columns */
-	WIN_CURSOR_CROSSHAIR,
-	WIN_CURSOR_NONE,
-	WIN_CURSOR_MOVE,
-	WIN_CURSOR_RESIZE_ROW,
-	WIN_CURSOR_RESIZE_FALLING, /* the upper left corner and the lower right */
-	WIN_CURSOR_RESIZE_RISING,
-};
 
 struct win_app {
 	const char *app_id;
@@ -95,7 +75,7 @@ void win_inhibit(bool on);
 void win_content_video(bool on);
 void win_fullscreen(bool on);
 bool win_is_fullscreen(void);
-void win_cursor(enum win_cursor shape);
+void win_cursor(enum seat_cursor shape);
 /* Calls app->timer once after `ms`; 0 stops it. */
 void win_timer(int ms);
 /* Calls `ready` whenever `fd` can be read; NULL stops watching it. Twelve at most. */
@@ -120,8 +100,6 @@ bool win_clipboard_has(const char *type);
  * says nothing for a second, takes more than three, or has more than 16 MiB. */
 char *win_clipboard_get(const char *type, size_t *length);
 
-/* Waits for the compositor's answers to everything sent so far. */
-bool win_roundtrip(void);
 /* Handles keys, the mouse and the compositor until win_quit(). */
 void win_run(void);
 void win_quit(void);

@@ -14,6 +14,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "path.h"
 #include "../common/image.h"
 #include "decode_parts.h"
 #include "module.h"
@@ -349,25 +350,11 @@ static bool decode_with(const char *module, const char *path, struct decoded *d,
 	return found != NULL && found->decode(path, d, error, error_length);
 }
 
-static const char *extension_of(const char *path) {
-	const char *dot = strrchr(path, '.');
-	return dot != NULL && strchr(dot, '/') == NULL ? dot + 1 : "";
-}
-
-static bool in_list(const char *const *list, const char *ext) {
-	for (size_t i = 0; list[i] != NULL; i++) {
-		if (strcasecmp(list[i], ext) == 0) {
-			return true;
-		}
-	}
-	return false;
-}
-
 bool decode_supported(const char *path) {
-	const char *ext = extension_of(path);
+	const char *ext = path_extension(path);
 	static const char *const own[] = {"png", "apng", "jpg", "jpeg", "jpe", "jfif", "webp", "gif", "heic", "heif",
 		"avif", "avifs", "jxl", "svg", "svgz", NULL};
-	return in_list(own, ext) || in_list(raw_extensions, ext) || in_list(ffmpeg_extensions, ext);
+	return extension_in(own, ext) || extension_in(raw_extensions, ext) || extension_in(ffmpeg_extensions, ext);
 }
 
 bool decode_file(const char *path, struct decoded *d, char *error, size_t error_length) {
@@ -383,7 +370,7 @@ bool decode_file(const char *path, struct decoded *d, char *error, size_t error_
 		decode_fail(error, error_length, got == 0 ? "The file is empty" : "Cannot read it: %s", strerror(errno));
 		return false;
 	}
-	const char *ext = extension_of(path);
+	const char *ext = path_extension(path);
 	bool ok = false, tried = false;
 	if (got >= 8 && memcmp(head, "\x89PNG\r\n\x1a\n", 8) == 0) {
 		ok = decode_png(path, d, error, error_length);
@@ -429,7 +416,7 @@ bool decode_file(const char *path, struct decoded *d, char *error, size_t error_
 		tried = true;
 	}
 	if (!tried) {
-		if (in_list(raw_extensions, ext)) {
+		if (extension_in(raw_extensions, ext)) {
 #ifdef HAVE_RAW
 			ok = decode_with("view-raw", path, d, error, error_length);
 #else

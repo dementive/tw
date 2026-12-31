@@ -33,6 +33,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
+#include "monotonic.h"
 #include "bright.h"
 #include "config.h"
 #include "copy.h"
@@ -114,12 +115,6 @@ static bool recording;    /* pictures are asked for */
 static int64_t over;      /* the end */
 static int64_t began = -1;
 static int video_width, video_height;
-
-static int64_t now_us(void) {
-	struct timespec now;
-	clock_gettime(CLOCK_MONOTONIC, &now);
-	return (int64_t)now.tv_sec * 1000000 + now.tv_nsec / 1000;
-}
 
 /* --- What is said ------------------------------------------------------------------- */
 

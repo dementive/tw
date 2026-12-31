@@ -4,6 +4,7 @@
 #include <string.h>
 #include <strings.h>
 
+#include "path.h"
 #include "core.h"
 #include "module.h"
 
@@ -11,19 +12,6 @@ static const char *const video_extensions[] = {"mp4", "m4v", "mkv", "webm", "mov
 	"mpeg", "ts", "m2ts", "mts", "3gp", "3g2", "vob", "divx", "asf", "rm", "rmvb", "f4v", "gifv", NULL};
 static const char *const audio_extensions[] = {"mp3", "flac", "ogg", "oga", "opus", "wav", "m4a", "aac", "wma", "aiff",
 	"aif", "ape", "wv", "mka", "mid", "midi", "ac3", "dts", NULL};
-
-static bool has_extension(const char *path, const char *const *list) {
-	const char *dot = strrchr(path, '.');
-	if (dot == NULL || strchr(dot, '/') != NULL) {
-		return false;
-	}
-	for (size_t i = 0; list[i] != NULL; i++) {
-		if (strcasecmp(dot + 1, list[i]) == 0) {
-			return true;
-		}
-	}
-	return false;
-}
 
 /* TypeScript has the names of transport streams, and the MIME type guessed
  * from them. A stream shows itself: a sync byte at every packet of 188 bytes,
@@ -42,13 +30,14 @@ static bool transport_stream(const unsigned char *head, size_t length) {
 }
 
 static int score(const char *path, const char *mime, const unsigned char *head, size_t head_length) {
-	if (has_extension(path, shared_extensions)) {
+	const char *ext = path_extension(path);
+	if (extension_in(shared_extensions, ext)) {
 		return transport_stream(head, head_length) ? 100 : 0;
 	}
-	if (strncmp(mime, "video/", 6) == 0 || has_extension(path, video_extensions)) {
+	if (strncmp(mime, "video/", 6) == 0 || extension_in(video_extensions, ext)) {
 		return 100;
 	}
-	if (strncmp(mime, "audio/", 6) == 0 || has_extension(path, audio_extensions)) {
+	if (strncmp(mime, "audio/", 6) == 0 || extension_in(audio_extensions, ext)) {
 		return 95;
 	}
 	return 0;

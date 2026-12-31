@@ -18,24 +18,6 @@
 
 /* --- Reading an entry -------------------------------------------------------------------- */
 
-/* The value of a key of the [Desktop Entry] group, in a new string; the
- * entry's text is cut where the next group begins. */
-static char *entry_value(const char *text, const char *key) {
-	size_t length = strlen(key);
-	for (const char *line = text; line != NULL && *line != '\0'; ) {
-		const char *end = strchr(line, '\n');
-		if (line[0] == '[' && strncmp(line, "[Desktop Entry]", 15) != 0) {
-			break; /* an action or another group */
-		}
-		if (strncmp(line, key, length) == 0 && line[length] == '=') {
-			const char *value = line + length + 1;
-			return end != NULL ? strndup(value, (size_t)(end - value)) : strdup(value);
-		}
-		line = end != NULL ? end + 1 : NULL;
-	}
-	return NULL;
-}
-
 static bool is_true(const char *value) {
 	return value != NULL && strcmp(value, "true") == 0;
 }
@@ -103,7 +85,15 @@ static char *read_all(const char *path) {
 	return text;
 }
 
-static void add_entry(struct apps *apps, const char *file, const char *id) {
+static void app_free(struct app *app) {
+	free(app->id);
+	free(app->name);
+	free(app->exec);
+	free(app->file);
+	free(app->mimes);
+}
+
+static void add_entry(struct apps *apps, size_t *room, const char *file, const char *id) {
 	for (size_t i = 0; i < apps->count; i++) {
 		if (strcmp(apps->list[i].id, id) == 0) {
 			return; /* the first directory's entry hides the later ones */
@@ -113,36 +103,53 @@ static void add_entry(struct apps *apps, const char *file, const char *id) {
 	if (text == NULL) {
 		return;
 	}
-	char *type = entry_value(text, "Type"), *name = entry_value(text, "Name"), *exec = entry_value(text, "Exec");
-	char *hidden = entry_value(text, "Hidden"), *no_display = entry_value(text, "NoDisplay");
-	char *only = entry_value(text, "OnlyShowIn"), *not_in = entry_value(text, "NotShowIn");
-	char *try_exec = entry_value(text, "TryExec"), *mimes = entry_value(text, "MimeType"), *terminal = entry_value(text, "Terminal");
-	bool ok = type != NULL && strcmp(type, "Application") == 0 && name != NULL && exec != NULL &&
-		!is_true(hidden) && !is_true(no_display) && shown_here(only, not_in) &&
-		(try_exec == NULL || proc_found(try_exec));
-	struct app *grown = ok ? realloc(apps->list, (apps->count + 1) * sizeof(*grown)) : NULL;
-	if (grown != NULL) {
-		apps->list = grown;
-		apps->list[apps->count++] = (struct app){strdup(id), name, exec, strdup(file), mimes != NULL ? mimes : strdup(""),
-			is_true(terminal)};
-		name = exec = mimes = NULL;
+	/* Split in place. Only values kept by the menu need their own storage. */
+	enum { TYPE, NAME, EXEC, HIDDEN, NO_DISPLAY, ONLY, NOT_IN, TRY_EXEC, MIMES, TERMINAL, FIELDS };
+	static const char *const keys[FIELDS] = {"Type", "Name", "Exec", "Hidden", "NoDisplay",
+		"OnlyShowIn", "NotShowIn", "TryExec", "MimeType", "Terminal"};
+	const char *value[FIELDS] = {0};
+	char *rest = text;
+	for (char *line; (line = strsep(&rest, "\n")) != NULL;) {
+		if (*line == '[' && strncmp(line, "[Desktop Entry]", 15) != 0) {
+			break;
+		}
+		char *key = strsep(&line, "=");
+		for (size_t i = 0; line != NULL && i < FIELDS; i++) {
+			if (value[i] == NULL && strcmp(key, keys[i]) == 0) {
+				value[i] = line;
+				break;
+			}
+		}
 	}
-	free(type);
-	free(name);
-	free(exec);
-	free(hidden);
-	free(no_display);
-	free(only);
-	free(not_in);
-	free(try_exec);
-	free(mimes);
-	free(terminal);
+	if (value[TYPE] == NULL || strcmp(value[TYPE], "Application") != 0 || value[NAME] == NULL ||
+			value[EXEC] == NULL || is_true(value[HIDDEN]) || is_true(value[NO_DISPLAY]) ||
+			!shown_here(value[ONLY], value[NOT_IN]) || (value[TRY_EXEC] != NULL && !proc_found(value[TRY_EXEC]))) {
+		free(text);
+		return;
+	}
+	if (apps->count == *room) {
+		size_t more = *room == 0 ? 16 : *room * 2;
+		struct app *grown = reallocarray(apps->list, more, sizeof(*grown));
+		if (grown == NULL) {
+			free(text);
+			return;
+		}
+		apps->list = grown;
+		*room = more;
+	}
+	struct app app = {strdup(id), strdup(value[NAME]), strdup(value[EXEC]), strdup(file),
+		strdup(value[MIMES] != NULL ? value[MIMES] : ""), is_true(value[TERMINAL])};
+	if (app.id != NULL && app.name != NULL && app.exec != NULL && app.file != NULL && app.mimes != NULL) {
+		apps->list[apps->count++] = app;
+	} else {
+		app_free(&app);
+	}
 	free(text);
 }
 
 /* The entries of one directory, and of the directories in it ("kde/foo.desktop"
  * has the id "kde-foo.desktop"). */
-static void scan(struct apps *apps, const char *dir, const char *prefix) {
+static void scan(struct apps *apps, size_t *room, const char *dir, const char *prefix) {
 	DIR *open = opendir(dir);
 	for (struct dirent *item; open != NULL && (item = readdir(open)) != NULL;) {
 		if (item->d_name[0] == '.') {
@@ -156,11 +163,11 @@ static void scan(struct apps *apps, const char *dir, const char *prefix) {
 			continue;
 		}
 		if (length > 8 && strcmp(item->d_name + length - 8, ".desktop") == 0) {
-			add_entry(apps, path, id);
+			add_entry(apps, room, path, id);
 		} else if (item->d_type == DT_DIR && prefix[0] == '\0') {
 			char *sub_prefix = NULL;
 			if (asprintf(&sub_prefix, "%s-", item->d_name) >= 0) {
-				scan(apps, path, sub_prefix);
+				scan(apps, room, path, sub_prefix);
 				free(sub_prefix);
 			}
 		}
@@ -178,13 +185,13 @@ static int by_name(const void *a, const void *b) {
 
 void apps_load(struct apps *apps, const char *dirs) {
 	*apps = (struct apps){0};
+	size_t room = 0;
 	char list[4096];
 	if (dirs != NULL) {
 		snprintf(list, sizeof(list), "%s", dirs);
 	} else {
-		const char *data_home = getenv("XDG_DATA_HOME"), *home = getenv("HOME"), *data_dirs = getenv("XDG_DATA_DIRS");
-		char *own = data_home != NULL && data_home[0] == '/' ? strdup(data_home) :
-			home != NULL ? path_join(home, ".local/share") : NULL;
+		const char *data_dirs = getenv("XDG_DATA_DIRS");
+		char *own = path_home("XDG_DATA_HOME", ".local/share");
 		snprintf(list, sizeof(list), "%s:%s", own != NULL ? own : "",
 			data_dirs != NULL && data_dirs[0] != '\0' ? data_dirs : "/usr/local/share:/usr/share");
 		free(own);
@@ -196,7 +203,7 @@ void apps_load(struct apps *apps, const char *dirs) {
 		}
 		char *dir = at[0] != '\0' ? path_join(at, "applications") : NULL;
 		if (dir != NULL) {
-			scan(apps, dir, "");
+			scan(apps, &room, dir, "");
 		}
 		free(dir);
 	}
@@ -207,11 +214,7 @@ void apps_load(struct apps *apps, const char *dirs) {
 
 void apps_free(struct apps *apps) {
 	for (size_t i = 0; i < apps->count; i++) {
-		free(apps->list[i].id);
-		free(apps->list[i].name);
-		free(apps->list[i].exec);
-		free(apps->list[i].file);
-		free(apps->list[i].mimes);
+		app_free(&apps->list[i]);
 	}
 	free(apps->list);
 	*apps = (struct apps){0};
@@ -273,18 +276,11 @@ static long listed_under(const struct apps *apps, const char *folder, const char
 	return found;
 }
 
-/* A folder from the environment, or one under the home folder where it names
- * none, in a new string. */
-static char *own_folder(const char *variable, const char *below_home) {
-	const char *set = getenv(variable), *home = getenv("HOME");
-	return set != NULL && set[0] == '/' ? strdup(set) : home != NULL ? path_join(home, below_home) : NULL;
-}
-
 /* The program set to open a type, or -1: by the user's lists, then the
  * system's, in the order of the MIME applications specification. */
 static long default_for(const struct apps *apps, const char *type) {
 	const char *configs = getenv("XDG_CONFIG_DIRS"), *shared = getenv("XDG_DATA_DIRS");
-	char *config = own_folder("XDG_CONFIG_HOME", ".config"), *data = own_folder("XDG_DATA_HOME", ".local/share");
+	char *config = path_home("XDG_CONFIG_HOME", ".config"), *data = path_home("XDG_DATA_HOME", ".local/share");
 	const struct {
 		const char *folders, *below;
 	} places[] = {
@@ -358,8 +354,7 @@ size_t apps_for(const struct apps *apps, const char *type, size_t *found, size_t
 
 /* The user's mimeapps.list, in a new string. */
 static char *mimeapps_path(void) {
-	const char *config = getenv("XDG_CONFIG_HOME"), *home = getenv("HOME");
-	char *base = config != NULL && config[0] == '/' ? strdup(config) : home != NULL ? path_join(home, ".config") : NULL;
+	char *base = path_home("XDG_CONFIG_HOME", ".config");
 	char *file = base != NULL ? path_join(base, "mimeapps.list") : NULL;
 	free(base);
 	return file;
@@ -481,16 +476,6 @@ void argv_free(char **argv) {
 	free(argv);
 }
 
-/* One path as a file: URI, for %u and %U. */
-static char *uri_of(const char *path) {
-	char *escaped = trash_escape(path), *uri = NULL;
-	if (escaped == NULL || asprintf(&uri, "file://%s", escaped) < 0) {
-		uri = NULL;
-	}
-	free(escaped);
-	return uri;
-}
-
 char **app_argv(const struct app *app, char *const *paths, size_t count) {
 	char **argv = NULL;
 	size_t used = 0;
@@ -530,7 +515,7 @@ char **app_argv(const struct app *app, char *const *paths, size_t count) {
 					snprintf(piece, sizeof(piece), "%s", count > 0 ? paths[0] : "");
 					break;
 				case 'u': {
-					char *uri = count > 0 ? uri_of(paths[0]) : NULL;
+					char *uri = count > 0 ? file_uri(paths[0]) : NULL;
 					snprintf(piece, sizeof(piece), "%s", uri != NULL ? uri : "");
 					free(uri);
 					break;
@@ -565,7 +550,7 @@ char **app_argv(const struct app *app, char *const *paths, size_t count) {
 		}
 		if (whole_many) {
 			for (size_t i = 0; i < count; i++) {
-				char *value = at[-1] == 'U' ? uri_of(paths[i]) : strdup(paths[i]);
+				char *value = at[-1] == 'U' ? file_uri(paths[i]) : strdup(paths[i]);
 				argv_push(&argv, &used, value);
 			}
 			free(word);

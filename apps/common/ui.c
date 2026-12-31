@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "input.h"
 #include "image.h"
 #include "ui.h"
 
@@ -142,18 +143,6 @@ void ui_fill_px(int x, int y, int width, int height, uint32_t colour) {
 	}
 }
 
-void ui_blend_px(int x, int y, int width, int height, uint32_t colour, int alpha) {
-	if (!clip(&x, &y, &width, &height)) {
-		return;
-	}
-	for (int row = y; row < y + height; row++) {
-		for (int column = x; column < x + width; column++) {
-			uint32_t *pixel = &canvas->pixels[row * canvas->width + column];
-			*pixel = mix(*pixel, colour, alpha);
-		}
-	}
-}
-
 int ui_run_px(int x, int y, const char *text, size_t length, uint32_t colour) {
 	return text_draw(canvas, x, y + font_ascent(), text, length, false, colour);
 }
@@ -176,10 +165,6 @@ struct picture *ui_canvas(void) {
 
 int ui_width_px(void) {
 	return canvas->width;
-}
-
-int ui_height_px(void) {
-	return canvas->height;
 }
 
 /* --- Text -------------------------------------------------------------------- */
@@ -226,65 +211,38 @@ int ui_text(int x, int y, const char *text, int max_width, uint32_t colour) {
 	return logical((end - ui_px(x)) * 64);
 }
 
-int ui_text_right(int right, int y, const char *text, int max_width, uint32_t colour) {
-	size_t length = strlen(text);
-	if (ui_text_width(text, length) <= max_width) {
-		return ui_text(right - ui_text_width(text, length), y, text, max_width, colour);
-	}
-	/* Drop characters from the start until "…" and the rest fit. */
-	int room = max_width - ui_text_width("\xe2\x80\xa6", 3);
-	const char *from = text;
-	while (*from != '\0' && ui_text_width(from, strlen(from)) > room) {
-		text_character(&from);
-	}
-	int width = ui_text_width("\xe2\x80\xa6", 3) + ui_text_width(from, strlen(from));
-	int x = right - width;
-	int end = text_draw(canvas, ui_px(x), baseline(y), "\xe2\x80\xa6", 3, false, colour);
-	text_draw(canvas, end, baseline(y), from, strlen(from), false, colour);
-	return width;
+/* Measuring and drawing advance by the same line, including its trailing spaces. */
+static size_t next_line(const char **text, int width) {
+	size_t fit = text_fit(*text, physical64(width), true);
+	*text += fit;
+	*text += strspn(*text, " \n");
+	return fit;
 }
 
 int ui_text_wrapped(int x_centre, int y, const char *text, int width, int lines, uint32_t colour) {
-	int drawn = 0;
-	int step = ui_line_height();
-	int dots = ui_text_width("\xe2\x80\xa6", 3);
+	int drawn = 0, step = ui_line_height();
 	while (*text != '\0' && drawn < lines) {
-		size_t fit = text_fit(text, physical64(width), true);
+		const char *line = text;
+		size_t fit = next_line(&text, width);
 		if (fit == 0) {
 			break;
 		}
-		int top = y + drawn * step;
-		if (drawn == lines - 1 && fit < strlen(text)) {
-			/* The last line that is allowed, with more to come: cut. */
-			size_t cut = text_fit(text, physical64(width - dots), false);
-			int w = ui_text_width(text, cut) + dots;
-			text_draw(canvas, ui_px(x_centre - w / 2), baseline(top), text, cut, true, colour);
-			drawn++;
-			break;
+		bool cut = drawn == lines - 1 && line[fit] != '\0';
+		int dots = cut ? ui_text_width("…", 3) : 0;
+		if (cut) {
+			fit = text_fit(line, physical64(width - dots), false);
 		}
-		int w = ui_text_width(text, fit);
-		text_draw(canvas, ui_px(x_centre - w / 2), baseline(top), text, fit, false, colour);
+		int w = ui_text_width(line, fit) + dots;
+		text_draw(canvas, ui_px(x_centre - w / 2), baseline(y + drawn * step), line, fit, cut, colour);
 		drawn++;
-		text += fit;
-		while (*text == ' ' || *text == '\n') {
-			text++;
-		}
 	}
 	return drawn;
 }
 
 int ui_text_lines(const char *text, int width, int lines) {
 	int count = 0;
-	while (*text != '\0' && count < lines) {
-		size_t fit = text_fit(text, physical64(width), true);
-		if (fit == 0) {
-			break;
-		}
+	while (*text != '\0' && count < lines && next_line(&text, width) != 0) {
 		count++;
-		text += fit;
-		while (*text == ' ' || *text == '\n') {
-			text++;
-		}
 	}
 	return count;
 }
@@ -361,8 +319,8 @@ void field_insert(struct field *field, const char *text) {
 }
 
 bool field_key(struct field *field, xkb_keysym_t sym, unsigned mods) {
-	bool ctrl = (mods & 1) != 0;  /* WIN_CTRL */
-	bool shift = (mods & 4) != 0; /* WIN_SHIFT */
+	bool ctrl = (mods & KEYS_CTRL) != 0;
+	bool shift = (mods & KEYS_SHIFT) != 0;
 	bool had_selection = field->cursor != field->selected;
 	/* Where a step from the caret leads: a character, or a word. */
 	size_t (*step)(const struct field *, size_t, int) = ctrl ? word_end : char_start;

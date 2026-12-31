@@ -66,7 +66,7 @@ void info_add(struct infobuf *out, const char *label, const char *format, ...)
 
 void core_redraw(void);
 void core_title(const char *title);
-void core_cursor(enum win_cursor shape);
+void core_cursor(enum seat_cursor shape);
 /* Calls the renderer's `timer` once after `ms`; 0 stops it. */
 void core_timer(int ms);
 /* Calls `ready` when `fd` can be read; NULL stops. */

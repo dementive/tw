@@ -1793,7 +1793,9 @@ programs for the type of the first file, then Other Application, which opens
 a panel with a line to type in and every program, filtered fuzzily
 (`picker_*` in `popup.c`). The programs are the desktop entries under
 `XDG_DATA_HOME` and `XDG_DATA_DIRS` (not hidden, for this desktop, `TryExec`
-there), read when the menu is opened and let go of at once. The default is
+there), read when the menu is opened and let go of at once. Each file is
+split into keys and values in one pass. The first value of each key wins,
+and only the fields the menu keeps get copies. The default is
 first, as the `mimeapps.list` files give it (the user's, then the system's,
 those named for the desktop before the others), then the entries that name
 the type, then those that name a type it is a kind of, that type's default
@@ -1828,7 +1830,8 @@ icon and size, into a cache of PNGs
 (`~/.cache/tw-files/icons/<md5 of the file and size>.png`, drawn again when
 the SVG is newer; one that could not be drawn is not tried again, whether or
 not that could be saved there) that every later start reads: no SVG code is in `tw-files`
-and nothing is drawn twice. This is not the vendored nanosvg the plan named:
+and a pending icon waits for the drawing to finish before looking in the
+cache again. This is not the vendored nanosvg the plan named:
 Breeze's icons use `<use>` and CSS (`.ColorScheme-Text`, `currentColor`),
 which nanosvg does not read, so its folders would come out black and its
 pages without a body, and librsvg is already installed. Without
@@ -2504,7 +2507,10 @@ brightness, the battery, the power mode, the monitors box, and
 locking, logging out, restarting and powering off. Like the
 launcher it runs only while it is open and the key closes it again
 (`only_one()` in `once.c`). A row is left out when there is nothing
-behind it: no battery, one sound output. It has no keyboard light: see
+behind it: no battery, one sound output. The box looks for the Bluetooth
+and monitor commands once when it opens, so moving through the rows costs
+no search of `PATH`. Reopen it to pick up a change to those commands.
+It has no keyboard light: see
 [The built-in keyboard](#the-built-in-keyboard).
 
 **Windows and workspaces** are the first row, and its page lists each

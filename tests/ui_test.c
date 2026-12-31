@@ -52,9 +52,25 @@ static void long_text(void) {
 	}
 }
 
+static void wrapped(void) {
+	static uint32_t pixels[600 * 180];
+	struct picture picture = {.pixels = pixels, .width = 600, .height = 180, .fd = -1};
+	const char *text = "one\n   two\nthree";
+	for (int scale = 120; scale <= 240; scale += 30) {
+		ui_begin(&picture, scale);
+		ui_font(14);
+		for (int n = 1; n <= 4; n++) {
+			int lines = ui_text_lines(text, 240, n);
+			CHECK(lines == (n < 3 ? n : 3));
+			CHECK(ui_text_wrapped(150, 0, text, 240, n, 0xffffff) == lines);
+		}
+	}
+}
+
 int main(void) {
 	font_open("sans-serif");
 	long_text();
+	wrapped();
 	font_close();
 	return failures != 0;
 }

@@ -23,11 +23,12 @@ void trash_test_home(const char *data_home) {
 
 /* --- Paths in the info files --------------------------------------------------- */
 
-char *trash_escape(const char *path) {
-	char *out = malloc(strlen(path) * 3 + 1), *at = out;
+static char *escape(const char *path, const char *prefix) {
+	char *out = malloc(strlen(prefix) + strlen(path) * 3 + 1);
 	if (out == NULL) {
 		return NULL;
 	}
+	char *at = stpcpy(out, prefix);
 	for (const unsigned char *c = (const unsigned char *)path; *c != '\0'; c++) {
 		if ((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') ||
 				*c == '-' || *c == '_' || *c == '.' || *c == '~' || *c == '/') {
@@ -38,6 +39,14 @@ char *trash_escape(const char *path) {
 	}
 	*at = '\0';
 	return out;
+}
+
+char *trash_escape(const char *path) {
+	return escape(path, "");
+}
+
+char *file_uri(const char *path) {
+	return escape(path, "file://");
 }
 
 char *trash_unescape(const char *text) {

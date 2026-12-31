@@ -198,3 +198,23 @@ void pick_row(uint32_t *out, const void *in, enum pick_format format, int count)
 		out[i] = 0xff000000 | red << 16 | green << 8 | blue;
 	}
 }
+
+enum seat_cursor pick_cursor(int of) {
+	switch (of) {
+	case PICK_LEFT:
+	case PICK_RIGHT:
+		return SEAT_CURSOR_RESIZE_COLUMN;
+	case PICK_TOP:
+	case PICK_BOTTOM:
+		return SEAT_CURSOR_RESIZE_ROW;
+	case PICK_LEFT | PICK_TOP:
+	case PICK_RIGHT | PICK_BOTTOM:
+		return SEAT_CURSOR_RESIZE_FALLING;
+	case PICK_RIGHT | PICK_TOP:
+	case PICK_LEFT | PICK_BOTTOM:
+		return SEAT_CURSOR_RESIZE_RISING;
+	case PICK_MOVE:
+		return SEAT_CURSOR_MOVE;
+	}
+	return SEAT_CURSOR_CROSSHAIR;
+}

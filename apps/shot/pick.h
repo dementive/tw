@@ -9,6 +9,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "input.h"
+
 struct pick_box {
 	int x, y, width, height;
 };
@@ -45,6 +47,8 @@ enum {
 /* What of the box is at a point, edges and corners as far as `reach` from them
  * either way: 0 for nothing. */
 int pick_grip(struct pick_box box, int x, int y, int reach);
+/* The cursor over a grip, or the crosshair away from one. */
+enum seat_cursor pick_cursor(int of);
 /* The box after what `grip` names has gone dx,dy: never less than a pixel, nor
  * past the picture's edges. */
 struct pick_box pick_pull(struct pick_box box, int grip, int dx, int dy, int width, int height);

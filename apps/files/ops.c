@@ -16,6 +16,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "monotonic.h"
 #include "file.h"
 #include "fs.h"
 #include "ops.h"
@@ -95,12 +96,6 @@ static void on_term(int signal) {
 	stopped = 1;
 }
 
-static long long clock_ms(void) {
-	struct timespec now;
-	clock_gettime(CLOCK_MONOTONIC, &now);
-	return (long long)now.tv_sec * 1000 + now.tv_nsec / 1000000;
-}
-
 /* A line to the window. Fields are escaped so that no name can break it. */
 static void tell(char tag, const char *first, const char *second, const char *third) {
 	char *a = first != NULL ? trash_escape(first) : strdup("");
@@ -118,7 +113,7 @@ static void tell(char tag, const char *first, const char *second, const char *th
 }
 
 static void report(const char *what, bool force) {
-	long long now = clock_ms();
+	long long now = now_ms();
 	if (!force && now - last_report < 100) {
 		return;
 	}

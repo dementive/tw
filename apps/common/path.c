@@ -3,9 +3,24 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <unistd.h>
 
 #include "path.h"
+
+const char *path_extension(const char *path) {
+	const char *dot = strrchr(path, '.');
+	return dot != NULL && strchr(dot, '/') == NULL ? dot + 1 : "";
+}
+
+bool extension_in(const char *const *list, const char *ext) {
+	for (size_t i = 0; list[i] != NULL; i++) {
+		if (strcasecmp(list[i], ext) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
 
 const char *path_base(const char *path) {
 	const char *slash = strrchr(path, '/');
@@ -34,6 +49,35 @@ char *path_join(const char *folder, const char *name) {
 		return NULL;
 	}
 	return path;
+}
+
+char *path_home(const char *variable, const char *fallback) {
+	const char *set = getenv(variable), *home = getenv("HOME");
+	return set != NULL && set[0] == '/' ? strdup(set) :
+		home != NULL && home[0] != '\0' ? path_join(home, fallback) : NULL;
+}
+
+size_t path_data_dirs(char **dirs, size_t max, const char *name) {
+	size_t count = 0;
+	char *own = path_home("XDG_DATA_HOME", ".local/share");
+	if (own != NULL && count < max) {
+		dirs[count++] = path_join(own, name);
+	}
+	free(own);
+	const char *home = getenv("HOME");
+	if (strcmp(name, "icons") == 0 && home != NULL && home[0] != '\0' && count < max) {
+		dirs[count++] = path_join(home, ".icons");
+	}
+	const char *list = getenv("XDG_DATA_DIRS");
+	char *copy = strdup(list != NULL && list[0] != '\0' ? list : "/usr/local/share:/usr/share");
+	char *rest = copy;
+	for (char *at; count < max && (at = strsep(&rest, ":")) != NULL;) {
+		if (at[0] == '/') {
+			dirs[count++] = path_join(at, name);
+		}
+	}
+	free(copy);
+	return count;
 }
 
 char *path_clean(const char *path) {
@@ -99,11 +143,11 @@ char *path_user_dir(const char *line, const char *key, const char *home) {
 }
 
 char *path_user_folder(const char *key, const char *fallback) {
-	const char *home = getenv("HOME"), *config = getenv("XDG_CONFIG_HOME");
+	const char *home = getenv("HOME");
 	if (home == NULL || home[0] != '/') {
 		return NULL;
 	}
-	char *base = config != NULL && config[0] == '/' ? strdup(config) : path_join(home, ".config");
+	char *base = path_home("XDG_CONFIG_HOME", ".config");
 	char *list = base != NULL ? path_join(base, "user-dirs.dirs") : NULL;
 	FILE *in = list != NULL ? fopen(list, "re") : NULL;
 	char *folder = NULL, *line = NULL;

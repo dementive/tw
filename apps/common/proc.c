@@ -17,6 +17,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "monotonic.h"
 #include "proc.h"
 
 static bool runnable(const char *path) {
@@ -151,12 +152,6 @@ static int poller = -1, timer = -1;
 /* What an event of the poller is about: a place, and which of its two. */
 enum { FROM_PIDFD, FROM_PIPE, FROM_TIMER };
 
-static long long clock_ms(void) {
-	struct timespec now;
-	clock_gettime(CLOCK_MONOTONIC, &now);
-	return (long long)now.tv_sec * 1000 + now.tv_nsec / 1000000;
-}
-
 static bool watch(int fd, size_t slot, int from) {
 	struct epoll_event event = {.events = EPOLLIN, .data.u64 = slot * 4 + (uint64_t)from};
 	return epoll_ctl(poller, EPOLL_CTL_ADD, fd, &event) == 0;
@@ -246,7 +241,7 @@ static bool start(struct job *job, size_t slot) {
 	job->pid = pid;
 	job->pidfd = pidfd;
 	job->pipe = pipes[0];
-	job->deadline = clock_ms() + job->limit_ms;
+	job->deadline = now_ms() + job->limit_ms;
 	return true;
 }
 
@@ -410,7 +405,7 @@ void proc_ready(void) {
 		uint64_t fired;
 		ssize_t got = read(timer, &fired, sizeof(fired));
 		(void)got;
-		long long now = clock_ms();
+		long long now = now_ms();
 		for (size_t i = 0; i < slots; i++) {
 			if (running[i].pid != 0 && now >= running[i].deadline) {
 				finish(&running[i], true);
@@ -432,9 +427,9 @@ size_t proc_busy(void) {
 }
 
 void proc_wait(int limit_ms) {
-	long long until = clock_ms() + limit_ms;
+	long long until = now_ms() + limit_ms;
 	while (proc_busy() > 0) {
-		long long left = until - clock_ms();
+		long long left = until - now_ms();
 		struct pollfd wait = {poller, POLLIN, 0};
 		if (left <= 0 || (poll(&wait, 1, (int)left) < 0 && errno != EINTR)) {
 			return;

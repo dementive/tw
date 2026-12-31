@@ -33,7 +33,6 @@ void ui_image(int x, int y, int width, int height, const struct image *image, in
 /* The same in pixels of the picture, for text set on a grid of its own (the
  * viewer's code and hex dump), where a column is a fraction of a pixel wide. */
 void ui_fill_px(int x, int y, int width, int height, uint32_t colour);
-void ui_blend_px(int x, int y, int width, int height, uint32_t colour, int alpha);
 /* Draws `length` bytes with the top of the line at y, and returns where the
  * pen ended. */
 int ui_run_px(int x, int y, const char *text, size_t length, uint32_t colour);
@@ -46,7 +45,6 @@ int ui_cell64(void);
 struct picture *ui_canvas(void);
 /* The picture's size in pixels. */
 int ui_width_px(void);
-int ui_height_px(void);
 
 /* The lines of text are `ui_line_height()` tall at the size in use. */
 void ui_font(int size);
@@ -56,8 +54,6 @@ int ui_text_width(const char *text, size_t length);
 /* Draws on one line whose top is y, cut with "…" to `max_width`; returns how
  * wide it came out. */
 int ui_text(int x, int y, const char *text, int max_width, uint32_t colour);
-/* The same, with the end of the line kept and the start cut: for paths. */
-int ui_text_right(int right, int y, const char *text, int max_width, uint32_t colour);
 /* Wrapped to `width` on up to `lines` lines, centred on x_centre, the last
  * cut with "…"; returns how many were drawn. */
 int ui_text_wrapped(int x_centre, int y, const char *text, int width, int lines, uint32_t colour);

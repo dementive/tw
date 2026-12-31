@@ -17,9 +17,9 @@
 #include <sys/inotify.h>
 #include <sys/statvfs.h>
 #include <sys/wait.h>
-#include <time.h>
 #include <unistd.h>
 
+#include "monotonic.h"
 #include "../common/win.h"
 #include "bookmarks.h"
 #include "files.h"
@@ -91,12 +91,6 @@ static long long click_time;
 
 
 /* --- Time -------------------------------------------------------------------- */
-
-static long long now_ms(void) {
-	struct timespec now;
-	clock_gettime(CLOCK_MONOTONIC, &now);
-	return (long long)now.tv_sec * 1000 + now.tv_nsec / 1000000;
-}
 
 /* One timer for the window, shared: what is due soonest is what it is set to. */
 static long long due[TIMER_COUNT];
@@ -1119,7 +1113,7 @@ static void location_close(void) {
 	}
 	location_found_count = 0;
 	jump_free(&location_index);
-	win_cursor(WIN_CURSOR_DEFAULT);
+	win_cursor(SEAT_CURSOR_DEFAULT);
 }
 
 /* Ctrl+S: the bar looks for files below the folder shown instead. The index of what
@@ -1135,7 +1129,7 @@ static void search_open(void) {
 	jump_build_files(&location_index, view->folder.path);
 	say("search %s", view->folder.path);
 	location_refresh();
-	win_cursor(WIN_CURSOR_TEXT);
+	win_cursor(SEAT_CURSOR_TEXT);
 	win_redraw();
 }
 
@@ -1163,7 +1157,7 @@ static void location_open(const char *text) {
 		}
 	}
 	location_refresh();
-	win_cursor(WIN_CURSOR_TEXT);
+	win_cursor(SEAT_CURSOR_TEXT);
 	win_redraw();
 }
 
@@ -1380,11 +1374,11 @@ static void location_key(xkb_keysym_t sym, const char *text, unsigned mods) {
 		location_close();
 	} else if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) {
 		location_visit(location_target());
-	} else if (sym == XKB_KEY_Down || (sym == XKB_KEY_n && (mods & WIN_CTRL) != 0)) {
+	} else if (sym == XKB_KEY_Down || (sym == XKB_KEY_n && (mods & KEYS_CTRL) != 0)) {
 		if (location_found_count > 0) {
 			location_sel = (location_sel + 1) % (int)location_found_count;
 		}
-	} else if (sym == XKB_KEY_Up || (sym == XKB_KEY_p && (mods & WIN_CTRL) != 0)) {
+	} else if (sym == XKB_KEY_Up || (sym == XKB_KEY_p && (mods & KEYS_CTRL) != 0)) {
 		if (location_found_count > 0) {
 			location_sel = location_sel <= 0 ? (int)location_found_count - 1 : location_sel - 1;
 		}
@@ -1400,7 +1394,7 @@ static void location_key(xkb_keysym_t sym, const char *text, unsigned mods) {
 	} else {
 		char before[sizeof(location.text)];
 		snprintf(before, sizeof(before), "%s", location.text);
-		if (!field_edit_key(&location, sym, mods) && text[0] != '\0' && (mods & (WIN_CTRL | WIN_ALT)) == 0) {
+		if (!field_edit_key(&location, sym, mods) && text[0] != '\0' && (mods & (KEYS_CTRL | KEYS_ALT)) == 0) {
 			field_insert(&location, text);
 		}
 		if (strcmp(before, location.text) != 0) {
@@ -1432,7 +1426,7 @@ static void typeahead_key(const char *text) {
  * way, as Mod+Shift does there: J and L back and forward in the history, I to the
  * parent folder, K into the folder (or open the file). */
 static void direction_keys(xkb_keysym_t *sym, const char **text, unsigned *mods) {
-	if ((*mods & WIN_ALT) == 0 || (*mods & ~(WIN_ALT | WIN_SHIFT | WIN_CTRL)) != 0) {
+	if ((*mods & KEYS_ALT) == 0 || (*mods & ~(KEYS_ALT | KEYS_SHIFT | KEYS_CTRL)) != 0) {
 		return;
 	}
 	xkb_keysym_t letter = *sym >= XKB_KEY_A && *sym <= XKB_KEY_Z ? *sym + (XKB_KEY_a - XKB_KEY_A) : *sym;
@@ -1453,16 +1447,16 @@ static void direction_keys(xkb_keysym_t *sym, const char **text, unsigned *mods)
 	default:
 		return;
 	}
-	if ((*mods & WIN_SHIFT) == 0) {
+	if ((*mods & KEYS_SHIFT) == 0) {
 		*sym = arrow;
-		*mods &= ~WIN_ALT;
-	} else if ((*mods & WIN_CTRL) == 0) {
+		*mods &= ~KEYS_ALT;
+	} else if ((*mods & KEYS_CTRL) == 0) {
 		if (arrow == XKB_KEY_Down) {
 			*sym = XKB_KEY_Return;
 			*mods = 0;
 		} else {
 			*sym = arrow;
-			*mods = WIN_ALT;
+			*mods = KEYS_ALT;
 		}
 	} else {
 		return;
@@ -1535,16 +1529,16 @@ static void key(xkb_keysym_t sym, const char *text, unsigned mods) {
 		{XKB_KEY_Page_Down, MOVE_PAGE_DOWN}, {XKB_KEY_Home, MOVE_HOME}, {XKB_KEY_End, MOVE_END},
 	};
 	for (size_t i = 0; i < LENGTH(moves); i++) {
-		if (moves[i].sym == sym && (mods & WIN_ALT) == 0) {
+		if (moves[i].sym == sym && (mods & KEYS_ALT) == 0) {
 			relayout();
 			long to = view_move(view, moves[i].move);
 			if (to < 0) {
 				return;
 			}
 			typeahead_end();
-			if ((mods & WIN_CTRL) != 0) {
+			if ((mods & KEYS_CTRL) != 0) {
 				view->cursor = to;
-			} else if ((mods & WIN_SHIFT) != 0) {
+			} else if ((mods & KEYS_SHIFT) != 0) {
 				view_select_range(view, view->anchor, to, false);
 			} else {
 				view_select_only(view, to);
@@ -1554,12 +1548,12 @@ static void key(xkb_keysym_t sym, const char *text, unsigned mods) {
 			return;
 		}
 	}
-	if (sym == XKB_KEY_space && (mods & WIN_CTRL) != 0) {
+	if (sym == XKB_KEY_space && (mods & KEYS_CTRL) != 0) {
 		view_select_toggle(view, view->cursor);
 		selection_changed();
 		return;
 	}
-	if ((mods & (WIN_CTRL | WIN_ALT)) == 0 && text[0] != '\0') {
+	if ((mods & (KEYS_CTRL | KEYS_ALT)) == 0 && text[0] != '\0') {
 		if (!typing && (text[0] == '/' || text[0] == '~')) {
 			location_open(text);
 			location.selected = location.cursor;
@@ -1644,7 +1638,7 @@ static void click_view(int x, int y, unsigned mods) {
 	typeahead_end();
 	if (hit < 0) {
 		/* Empty space: a band begins; without Ctrl the selection is dropped. */
-		band_keeps = (mods & WIN_CTRL) != 0;
+		band_keeps = (mods & KEYS_CTRL) != 0;
 		if (!band_keeps) {
 			view_select_none(view);
 		}
@@ -1659,9 +1653,9 @@ static void click_view(int x, int y, unsigned mods) {
 		return;
 	}
 	long long now = now_ms();
-	if ((mods & WIN_CTRL) != 0) {
+	if ((mods & KEYS_CTRL) != 0) {
 		view_select_toggle(view, hit);
-	} else if ((mods & WIN_SHIFT) != 0) {
+	} else if ((mods & KEYS_SHIFT) != 0) {
 		view_select_range(view, view->anchor, hit, false);
 	} else if (view->folder.entries[hit].id == click_id && now - click_time < 400) {
 		view_select_only(view, hit);
@@ -1811,7 +1805,7 @@ static void button(int x, int y, uint32_t which, bool pressed, unsigned mods) {
 		}
 		if (y < toolbar_height && x >= location_left()) {
 			/* A click on the bar while it is open is the person's, as in any field. */
-			field_click(&location, x, y, (mods & WIN_SHIFT) != 0);
+			field_click(&location, x, y, (mods & KEYS_SHIFT) != 0);
 			win_redraw();
 			return;
 		}
@@ -1892,7 +1886,7 @@ static void motion(int x, int y, unsigned mods) {
 			location_sel = row;
 			win_redraw();
 		}
-		win_cursor(WIN_CURSOR_DEFAULT);
+		win_cursor(SEAT_CURSOR_DEFAULT);
 		return;
 	}
 	if (quick_is_open() && !actions_modal() && x >= view_area.x && y >= view_area.y &&
@@ -1912,8 +1906,8 @@ static void motion(int x, int y, unsigned mods) {
 		return;
 	}
 	bool on_edge = side_visible && x >= side_size - 2 && x <= side_size + 3 && y > toolbar_height;
-	win_cursor(on_edge ? WIN_CURSOR_RESIZE_COLUMN : y < toolbar_height && x >= location_left() ?
-		WIN_CURSOR_TEXT : WIN_CURSOR_DEFAULT);
+	win_cursor(on_edge ? SEAT_CURSOR_RESIZE_COLUMN : y < toolbar_height && x >= location_left() ?
+		SEAT_CURSOR_TEXT : SEAT_CURSOR_DEFAULT);
 	long hover = -1;
 	if (x >= view_area.x && y >= view_area.y && y < view_area.y + view_area.height) {
 		hover = view_hit(view, x - view_area.x, y - view_area.y);
@@ -1951,7 +1945,7 @@ static void scroll(int x, int y, int delta, bool wheel, unsigned mods) {
 		quick_scroll(x, y, delta, wheel, mods);
 		return;
 	}
-	if ((mods & WIN_CTRL) != 0) {
+	if ((mods & KEYS_CTRL) != 0) {
 		if (wheel) {
 			zoom(delta < 0 ? 1 : -1);
 		}

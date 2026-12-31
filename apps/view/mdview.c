@@ -5,11 +5,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "monotonic.h"
 #include "../common/draw.h"
 #include "../common/path.h"
 #include "../common/ui.h"
@@ -145,11 +145,8 @@ struct image_result {
 static void image_child(const char *path, int socket) {
 	struct decoded decoded;
 	struct image_result result = {0};
-	char error[160];
 	int fd = -1;
-	if (!decode_file(path, &decoded, error, sizeof(error))) {
-		snprintf(result.error, sizeof(result.error), "%s", error);
-	} else {
+	if (decode_file(path, &decoded, result.error, sizeof(result.error))) {
 		/* The first frame, boxed down to the width wanted. */
 		int w = decoded.width, h = decoded.height, factor = 1;
 		while (w / factor > image_decode_width && image_decode_width > 0) {
@@ -175,15 +172,8 @@ static void image_child(const char *path, int socket) {
 						(uint32_t)(a / count) << 24 | (uint32_t)(r / a) << 16 | (uint32_t)(g / a) << 8 | (uint32_t)(b / a);
 				}
 			}
-			fd = memfd_create("tw-view-md-image", MFD_CLOEXEC | MFD_ALLOW_SEALING);
-			size_t bytes = (size_t)out_w * (size_t)out_h * 4, done = 0;
-			bool ok = fd >= 0;
-			while (ok && done < bytes) {
-				ssize_t wrote = write(fd, (const char *)pixels + done, bytes - done);
-				ok = wrote > 0;
-				done += ok ? (size_t)wrote : 0;
-			}
-			if (ok) {
+			fd = reader_memory("tw-view-md-image", pixels, (size_t)out_w * (size_t)out_h * 4);
+			if (fd >= 0) {
 				result.ok = 1;
 				result.width = out_w;
 				result.height = out_h;
@@ -624,13 +614,13 @@ static int line_step(const struct mdview *view) {
 }
 
 bool mdview_key(struct mdview *view, xkb_keysym_t sym, unsigned mods) {
-	if (mods == WIN_CTRL && (sym == XKB_KEY_a || sym == XKB_KEY_A)) {
+	if (mods == KEYS_CTRL && (sym == XKB_KEY_a || sym == XKB_KEY_A)) {
 		view->sel_anchor = 0;
 		view->sel_caret = view->page.plain_length;
 		core_redraw();
 		return true;
 	}
-	if (mods == WIN_CTRL && (sym == XKB_KEY_c || sym == XKB_KEY_C || sym == XKB_KEY_Insert)) {
+	if (mods == KEYS_CTRL && (sym == XKB_KEY_c || sym == XKB_KEY_C || sym == XKB_KEY_Insert)) {
 		size_t length;
 		char *text = selected(view) ? selection_text(view, &length) : NULL;
 		if (text != NULL) {
@@ -640,7 +630,7 @@ bool mdview_key(struct mdview *view, xkb_keysym_t sym, unsigned mods) {
 		}
 		return true;
 	}
-	if (mods != 0 && mods != WIN_SHIFT) {
+	if (mods != 0 && mods != KEYS_SHIFT) {
 		return false;
 	}
 	int page = MAX(line_step(view), view->area_h * 9 / 10);
@@ -873,12 +863,6 @@ void mdview_reveal_source(struct mdview *view, size_t offset) {
 	}
 }
 
-static long long now_ms(void) {
-	struct timespec time;
-	clock_gettime(CLOCK_MONOTONIC, &time);
-	return (long long)time.tv_sec * 1000 + time.tv_nsec / 1000000;
-}
-
 bool mdview_button(struct mdview *view, int x, int y, unsigned button, bool pressed) {
 	if (button != BTN_LEFT) {
 		return false;
@@ -957,7 +941,7 @@ void mdview_motion(struct mdview *view, int x, int y) {
 	}
 	if (shape != view->shape) {
 		view->shape = shape;
-		core_cursor(shape == 1 ? WIN_CURSOR_POINTER : shape == 2 ? WIN_CURSOR_TEXT : WIN_CURSOR_DEFAULT);
+		core_cursor(shape == 1 ? SEAT_CURSOR_POINTER : shape == 2 ? SEAT_CURSOR_TEXT : SEAT_CURSOR_DEFAULT);
 	}
 }
 

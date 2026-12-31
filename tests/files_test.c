@@ -1715,6 +1715,7 @@ static void thumbnails_and_icons(void) {
 	const char *svg[] = {"folder"};
 	before = changes;
 	CHECK(icon_get(svg, 1, 96) == NULL && icons_busy());
+	CHECK(icon_get(svg, 1, 96) == NULL && proc_busy() == 1); /* still waiting for that drawing */
 	CHECK(wait_for_change(before));
 	picture = icon_get(svg, 1, 96);
 	CHECK(picture != NULL && picture->width == 20 && picture->height == 10); /* as drawn: rsvg-convert makes the size asked */
@@ -1905,7 +1906,7 @@ static void openers(void) {
 	}
 	snprintf(dir, sizeof(dir), "%s/applications", root);
 	mkdir(dir, 0755);
-	write_entry(dir, "viewer.desktop", "[Desktop Entry]\nType=Application\nName=Zed Viewer\nExec=/bin/true --open %F\nMimeType=image/png;image/jpeg;\n");
+	write_entry(dir, "viewer.desktop", "[Desktop Entry]\nType=Application\nName=Zed Viewer\nName=Ignored\nExec=/bin/true --open %F\nMimeType=image/png;image/jpeg;\n");
 	write_entry(dir, "editor.desktop", "[Desktop Entry]\nType=Application\nName=Alpha Editor\nExec=\"/bin/true\" \"--name=a b\" %u\nMimeType=text/plain;\nTerminal=true\n");
 	write_entry(dir, "hidden.desktop", "[Desktop Entry]\nType=Application\nName=Hidden\nExec=/bin/true\nNoDisplay=true\nMimeType=image/png;\n");
 	write_entry(dir, "missing.desktop", "[Desktop Entry]\nType=Application\nName=Missing\nExec=nothing-here\nTryExec=nothing-here-at-all\nMimeType=image/png;\n");
@@ -1974,6 +1975,15 @@ static void openers(void) {
 	argv = app_argv(viewer, two, 2);
 	CHECK(argv != NULL && strcmp(argv[1], "--open") == 0 && strcmp(argv[2], "/a.png") == 0 && strcmp(argv[3], "/b.png") == 0 && argv[4] == NULL);
 	argv_free(argv);
+	apps_free(&apps);
+	/* More than one allocation of the list, with no final newline. */
+	for (int i = 0; i < 35; i++) {
+		char id[40];
+		snprintf(id, sizeof(id), "extra-%d.desktop", i);
+		write_entry(dir, id, "[Desktop Entry]\nType=Application\nName=Extra\nExec=/bin/true");
+	}
+	apps_load(&apps, data);
+	CHECK(apps.count == 38);
 	apps_free(&apps);
 	/* Making a program the default: mimeapps.list written, the rest of it left as it was. */
 	char list[800];
@@ -2327,6 +2337,18 @@ int main(void) {
 	images();
 	names_and_types();
 	thumbnails_and_icons();
+	/* The legacy icon directory comes between user and system themes. */
+	setenv("HOME", "/home/test", 1);
+	setenv("XDG_DATA_HOME", "relative", 1);
+	setenv("XDG_DATA_DIRS", ":/first:invalid:/second", 1);
+	char *dirs[4];
+	size_t count = path_data_dirs(dirs, 4, "icons");
+	CHECK(count == 4 && strcmp(dirs[0], "/home/test/.local/share/icons") == 0 &&
+		strcmp(dirs[1], "/home/test/.icons") == 0 && strcmp(dirs[2], "/first/icons") == 0 &&
+		strcmp(dirs[3], "/second/icons") == 0);
+	for (size_t i = 0; i < count; i++) {
+		free(dirs[i]);
+	}
 	if (failures == 0) {
 		puts("ok");
 	}

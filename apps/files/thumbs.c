@@ -241,26 +241,7 @@ static void thumbnailers_load(void) {
 	if (test_data != NULL) {
 		dirs[count++] = path_join(test_data, "thumbnailers");
 	} else {
-		const char *data = getenv("XDG_DATA_HOME"), *home = getenv("HOME");
-		if (data != NULL && data[0] == '/') {
-			dirs[count++] = path_join(data, "thumbnailers");
-		} else if (home != NULL && home[0] != '\0') {
-			char *share = path_join(home, ".local/share");
-			dirs[count++] = share != NULL ? path_join(share, "thumbnailers") : NULL;
-			free(share);
-		}
-		const char *list = getenv("XDG_DATA_DIRS");
-		char *copy = strdup(list != NULL && list[0] != '\0' ? list : "/usr/local/share:/usr/share");
-		for (char *at = copy, *next; copy != NULL && at != NULL && count < LENGTH(dirs); at = next) {
-			next = strchr(at, ':');
-			if (next != NULL) {
-				*next++ = '\0';
-			}
-			if (at[0] == '/') {
-				dirs[count++] = path_join(at, "thumbnailers");
-			}
-		}
-		free(copy);
+		count = path_data_dirs(dirs, LENGTH(dirs), "thumbnailers");
 	}
 	for (size_t i = 0; i < count; i++) {
 		DIR *dir = dirs[i] != NULL ? opendir(dirs[i]) : NULL;

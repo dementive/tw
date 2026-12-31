@@ -8,14 +8,9 @@
 #include <stdbool.h>
 #include <xkbcommon/xkbcommon.h>
 
-struct wl_keyboard;
+#include "input.h"
 
-/* Held down with a key. */
-enum {
-	KEYS_CTRL = 1,
-	KEYS_ALT = 2,
-	KEYS_SHIFT = 4,
-};
+struct wl_keyboard;
 
 struct keys_app {
 	/* A key was pressed, or repeats: its keysym (with Ctrl or Alt held, a

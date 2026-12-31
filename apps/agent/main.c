@@ -30,12 +30,6 @@ static unsigned waiting, working;
 static struct channel app = {.fd = -1};
 static int again = -1;
 
-long long now_ms(void) {
-	struct timespec now;
-	clock_gettime(CLOCK_MONOTONIC, &now);
-	return (long long)now.tv_sec * 1000 + now.tv_nsec / 1000000;
-}
-
 void main_again(void) {
 	if (!pthread_equal(pthread_self(), main_thread)) {
 		eventfd_write(again, 1);

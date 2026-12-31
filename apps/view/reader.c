@@ -16,6 +16,25 @@
 
 #include "reader.h"
 
+int reader_memory(const char *name, const void *data, size_t size) {
+	int fd = memfd_create(name, MFD_CLOEXEC | MFD_ALLOW_SEALING);
+	if (fd < 0) {
+		return -1;
+	}
+	for (size_t done = 0; done < size;) {
+		ssize_t wrote = write(fd, (const char *)data + done, size - done);
+		if (wrote < 0 && errno == EINTR) {
+			continue;
+		}
+		if (wrote <= 0) {
+			close(fd);
+			return -1;
+		}
+		done += (size_t)wrote;
+	}
+	return fd;
+}
+
 bool reader_start(const char *path, void (*work)(const char *path, int socket), pid_t *pid, int *socket) {
 	int pair[2];
 	if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair) != 0) {

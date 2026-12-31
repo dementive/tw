@@ -234,11 +234,11 @@ static bool work_step(struct text *t, char *chunk) {
 
 static void work_run(struct text *t) {
 	char *chunk = malloc(scan_chunk_size);
-	long long until = text_now_ms() + work_slice_ms;
+	long long until = now_ms() + work_slice_ms;
 	bool more = chunk != NULL;
 	for (int pieces = 1; more; pieces++) {
 		more = work_step(t, chunk);
-		if (pieces >= work_pieces_least && text_now_ms() >= until) {
+		if (pieces >= work_pieces_least && now_ms() >= until) {
 			break;
 		}
 	}
