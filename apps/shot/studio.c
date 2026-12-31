@@ -183,10 +183,7 @@ int main(int argc, char *argv[]) {
 	screens_windows();
 	if (!pick) {
 		struct screen *screen;
-		const struct pick_window *focused = screens_focused(&screen);
-		if (focused == NULL) {
-			fail("no window has the focus");
-		}
+		const struct pick_window *focused = screens_require_focused(&screen);
 		scroll_on(screen, focused->id, focused->box, -1, -1, false);
 	}
 	screens_capture(NULL);

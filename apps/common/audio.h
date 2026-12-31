@@ -1,0 +1,9 @@
+#ifndef TW_AUDIO_H
+#define TW_AUDIO_H
+
+#define SPEAKERS "@DEFAULT_AUDIO_SINK@"
+#define MICROPHONE "@DEFAULT_AUDIO_SOURCE@"
+#define VOLUME_STEP 5
+#define VOLUME_LIMIT "1.0"
+
+#endif

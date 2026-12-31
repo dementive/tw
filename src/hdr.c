@@ -17,6 +17,7 @@
 #include <wlr/types/wlr_scene.h>
 #include <wlr/util/log.h>
 
+#include "../apps/common/sysroot.h"
 #include "tw.h"
 #include "config.h"
 
@@ -43,12 +44,11 @@ static bool output_takes_hdr(const struct wlr_output *output) {
  * of it at once. wlroots reads its EDID but does not hand that on, so it is
  * read again, from /sys. Left at 0 where the monitor does not say. */
 static void read_luminance(const struct wlr_output *output, double *peak, double *average) {
-	const char *sys = getenv("TW_SYS");
 	struct stat card;
 	int drm_fd = wlr_backend_get_drm_fd(output->backend);
 	unsigned number = drm_fd >= 0 && fstat(drm_fd, &card) == 0 ? minor(card.st_rdev) : 0;
 	char path[256];
-	snprintf(path, sizeof(path), "%s/class/drm/card%u-%s/edid", sys != NULL ? sys : "/sys",
+	snprintf(path, sizeof(path), "%s/class/drm/card%u-%s/edid", sys_root(),
 		number, output->name);
 	FILE *file = fopen(path, "re");
 	if (file == NULL) {

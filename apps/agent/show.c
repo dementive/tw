@@ -17,6 +17,7 @@
 #include <xkbcommon/xkbcommon.h>
 
 #include "agent.h"
+#include "process.h"
 #include "config.h"
 #include "tw-agent-v1-client-protocol.h"
 
@@ -271,21 +272,6 @@ static void watch_say(struct watch *watch, bool so, const char *why) {
 	}
 }
 
-/* Of the process: its parent's, its own group and the one that has the terminal. */
-static bool groups_of(long pid, long *group, long *front) {
-	char path[64], line[1024];
-	snprintf(path, sizeof(path), "/proc/%ld/stat", pid);
-	FILE *stream = fopen(path, "re");
-	if (stream == NULL) {
-		return false;
-	}
-	size_t length = fread(line, 1, sizeof(line) - 1, stream);
-	fclose(stream);
-	line[length] = '\0';
-	const char *after = strrchr(line, ')');
-	return after != NULL && sscanf(after + 1, " %*c %*d %ld %*d %*d %ld", group, front) == 2;
-}
-
 /* What the terminal has started: its shell, if it is one. */
 static size_t children_of(long pid, long *first) {
 	char path[64];
@@ -311,8 +297,8 @@ static size_t children_of(long pid, long *first) {
 }
 
 static bool shell_works(long shell) {
-	long group, front;
-	return groups_of(shell, &group, &front) && front > 0 && front != group;
+	struct process_ids ids;
+	return process_ids(shell, &ids) && ids.front > 0 && ids.front != ids.group;
 }
 
 /* What it looks like there now; 0 if it cannot be seen. */

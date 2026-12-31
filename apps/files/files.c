@@ -860,13 +860,7 @@ static void status_text(char *out, size_t length) {
 	} else if (selected == 1) {
 		struct entry *entry = &view->folder.entries[view_selected_first(view)];
 		if (entry_is_dir(entry)) {
-			if (entry->children < 0) {
-				/* Counted once, not at every picture. */
-				char *path = path_join(view->folder.path, entry->name);
-				entry->children = path != NULL ? folder_count(path, view->show_hidden) : -1;
-				free(path);
-			}
-			if (entry->children >= 0) {
+			if (entry_children(&view->folder, entry, view->show_hidden) >= 0) {
 				snprintf(out, length, "\"%s\": %d item%s", entry->name, entry->children,
 					entry->children == 1 ? "" : "s");
 			} else {
@@ -1737,7 +1731,7 @@ static void button(int x, int y, uint32_t which, bool pressed, unsigned mods) {
 		return;
 	}
 	if (quick_is_open() && !actions_modal()) {
-		if (x >= view_area.x && y >= view_area.y && y < view_area.y + view_area.height) {
+		if (quick_contains(x, y)) {
 			quick_button(x, y, which, true, mods);
 			return;
 		}
@@ -1883,8 +1877,7 @@ static void motion(int x, int y, unsigned mods) {
 		win_cursor(SEAT_CURSOR_DEFAULT);
 		return;
 	}
-	if (quick_is_open() && !actions_modal() && x >= view_area.x && y >= view_area.y &&
-			y < view_area.y + view_area.height) {
+	if (quick_is_open() && !actions_modal() && quick_contains(x, y)) {
 		quick_motion(x, y, mods);
 		return;
 	}
@@ -1903,7 +1896,7 @@ static void motion(int x, int y, unsigned mods) {
 	win_cursor(on_edge ? SEAT_CURSOR_RESIZE_COLUMN : y < toolbar_height && x >= location_left() ?
 		SEAT_CURSOR_TEXT : SEAT_CURSOR_DEFAULT);
 	long hover = -1;
-	if (x >= view_area.x && y >= view_area.y && y < view_area.y + view_area.height) {
+	if (quick_contains(x, y)) {
 		hover = view_hit(view, x - view_area.x, y - view_area.y);
 	}
 	view->hover = hover;

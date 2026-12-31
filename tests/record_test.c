@@ -110,6 +110,12 @@ static void test_choice(void) {
 	assert(plan_choice("window 7 HDMI-A-1 -5 0 640 720\n", &choice) && choice.window &&
 		choice.id == 7 && strcmp(choice.output, "HDMI-A-1") == 0 &&
 		same(choice.box, -5, 0, 640, 720));
+	char line[choice_line_max];
+	for (uint32_t id = 0; id < 2; id++) {
+		assert(choice_format(line, id, "DP-2", (struct plan_box){-8, 2, 64, 120}) > 0);
+		assert(plan_choice(line, &choice) && choice.window == (id != 0) && choice.id == id &&
+			strcmp(choice.output, "DP-2") == 0 && same(choice.box, -8, 2, 64, 120));
+	}
 	const char *wrong[] = {"", "\n", "region", "region DP-1 1 2 3", "region DP-1 1 2 3 4 5",
 		"region DP-1 1 2 0 4", "region DP-1 1 2 3 -4", "window DP-1 1 2 3 4", "cancelled"};
 	for (size_t i = 0; i < sizeof(wrong) / sizeof(wrong[0]); i++) {

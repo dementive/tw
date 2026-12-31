@@ -69,11 +69,8 @@ static int fence_of(const char *text, struct line line, char *mark) {
 }
 
 static bool is_heading(const char *text, struct line line) {
-	size_t at = skip_blanks(text, line, 3), n = 0;
-	while (at + n < line.end && text[at + n] == '#') {
-		n++;
-	}
-	return n >= 1 && n <= 6 && (at + n == line.end || text[at + n] == ' ' || text[at + n] == '\t');
+	size_t at = skip_blanks(text, line, 3);
+	return heading_level(text + at, line.end - at) != 0;
 }
 
 static bool is_quote(const char *text, struct line line) {
@@ -447,11 +444,8 @@ static void style_line(const char *s, size_t n, uint16_t *st) {
 	}
 	uint16_t base = 0;
 	/* What the line begins with: a heading, a quote, a list item and its box. */
-	size_t hashes = 0;
-	while (at + hashes < n && s[at + hashes] == '#') {
-		hashes++;
-	}
-	if (hashes >= 1 && hashes <= 6 && (at + hashes == n || s[at + hashes] == ' ' || s[at + hashes] == '\t')) {
+	size_t hashes = heading_level(s + at, n - at);
+	if (hashes != 0) {
 		for (size_t k = at; k < at + hashes; k++) {
 			st[k] |= MS_MARK;
 		}
@@ -900,13 +894,12 @@ static bool mono_box(const struct md_live *live, const struct md_metrics *m, int
 				uint8_t class;
 				size_t chars;
 				size_t j = md_colour_run(text + line.start, classes, i, row_end, &class, &chars);
-				struct md_item item = {.kind = MI_TEXT, .x = (x64 + 32) >> 6, .y = y + (line_h - m->line_height(m->context, face, size)) / 2,
-					.width = (int)((chars * (size_t)cell64 + 32) >> 6), .height = m->line_height(m->context, face, size),
+				struct md_item item = {.kind = MI_TEXT, .height = m->line_height(m->context, face, size),
 					.text = text + line.start + i, .length = j - i, .face = face, .size = size,
 					.colour = is_fence_line ? md_colour_dim : lang != NULL ? token_colour[class] : colour_text,
 					.flags = MI_EXACT | MI_EDIT, .link = -1, .plain = NOT_PLAIN, .source = live->start + line.start + i};
+				md_run_place(&item, &x64, y, line_h, cell64, chars);
 				box_push(box, &item);
-				x64 += (int)chars * cell64;
 				i = j;
 			}
 			y += line_h;

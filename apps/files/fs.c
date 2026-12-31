@@ -177,6 +177,16 @@ char *entry_path(const struct folder *folder, const struct entry *entry) {
 	return path_join(folder->path, entry->name);
 }
 
+int entry_children(const struct folder *folder, struct entry *entry, bool show_hidden) {
+	if (entry->children == -1) {
+		char *path = entry_path(folder, entry);
+		int count = path != NULL ? folder_count(path, show_hidden) : -1;
+		free(path);
+		entry->children = count < 0 ? -2 : count;
+	}
+	return entry->children;
+}
+
 long folder_find(const struct folder *folder, const char *name) {
 	for (size_t i = 0; i < folder->count; i++) {
 		if (strcmp(folder->entries[i].name, name) == 0) {

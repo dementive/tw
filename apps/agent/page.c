@@ -19,6 +19,7 @@
 #include <unistd.h>
 
 #include "agent.h"
+#include "process.h"
 #include "config.h"
 
 #ifndef SO_PEERPIDFD
@@ -72,21 +73,8 @@ static bool program_of(long pid, char *out, size_t size) {
 }
 
 static long parent_of(long pid) {
-	char path[64], line[1024];
-	snprintf(path, sizeof(path), "/proc/%ld/stat", pid);
-	FILE *stream = fopen(path, "re");
-	long parent = -1;
-	if (stream != NULL) {
-		size_t length = fread(line, 1, sizeof(line) - 1, stream);
-		line[length] = '\0';
-		/* "pid (name) state parent": the name may hold anything. */
-		char *after = strrchr(line, ')');
-		if (after == NULL || sscanf(after + 1, " %*c %ld", &parent) != 1) {
-			parent = -1;
-		}
-		fclose(stream);
-	}
-	return parent;
+	struct process_ids ids;
+	return process_ids(pid, &ids) ? ids.parent : -1;
 }
 
 static bool is_firefox(const char *program) {

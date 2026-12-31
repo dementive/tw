@@ -14,7 +14,9 @@ struct white {
 	void *data;
 };
 
-void white_read(struct white *white, struct wp_image_description_v1 *description,
+/* The caller owns the description until at least the callback. */
+struct wp_image_description_v1 *white_read(struct white *white, struct wp_color_manager_v1 *manager,
+	struct wl_output *screen,
 	void (*done)(void *, int), void *data);
 
 #endif

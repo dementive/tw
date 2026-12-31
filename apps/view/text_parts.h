@@ -141,6 +141,8 @@ enum { scan_chunk_size = 1 << 20 };
 /* text.c */
 size_t text_lines(const struct text *t);
 int text_font(void);
+void text_zoom(char zoom[24]);
+bool find_clear(struct text *t);
 bool text_rendering(const struct text *t);
 bool text_preview_split(const struct text *t);
 bool text_live(const struct text *t);

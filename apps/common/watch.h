@@ -15,6 +15,7 @@
 
 struct watch {
 	int fd;
+	bool writable;
 	void (*ready)(void);
 };
 
@@ -30,13 +31,14 @@ static inline void watch_set(struct watch *list, size_t count, int fd, void (*re
 		}
 	}
 	if (ready != NULL && empty != NULL) {
-		*empty = (struct watch){fd, ready};
+		*empty = (struct watch){.fd = fd, .ready = ready};
 	}
 }
 
 static inline void watch_poll(const struct watch *list, size_t count, struct pollfd *fds) {
 	for (size_t i = 0; i < count; i++) {
-		fds[i] = (struct pollfd){list[i].ready != NULL ? list[i].fd : -1, POLLIN, 0};
+		fds[i] = (struct pollfd){list[i].ready != NULL ? list[i].fd : -1,
+			list[i].writable ? POLLIN | POLLOUT : POLLIN, 0};
 	}
 }
 

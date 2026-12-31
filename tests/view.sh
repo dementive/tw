@@ -42,9 +42,14 @@ expect_after() {
 }
 
 start_tw
-view v "$dir/b.sh"
+WAYLAND_DEBUG=client view v "$dir/b.sh"
 expect_said v "show $dir/b.sh text" "the script to be shown"
 expect_said v "draw 640x720" "the window to be drawn"
+# A plain text window never asks for a video object or an inhibitor.
+grep -q 'wp_content_type_manager_v1' "$run_dir/v.log" || fail "the content type protocol was unavailable"
+if grep -Eq 'get_surface_content_type\(|create_inhibitor\(' "$run_dir/v.log"; then
+	fail "the text viewer requested video state"
+fi
 # Nothing is drawn again while nothing happens.
 sleep 0.3
 drawn=$(lines v)

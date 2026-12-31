@@ -5,7 +5,7 @@
  * where it looks for one.
  */
 #define _GNU_SOURCE
-#include <poll.h>
+#include "monotonic.h"
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -76,11 +76,7 @@ static void tick(void) {
 
 /* Reads until the connection has been quiet for a moment or has gone. */
 static void read_all(void) {
-	for (;;) {
-		struct pollfd ready = {dbus_fd(), POLLIN, 0};
-		if (dbus_fd() < 0 || poll(&ready, 1, 200) <= 0 || !dbus_read()) {
-			return;
-		}
+	while (dbus_wait(now_ms() + 200)) {
 	}
 }
 
@@ -160,6 +156,7 @@ int main(void) {
 	unanswered = ticks = 0;
 	call_back = true;
 	tick();
+	CHECK(!dbus_wait(now_ms()) && ticks == 0);
 	tick();
 	bus_gone();
 	CHECK(!dbus_read());

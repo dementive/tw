@@ -708,22 +708,17 @@ void view_draw(struct view *view, int ox, int oy) {
 				ui_text(name_x + icon + 8, y + (height - line) / 2, entry->name, name_width, text);
 			}
 			char field[64];
-			if (entry_is_dir(entry)) {
-				if (entry->children < 0) {
-					char *path = entry_path(&view->folder, entry);
-					entry->children = path != NULL ? folder_count(path, view->show_hidden) : -1;
-					free(path);
-				}
-				if (entry->children >= 0) {
-					snprintf(field, sizeof(field), "%d item%s", entry->children,
-						entry->children == 1 ? "" : "s");
-				} else {
-					field[0] = '\0';
-				}
-			} else {
-				size_format(field, sizeof(field), entry->size);
-			}
 			if (m->show_size) {
+				if (entry_is_dir(entry)) {
+					if (entry_children(&view->folder, entry, view->show_hidden) >= 0) {
+						snprintf(field, sizeof(field), "%d item%s", entry->children,
+							entry->children == 1 ? "" : "s");
+					} else {
+						field[0] = '\0';
+					}
+				} else {
+					size_format(field, sizeof(field), entry->size);
+				}
 				column_text_right(x + m->size_right, y, height, field, selected ? text : colour_dim);
 			}
 			if (m->show_type) {

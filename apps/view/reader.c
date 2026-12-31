@@ -17,6 +17,7 @@
 
 #include "core.h"
 #include "reader.h"
+#include "rights.h"
 
 bool reader_start(struct reader *reader, const char *path, void (*work)(const char *, int),
 		void (*ready)(void)) {
@@ -56,15 +57,7 @@ void reader_reply(int socket, const void *data, size_t size, int fd) {
 	struct iovec iov = {(void *)data, size};
 	char control[CMSG_SPACE(sizeof(int))] = {0};
 	struct msghdr header = {.msg_iov = &iov, .msg_iovlen = 1};
-	if (fd >= 0) {
-		header.msg_control = control;
-		header.msg_controllen = sizeof(control);
-		struct cmsghdr *cmsg = CMSG_FIRSTHDR(&header);
-		cmsg->cmsg_level = SOL_SOCKET;
-		cmsg->cmsg_type = SCM_RIGHTS;
-		cmsg->cmsg_len = CMSG_LEN(sizeof(int));
-		memcpy(CMSG_DATA(cmsg), &fd, sizeof(int));
-	}
+	rights_attach(&header, control, &fd, fd >= 0);
 	_exit(sendmsg(socket, &header, MSG_NOSIGNAL) < 0 ? 1 : 0);
 }
 
@@ -77,13 +70,11 @@ int reader_receive(struct reader *reader, void *data, size_t size, int *fd) {
 		return 0;
 	}
 	*fd = -1;
-	for (struct cmsghdr *cmsg = got >= 0 ? CMSG_FIRSTHDR(&header) : NULL; cmsg != NULL; cmsg = CMSG_NXTHDR(&header, cmsg)) {
-		if (cmsg->cmsg_level == SOL_SOCKET && cmsg->cmsg_type == SCM_RIGHTS) {
-			memcpy(fd, CMSG_DATA(cmsg), sizeof(int));
-		}
+	if (got >= 0) {
+		rights_take(&header, fd, 1);
 	}
 	reader_cancel(reader);
-	if (got != (ssize_t)size) {
+	if (got != (ssize_t)size || (header.msg_flags & (MSG_TRUNC | MSG_CTRUNC)) != 0) {
 		if (*fd >= 0) {
 			close(*fd);
 			*fd = -1;

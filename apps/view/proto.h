@@ -12,6 +12,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "../common/input.h"
 
 #define VP_EMBED "--embed="
 
@@ -23,14 +24,14 @@ enum vp_type {
 	VP_BUTTON,      /* a, b = x, y; c = button; d = pressed; e = modifiers */
 	VP_MOTION,      /* a, b = x, y; e = modifiers */
 	VP_SCROLL,      /* a, b = x, y; c = amount; d = wheel notches (else pixels); e = modifiers */
-	VP_RELEASE,     /* a = the picture that has been copied and may be drawn on again */
+	VP_RELEASE,     /* a = the picture to reuse, b = its generation (0 for older peers) */
 	VP_CLOSE,       /* end */
 	VP_CLIP_DATA,   /* the clipboard asked for: fd: a memfd of its text, or none if it has none; a = its length */
 	/* From the viewer. */
-	VP_BUFFERS,     /* fds: the two pictures; a, b = their width and height in pixels */
-	VP_FRAME,       /* a = the picture that is ready */
+	VP_BUFFERS,     /* fds: the two pictures; a, b = width and height in pixels, c = generation */
+	VP_FRAME,       /* a = the picture that is ready, b = generation */
 	VP_TITLE,       /* text */
-	VP_CURSOR,      /* a = a win_cursor */
+	VP_CURSOR,      /* a = a permitted seat_cursor */
 	VP_INHIBIT,     /* a = 1 while the screen is to be kept on (a video plays), 0 after */
 	VP_SELECT,      /* a = the file now shown, as an index into the list as it was sent */
 	VP_QUIT,        /* the viewer is done: Escape, Space */
@@ -45,23 +46,51 @@ enum vp_type {
 enum {
 	vp_text_max = 240,
 	vp_buffers = 2,
+	vp_pixels_max = 16384,
 	vp_fds_max = vp_buffers,
 	vp_clip_max = 1 << 30,
 };
 
 struct vp_msg {
 	uint32_t type;
-	int32_t a, b, c, d, e;
+	union {
+		struct { int32_t a, b, c, d, e; };
+		struct { int32_t x, y, value, state, mods; } pointer;
+		struct { int32_t width, height, scale; } size;
+		struct { int32_t width, height, generation; } buffers;
+		struct { int32_t sym, mods; } key;
+		struct { int32_t count, index; } files;
+	};
 	uint32_t text_length;
 	char text[vp_text_max];
 };
+
+/* An outbox exists only while the socket is full. Motion may be dropped.
+ * Other messages and any descriptors stay in order until writable. */
+struct vp_out {
+	struct vp_pending *first, *last;
+	unsigned count;
+};
+
+bool vp_submit(struct vp_out *out, int socket, struct vp_msg message, const int *fds, int count);
+bool vp_flush(struct vp_out *out, int socket);
+void vp_clear(struct vp_out *out);
+void vp_close_fds(int *fds, int count);
+bool vp_cursor_valid(int shape);
+
+struct vp_list {
+	char *paths;
+	size_t used, room;
+};
+bool vp_append(struct vp_list *list, const char *path);
+int vp_write_files(struct vp_list *list);
 
 /* Sends a message, with up to vp_fds_max descriptors. False if the other end
  * is gone or its queue is full. */
 bool vp_send(int socket, const struct vp_msg *message, const int *fds, int fd_count);
 void vp_send_simple(int socket, enum vp_type type, int value);
 /* Send a clipboard offer or reply. Receiving helpers borrow their descriptor. */
-void vp_send_clip(int socket, enum vp_type type, const char *text, size_t length);
+bool vp_send_clip(struct vp_out *out, int socket, enum vp_type type, const char *text, size_t length);
 char *vp_read_clip(int fd, const struct vp_msg *message);
 char **vp_read_files(int fd, int count);
 /* Receives one: 1 for a message, 0 for the end of the conversation, -1 if

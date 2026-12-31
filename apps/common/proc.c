@@ -284,19 +284,23 @@ static void fill(void) {
 	arm();
 }
 
-/* Takes what the job has printed so far: what is past `keep` is read and
- * dropped, so that it is not left waiting to print it. */
-static void drain(struct job *job) {
+ssize_t proc_collect(int fd, char *output, size_t keep, size_t *used) {
 	char over[4096];
+	bool room = *used < keep;
+	ssize_t got;
+	do {
+		got = read(fd, room ? output + *used : over, room ? keep - *used : sizeof(over));
+	} while (got < 0 && errno == EINTR);
+	if (got > 0 && room) {
+		*used += (size_t)got;
+	}
+	return got;
+}
+
+static void drain(struct job *job) {
 	while (job->pipe >= 0) {
-		bool room = job->used < job->keep;
-		ssize_t got = read(job->pipe, room ? job->output + job->used : over,
-			room ? job->keep - job->used : sizeof(over));
-		if (got > 0) {
-			job->used += room ? (size_t)got : 0;
-		} else if (got < 0 && errno == EINTR) {
-			continue;
-		} else {
+		ssize_t got = proc_collect(job->pipe, job->output, job->keep, &job->used);
+		if (got <= 0) {
 			if (got == 0) {
 				unwatch(job->pipe);
 				job->pipe = -1;

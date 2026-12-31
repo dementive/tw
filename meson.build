@@ -404,16 +404,47 @@ fontconfig = dependency('fontconfig', required: get_option('notify').enabled())
 freetype = dependency('freetype2', required: get_option('notify').enabled())
 libpng = dependency('libpng', version: '>=1.6')
 libdl = cc.find_library('dl', required: false)
+
+bus_sources = files('apps/common/bus.c', 'apps/common/dbus.c', 'apps/common/say.c')
+rules_sources = files('apps/agent/rules.c', 'apps/agent/shell.c', 'apps/common/json.c')
+capture_sources = files(
+	'apps/common/choice.c',
+	'apps/common/session.c',
+	'apps/common/snapshot.c',
+	'apps/common/white.c',
+	'apps/shot/copy.c',
+	'apps/common/once.c',
+	'apps/common/file.c',
+	'apps/common/path.c',
+	'apps/common/seat.c',
+)
+box_sources = files(
+	'apps/common/keys.c',
+	'apps/common/surface.c',
+	'apps/common/seat.c',
+	'apps/common/box.c',
+	'apps/common/draw.c',
+)
+window_sources = files(
+	'apps/common/surface.c',
+	'apps/common/win.c',
+	'apps/common/draw.c',
+	'apps/common/ui.c',
+	'apps/common/image.c',
+)
+markdown_sources = files('apps/view/markdown.c', 'apps/view/mdlive.c', 'apps/view/highlight.c')
+mesh_sources = files('apps/view/mesh.c', 'apps/common/json.c')
+drawing_sources = files('apps/view/dxf.c', 'apps/view/load.c')
+viewer_protocol = files('apps/view/proto.c')
+
 # The screen's and the keyboard's light, for tw's keys: read from /sys, set by
 # asking logind.
 tw_light = executable(
 	'tw-light',
+	bus_sources,
 	'apps/light/main.c',
 	'apps/light/light.c',
 	'apps/light/set.c',
-	'apps/common/bus.c',
-	'apps/common/dbus.c',
-	'apps/common/say.c',
 	include_directories: ['apps/common', 'apps/light'],
 	install: true,
 )
@@ -422,10 +453,8 @@ tw_light = executable(
 # machines that may (src/machines.h).
 tw_sleep = executable(
 	'tw-sleep',
+	bus_sources,
 	'apps/sleep/sleep.c',
-	'apps/common/bus.c',
-	'apps/common/dbus.c',
-	'apps/common/say.c',
 	include_directories: 'apps/common',
 	install: true,
 )
@@ -443,17 +472,12 @@ agent_sources = files(
 	'apps/agent/work.c',
 	'apps/agent/show.c',
 	'apps/agent/helper.c',
-	'apps/agent/rules.c',
-	'apps/agent/shell.c',
-	'apps/common/json.c',
-	'apps/common/bus.c',
-	'apps/common/dbus.c',
-	'apps/common/say.c',
 	'apps/common/file.c',
 	'apps/common/mime.c',
 	'apps/common/path.c',
 	'apps/shot/encode.c',
-)
+) + bus_sources + rules_sources
+
 agent_programs = {}
 foreach name, args : {'tw-agent': [], 'tw-agent-tested': ['-DTW_AGENT_TESTING']}
 	agent_programs += {name: executable(
@@ -496,23 +520,17 @@ configure_file(
 # the quick ones wait for no font: what does is tw-shot-edit, below.
 shot_sources = files(
 	'apps/shot/screens.c',
-	'apps/common/snapshot.c',
-	'apps/common/white.c',
 	'apps/shot/veil.c',
 	'apps/shot/choose.c',
 	'apps/shot/grab.c',
-	'apps/shot/copy.c',
 	'apps/shot/pick.c',
 	'apps/shot/encode.c',
 	'apps/shot/save.c',
 	'apps/shot/take.c',
-	'apps/common/file.c',
 	'apps/common/keys.c',
-	'apps/common/once.c',
-	'apps/common/path.c',
 	'apps/common/say.c',
-	'apps/common/seat.c',
-)
+) + capture_sources
+
 shot_protocols = [
 	client_header['color-management-v1'],
 	protocol_code['color-management-v1'],
@@ -564,25 +582,17 @@ tw_clip = disabler()
 if build_clip
 	tw_clip = executable(
 		'tw-clip',
+		capture_sources,
+		bus_sources,
 		'apps/clip/clip.c',
-		'apps/common/snapshot.c',
 		'apps/clip/bright.c',
-		'apps/common/white.c',
 		'apps/clip/film.c',
 		'apps/clip/mark.c',
 		'apps/clip/plan.c',
 		'apps/clip/sound.c',
 		'apps/clip/take.c',
-		'apps/shot/copy.c',
 		'apps/light/set.c',
-		'apps/common/bus.c',
-		'apps/common/dbus.c',
-		'apps/common/file.c',
-		'apps/common/once.c',
-		'apps/common/path.c',
 		'apps/common/proc.c',
-		'apps/common/say.c',
-		'apps/common/seat.c',
 		client_header['tw-windows-v1'],
 		protocol_code['tw-windows-v1'],
 		client_header['wlr-layer-shell-unstable-v1'],
@@ -718,17 +728,13 @@ if apps_draw
 	# the Print key, the scrolling capture and the editor.
 	tw_shot_edit = executable(
 		'tw-shot-edit',
+		window_sources,
 		'apps/shot/studio.c',
 		'apps/shot/hud.c',
 		'apps/shot/scroll.c',
 		'apps/shot/stitch.c',
 		'apps/shot/edit.c',
 		'apps/shot/marks.c',
-		'apps/common/draw.c',
-		'apps/common/image.c',
-		'apps/common/surface.c',
-		'apps/common/ui.c',
-		'apps/common/win.c',
 		shot_sources,
 		client_header['xdg-shell'],
 		shot_protocols,
@@ -741,18 +747,14 @@ if apps_draw
 	)
 	tw_launch = executable(
 		'tw-launch',
+		box_sources,
 		'apps/common/file.c',
 		'apps/common/say.c',
 		'apps/common/proc.c',
-		'apps/common/keys.c',
-		'apps/common/seat.c',
-		'apps/common/surface.c',
 		'apps/launch/launch.c',
 		'apps/common/desktop.c',
 		'apps/common/path.c',
 		'apps/common/once.c',
-		'apps/common/box.c',
-		'apps/common/draw.c',
 		app_protocols,
 		include_directories: 'apps/common',
 		dependencies: [wayland_client, xkbcommon, fontconfig, freetype],
@@ -762,15 +764,11 @@ if apps_draw
 	# place; tw runs it with --apply to put back what it kept.
 	tw_monitors = executable(
 		'tw-monitors',
+		box_sources,
 		'apps/common/file.c',
 		'apps/common/say.c',
-		'apps/common/keys.c',
-		'apps/common/seat.c',
-		'apps/common/surface.c',
 		'apps/monitors/monitors.c',
 		'apps/monitors/ids.c',
-		'apps/common/box.c',
-		'apps/common/draw.c',
 		app_protocols,
 		client_header['wlr-output-management-unstable-v1'],
 		protocol_code['wlr-output-management-unstable-v1'],
@@ -782,20 +780,14 @@ if apps_draw
 	# session in one box (Mod+Escape). Speaks D-Bus to iwd and BlueZ itself.
 	tw_control = executable(
 		'tw-control',
-		'apps/common/say.c',
+		box_sources,
+		bus_sources,
 		'apps/common/proc.c',
-		'apps/common/keys.c',
-		'apps/common/seat.c',
-		'apps/common/surface.c',
 		'apps/control/control.c',
 		'apps/common/once.c',
 		'apps/control/parse.c',
 		'apps/light/light.c',
 		'apps/light/set.c',
-		'apps/common/box.c',
-		'apps/common/bus.c',
-		'apps/common/dbus.c',
-		'apps/common/draw.c',
 		app_protocols,
 		client_header['tw-windows-v1'],
 		protocol_code['tw-windows-v1'],
@@ -814,11 +806,12 @@ if apps_draw
 	# its own folder, thumbnail and trash handling; no daemon.
 	tw_files = executable(
 		'tw-files',
+		viewer_protocol,
+		window_sources,
 		'apps/common/say.c',
 		'apps/common/proc.c',
 		'apps/common/keys.c',
 		'apps/common/seat.c',
-		'apps/common/surface.c',
 		'apps/files/actions.c',
 		'apps/files/apps.c',
 		'apps/common/desktop.c',
@@ -829,7 +822,6 @@ if apps_draw
 		'apps/files/icons.c',
 		'apps/common/format.c',
 		'apps/common/fuzzy.c',
-		'apps/common/image.c',
 		'apps/files/look.c',
 		'apps/common/mime.c',
 		'apps/common/path.c',
@@ -837,14 +829,10 @@ if apps_draw
 		'apps/files/popup.c',
 		'apps/files/probe.c',
 		'apps/files/quick.c',
-		'apps/view/proto.c',
 		'apps/files/thumbs.c',
 		'apps/common/file.c',
 		'apps/common/trash.c',
-		'apps/common/ui.c',
 		'apps/files/view.c',
-		'apps/common/win.c',
-		'apps/common/draw.c',
 		app_protocols,
 		client_header['xdg-shell'],
 		include_directories: 'apps/common',
@@ -856,41 +844,33 @@ if apps_draw
 	# on the libraries found; one that is not there only turns its format off.
 	tw_view = executable(
 		'tw-view',
+		viewer_protocol,
+		drawing_sources,
+		mesh_sources,
+		markdown_sources,
+		window_sources,
 		view_libraries.has_key('mpv') ? files('apps/view/videofiles.c') : [],
 		'apps/common/say.c',
 		'apps/common/proc.c',
 		'apps/common/keys.c',
 		'apps/common/seat.c',
-		'apps/common/surface.c',
 		'apps/view/main.c',
 		'apps/view/core.c',
 		'apps/view/text.c',
 		'apps/view/textfind.c',
 		'apps/view/textedit.c',
 		'apps/view/textmd.c',
-		'apps/view/markdown.c',
-		'apps/view/mdlive.c',
 		'apps/view/mdview.c',
 		'apps/view/pic.c',
 		'apps/view/module.c',
 		'apps/view/thumb.c',
 		'apps/view/model.c',
 		'apps/view/drawing.c',
-		'apps/view/dxf.c',
 		'apps/view/reader.c',
-		'apps/view/mesh.c',
-		'apps/common/json.c',
 		'apps/view/raster.c',
-		'apps/view/load.c',
 		'apps/view/decode.c',
 		'apps/view/exif.c',
-		'apps/view/highlight.c',
-		'apps/view/proto.c',
 		'apps/common/buffer.c',
-		'apps/common/win.c',
-		'apps/common/draw.c',
-		'apps/common/ui.c',
-		'apps/common/image.c',
 		'apps/common/mime.c',
 		'apps/common/path.c',
 		'apps/common/format.c',
@@ -948,12 +928,10 @@ tw_notify = disabler()
 if build_notify
 	tw_notify = executable(
 		'tw-notify',
-		'apps/common/say.c',
+		bus_sources,
 		'apps/common/seat.c',
 		'apps/common/surface.c',
 		'apps/notify/notify.c',
-		'apps/common/bus.c',
-		'apps/common/dbus.c',
 		'apps/common/draw.c',
 		app_protocols,
 		include_directories: 'apps/common',
@@ -1070,6 +1048,7 @@ if build_clip
 	record_test = executable(
 		'record-test',
 		'tests/record_test.c',
+		'apps/common/choice.c',
 		'apps/clip/plan.c',
 		include_directories: 'apps/clip',
 		dependencies: [libm] + clip_libraries,
@@ -1080,20 +1059,16 @@ endif
 # tw-view: highlighting, and the messages between it and tw-files.
 test('view-parts', executable(
 	'view-test',
+	viewer_protocol,
+	drawing_sources,
+	mesh_sources,
+	markdown_sources,
 	'tests/view_test.c',
 	'apps/view/reader.c',
 	'apps/view/module.c',
-	'apps/view/highlight.c',
-	'apps/view/proto.c',
-	'apps/view/load.c',
 	'apps/view/decode.c',
 	'apps/view/exif.c',
-	'apps/view/mesh.c',
-	'apps/common/json.c',
 	'apps/view/raster.c',
-	'apps/view/dxf.c',
-	'apps/view/markdown.c',
-	'apps/view/mdlive.c',
 	'apps/common/image.c',
 	'apps/common/path.c',
 	include_directories: ['apps/view', 'apps/common', 'tests'],
@@ -1166,10 +1141,8 @@ test('bus', executable(
 # The connection that carries them, against a made-up bus.
 test('dbus', executable(
 	'dbus-test',
+	bus_sources,
 	'tests/dbus_test.c',
-	'apps/common/bus.c',
-	'apps/common/dbus.c',
-	'apps/common/say.c',
 	include_directories: 'apps/common',
 ))
 
@@ -1177,10 +1150,8 @@ test('dbus', executable(
 # Where tw-agent lets text go: ordinary jobs, and what a page may try.
 test('agent-rules', executable(
 	'agent-rules-test',
+	rules_sources,
 	'tests/agent_rules_test.c',
-	'apps/agent/rules.c',
-	'apps/agent/shell.c',
-	'apps/common/json.c',
 	include_directories: 'apps/agent',
 	dependencies: libm,
 ))
@@ -1214,11 +1185,11 @@ if get_option('fuzz')
 	fuzzed = {
 		'exif': ['apps/view/exif.c'],
 		'json': ['apps/common/json.c'],
-		'mesh': ['apps/view/mesh.c', 'apps/view/load.c', 'apps/common/json.c', 'apps/common/path.c'],
-		'dxf': ['apps/view/dxf.c', 'apps/view/load.c', 'apps/common/path.c'],
-		'markdown': ['apps/view/markdown.c', 'apps/view/mdlive.c', 'apps/view/highlight.c', 'apps/common/path.c'],
+		'mesh': mesh_sources + files('apps/view/load.c', 'apps/common/path.c'),
+		'dxf': drawing_sources + files('apps/common/path.c'),
+		'markdown': markdown_sources + files('apps/common/path.c'),
 		'bus': ['apps/common/bus.c'],
-		'proto': ['apps/view/proto.c'],
+		'proto': viewer_protocol,
 		'control': ['apps/control/parse.c'],
 		'mime': ['apps/common/mime.c', 'apps/common/file.c', 'apps/common/path.c'],
 		'desktop': ['apps/files/apps.c', 'apps/common/desktop.c', 'apps/common/mime.c', 'apps/common/path.c',
@@ -1301,10 +1272,8 @@ test_hdr = executable(
 # test's own bus.
 test_radios = executable(
 	'tw-test-radios',
+	bus_sources,
 	'tests/radios.c',
-	'apps/common/bus.c',
-	'apps/common/dbus.c',
-	'apps/common/say.c',
 	include_directories: 'apps/common',
 	c_args: '-DDBUS_LONGEST=65536',
 )

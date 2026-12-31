@@ -69,6 +69,8 @@ int main(void) {
 	device("backlight", "intel_backlight", "raw\n", "400\n", "1000\n");
 	CHECK(light_find(root, LIGHT_SCREEN, &light) == LIGHT_FOUND);
 	CHECK(strcmp(light.name, "intel_backlight") == 0 && light_percent(&light) == 40);
+	put("backlight", "intel_backlight", "brightness", "450\n");
+	CHECK(light_readback(root, &light) && light_percent(&light) == 45);
 	device("backlight", "acpi_video0", "firmware\n", "7\n", "15\n");
 	CHECK(light_find(root, LIGHT_SCREEN, &light) == LIGHT_FOUND);
 	CHECK(strcmp(light.name, "acpi_video0") == 0 && light_percent(&light) == 47);

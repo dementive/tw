@@ -63,6 +63,7 @@ bool screens_locked(void);
 struct screen *screens_active(void);
 /* The window with the focus, in the pixels of its screen; NULL if there is
  * none on a screen. */
+const struct pick_window *screens_require_focused(struct screen **screen);
 const struct pick_window *screens_focused(struct screen **screen);
 /* Takes the picture of one screen, or with NULL of all: those that cannot be
  * taken are left out, and none at all is a failure. */

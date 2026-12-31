@@ -84,6 +84,10 @@ struct tw_agent_watch {
 
 static void watch_add(struct tw_agent_held *held, struct wlr_surface *surface, bool also);
 
+void agent_window_changed(struct tw_window *window) {
+	agent_observe_layout(window->held);
+}
+
 void agent_observe_layout(struct tw_agent_held *held) {
 	if (held != NULL && held->observation.epoch != 0) {
 		held->observation.layout++;

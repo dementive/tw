@@ -1,8 +1,8 @@
 /*
  * One connection to a D-Bus bus, for tw's apps: calls with their replies
  * handed to a function, signals and calls from others handed to another, and
- * answers and signals of our own. Messages through bus.c; no library. Nothing
- * waits for the bus to answer.
+ * answers and signals of our own. Messages through bus.c; no library. Only short-lived commands wait for replies with
+ * dbus_wait().
  */
 #ifndef TW_DBUS_H
 #define TW_DBUS_H
@@ -36,6 +36,8 @@ bool dbus_open_at(const char *address, void (*incoming)(const struct bus_message
 int dbus_fd(void);
 /* Reads what has come and hands it on. False once the bus is gone. */
 bool dbus_read(void);
+/* Dispatch one batch by this monotonic deadline, in milliseconds. */
+bool dbus_wait(long long deadline);
 void dbus_close(void);
 
 /* A message is written into the connection's buffer between begin and send;

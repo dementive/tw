@@ -63,12 +63,10 @@ esac"
 fake_program footclient "[ ! -e /proc/\$\$/fd/9 ] || echo 'fd 9' >>'$run_dir/leaked.log'
 [ ! -e '$run_dir/no-server' ] || exit 1
 echo \"client \$*\" >>'$run_dir/terminal.log'"
-# And for what the laptop keys run: each changes a level and shows it. The
-# text tools they read the level with are the real ones.
-ln -s "$(command -v awk)" "$(command -v cut)" "$bin_dir/"
+# The laptop keys change a level and show it.
 fake_program wpctl "case \$1 in get-volume) echo 'Volume: 0.45 [MUTED]';; esac"
-fake_program tw-light "if [ \$# = 1 ]; then echo 33%
-else echo \"tw-light \$*\" >>'$run_dir/levels.log'; fi"
+fake_program tw-light "echo \"tw-light \$*\" >>'$run_dir/levels.log'
+[ \"\$3\" = --print ] && echo 33%"
 fake_program notify-send "echo \"notify-send \$*\" >>'$run_dir/levels.log'"
 levels() { grep -qxF -- "$1" "$run_dir/levels.log" 2>/dev/null; }
 
@@ -94,10 +92,11 @@ press super+t
 wait_until "Mod+T with no terminal server to start a foot of its own" grep -qx opened "$run_dir/terminal.log"
 [ ! -e "$run_dir/leaked.log" ] || fail "a program tw started inherited a file tw was given"
 press XF86KbdBrightnessUp
-wait_until "the keyboard-light key to raise it" levels 'tw-light keyboard 1+'
+wait_until "the keyboard-light key to raise it" levels 'tw-light keyboard 1+ --print'
 wait_until "the new level to show" levels 'notify-send --app-name=tw --urgency=low --expire-time=1500 --hint=string:x-canonical-private-synchronous:keyboard-light Keyboard light 33%'
+[ "$(grep -c '^tw-light ' "$run_dir/levels.log")" -eq 1 ] || fail "the key launched tw-light more than once"
 press XF86KbdBrightnessDown
-wait_until "the keyboard-light key to lower it" levels 'tw-light keyboard 1-'
+wait_until "the keyboard-light key to lower it" levels 'tw-light keyboard 1- --print'
 press XF86AudioRaiseVolume
 wait_until "the volume to show" levels 'notify-send --app-name=tw --urgency=low --expire-time=1500 --hint=string:x-canonical-private-synchronous:volume Volume 45%, muted'
 # By now tw has long been through its startup: it started what the keys

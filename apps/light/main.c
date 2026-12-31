@@ -2,18 +2,19 @@
  * tw-light: the screen's or the keyboard's light, for tw's keys.
  *
  *   tw-light screen            says how bright it is: "40%"
- *   tw-light screen 5%+        brighter by that (light.h)
+ *   tw-light screen 5%+        brighter by that (light.h), --print also says the new level
  *   tw-light keyboard 1-       the keyboard's light a step down
  *
  * Read from /sys (TW_SYS instead, for the tests), set by asking logind. Runs
  * for the moment that takes.
  */
-#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "dbus.h"
+#include "monotonic.h"
+#include "sysroot.h"
 #include "light.h"
 #include "set.h"
 
@@ -32,11 +33,8 @@ static bool set(const struct light *light, long level) {
 		return false;
 	}
 	light_set(light, level, replied, NULL);
-	while (answered == 0 && dbus_fd() >= 0) {
-		struct pollfd bus = {dbus_fd(), POLLIN, 0};
-		if (poll(&bus, 1, answer_ms) <= 0 || !dbus_read()) {
-			break;
-		}
+	long long deadline = now_ms() + answer_ms;
+	while (answered == 0 && dbus_wait(deadline)) {
 	}
 	dbus_close();
 	if (answered != 1) {
@@ -46,14 +44,14 @@ static bool set(const struct light *light, long level) {
 }
 
 int main(int argc, char *argv[]) {
+	bool print = argc == 4 && strcmp(argv[3], "--print") == 0;
 	bool screen = argc > 1 && strcmp(argv[1], "screen") == 0;
-	if (argc < 2 || argc > 3 || (!screen && strcmp(argv[1], "keyboard") != 0)) {
-		fprintf(stderr, "usage: %s screen|keyboard [5%%+|5%%-|1+|1-|40%%|2]\n", argv[0]);
+	if (argc < 2 || (argc > 3 && !print) || (!screen && strcmp(argv[1], "keyboard") != 0)) {
+		fprintf(stderr, "usage: %s screen|keyboard [5%%+|5%%-|1+|1-|40%%|2] [--print]\n", argv[0]);
 		return 2;
 	}
-	const char *sys = getenv("TW_SYS");
 	struct light light;
-	enum light_found found = light_find(sys != NULL ? sys : "/sys",
+	enum light_found found = light_find(sys_root(),
 		screen ? LIGHT_SCREEN : LIGHT_KEYBOARD, &light);
 	if (found != LIGHT_FOUND) {
 		fprintf(stderr, "tw-light: %s %s light\n", found == LIGHT_NONE ? "no" : "cannot read the",
@@ -69,5 +67,14 @@ int main(int argc, char *argv[]) {
 		fprintf(stderr, "tw-light: what is %s?\n", argv[2]);
 		return 2;
 	}
-	return level == light.now || set(&light, level) ? 0 : 1;
+	if (level != light.now && !set(&light, level)) {
+		return 1;
+	}
+	if (print) {
+		if (!light_readback(sys_root(), &light)) {
+			return 1;
+		}
+		printf("%d%%\n", light_percent(&light));
+	}
+	return 0;
 }

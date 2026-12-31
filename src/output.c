@@ -464,10 +464,7 @@ static void outputs_publish(struct tw_server *server);
 
 /* Detaches an output from its wlr_output and frees it. */
 static void output_free(struct tw_output *output) {
-	if (output->overview_backdrop != NULL) {
-		wlr_scene_node_destroy(&output->overview_backdrop->node);
-		output->overview_backdrop = NULL;
-	}
+	overview_backdrop_clear(output);
 	if (output->frame_timer != NULL) {
 		wl_event_source_remove(output->frame_timer);
 	}

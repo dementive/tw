@@ -5,31 +5,9 @@
 #include <wayland-client.h>
 
 #include "capture.h"
-#include "ext-image-capture-source-v1-client-protocol.h"
-#include "ext-image-copy-capture-v1-client-protocol.h"
 #include "grab.h"
 
-static struct ext_output_image_capture_source_manager_v1 *sources;
-static struct ext_image_copy_capture_manager_v1 *copier;
 static struct wl_shm *memory;
-
-bool grab_global(struct wl_registry *registry, uint32_t name, const char *interface,
-		uint32_t version) {
-	if (strcmp(interface, ext_output_image_capture_source_manager_v1_interface.name) == 0) {
-		sources = wl_registry_bind(registry, name,
-			&ext_output_image_capture_source_manager_v1_interface, 1);
-	} else if (strcmp(interface, ext_image_copy_capture_manager_v1_interface.name) == 0) {
-		copier = wl_registry_bind(registry, name,
-			&ext_image_copy_capture_manager_v1_interface, 1);
-	} else {
-		return false;
-	}
-	return true;
-}
-
-bool grab_globals(void) {
-	return sources != NULL && copier != NULL;
-}
 
 /* How the pixels of a shared-memory format lie. False for one not known. */
 static bool format_of(uint32_t shm_format, enum pick_format *format) {
@@ -75,16 +53,7 @@ static void frame_time(void *data, struct ext_image_copy_capture_frame_v1 *frame
 /* Unless more are to come, one picture is all: the session ends, so that the
  * screen is drawn as if nobody were looking again. */
 static void grab_end(struct grab *grab, bool ready) {
-	if (grab->frame != NULL) {
-		ext_image_copy_capture_frame_v1_destroy(grab->frame);
-		grab->frame = NULL;
-	}
-	if (grab->session != NULL && !(grab->going_on && ready)) {
-		ext_image_copy_capture_session_v1_destroy(grab->session);
-		ext_image_capture_source_v1_destroy(grab->source);
-		grab->session = NULL;
-		grab->source = NULL;
-	}
+	capture_end(&grab->capture, grab->going_on && ready);
 	grab->ready = ready;
 	grab->failed = !ready;
 }
@@ -135,15 +104,11 @@ static void session_modifiers(void *data, struct ext_image_copy_capture_session_
 }
 
 void grab_next(struct grab *grab) {
-	if (grab->session == NULL || grab->frame != NULL) {
+	if (grab->capture.session == NULL || grab->capture.frame != NULL) {
 		return;
 	}
 	grab->ready = false;
-	grab->frame = ext_image_copy_capture_session_v1_create_frame(grab->session);
-	ext_image_copy_capture_frame_v1_add_listener(grab->frame, &frame_listener, grab);
-	ext_image_copy_capture_frame_v1_attach_buffer(grab->frame, grab->buffer);
-	ext_image_copy_capture_frame_v1_damage_buffer(grab->frame, 0, 0, grab->width, grab->height);
-	ext_image_copy_capture_frame_v1_capture(grab->frame);
+	capture_frame(&grab->capture, grab->buffer, grab->width, grab->height, &frame_listener, grab);
 }
 
 /* What the picture is to be like is known: the memory for it, and the picture.
@@ -188,9 +153,7 @@ static const struct ext_image_copy_capture_session_v1_listener session_listener 
 
 void grab_begin(struct grab *grab, struct wl_output *output, struct wl_shm *shm) {
 	memory = shm;
-	grab->source = ext_output_image_capture_source_manager_v1_create_source(sources, output);
-	grab->session = ext_image_copy_capture_manager_v1_create_session(copier, grab->source, 0);
-	ext_image_copy_capture_session_v1_add_listener(grab->session, &session_listener, grab);
+	capture_begin(&grab->capture, output, 0, &session_listener, grab);
 }
 
 void grab_drop(struct grab *grab) {

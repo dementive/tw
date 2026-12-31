@@ -633,11 +633,8 @@ static uint8_t markdown_line(uint8_t state, const char *s, size_t n, uint8_t *cl
 		paint(cls, 0, n, C_STRING);
 		return S_FENCE;
 	}
-	size_t hashes = 0;
-	while (at + hashes < n && s[at + hashes] == '#') {
-		hashes++;
-	}
-	if (hashes > 0 && hashes <= 6 && (at + hashes == n || s[at + hashes] == ' ')) {
+	size_t hashes = heading_level(s + at, n - at);
+	if (hashes != 0) {
 		paint(cls, 0, n, C_HEADING);
 		return S_NONE;
 	}

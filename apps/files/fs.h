@@ -24,7 +24,7 @@ struct entry {
 	time_t mtime;
 	bool link;       /* the name is a symbolic link */
 	bool hidden;     /* begins with a dot */
-	int children;    /* of a folder: how many entries it has; -1 until asked for */
+	int children;    /* of a folder: how many entries it has; -1 until asked for, -2 on failure */
 	/* Its own: no entry of any reading has the same, and folder_merge() hands
 	 * it on, so that what points at an entry finds it again. */
 	uint32_t id;
@@ -67,6 +67,8 @@ bool folder_read(struct folder *folder, const char *path, bool show_hidden);
  * dated as it was trashed. */
 bool folder_read_trash(struct folder *folder);
 void folder_free(struct folder *folder);
+/* Cached until the next folder read, including a failure to count. */
+int entry_children(const struct folder *folder, struct entry *entry, bool show_hidden);
 /* The path of an entry on disk (in the trash, where its file is). In a new
  * string. */
 char *entry_path(const struct folder *folder, const struct entry *entry);

@@ -129,7 +129,7 @@ void graphics_init(struct tw_server *server) {
 	const char *home = getenv("HOME");
 	server->home = home != NULL && home[0] == '/' ? realpath(home, NULL) : NULL;
 	/* Only a tw that runs the machine, as for screen_commands (idle.c). */
-	bool machine = server->session != NULL || getenv("TW_SYS") != NULL;
+	bool machine = machine_managed(server);
 	server->graphics_commands = (struct tw_runner){.server = server, .state = wanted};
 	for (size_t i = 0; i < TW_GRAPHICS_STATES; i++) {
 		server->graphics_commands.commands[i] = machine ? graphics_commands[i] : "";

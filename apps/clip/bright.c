@@ -13,22 +13,6 @@ static void read_done(void *data, int value) {
 	white = value;
 }
 
-static void description_failed(void *data, struct wp_image_description_v1 *from, uint32_t cause,
-		const char *text) {
-	wp_image_description_v1_destroy(from);
-	white = 0;
-}
-
-static void description_ready(void *data, struct wp_image_description_v1 *from, uint32_t identity) {
-	white_read(&reading, from, read_done, NULL);
-	wp_image_description_v1_destroy(from);
-}
-
-static const struct wp_image_description_v1_listener description_listener = {
-	.failed = description_failed,
-	.ready = description_ready,
-};
-
 bool bright_global(struct wl_registry *registry, uint32_t name, const char *interface,
 		uint32_t version) {
 	if (strcmp(interface, wp_color_manager_v1_interface.name) != 0) {
@@ -46,11 +30,10 @@ int bright_screen(struct wl_display *display, struct wl_output *output) {
 	if (manager == NULL) {
 		return 0;
 	}
-	struct wp_color_management_output_v1 *colors = wp_color_manager_v1_get_output(manager, output);
-	wp_image_description_v1_add_listener(
-		wp_color_management_output_v1_get_image_description(colors), &description_listener, NULL);
+	white = -1;
+	struct wp_image_description_v1 *description = white_read(&reading, manager, output, read_done, NULL);
 	while (white < 0 && wl_display_dispatch(display) >= 0) {
 	}
-	wp_color_management_output_v1_destroy(colors);
+	wp_image_description_v1_destroy(description);
 	return white > 0 ? white : 0;
 }

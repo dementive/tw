@@ -49,6 +49,13 @@ static size_t line_offset(const struct text *t, size_t line) {
 static const int font_steps[] = {6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 28, 32, 36, 40, 48, 56, 64};
 static int font_step = -1;
 
+void text_zoom(char zoom[24]) {
+	zoom[0] = '\0';
+	if (text_font() != code_size) {
+		snprintf(zoom, 24, "   zoom %d%%", text_font() * 100 / code_size);
+	}
+}
+
 int text_font(void) {
 	if (font_step < 0) {
 		font_step = 0;
@@ -725,10 +732,8 @@ static void status_line(struct text *t, int width, int height, size_t top_byte) 
 		ui_text(padding, height - status_height + (status_height - ui_line_height()) / 2, t->notice,
 			width - 2 * padding, colour_accent);
 	} else if (text_rendering(t)) {
-		char text[200], zoom[24] = "";
-		if (text_font() != code_size) {
-			snprintf(zoom, sizeof(zoom), "   zoom %d%%", text_font() * 100 / code_size);
-		}
+		char text[200], zoom[24];
+		text_zoom(zoom);
 		snprintf(text, sizeof(text), "Markdown   %d%%%s   e: edit   s: source%s", mdview_percent(t->md), zoom,
 			t->needle[0] != '\0' ? "   n/N: next/previous match" : "");
 		ui_text(padding, height - status_height + (status_height - ui_line_height()) / 2, text, width - 2 * padding,
@@ -742,10 +747,8 @@ static void status_line(struct text *t, int width, int height, size_t top_byte) 
 		} else {
 			char total[32];
 			snprintf(total, sizeof(total), t->complete ? "%zu" : "%zu+", text_lines(t));
-			char zoom[24] = "";
-			if (text_font() != code_size) {
-				snprintf(zoom, sizeof(zoom), "   zoom %d%%", text_font() * 100 / code_size);
-			}
+			char zoom[24];
+			text_zoom(zoom);
 			snprintf(text, sizeof(text), "%s   line %zu of %s   %d%%%s%s%s", lang_name(t->lang), row_now, total, percent,
 				t->wrap ? "   wrap" : "", zoom, t->needle[0] != '\0' ? "   n/N: next/previous match" : "");
 		}
@@ -1111,12 +1114,7 @@ static bool text_key(void *state, xkb_keysym_t sym, const char *text, unsigned m
 		find_next(t, true);
 		break;
 	case XKB_KEY_Escape:
-		if (t->needle[0] != '\0') {
-			t->needle[0] = '\0';
-			t->matched = false;
-			if (t->md != NULL) {
-				mdview_find_clear(t->md);
-			}
+		if (find_clear(t)) {
 			break;
 		}
 		return false;

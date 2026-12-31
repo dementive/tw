@@ -12,8 +12,7 @@
 
 #include "capture.h"
 #include "ext-foreign-toplevel-list-v1-client-protocol.h"
-#include "ext-image-capture-source-v1-client-protocol.h"
-#include "ext-image-copy-capture-v1-client-protocol.h"
+#include "session.h"
 #include "linux-dmabuf-v1-client-protocol.h"
 #include "say.h"
 #include "take.h"
@@ -26,17 +25,13 @@ enum {
 	failures_most = 20,
 };
 
-static struct ext_output_image_capture_source_manager_v1 *screens;
 static struct ext_foreign_toplevel_image_capture_source_manager_v1 *windows;
 static struct ext_foreign_toplevel_list_v1 *list;
-static struct ext_image_copy_capture_manager_v1 *copier;
 static struct zwp_linux_dmabuf_v1 *dmabufs;
 static struct wl_shm *shm;
 
 static const struct take_app *app;
-static struct ext_image_capture_source_v1 *source;
-static struct ext_image_copy_capture_session_v1 *session;
-static struct ext_image_copy_capture_frame_v1 *frame;
+static struct capture capture;
 static bool stopped;
 static int white;
 
@@ -135,9 +130,8 @@ static const struct ext_foreign_toplevel_list_v1_listener list_listener = {
 
 bool take_global(struct wl_registry *registry, uint32_t name, const char *interface,
 		uint32_t version) {
-	if (strcmp(interface, ext_output_image_capture_source_manager_v1_interface.name) == 0) {
-		screens = wl_registry_bind(registry, name,
-			&ext_output_image_capture_source_manager_v1_interface, 1);
+	if (capture_global(registry, name, interface)) {
+		return true;
 	} else if (strcmp(interface,
 			ext_foreign_toplevel_image_capture_source_manager_v1_interface.name) == 0) {
 		windows = wl_registry_bind(registry, name,
@@ -145,8 +139,6 @@ bool take_global(struct wl_registry *registry, uint32_t name, const char *interf
 	} else if (strcmp(interface, ext_foreign_toplevel_list_v1_interface.name) == 0) {
 		list = wl_registry_bind(registry, name, &ext_foreign_toplevel_list_v1_interface, 1);
 		ext_foreign_toplevel_list_v1_add_listener(list, &list_listener, NULL);
-	} else if (strcmp(interface, ext_image_copy_capture_manager_v1_interface.name) == 0) {
-		copier = wl_registry_bind(registry, name, &ext_image_copy_capture_manager_v1_interface, 1);
 	} else if (strcmp(interface, zwp_linux_dmabuf_v1_interface.name) == 0 && version >= 4) {
 		dmabufs = wl_registry_bind(registry, name, &zwp_linux_dmabuf_v1_interface, 4);
 	} else if (strcmp(interface, wl_shm_interface.name) == 0) {
@@ -158,7 +150,7 @@ bool take_global(struct wl_registry *registry, uint32_t name, const char *interf
 }
 
 bool take_globals(void) {
-	return screens != NULL && copier != NULL && shm != NULL;
+	return capture_globals() && shm != NULL;
 }
 
 /* --- The places pictures go to --------------------------------------------------------- */
@@ -316,11 +308,6 @@ static struct place *place_get(void) {
 
 /* --- One picture --------------------------------------------------------------------------- */
 
-static void frame_end(void) {
-	ext_image_copy_capture_frame_v1_destroy(frame);
-	frame = NULL;
-}
-
 static void stop(void) {
 	if (!stopped) {
 		stopped = true;
@@ -342,7 +329,7 @@ static void frame_presented(void *data, struct ext_image_copy_capture_frame_v1 *
 }
 
 static void frame_ready(void *data, struct ext_image_copy_capture_frame_v1 *from) {
-	frame_end();
+	capture_end(&capture, true);
 	failures = 0;
 	latest = taking;
 	taking = NULL;
@@ -351,7 +338,7 @@ static void frame_ready(void *data, struct ext_image_copy_capture_frame_v1 *from
 }
 
 static void frame_failed(void *data, struct ext_image_copy_capture_frame_v1 *from, uint32_t reason) {
-	frame_end();
+	capture_end(&capture, true);
 	taking = NULL;
 	if (reason == EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_STOPPED) {
 		stop();
@@ -377,7 +364,7 @@ static const struct ext_image_copy_capture_frame_v1_listener frame_listener = {
 };
 
 void take_next(void) {
-	if (stopped || frame != NULL) {
+	if (stopped || capture.frame != NULL) {
 		return;
 	}
 	if (renew) {
@@ -391,15 +378,11 @@ void take_next(void) {
 		say("take: no place for a picture");
 		return;
 	}
-	frame = ext_image_copy_capture_session_v1_create_frame(session);
-	ext_image_copy_capture_frame_v1_add_listener(frame, &frame_listener, NULL);
-	ext_image_copy_capture_frame_v1_attach_buffer(frame, taking->buffer);
-	ext_image_copy_capture_frame_v1_damage_buffer(frame, 0, 0, wants.width, wants.height);
-	ext_image_copy_capture_frame_v1_capture(frame);
+	capture_frame(&capture, taking->buffer, wants.width, wants.height, &frame_listener, NULL);
 }
 
 bool take_waiting(void) {
-	return frame != NULL;
+	return capture.frame != NULL;
 }
 
 const struct film_picture *take_latest(void) {
@@ -503,26 +486,21 @@ static const struct ext_image_copy_capture_session_v1_listener session_listener 
 	.stopped = session_stopped,
 };
 
-static void begin(const struct take_app *of, uint32_t options) {
-	app = of;
-	session = ext_image_copy_capture_manager_v1_create_session(copier, source, options);
-	ext_image_copy_capture_session_v1_add_listener(session, &session_listener, NULL);
-}
-
 bool take_screen(const struct take_app *of, struct wl_output *output, int brightness) {
 	white = brightness;
-	source = ext_output_image_capture_source_manager_v1_create_source(screens, output);
-	begin(of, EXT_IMAGE_COPY_CAPTURE_MANAGER_V1_OPTIONS_PAINT_CURSORS);
+	app = of;
+	capture_begin(&capture, output, EXT_IMAGE_COPY_CAPTURE_MANAGER_V1_OPTIONS_PAINT_CURSORS, &session_listener, NULL);
 	return true;
 }
 
 bool take_window(const struct take_app *of, const char *identifier) {
 	for (struct entry *entry = entries; entry != NULL && windows != NULL; entry = entry->next) {
 		if (strcmp(entry->identifier, identifier) == 0) {
-			source = ext_foreign_toplevel_image_capture_source_manager_v1_create_source(windows,
+			capture.source = ext_foreign_toplevel_image_capture_source_manager_v1_create_source(windows,
 				entry->handle);
 			recorded = entry;
-			begin(of, 0);
+			app = of;
+			capture_begin(&capture, NULL, 0, &session_listener, NULL);
 			return true;
 		}
 	}
@@ -569,15 +547,7 @@ bool take_into(bool card, bool linear) {
 }
 
 void take_end(void) {
-	if (frame != NULL) {
-		frame_end();
-	}
-	if (session != NULL) {
-		ext_image_copy_capture_session_v1_destroy(session);
-		ext_image_capture_source_v1_destroy(source);
-		session = NULL;
-		source = NULL;
-	}
+	capture_end(&capture, false);
 	places_drop();
 	wants_free(&wants);
 	wants_free(&coming);

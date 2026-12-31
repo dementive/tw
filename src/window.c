@@ -663,12 +663,12 @@ static void window_hold(struct tw_window *window, const struct wlr_box *area,
 	const struct wlr_xdg_toplevel_state *state = &window->xdg_toplevel->current;
 	int room_x = area->width - 2 * gap, room_y = area->height - 2 * gap;
 	int width = geometry->width, height = geometry->height;
-	if (window->held_width > 0 && width > 0 && height > 0 && width <= room_x && height <= room_y &&
-			(width != window->held_width || height != window->held_height)) {
+	if (window->fit_width > 0 && width > 0 && height > 0 && width <= room_x && height <= room_y &&
+			(width != window->fit_width || height != window->fit_height)) {
 		/* It has taken a size of its own that fits. The one it was asked for
 		 * would go out again with the next change of its state, and it would
 		 * grow back to that as the focus moves. */
-		window->held_width = window->held_height = 0;
+		window->fit_width = window->fit_height = 0;
 		wlr_xdg_toplevel_set_size(window->xdg_toplevel, width, height);
 		return;
 	}
@@ -683,11 +683,11 @@ static void window_hold(struct tw_window *window, const struct wlr_box *area,
 	height = height < least_y ? height : least_y;
 	if (width <= 0 || height <= 0 ||
 			(width == geometry->width && height == geometry->height) ||
-			(width == window->held_width && height == window->held_height)) {
+			(width == window->fit_width && height == window->fit_height)) {
 		return;
 	}
-	window->held_width = width;
-	window->held_height = height;
+	window->fit_width = width;
+	window->fit_height = height;
 	wlr_xdg_toplevel_set_size(window->xdg_toplevel, width, height);
 }
 
@@ -856,7 +856,7 @@ void window_set_floating(struct tw_window *window, bool floating) {
 	 * for it since, so a window going into the strip is sent its size by
 	 * the next window_place() even if it happens to match. */
 	window->width = window->height = 0;
-	window->held_width = window->held_height = 0;
+	window->fit_width = window->fit_height = 0;
 	if (floating) {
 		/* Its size is its own from now on; window_place_floating() records it. */
 		window->cut_left = window->cut_right = window->cut_bottom = 0;
@@ -963,21 +963,27 @@ static void handle_capture_request(struct wl_listener *listener, void *data) {
 	wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request_accept(request, source);
 }
 
-static void handle_capture_destroy(struct wl_listener *listener, void *data) {
-	struct tw_capture *capture = wl_container_of(listener, capture, destroy);
+static void capture_count(struct tw_capture *capture, int change) {
 	struct tw_window *window = capture->window;
-	struct tw_server *server = capture->server;
-	wl_list_remove(&capture->destroy.link);
-	free(capture);
 	if (window == NULL) {
-		server->recordings--;
-		agent_screens_taken(server);
+		capture->server->recordings += change;
+		agent_screens_taken(capture->server);
 		return;
 	}
-	/* Off screen, it may be suspended again; not while it is unmapping. */
-	if (--window->captures == 0 && window->mapped) {
-		strip_arrange(window->server);
+	/* The first keeps it awake off screen, the last lets it suspend again.
+	 * Unmapping already arranges the strip. */
+	bool was_recorded = window->captures > 0;
+	window->captures += change;
+	if (was_recorded != (window->captures > 0) && window->mapped) {
+		strip_arrange(capture->server);
 	}
+}
+
+static void handle_capture_destroy(struct wl_listener *listener, void *data) {
+	struct tw_capture *capture = wl_container_of(listener, capture, destroy);
+	wl_list_remove(&capture->destroy.link);
+	capture_count(capture, -1);
+	free(capture);
 }
 
 /* A recording begins, of an output or of a window. */
@@ -992,17 +998,13 @@ static void handle_capture_session(struct wl_listener *listener, void *data) {
 	wl_list_for_each(window, &server->captured, capture_link) {
 		if (window->capture_source == session->source) {
 			capture->window = window;
+			break;
 		}
 	}
 	capture->server = server;
 	capture->destroy.notify = handle_capture_destroy;
 	wl_signal_add(&session->events.destroy, &capture->destroy);
-	if (capture->window == NULL) {
-		server->recordings++;
-		agent_screens_taken(server);
-	} else if (capture->window->captures++ == 0) {
-		strip_arrange(server);
-	}
+	capture_count(capture, 1);
 }
 
 static struct wlr_ext_foreign_toplevel_handle_v1_state window_names(struct tw_window *window) {
@@ -1012,22 +1014,22 @@ static struct wlr_ext_foreign_toplevel_handle_v1_state window_names(struct tw_wi
 	};
 }
 
-static void handle_set_title(struct wl_listener *listener, void *data) {
-	struct tw_window *window = wl_container_of(listener, window, set_title);
-	agent_observe_layout(window->held);
+static void window_names_changed(struct tw_window *window) {
+	agent_window_changed(window);
 	if (window->handle != NULL) {
 		struct wlr_ext_foreign_toplevel_handle_v1_state names = window_names(window);
 		wlr_ext_foreign_toplevel_handle_v1_update_state(window->handle, &names);
 	}
 }
 
+static void handle_set_title(struct wl_listener *listener, void *data) {
+	struct tw_window *window = wl_container_of(listener, window, set_title);
+	window_names_changed(window);
+}
+
 static void handle_set_app_id(struct wl_listener *listener, void *data) {
 	struct tw_window *window = wl_container_of(listener, window, set_app_id);
-	agent_observe_layout(window->held);
-	if (window->handle != NULL) {
-		struct wlr_ext_foreign_toplevel_handle_v1_state names = window_names(window);
-		wlr_ext_foreign_toplevel_handle_v1_update_state(window->handle, &names);
-	}
+	window_names_changed(window);
 	graphics_update(window->server);
 }
 
@@ -1156,7 +1158,7 @@ static void initial_commit(struct tw_window *window) {
 
 	window->width = width;
 	window->height = height;
-	window->held_width = window->held_height = 0;
+	window->fit_width = window->fit_height = 0;
 	window->suspended = false;
 	window->fullscreen_applied = fullscreen;
 	window_restack(window);

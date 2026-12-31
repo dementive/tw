@@ -59,6 +59,21 @@ static void windows_window(void *data, struct tw_windows_v1 *proxy, uint32_t id,
 	snprintf(snapshot->monitor, sizeof(snapshot->monitor), "%s", monitor);
 }
 
+static void windows_place(void *data, struct tw_windows_v1 *proxy, uint32_t id,
+		int32_t x, int32_t y, int32_t width, int32_t height) {
+	struct capture_snapshot *snapshot = data;
+	if (id != 0 && id == snapshot->id) {
+		snapshot->place(snapshot, (struct plan_box){x, y, width, height});
+	}
+}
+
+static void windows_identifier(void *data, struct tw_windows_v1 *proxy, uint32_t id, const char *text) {
+	struct capture_snapshot *snapshot = data;
+	if (id != 0 && id == snapshot->id && snapshot->identifier != NULL) {
+		snapshot->identifier(snapshot, text);
+	}
+}
+
 static void windows_active(void *data, struct tw_windows_v1 *proxy, const char *monitor) {
 	struct capture_snapshot *snapshot = data;
 	snprintf(snapshot->active, sizeof(snapshot->active), "%s", monitor);
@@ -76,6 +91,8 @@ struct tw_windows_v1 *snapshot_bind(struct capture_snapshot *snapshot, struct wl
 		uint32_t name, uint32_t version, struct tw_windows_v1_listener *events) {
 	events->monitor = windows_monitor;
 	events->window = windows_window;
+	events->place = windows_place;
+	events->identifier = windows_identifier;
 	events->done = windows_done;
 	events->levels_changed = windows_levels;
 	events->active = windows_active;
@@ -85,7 +102,9 @@ struct tw_windows_v1 *snapshot_bind(struct capture_snapshot *snapshot, struct wl
 }
 
 bool snapshot_read(struct capture_snapshot *snapshot, struct wl_display *display, struct tw_windows_v1 *windows) {
-	*snapshot = (struct capture_snapshot){0};
+	snapshot->id = 0;
+	snapshot->active[0] = '\0';
+	snapshot->done = false;
 	tw_windows_v1_list(windows);
 	while (!snapshot->done) {
 		if (wl_display_dispatch(display) < 0) {

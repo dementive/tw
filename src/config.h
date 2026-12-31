@@ -427,8 +427,14 @@ static const char scratch_terminal[] = "footclient -E -N -a scratch || foot -a s
 #define SHOW(tag, text) \
 	" && notify-send --app-name=tw --urgency=low --expire-time=1500" \
 	" --hint=string:x-canonical-private-synchronous:" tag " \"" text "\""
-#define VOLUME(device) "$(wpctl get-volume " device \
-	" | awk '{printf \"%d%%%s\", $2 * 100 + 0.5, $3 ? \", muted\" : \"\"}')"
+/* wpctl prints two decimal places. Strip the dot and leading zeroes as
+ * text so that 0.08 is never interpreted as an octal number. */
+#define VOLUME(device) \
+	" && v=$(wpctl get-volume " device ") && v=${v#Volume: }" \
+	" && case $v in *MUTED*) mute=', muted';; *) mute=;; esac" \
+	" && v=${v%% *} && v=${v%.*}${v#*.} && v=${v#0} && v=${v#0}"
+#define STRINGIFY_STEP(n) #n
+#define STEP(n) STRINGIFY_STEP(n) "%"
 /* Pictures of the screen, saved in the pictures folder and copied: tw-shot is
  * tw's own (apps/shot), and ends well only when it has taken one. Print stops
  * the screens for a part to be chosen, edited or scrolled through; the others
@@ -449,32 +455,31 @@ static const char hdr_off_command[] = "true" SHOW("hdr", "HDR off");
 static const char hdr_refused_command[] = "true" SHOW("hdr", "No HDR on this screen");
 
 /* tw-light is tw's own: it reads /sys and asks logind. */
-#define LEVEL(light) "$(tw-light " light ")"
-#define SPEAKERS "@DEFAULT_AUDIO_SINK@"
-#define MICROPHONE "@DEFAULT_AUDIO_SOURCE@"
+#define LEVEL(change) "level=$(tw-light " change " --print)"
+#include "../apps/common/audio.h"
 
-static const char volume_up[] = "wpctl set-volume -l 1.0 " SPEAKERS " 5%+"
-	SHOW("volume", "Volume " VOLUME(SPEAKERS));
-static const char volume_down[] = "wpctl set-volume " SPEAKERS " 5%-"
-	SHOW("volume", "Volume " VOLUME(SPEAKERS));
-static const char volume_mute[] = "wpctl set-mute " SPEAKERS " toggle"
-	SHOW("volume", "Volume " VOLUME(SPEAKERS));
-static const char mic_mute[] = "wpctl set-mute " MICROPHONE " toggle"
-	SHOW("microphone", "Microphone " VOLUME(MICROPHONE));
-static const char brightness_up[] = "tw-light screen 5%+"
-	SHOW("brightness", "Brightness " LEVEL("screen"));
-static const char brightness_down[] = "tw-light screen 5%-"
-	SHOW("brightness", "Brightness " LEVEL("screen"));
+static const char volume_up[] = "wpctl set-volume -l " VOLUME_LIMIT " " SPEAKERS " " STEP(VOLUME_STEP) "+" VOLUME(SPEAKERS)
+	SHOW("volume", "Volume $v%$mute");
+static const char volume_down[] = "wpctl set-volume " SPEAKERS " " STEP(VOLUME_STEP) "-" VOLUME(SPEAKERS)
+	SHOW("volume", "Volume $v%$mute");
+static const char volume_mute[] = "wpctl set-mute " SPEAKERS " toggle" VOLUME(SPEAKERS)
+	SHOW("volume", "Volume $v%$mute");
+static const char mic_mute[] = "wpctl set-mute " MICROPHONE " toggle" VOLUME(MICROPHONE)
+	SHOW("microphone", "Microphone $v%$mute");
+static const char brightness_up[] = LEVEL("screen 5%+")
+	SHOW("brightness", "Brightness $level");
+static const char brightness_down[] = LEVEL("screen 5%-")
+	SHOW("brightness", "Brightness $level");
 /* A keyboard light has a few steps (three on the G533ZW), not a scale. */
-static const char keyboard_light_up[] = "tw-light keyboard 1+"
-	SHOW("keyboard-light", "Keyboard light " LEVEL("keyboard"));
-static const char keyboard_light_down[] = "tw-light keyboard 1-"
-	SHOW("keyboard-light", "Keyboard light " LEVEL("keyboard"));
+static const char keyboard_light_up[] = LEVEL("keyboard 1+")
+	SHOW("keyboard-light", "Keyboard light $level");
+static const char keyboard_light_down[] = LEVEL("keyboard 1-")
+	SHOW("keyboard-light", "Keyboard light $level");
 #undef SHOW
 #undef VOLUME
 #undef LEVEL
-#undef SPEAKERS
-#undef MICROPHONE
+#undef STEP
+#undef STRINGIFY_STEP
 
 /*
  * Programs started with the session, as shell commands; the list ends with

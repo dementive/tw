@@ -291,6 +291,18 @@ void find_as_typed(struct text *t) {
 	find_next(t, false);
 }
 
+bool find_clear(struct text *t) {
+	if (t->needle[0] == '\0') {
+		return false;
+	}
+	t->needle[0] = '\0';
+	t->matched = false;
+	if (t->md != NULL) {
+		mdview_find_clear(t->md);
+	}
+	return true;
+}
+
 void find_next(struct text *t, bool backward) {
 	if (text_rendering(t)) {
 		if (t->needle[0] != '\0') {

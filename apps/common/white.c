@@ -65,9 +65,34 @@ static const struct wp_image_description_info_v1_listener info_listener = {
 	.target_max_fall = info_number,
 };
 
-void white_read(struct white *white, struct wp_image_description_v1 *description,
-		void (*done)(void *, int), void *data) {
-	*white = (struct white){.done = done, .data = data};
+static void description_failed(void *data, struct wp_image_description_v1 *description,
+		uint32_t cause, const char *text) {
+	struct white *white = data;
+	white->done(white->data, 0);
+}
+
+static void description_ready(void *data, struct wp_image_description_v1 *description, uint32_t id) {
 	wp_image_description_info_v1_add_listener(wp_image_description_v1_get_information(description),
-		&info_listener, white);
+		&info_listener, data);
+}
+
+static void description_ready2(void *data, struct wp_image_description_v1 *description,
+		uint32_t high, uint32_t low) {
+	description_ready(data, description, low);
+}
+
+static const struct wp_image_description_v1_listener description_listener = {
+	.failed = description_failed,
+	.ready = description_ready,
+	.ready2 = description_ready2,
+};
+
+struct wp_image_description_v1 *white_read(struct white *white, struct wp_color_manager_v1 *manager,
+		struct wl_output *screen, void (*done)(void *, int), void *data) {
+	*white = (struct white){.done = done, .data = data};
+	struct wp_color_management_output_v1 *output = wp_color_manager_v1_get_output(manager, screen);
+	struct wp_image_description_v1 *description = wp_color_management_output_v1_get_image_description(output);
+	wp_image_description_v1_add_listener(description, &description_listener, white);
+	wp_color_management_output_v1_destroy(output);
+	return description;
 }

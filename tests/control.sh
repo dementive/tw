@@ -151,7 +151,8 @@ if command -v dbus-daemon >/dev/null 2>&1; then
 	login=$run_dir/login-bus
 	system_bus=$login
 fi
-# The real tw-light, for tw's keys.
+# The real tw-light, for tw's keys. Setting the current level needs no bus.
+[ "$(TW_SYS="$sys" "$light_bin" screen 50% --print)" = "50%" ] || fail "tw-light did not print the level"
 stand_in tw-light <<EOF
 TW_SYS="$sys" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$run_dir/login-bus" exec "$light_bin" "\$@"
 EOF

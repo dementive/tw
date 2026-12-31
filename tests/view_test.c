@@ -181,6 +181,8 @@ static void other_kinds(void) {
 
 	/* Markdown: headings, fences that hold over lines, inline code, emphasis, links. */
 	const struct lang *md = lang_find("a.md", "", 0);
+	classes_of(md, 0, "#\tTitle", &state, out);
+	CHECK(out[0] == (char)('0' + C_HEADING));
 	classes_of(md, 0, "## Title", &state, out);
 	CHECK(out[0] == (char)('0' + C_HEADING) && out[7] == (char)('0' + C_HEADING));
 	classes_of(md, 0, "```c", &state, out);
@@ -256,6 +258,7 @@ static bool send_with(int socket, const void *data, size_t size, const int *fds,
 static void messages(void) {
 	int pair[2];
 	CHECK(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair) == 0);
+	struct vp_out outgoing = {0};
 	struct vp_msg out = vp_make(VP_KEY, 65, 5, 0, 0, 0), in;
 	vp_text(&out, "A");
 	CHECK(vp_send(pair[0], &out, NULL, 0));
@@ -267,9 +270,9 @@ static void messages(void) {
 
 	vp_send_simple(pair[0], VP_RELEASE, 1);
 	CHECK(vp_recv(pair[1], &in, fds, &count) == 1 && count == 0 && in.type == VP_RELEASE && in.a == 1);
-	vp_send_clip(pair[0], VP_CLIP_DATA, NULL, 0);
+	vp_send_clip(&outgoing, pair[0], VP_CLIP_DATA, NULL, 0);
 	CHECK(vp_recv(pair[1], &in, fds, &count) == 1 && count == 0 && in.type == VP_CLIP_DATA && in.a == 0);
-	vp_send_clip(pair[0], VP_CLIP_SET, "hello", 5);
+	vp_send_clip(&outgoing, pair[0], VP_CLIP_SET, "hello", 5);
 	CHECK(vp_recv(pair[1], &in, fds, &count) == 1 && count == 1 && in.type == VP_CLIP_SET && in.a == 5);
 	char *clip = vp_read_clip(fds[0], &in);
 	CHECK(clip != NULL && strcmp(clip, "hello") == 0);
@@ -279,7 +282,7 @@ static void messages(void) {
 	in.a = -1;
 	CHECK(vp_read_clip(fds[0], &in) == NULL);
 	close(fds[0]);
-	vp_send_clip(pair[0], VP_CLIP_DATA, "reply", 5);
+	vp_send_clip(&outgoing, pair[0], VP_CLIP_DATA, "reply", 5);
 	CHECK(vp_recv(pair[1], &in, fds, &count) == 1 && count == 1 && in.type == VP_CLIP_DATA);
 	clip = vp_read_clip(fds[0], &in);
 	CHECK(clip != NULL && strcmp(clip, "reply") == 0);
@@ -355,6 +358,55 @@ static void messages(void) {
 	for (int i = 0; i < 3; i++) {
 		close(spare[i]);
 	}
+	/* When the peer is busy, a file list and its descriptor stay together.
+	 * Fill the socket without relying on timing or a particular buffer size. */
+	int small = 4096;
+	CHECK(setsockopt(pair[0], SOL_SOCKET, SO_SNDBUF, &small, sizeof(small)) == 0);
+	struct vp_msg motion = {.type = VP_MOTION};
+	while (vp_send(pair[0], &motion, NULL, 0)) {
+	}
+	open_before = open_descriptors();
+	struct vp_list names = {0};
+	CHECK(vp_append(&names, "/first") && vp_append(&names, "/second"));
+	list = vp_write_files(&names);
+	CHECK(list >= 0 && names.paths == NULL);
+	CHECK(vp_submit(&outgoing, pair[0], (struct vp_msg){.type = VP_FILES, .files = {2, 1}}, &list, 1));
+	close(list);
+	CHECK(vp_submit(&outgoing, pair[0], motion, NULL, 0));
+	CHECK(vp_submit(&outgoing, pair[0], vp_make(VP_RELEASE, 1, 0, 0, 0, 0), NULL, 0));
+	CHECK(outgoing.count == 2 && vp_flush(&outgoing, pair[0]) && outgoing.count == 2);
+	while (vp_recv(pair[1], &in, fds, &count) == 1) {
+		CHECK(in.type == VP_MOTION && count == 0);
+	}
+	CHECK(vp_flush(&outgoing, pair[0]) && outgoing.count == 0);
+	CHECK(vp_recv(pair[1], &in, fds, &count) == 1 && count == 1 && in.type == VP_FILES);
+	paths = vp_read_files(fds[0], in.files.count);
+	CHECK(paths != NULL && strcmp(paths[in.files.index], "/second") == 0);
+	free(paths[0]);
+	free(paths[1]);
+	free(paths);
+	vp_close_fds(fds, count);
+	CHECK(vp_recv(pair[1], &in, fds, &count) == 1 && count == 0 && in.type == VP_RELEASE && in.a == 1);
+	CHECK(open_descriptors() == open_before);
+	while (vp_send(pair[0], &motion, NULL, 0)) {
+	}
+	for (int i = 1; i <= 100; i++) {
+		CHECK(vp_submit(&outgoing, pair[0], vp_make(VP_SIZE, i, 600, 120, 0, 0), NULL, 0));
+	}
+	CHECK(outgoing.count == 1);
+	struct vp_msg key = {.type = VP_KEY};
+	for (int i = 0; i < 100; i++) {
+		vp_submit(&outgoing, pair[0], key, NULL, 0);
+	}
+	CHECK(outgoing.count < 100 && !vp_submit(&outgoing, pair[0], key, NULL, 0));
+	CHECK(vp_submit(&outgoing, pair[0], vp_make(VP_RELEASE, 0, 1, 0, 0, 0), NULL, 0));
+	CHECK(vp_send_clip(&outgoing, pair[0], VP_CLIP_SET, "text", 4));
+	vp_clear(&outgoing);
+	CHECK(outgoing.count == 0 && open_descriptors() == open_before);
+	while (vp_recv(pair[1], &in, fds, &count) == 1) {
+		CHECK(in.type == VP_MOTION);
+	}
+	CHECK(vp_cursor_valid(SEAT_CURSOR_TEXT) && !vp_cursor_valid(-1) && !vp_cursor_valid(SEAT_CURSOR_MOVE));
 	/* The end of the conversation is told apart from silence. */
 	close(pair[0]);
 	CHECK(vp_recv(pair[1], &in, fds, &count) == 0);
@@ -1976,8 +2028,12 @@ static uint32_t viewer_hears(int socket) {
 	for (int i = 0; i < count; i++) {
 		close(fds[i]);
 	}
+	if (message.type == VP_BUFFERS) {
+		CHECK(message.buffers.generation > 0);
+	}
 	if (message.type == VP_FRAME) {
-		struct vp_msg back = vp_make(VP_RELEASE, message.a, 0, 0, 0, 0);
+		CHECK(message.b > 0);
+		struct vp_msg back = vp_make(VP_RELEASE, message.a, message.b, 0, 0, 0);
 		vp_send(socket, &back, NULL, 0);
 	}
 	return message.type;

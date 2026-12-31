@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include <errno.h>
+#include <poll.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,6 +9,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#include "monotonic.h"
 #include "dbus.h"
 #include "say.h"
 
@@ -295,6 +297,21 @@ static size_t handle_from(size_t pos) {
 		pos += (size_t)whole;
 	}
 	return pos;
+}
+
+bool dbus_wait(long long deadline) {
+	struct pollfd bus = {.fd = fd, .events = POLLIN};
+	while (bus.fd >= 0) {
+		long long left = deadline - now_ms();
+		if (left <= 0) {
+			return false;
+		}
+		int ready = poll(&bus, 1, (int)left);
+		if (ready >= 0 || errno != EINTR) {
+			return ready > 0 && dbus_read();
+		}
+	}
+	return false;
 }
 
 bool dbus_read(void) {

@@ -9,9 +9,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-struct plan_box {
-	int x, y, width, height;
-};
+#include "../common/choice.h"
 
 /* The size of the video of something this large: even, as H.264's colours
  * want it, and no more than an encoder takes (4096 either way), in the same
@@ -37,15 +35,5 @@ int64_t plan_sound(int64_t at, int64_t have, int64_t slack);
 /* The corner of a screen for a mark `size` large that is not in `taken`: 0 top
  * right, 1 top left, 2 bottom right, 3 bottom left, -1 if it is in all. */
 int plan_corner(struct plan_box taken, int width, int height, int size);
-
-/* What `tw-shot choose` says was chosen. */
-struct plan_choice {
-	bool window;
-	uint32_t id; /* the window's, in tw_windows_v1 */
-	char output[64];
-	struct plan_box box; /* in the output's pixels */
-};
-/* False if the line is not one. */
-bool plan_choice(const char *line, struct plan_choice *choice);
 
 #endif

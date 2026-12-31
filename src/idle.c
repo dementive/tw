@@ -380,7 +380,7 @@ void idle_init(struct tw_server *server) {
 	/* Only a tw that runs the machine: one inside another session or on the
 	 * headless backend would put the real machine's keyboards to sleep. The
 	 * tests say otherwise by pointing TW_SYS at a made-up machine. */
-	bool machine = server->session != NULL || getenv("TW_SYS") != NULL;
+	bool machine = machine_managed(server);
 	server->screen_commands = (struct tw_runner){
 		.server = server,
 		.state = screen_off,

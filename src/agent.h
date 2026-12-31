@@ -287,6 +287,7 @@ void agent_clip_finish(struct tw_agent *agent);
 
 /* agent_look.c */
 bool agent_look_begin(struct tw_agent_held *held);
+void agent_observe_layout(struct tw_agent_held *held);
 void agent_look_end(struct tw_agent_held *held);
 void agent_observe_tree(struct tw_agent_held *held);
 void agent_look_finish(struct tw_agent *agent);

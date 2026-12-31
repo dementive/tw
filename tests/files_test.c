@@ -237,6 +237,13 @@ static void folders(void) {
 
 	snprintf(path, sizeof(path), "%s/adir", root);
 	CHECK(folder_count(path, false) == 1);
+	struct folder parent = {.path = root};
+	struct entry dir = {.name = "missing", .children = -1};
+	CHECK(entry_children(&parent, &dir, false) < 0);
+	dir.name = "adir";
+	CHECK(entry_children(&parent, &dir, false) < 0); /* failure cached until refresh */
+	dir.children = -1;
+	CHECK(entry_children(&parent, &dir, false) == 1);
 	CHECK(folder_count("/nowhere/at/all", false) == -1);
 	CHECK(!folder_read(&folder, "/nowhere/at/all", true));
 

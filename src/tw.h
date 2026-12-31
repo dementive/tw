@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <wayland-server-core.h>
 #include <wlr/types/wlr_keyboard.h>
 #include <wlr/util/box.h>
@@ -275,7 +276,7 @@ struct tw_window {
 	 * an unchanged strip sends no configure and causes no damage. */
 	int width, height;
 	/* The size a dialog larger than the screen was asked to take, once. */
-	int held_width, held_height;
+	int fit_width, fit_height;
 	bool suspended;
 	bool fullscreen_applied;
 	struct wlr_box clip;
@@ -503,7 +504,6 @@ struct tw_server {
 	double overview_press_x, overview_press_y;
 	/* The window whose column is being carried between workspaces, and the
 	 * pointer position the cards were last moved to. */
-	bool overview_dragging;
 	struct tw_window *overview_drag;
 	int overview_drag_last_x, overview_drag_last_y;
 	/* The last plain-wheel step, and the accumulated touchpad movement, so
@@ -696,6 +696,11 @@ static inline struct tw_workspace *output_workspace(const struct tw_output *outp
 /* The desk's monitor, even when another workspace is shown. */
 static inline struct tw_output *window_output(const struct tw_window *window) {
 	return window->workspace->desk->output;
+}
+
+/* Nested sessions leave the host alone. Tests supply their own hardware. */
+static inline bool machine_managed(const struct tw_server *server) {
+	return server->session != NULL || getenv("TW_SYS") != NULL;
 }
 
 /* Nothing is on screen while the outputs are off or the session is locked. */
@@ -1171,11 +1176,7 @@ void action_overview_cancel(struct tw_server *server, const union tw_arg *arg);
 void action_focus_window_or_workspace(struct tw_server *server, const union tw_arg *arg);
 /* Closes the overview if it is open, putting every window back. */
 void strip_overview_close(struct tw_server *server);
-/* The workspace index under a point on the output, or -1. */
-int overview_workspace_at(struct tw_output *output, double lx, double ly);
-/* The window under the point in that workspace, or NULL. */
-struct tw_window *overview_window_at(struct tw_output *output, int index,
-	double lx, double ly);
+void overview_backdrop_clear(struct tw_output *output);
 /* Focuses the window under the point, keeping the overview open. */
 bool overview_focus_under(struct tw_server *server, double lx, double ly);
 /* A left click: switch/focus and close; on the backdrop, focus that output
@@ -1194,8 +1195,9 @@ void overview_scroll_column(struct tw_server *server, struct tw_output *output,
  * under the pointer (beside the column there, on the side its middle is on)
  * and keeps the overview open; overview_drag_cancel() puts it back.
  */
-void overview_drag_begin(struct tw_server *server);
-void overview_drag_update(struct tw_server *server);
+void overview_press(struct tw_server *server, double x, double y);
+void overview_press_cancel(struct tw_server *server);
+void overview_motion(struct tw_server *server);
 void overview_drag_end(struct tw_server *server, double lx, double ly);
 void overview_drag_cancel(struct tw_server *server);
 
@@ -1323,7 +1325,7 @@ void agent_lock_changed(struct tw_server *server);
 void agent_window_new(struct tw_window *window);
 void agent_window_mapped(struct tw_window *window);
 void agent_window_gone(struct tw_window *window);
-void agent_observe_layout(struct tw_agent_held *held);
+void agent_window_changed(struct tw_window *window);
 /* It was at work just now in a window that is seen, which is to draw at once. */
 bool agent_lively(const struct tw_server *server);
 /* It is kept awake, seen or not. */

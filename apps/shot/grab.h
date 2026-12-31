@@ -7,10 +7,8 @@
 #include <stdint.h>
 
 #include "pick.h"
+#include "session.h"
 
-struct ext_image_capture_source_v1;
-struct ext_image_copy_capture_frame_v1;
-struct ext_image_copy_capture_session_v1;
 struct wl_buffer;
 struct wl_output;
 struct wl_registry;
@@ -29,15 +27,9 @@ struct grab {
 	int fd;        /* the picture's memory, valid while `buffer` is */
 
 	bool format_known;
-	struct ext_image_capture_source_v1 *source;
-	struct ext_image_copy_capture_session_v1 *session;
-	struct ext_image_copy_capture_frame_v1 *frame;
+	struct capture capture;
 };
 
-/* To be called with every global. True if it was one of these. */
-bool grab_global(struct wl_registry *registry, uint32_t name, const char *interface,
-	uint32_t version);
-bool grab_globals(void);
 /* Asks for the picture of a screen: `ready` or `failed` is set once it is
  * there. */
 void grab_begin(struct grab *grab, struct wl_output *output, struct wl_shm *shm);

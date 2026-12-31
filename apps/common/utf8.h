@@ -4,6 +4,29 @@
 #include <stdbool.h>
 #include <string.h>
 
+static inline size_t utf8_encode(unsigned long code, char *out) {
+	if (code < 0x80) {
+		out[0] = (char)code;
+		return 1;
+	}
+	if (code < 0x800) {
+		out[0] = (char)(0xc0 | code >> 6);
+		out[1] = (char)(0x80 | (code & 63));
+		return 2;
+	}
+	if (code < 0x10000) {
+		out[0] = (char)(0xe0 | code >> 12);
+		out[1] = (char)(0x80 | (code >> 6 & 63));
+		out[2] = (char)(0x80 | (code & 63));
+		return 3;
+	}
+	out[0] = (char)(0xf0 | code >> 18);
+	out[1] = (char)(0x80 | (code >> 12 & 63));
+	out[2] = (char)(0x80 | (code >> 6 & 63));
+	out[3] = (char)(0x80 | (code & 63));
+	return 4;
+}
+
 /* A sample checks only sequence shape and may end inside a character.
  * An editable buffer needs complete scalar values and no NUL. */
 static inline bool utf8_valid(const unsigned char *text, size_t length, bool sample) {

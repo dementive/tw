@@ -6,6 +6,10 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <sys/types.h>
+
+/* Read once, keeping the first keep bytes and draining any excess. */
+ssize_t proc_collect(int fd, char *output, size_t keep, size_t *used);
 
 /* True if `program` can be run: a path, or a name found in $PATH. */
 bool proc_found(const char *program);

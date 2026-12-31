@@ -26,10 +26,8 @@ static struct {
 	uint32_t *pixels;
 	size_t size;
 } buffers[vp_buffers];
-static int buffer_width, buffer_height;
-enum {
-	quick_pixels_max = 16384, /* of a picture the viewer draws: a side */
-};
+static int buffer_width, buffer_height, generation;
+static struct vp_out outgoing;
 static int shown = -1;                 /* the buffer on show, which the viewer may not draw on */
 static int sent_width, sent_height, sent_scale;
 /* The files in the list the viewer was given, by their ids: it says which it
@@ -39,6 +37,22 @@ static size_t listed_count;
 static enum seat_cursor viewer_cursor;   /* what the viewer asked the pointer to look like over it */
 static bool modified;                  /* the viewer is editing and has changes not saved */
 static unsigned held;                  /* buttons down that were pressed over the viewer, from BTN_LEFT up */
+
+static bool submit(struct vp_msg message, const int *fds, int count) {
+	bool waiting = outgoing.first != NULL;
+	if (!vp_submit(&outgoing, socket_fd, message, fds, count)) {
+		message_set("Quick Look is not responding");
+		return false;
+	}
+	if (!waiting && outgoing.first != NULL) {
+		win_writable(socket_fd, true);
+	}
+	return true;
+}
+
+static void send_value(enum vp_type type, int value) {
+	submit(vp_make(type, value, type == VP_RELEASE ? generation : 0, 0, 0, 0), NULL, 0);
+}
 
 bool quick_is_open(void) {
 	return child != 0;
@@ -50,7 +64,7 @@ bool quick_modified(void) {
 
 void quick_ask_close(void) {
 	if (child != 0 && socket_fd >= 0) {
-		vp_send_simple(socket_fd, VP_ASK_CLOSE, 0);
+		send_value(VP_ASK_CLOSE, 0);
 	}
 }
 
@@ -58,7 +72,7 @@ void quick_ask_close(void) {
  * seen from here. (A viewer is opened with a key, so one is never born unseen.) */
 void quick_suspended(bool on) {
 	if (child != 0 && socket_fd >= 0) {
-		vp_send_simple(socket_fd, VP_SUSPENDED, on);
+		send_value(VP_SUSPENDED, on);
 	}
 }
 
@@ -85,6 +99,7 @@ void quick_close(void) {
 	if (socket_fd >= 0) {
 		vp_send_simple(socket_fd, VP_CLOSE, 0);
 		win_watch(socket_fd, NULL);
+		vp_clear(&outgoing);
 		close(socket_fd);
 	}
 	socket_fd = -1;
@@ -108,8 +123,7 @@ void quick_close(void) {
 	held = 0;
 	viewer_cursor = SEAT_CURSOR_DEFAULT;
 	title_restore();
-	win_inhibit(false);
-	win_content_video(false);
+	win_video(false);
 	win_cursor(SEAT_CURSOR_DEFAULT);
 	say("quick closed");
 	win_redraw();
@@ -130,15 +144,26 @@ static void select_entry(int index) {
 }
 
 static void ready(void) {
+	if (outgoing.first != NULL) {
+		if (!vp_flush(&outgoing, socket_fd)) {
+			quick_close();
+			return;
+		}
+		if (outgoing.first == NULL) {
+			win_writable(socket_fd, false);
+			quick_layout();
+		}
+	}
 	struct vp_msg message;
 	int fds[vp_fds_max], fd_count, got;
 	while ((got = vp_recv(socket_fd, &message, fds, &fd_count)) == 1) {
 		switch ((enum vp_type)message.type) {
 		case VP_BUFFERS:
 			buffers_drop();
+			generation = message.buffers.generation;
 			/* Both ways at most as big as a screen can be, so that the size is no overflow. */
-			buffer_width = message.a > 0 && message.a <= quick_pixels_max ? message.a : 0;
-			buffer_height = message.b > 0 && message.b <= quick_pixels_max ? message.b : 0;
+			buffer_width = message.buffers.width > 0 && message.buffers.width <= vp_pixels_max ? message.buffers.width : 0;
+			buffer_height = message.buffers.height > 0 && message.buffers.height <= vp_pixels_max ? message.buffers.height : 0;
 			for (int i = 0; i < fd_count && i < vp_buffers && buffer_width > 0 && buffer_height > 0; i++) {
 				size_t size = (size_t)buffer_width * (size_t)buffer_height * 4;
 				void *pixels = memory_check(fds[i], size) ? mmap(NULL, size, PROT_READ, MAP_SHARED, fds[i], 0) : MAP_FAILED;
@@ -149,10 +174,10 @@ static void ready(void) {
 			}
 			break;
 		case VP_FRAME:
-			if (message.a >= 0 && message.a < vp_buffers && buffers[message.a].pixels != NULL) {
+			if (message.b == generation && message.a >= 0 && message.a < vp_buffers && buffers[message.a].pixels != NULL) {
 				/* The one on show before is the viewer's again. */
 				if (shown >= 0 && shown != message.a) {
-					vp_send_simple(socket_fd, VP_RELEASE, shown);
+					send_value(VP_RELEASE, shown);
 				}
 				if (shown < 0) {
 					say("quick frame");
@@ -167,15 +192,14 @@ static void ready(void) {
 		case VP_CURSOR:
 			/* The viewer has read a file from anywhere: a number out of
 			 * range is not looked up. */
-			if (message.a >= 0 && message.a <= SEAT_CURSOR_RESIZE_COLUMN) {
+			if (vp_cursor_valid(message.a)) {
 				viewer_cursor = (enum seat_cursor)message.a;
 				win_cursor(viewer_cursor);
 			}
 			break;
 		case VP_INHIBIT:
 			/* A video is playing: the screen stays on, and tw does not slow the window. */
-			win_inhibit(message.a != 0);
-			win_content_video(message.a != 0);
+			win_video(message.a != 0);
 			break;
 		case VP_MODIFIED:
 			modified = message.a != 0;
@@ -191,7 +215,9 @@ static void ready(void) {
 		case VP_CLIP_GET: {
 			size_t length = 0;
 			char *text = win_text_get(&length);
-			vp_send_clip(socket_fd, VP_CLIP_DATA, text, length);
+			if (vp_send_clip(&outgoing, socket_fd, VP_CLIP_DATA, text, length) && outgoing.first != NULL) {
+				win_writable(socket_fd, true);
+			}
 			free(text);
 			break;
 		}
@@ -200,17 +226,13 @@ static void ready(void) {
 			win_redraw();
 			break;
 		case VP_QUIT:
-			for (int i = 0; i < fd_count; i++) {
-				close(fds[i]);
-			}
+			vp_close_fds(fds, fd_count);
 			quick_close();
 			return;
 		default:
 			break;
 		}
-		for (int i = 0; i < fd_count; i++) {
-			close(fds[i]);
-		}
+		vp_close_fds(fds, fd_count);
 	}
 	if (got == 0) {
 		/* The viewer went without saying: it is not installed, or it crashed. */
@@ -223,8 +245,7 @@ static void ready(void) {
  * the order shown. Returns the paths in a memfd, NUL-ended, and the index of
  * `entry` among them; -1 if it is not one. */
 static int list_make(long entry, int *fd, int *count) {
-	size_t room = 0, used = 0;
-	char *text = NULL;
+	struct vp_list list = {0};
 	list_drop();
 	listed = calloc(view->folder.count + 1, sizeof(*listed));
 	int index = -1;
@@ -237,30 +258,25 @@ static int list_make(long entry, int *fd, int *count) {
 		if (path == NULL) {
 			continue;
 		}
-		size_t length = strlen(path) + 1;
-		if (used + length > room) {
-			room = (used + length) * 2;
-			char *grown = realloc(text, room);
-			if (grown == NULL) {
-				free(path);
-				break;
-			}
-			text = grown;
-		}
-		memcpy(text + used, path, length);
-		used += length;
+		bool added = vp_append(&list, path);
 		free(path);
+		if (!added) {
+			free(list.paths);
+			list_drop();
+			return -1;
+		}
 		if ((long)i == entry) {
 			index = (int)listed_count;
 		}
 		listed[listed_count++] = item->id;
 	}
-	*fd = -1;
-	*count = (int)listed_count;
-	if (text != NULL && index >= 0) {
-		*fd = memory_copy("tw-files-list", text, used, 0);
+	if (index < 0) {
+		free(list.paths);
+		list_drop();
+		return -1;
 	}
-	free(text);
+	*count = (int)listed_count;
+	*fd = vp_write_files(&list);
 	return *fd >= 0 ? index : -1;
 }
 
@@ -308,9 +324,13 @@ bool quick_open(void) {
 	close(pair[1]);
 	socket_fd = pair[0];
 	win_watch(socket_fd, ready);
-	struct vp_msg files = vp_make(VP_FILES, count, index, 0, 0, 0);
-	vp_send(socket_fd, &files, &list_fd, 1);
+	struct vp_msg files = {.type = VP_FILES, .files = {count, index}};
+	bool started = submit(files, &list_fd, 1);
 	close(list_fd);
+	if (!started) {
+		quick_close();
+		return false;
+	}
 	sent_width = sent_height = 0;
 	quick_layout();
 	say("quick open %d of %d", index + 1, count);
@@ -325,11 +345,12 @@ void quick_layout(void) {
 	if (view_area.width == sent_width && view_area.height == sent_height && scale == sent_scale) {
 		return;
 	}
-	sent_width = view_area.width;
-	sent_height = view_area.height;
-	sent_scale = scale;
-	struct vp_msg message = vp_make(VP_SIZE, sent_width, sent_height, scale, 0, 0);
-	vp_send(socket_fd, &message, NULL, 0);
+	struct vp_msg message = {.type = VP_SIZE, .size = {view_area.width, view_area.height, scale}};
+	if (submit(message, NULL, 0)) {
+		sent_width = view_area.width;
+		sent_height = view_area.height;
+		sent_scale = scale;
+	}
 }
 
 bool quick_covers(void) {
@@ -354,7 +375,7 @@ void quick_draw(struct picture *picture) {
 	}
 }
 
-static bool inside(int x, int y) {
+bool quick_contains(int x, int y) {
 	return x >= view_area.x && y >= view_area.y && x < view_area.x + view_area.width &&
 		y < view_area.y + view_area.height;
 }
@@ -363,23 +384,23 @@ void quick_key(xkb_keysym_t sym, const char *text, unsigned mods) {
 	if (socket_fd < 0) {
 		return;
 	}
-	struct vp_msg message = vp_make(VP_KEY, (int)sym, (int)mods, 0, 0, 0);
+	struct vp_msg message = {.type = VP_KEY, .key = {(int)sym, (int)mods}};
 	vp_text(&message, text);
-	vp_send(socket_fd, &message, NULL, 0);
+	submit(message, NULL, 0);
 }
 
-static void button_send(int x, int y, unsigned button, bool pressed, unsigned mods) {
-	struct vp_msg message = vp_make(VP_BUTTON, x, y, (int)button, pressed, (int)mods);
-	vp_send(socket_fd, &message, NULL, 0);
+static void pointer_send(enum vp_type type, int x, int y, int value, bool state, unsigned mods) {
+	struct vp_msg message = {.type = type, .pointer = {x - view_area.x, y - view_area.y, value, state, (int)mods}};
+	submit(message, NULL, 0);
 }
 
 void quick_button(int x, int y, unsigned button, bool pressed, unsigned mods) {
 	/* A button pressed over the viewer is its own until it is let go,
 	 * wherever that is; no other release is. */
 	unsigned bit = button - BTN_LEFT < 32 ? 1u << (button - BTN_LEFT) : 0;
-	if (socket_fd >= 0 && (pressed ? inside(x, y) : (held & bit) != 0)) {
+	if (socket_fd >= 0 && (pressed ? quick_contains(x, y) : (held & bit) != 0)) {
 		held = pressed ? held | bit : held & ~bit;
-		button_send(x - view_area.x, y - view_area.y, button, pressed, mods);
+		pointer_send(VP_BUTTON, x, y, (int)button, pressed, mods);
 	}
 }
 
@@ -390,23 +411,21 @@ bool quick_held(void) {
 void quick_let_go(void) {
 	for (unsigned i = 0; i < 32; i++) {
 		if ((held & 1u << i) != 0 && socket_fd >= 0) {
-			button_send(-1, -1, BTN_LEFT + i, false, 0);
+			submit(vp_make(VP_BUTTON, -1, -1, BTN_LEFT + (int)i, 0, 0), NULL, 0);
 		}
 	}
 	held = 0;
 }
 
 void quick_motion(int x, int y, unsigned mods) {
-	if (socket_fd >= 0 && (held != 0 || inside(x, y))) {
+	if (socket_fd >= 0 && (held != 0 || quick_contains(x, y))) {
 		win_cursor(viewer_cursor); /* over the viewer again: its pointer, not the one the pane had */
-		struct vp_msg message = vp_make(VP_MOTION, x - view_area.x, y - view_area.y, 0, 0, (int)mods);
-		vp_send(socket_fd, &message, NULL, 0);
+		pointer_send(VP_MOTION, x, y, 0, 0, mods);
 	}
 }
 
 void quick_scroll(int x, int y, int delta, bool wheel, unsigned mods) {
-	if (socket_fd >= 0 && inside(x, y)) {
-		struct vp_msg message = vp_make(VP_SCROLL, x - view_area.x, y - view_area.y, delta, wheel, (int)mods);
-		vp_send(socket_fd, &message, NULL, 0);
+	if (socket_fd >= 0 && quick_contains(x, y)) {
+		pointer_send(VP_SCROLL, x, y, delta, wheel, mods);
 	}
 }

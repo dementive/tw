@@ -90,10 +90,7 @@ int main(int argc, char *argv[]) {
 	struct choice part = {.end = CHOOSE_TAKE, .screen = screens_active()};
 	if (window) {
 		struct screen *screen;
-		const struct pick_window *focused = screens_focused(&screen);
-		if (focused == NULL) {
-			fail("no window has the focus");
-		}
+		const struct pick_window *focused = screens_require_focused(&screen);
 		part.screen = screen;
 		part.box = focused->box;
 	}
@@ -113,13 +110,11 @@ int main(int argc, char *argv[]) {
 	}
 	if (only_say) {
 		wl_display_roundtrip(display); /* the screen is itself again by the time it is said */
-		if (part.window != 0) {
-			printf("window %u ", part.window);
-		} else {
-			printf("region ");
+		char line[choice_line_max];
+		struct plan_box box = {part.box.x, part.box.y, part.box.width, part.box.height};
+		if (choice_format(line, part.window, part.screen->monitor.name, box) < 0 || fputs(line, stdout) < 0) {
+			return 1;
 		}
-		printf("%s %d %d %d %d\n", part.screen->monitor.name, part.box.x, part.box.y, part.box.width,
-			part.box.height);
 		return fflush(stdout) == 0 ? 0 : 1;
 	}
 	wl_display_flush(display);

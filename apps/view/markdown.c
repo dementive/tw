@@ -8,6 +8,7 @@
 #include "config.h"
 #include "highlight.h"
 #include "markdown.h"
+#include "../common/utf8.h"
 
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
@@ -212,26 +213,7 @@ static size_t entity_decode(const char *entity, size_t length, char *out) {
 		if (code == 0 || code > 0x10ffff || (code >= 0xd800 && code < 0xe000)) {
 			code = 0xfffd;
 		}
-		if (code < 0x80) {
-			out[0] = (char)code;
-			return 1;
-		}
-		if (code < 0x800) {
-			out[0] = (char)(0xc0 | code >> 6);
-			out[1] = (char)(0x80 | (code & 0x3f));
-			return 2;
-		}
-		if (code < 0x10000) {
-			out[0] = (char)(0xe0 | code >> 12);
-			out[1] = (char)(0x80 | ((code >> 6) & 0x3f));
-			out[2] = (char)(0x80 | (code & 0x3f));
-			return 3;
-		}
-		out[0] = (char)(0xf0 | code >> 18);
-		out[1] = (char)(0x80 | ((code >> 12) & 0x3f));
-		out[2] = (char)(0x80 | ((code >> 6) & 0x3f));
-		out[3] = (char)(0x80 | (code & 0x3f));
-		return 4;
+		return utf8_encode(code, out);
 	}
 	for (size_t i = 0; i < sizeof(named) / sizeof(named[0]); i++) {
 		if (strlen(named[i].name) == length - 2 && strncmp(entity + 1, named[i].name, length - 2) == 0) {
@@ -1173,6 +1155,14 @@ size_t md_row_end(const char *line, size_t length, size_t at, int columns) {
 	return at;
 }
 
+void md_run_place(struct md_item *item, int *x64, int y, int line_height, int cell64, size_t chars) {
+	int advance = (int)chars * cell64;
+	item->x = (*x64 + 32) >> 6;
+	item->y = y + (line_height - item->height) / 2;
+	item->width = (advance + 32) >> 6;
+	*x64 += advance;
+}
+
 size_t md_colour_run(const char *line, const uint8_t *classes, size_t at, size_t end,
 		uint8_t *class, size_t *chars) {
 	*class = classes != NULL ? classes[at] : C_NORMAL;
@@ -1246,15 +1236,15 @@ static void code_block(struct lay *l, const struct md_node *node, int x0, int x1
 				uint8_t class;
 				size_t chars;
 				size_t j = md_colour_run(line, classes, i, row_end, &class, &chars);
-				struct md_item item = {.kind = MI_TEXT, .x = (x64 + 32) >> 6, .y = l->y + (line_h - height_of(l, face, size)) / 2,
-					.width = (int)(chars * (size_t)cell64 + 32) >> 6, .height = height_of(l, face, size), .text = line + i,
+				struct md_item item = {.kind = MI_TEXT, .height = height_of(l, face, size),
+					.text = line + i,
 					.length = j - i, .face = face, .size = size,
 					.colour = plain_dim ? md_colour_dim : token_colour[class], .link = -1,
 					.source = verbatim ? run_source + (size_t)(line - text) + i : node->source,
 					.flags = verbatim ? MI_EXACT : 0};
+				md_run_place(&item, &x64, l->y, line_h, cell64, chars);
 				item.plain = plain_word(l, line + i, j - i, true);
 				item_push(l, &item);
-				x64 += (int)chars * cell64;
 				i = j;
 			}
 			l->y += line_h;

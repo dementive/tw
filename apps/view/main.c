@@ -169,8 +169,20 @@ static struct {
 } buffers[vp_buffers];
 static int timer_fd = -1;
 static bool dirty;
+static int new_width, new_height, new_scale;
+static int generation;
+static struct vp_out outgoing;
 static bool sent; /* a picture of this size is with the file manager */
 static struct watch watched[8];
+
+static bool send_value(enum vp_type type, int value) {
+	struct vp_msg message = vp_make(type, value, type == VP_FRAME ? generation : 0, 0, 0, 0);
+	if (!vp_submit(&outgoing, socket_fd, message, NULL, 0)) {
+		running = false;
+		return false;
+	}
+	return true;
+}
 
 static void buffers_free(void) {
 	for (size_t i = 0; i < LENGTH(buffers); i++) {
@@ -186,6 +198,9 @@ static void buffers_make(int width, int height, int scale) {
 	buffers_free();
 	sent = false;
 	int pixels_w = scaled_px(width, scale), pixels_h = scaled_px(height, scale);
+	if (pixels_w <= 0 || pixels_h <= 0 || pixels_w > vp_pixels_max || pixels_h > vp_pixels_max) {
+		return;
+	}
 	int fds[vp_buffers];
 	for (size_t i = 0; i < LENGTH(buffers); i++) {
 		if (!picture_open(&buffers[i].picture, pixels_w, pixels_h)) {
@@ -194,8 +209,13 @@ static void buffers_make(int width, int height, int scale) {
 		}
 		fds[i] = buffers[i].picture.fd;
 	}
-	struct vp_msg message = vp_make(VP_BUFFERS, pixels_w, pixels_h, 0, 0, 0);
-	vp_send(socket_fd, &message, fds, vp_buffers);
+	/* A release already on its way from the old pair must not free a new picture. */
+	generation = generation == INT32_MAX ? 1 : generation + 1;
+	struct vp_msg message = {.type = VP_BUFFERS, .buffers = {pixels_w, pixels_h, generation}};
+	if (!vp_submit(&outgoing, socket_fd, message, fds, vp_buffers)) {
+		buffers_free();
+		running = false;
+	}
 }
 
 static void (*clipboard_done)(const char *text, size_t length);
@@ -213,32 +233,37 @@ static void embedded_message(const struct vp_msg *message, int *fds, int fd_coun
 		break;
 	}
 	case VP_FILES:
-		if (fd_count == 1 && message->b >= 0 && message->b < message->a) {
-			char **list = vp_read_files(fds[0], message->a);
+		if (fd_count == 1 && message->files.index >= 0 && message->files.index < message->files.count) {
+			char **list = vp_read_files(fds[0], message->files.count);
 			if (list != NULL) {
-				core_files(list, (size_t)message->a, (size_t)message->b);
+				core_files(list, (size_t)message->files.count, (size_t)message->files.index);
 			}
 		}
 		break;
 	case VP_SIZE:
-		core_size(message->a, message->b, message->c);
-		buffers_make(message->a, message->b, message->c);
+		core_size(message->size.width, message->size.height, message->size.scale);
+		/* Several sizes may arrive together. Only allocate the pair we draw. */
+		new_width = message->size.width;
+		new_height = message->size.height;
+		new_scale = message->size.scale;
 		dirty = true;
 		break;
 	case VP_KEY:
-		core_key((xkb_keysym_t)message->a, message->text, (unsigned)message->b);
+		core_key((xkb_keysym_t)message->key.sym, message->text, (unsigned)message->key.mods);
 		break;
 	case VP_BUTTON:
-		core_button(message->a, message->b, (unsigned)message->c, message->d != 0, (unsigned)message->e);
+		core_button(message->pointer.x, message->pointer.y, (unsigned)message->pointer.value,
+			message->pointer.state != 0, (unsigned)message->pointer.mods);
 		break;
 	case VP_MOTION:
-		core_motion(message->a, message->b, (unsigned)message->e);
+		core_motion(message->pointer.x, message->pointer.y, (unsigned)message->pointer.mods);
 		break;
 	case VP_SCROLL:
-		core_scroll(message->a, message->b, message->c, message->d != 0, (unsigned)message->e);
+		core_scroll(message->pointer.x, message->pointer.y, message->pointer.value,
+			message->pointer.state != 0, (unsigned)message->pointer.mods);
 		break;
 	case VP_RELEASE:
-		if (message->a >= 0 && (size_t)message->a < LENGTH(buffers)) {
+		if ((message->b == 0 || message->b == generation) && message->a >= 0 && (size_t)message->a < LENGTH(buffers)) {
 			buffers[message->a].busy = false;
 		}
 		break;
@@ -255,25 +280,31 @@ static void embedded_message(const struct vp_msg *message, int *fds, int fd_coun
 	default:
 		break;
 	}
-	for (int i = 0; i < fd_count; i++) {
-		close(fds[i]);
-	}
+	vp_close_fds(fds, fd_count);
 }
 
 /* Draws into a picture the file manager is not using, if something changed. */
 static void embedded_paint(void) {
 	/* As win.c has it: nothing for nobody, but for a first picture to show. */
-	if (!dirty || (suspended && sent)) {
+	if (!dirty || outgoing.first != NULL || (suspended && sent && new_scale == 0)) {
 		return;
+	}
+	if (new_scale != 0) {
+		buffers_make(new_width, new_height, new_scale);
+		new_scale = 0;
+		if (outgoing.first != NULL || !running) {
+			return;
+		}
 	}
 	for (size_t i = 0; i < LENGTH(buffers); i++) {
 		if (buffers[i].picture.pixels != NULL && !buffers[i].busy) {
 			dirty = false;
 			core_draw(&buffers[i].picture);
-			buffers[i].busy = true;
-			sent = true;
-			say("viewer frame");
-			vp_send_simple(socket_fd, VP_FRAME, (int)i);
+			if (send_value(VP_FRAME, (int)i)) {
+				buffers[i].busy = true;
+				sent = true;
+				say("viewer frame");
+			}
 			return;
 		}
 	}
@@ -282,20 +313,37 @@ static void embedded_paint(void) {
 static void embedded_run(void) {
 	running = true;
 	timer_fd = timer_open();
-	while (running) {
-		embedded_paint();
+	while (running || outgoing.first != NULL) {
+		if (running) {
+			embedded_paint();
+		}
+		if (!running && outgoing.first == NULL) {
+			break;
+		}
 		struct pollfd fds[2 + LENGTH(watched)];
-		fds[0] = (struct pollfd){socket_fd, POLLIN, 0};
+		fds[0] = (struct pollfd){socket_fd, running ? POLLIN : 0, 0};
+		if (outgoing.first != NULL) {
+			fds[0].events |= POLLOUT;
+		}
 		fds[1] = (struct pollfd){timer_fd, POLLIN, 0};
 		watch_poll(WATCHES(watched), fds + 2);
 		/* No timeout: when nothing is happening, nothing runs. */
-		if (poll(fds, LENGTH(fds), -1) < 0) {
+		if (poll(fds, running ? LENGTH(fds) : 1, -1) < 0) {
 			if (errno == EINTR) {
 				continue;
 			}
 			break;
 		}
-		if (fds[0].revents != 0) {
+		if ((fds[0].revents & POLLOUT) != 0 && !vp_flush(&outgoing, socket_fd)) {
+			break;
+		}
+		if (!running) {
+			if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) {
+				break;
+			}
+			continue;
+		}
+		if ((fds[0].revents & ~POLLOUT) != 0) {
 			struct vp_msg message;
 			int got = -1, taken[vp_fds_max], fd_count;
 			while (running && (got = vp_recv(socket_fd, &message, taken, &fd_count)) == 1) {
@@ -331,7 +379,7 @@ void core_title(const char *title) {
 	if (embedded) {
 		struct vp_msg message = vp_make(VP_TITLE, 0, 0, 0, 0, 0);
 		vp_text(&message, title);
-		vp_send(socket_fd, &message, NULL, 0);
+		vp_submit(&outgoing, socket_fd, message, NULL, 0);
 	} else {
 		win_title(title);
 	}
@@ -339,7 +387,7 @@ void core_title(const char *title) {
 
 void core_cursor(enum seat_cursor shape) {
 	if (embedded) {
-		vp_send_simple(socket_fd, VP_CURSOR, (int)shape);
+		send_value(VP_CURSOR, (int)shape);
 	} else {
 		win_cursor(shape);
 	}
@@ -363,10 +411,9 @@ void core_watch(int fd, void (*ready)(void)) {
 
 void core_inhibit(bool on) {
 	if (embedded) {
-		vp_send_simple(socket_fd, VP_INHIBIT, on ? 1 : 0);
+		send_value(VP_INHIBIT, on ? 1 : 0);
 	} else {
-		win_inhibit(on);
-		win_content_video(on);
+		win_video(on);
 	}
 }
 
@@ -378,7 +425,7 @@ void core_fullscreen_toggle(void) {
 
 void core_quit(void) {
 	if (embedded) {
-		vp_send_simple(socket_fd, VP_QUIT, 0);
+		send_value(VP_QUIT, 0);
 		running = false;
 	} else {
 		win_quit();
@@ -392,7 +439,7 @@ void core_clipboard_set(const char *text, size_t length) {
 		win_text_set(text);
 		return;
 	}
-	vp_send_clip(socket_fd, VP_CLIP_SET, text, length);
+	vp_send_clip(&outgoing, socket_fd, VP_CLIP_SET, text, length);
 }
 
 void core_clipboard_get(void (*done)(const char *text, size_t length)) {
@@ -404,18 +451,18 @@ void core_clipboard_get(void (*done)(const char *text, size_t length)) {
 		return;
 	}
 	clipboard_done = done;
-	vp_send_simple(socket_fd, VP_CLIP_GET, 0);
+	send_value(VP_CLIP_GET, 0);
 }
 
 void core_unsaved(bool on) {
 	if (embedded) {
-		vp_send_simple(socket_fd, VP_MODIFIED, on ? 1 : 0);
+		send_value(VP_MODIFIED, on ? 1 : 0);
 	}
 }
 
 void core_selected(size_t index) {
 	if (embedded) {
-		vp_send_simple(socket_fd, VP_SELECT, (int)index);
+		send_value(VP_SELECT, (int)index);
 	}
 }
 
@@ -548,5 +595,6 @@ int main(int argc, char **argv) {
 		return 0;
 	}
 	core_exit();
+	vp_clear(&outgoing);
 	return 0;
 }

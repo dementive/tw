@@ -40,6 +40,7 @@
 #include <unistd.h>
 #include <xkbcommon/xkbcommon.h>
 
+#include "sysroot.h"
 #include "length.h"
 #include "utf8.h"
 #include "box.h"
@@ -158,7 +159,6 @@ static struct {
 
 static void sound_read(void);
 static void light_read(void);
-static const char *sys_root(void);
 static void changes_next(void);
 
 static void sound_answered(void) {
@@ -272,11 +272,11 @@ static void changes_next(void) {
 	}
 	char step[16];
 	if (queued.volume != 0) {
-		snprintf(step, sizeof(step), "%d%%%c", abs(queued.volume) * volume_step,
+		snprintf(step, sizeof(step), "%d%%%c", abs(queued.volume) * VOLUME_STEP,
 			queued.volume > 0 ? '+' : '-');
 		queued.volume = 0;
 		queued.sound = true;
-		change((const char *const[]){"wpctl", "set-volume", "-l", "1.0", SPEAKERS, step, NULL});
+		change((const char *const[]){"wpctl", "set-volume", "-l", VOLUME_LIMIT, SPEAKERS, step, NULL});
 	} else if (queued.mute) {
 		queued.mute = false;
 		queued.sound = true;
@@ -309,7 +309,7 @@ static int percent_within(int percent, int least) {
 
 static void volume_change(int by) {
 	queued.volume += by;
-	sound.volume = percent_within(sound.volume + by * volume_step, 0);
+	sound.volume = percent_within(sound.volume + by * VOLUME_STEP, 0);
 	changes_next();
 }
 
@@ -354,11 +354,6 @@ static void mute_toggle(bool mic) {
 }
 
 /* --- Battery and power mode -------------------------------------------------- */
-
-static const char *sys_root(void) {
-	const char *sys = getenv("TW_SYS"); /* the tests point it at a made-up machine */
-	return sys != NULL ? sys : "/sys";
-}
 
 static bool file_read(const char *path, char *out, size_t size) {
 	FILE *stream = fopen(path, "re");

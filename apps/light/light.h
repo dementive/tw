@@ -26,6 +26,8 @@ enum light_found { LIGHT_NONE, LIGHT_UNREAD, LIGHT_FOUND };
  * one, and what it says cannot be read.
  */
 enum light_found light_find(const char *sys, enum light_kind kind, struct light *light);
+/* Read the same device after setting it. */
+bool light_readback(const char *sys, struct light *light);
 /* 0 to 100, rounded. */
 int light_percent(const struct light *light);
 /*

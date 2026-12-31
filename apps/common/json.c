@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "json.h"
+#include "utf8.h"
 
 enum { deepest = 64 };
 
@@ -59,29 +60,6 @@ static long digits(struct parser *p) {
 	return code;
 }
 
-static size_t utf8(long code, char *out) {
-	if (code < 0x80) {
-		out[0] = (char)code;
-		return 1;
-	}
-	if (code < 0x800) {
-		out[0] = (char)(0xc0 | code >> 6);
-		out[1] = (char)(0x80 | (code & 63));
-		return 2;
-	}
-	if (code < 0x10000) {
-		out[0] = (char)(0xe0 | code >> 12);
-		out[1] = (char)(0x80 | (code >> 6 & 63));
-		out[2] = (char)(0x80 | (code & 63));
-		return 3;
-	}
-	out[0] = (char)(0xf0 | code >> 18);
-	out[1] = (char)(0x80 | (code >> 12 & 63));
-	out[2] = (char)(0x80 | (code >> 6 & 63));
-	out[3] = (char)(0x80 | (code & 63));
-	return 4;
-}
-
 static char *string(struct parser *p) {
 	if (p->at >= p->end || *p->at != '"') {
 		p->failed = true;
@@ -127,7 +105,7 @@ static char *string(struct parser *p) {
 			if (code == 0 || (code >= 0xd800 && code < 0xe000)) {
 				code = 0xfffd;
 			}
-			used += utf8(code, out + used);
+			used += utf8_encode((unsigned long)code, out + used);
 			continue;
 		}
 		const char *known = "\"\\/bfnrt", *found = c != '\0' ? strchr(known, c) : NULL;

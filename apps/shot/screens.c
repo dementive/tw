@@ -47,7 +47,6 @@ bool screen_lost;
 
 /* What tw said of the windows (tw-windows-v1.xml): each window's place comes
  * right after it. */
-static struct capture_snapshot latest;
 static struct screen *focused_screen;
 static struct pick_window focused;
 
@@ -68,18 +67,17 @@ static struct screen *screen_named(const char *name) {
 	return NULL;
 }
 
-static void windows_place(void *data, struct tw_windows_v1 *proxy, uint32_t id,
-		int32_t x, int32_t y, int32_t width, int32_t height) {
-	struct screen *screen = id == latest.id ? screen_named(latest.monitor) : NULL;
+static void windows_place(const struct capture_snapshot *window_info, struct plan_box box) {
+	struct screen *screen = screen_named(window_info->monitor);
 	if (screen == NULL) {
 		return;
 	}
 	struct pick_window window = {
-		.id = id,
-		.floating = (latest.flags & TW_WINDOWS_V1_FLAGS_FLOATING) != 0,
-		.box = {x, y, width, height},
+		.id = window_info->id,
+		.floating = (window_info->flags & TW_WINDOWS_V1_FLAGS_FLOATING) != 0,
+		.box = {box.x, box.y, box.width, box.height},
 	};
-	if ((latest.flags & TW_WINDOWS_V1_FLAGS_FOCUSED) != 0) {
+	if ((window_info->flags & TW_WINDOWS_V1_FLAGS_FOCUSED) != 0) {
 		focused_screen = screen;
 		focused = window;
 	}
@@ -88,9 +86,8 @@ static void windows_place(void *data, struct tw_windows_v1 *proxy, uint32_t id,
 	}
 }
 
-static struct tw_windows_v1_listener windows_listener = {
-	.place = windows_place,
-};
+static struct capture_snapshot latest = {.place = windows_place};
+static struct tw_windows_v1_listener windows_listener;
 
 void screens_windows(void) {
 	if (windows == NULL) {
@@ -117,6 +114,14 @@ struct screen *screens_active(void) {
 const struct pick_window *screens_focused(struct screen **screen) {
 	*screen = focused_screen;
 	return focused_screen != NULL ? &focused : NULL;
+}
+
+const struct pick_window *screens_require_focused(struct screen **screen) {
+	const struct pick_window *window = screens_focused(screen);
+	if (window == NULL) {
+		fail("no window has the focus");
+	}
+	return window;
 }
 
 /* --- The globals ----------------------------------------------------------------- */
@@ -162,43 +167,9 @@ static void colors_done(void *data, int white) {
 	colors_awaited--;
 }
 
-static void colors_failed(void *data, struct wp_image_description_v1 *description,
-		uint32_t cause, const char *text) {
-	struct screen *screen = data;
-	wp_image_description_v1_destroy(description);
-	screen->colors = NULL;
-	colors_awaited--;
-}
-
-static void colors_ready(void *data, struct wp_image_description_v1 *description,
-		uint32_t identity) {
-	struct screen *screen = data;
-	white_read(&screen->reading, description, colors_done, screen);
-}
-
-static void colors_ready2(void *data, struct wp_image_description_v1 *description,
-		uint32_t identity_hi, uint32_t identity_lo) {
-	colors_ready(data, description, identity_lo);
-}
-
-static const struct wp_image_description_v1_listener colors_listener = {
-	.failed = colors_failed,
-	.ready = colors_ready,
-	.ready2 = colors_ready2,
-};
-
-static void colors_ask(struct screen *screen) {
-	struct wp_color_management_output_v1 *output =
-		wp_color_manager_v1_get_output(color_manager, screen->monitor.output);
-	screen->colors = wp_color_management_output_v1_get_image_description(output);
-	wp_image_description_v1_add_listener(screen->colors, &colors_listener, screen);
-	wp_color_management_output_v1_destroy(output);
-	colors_awaited++;
-}
-
 static void registry_global(void *data, struct wl_registry *from, uint32_t name,
 		const char *interface, uint32_t version) {
-	if (grab_global(from, name, interface, version) ||
+	if (capture_global(from, name, interface) ||
 			copy_global(from, name, interface, version) ||
 			seat_global(seat_app, from, name, interface, version)) {
 		return;
@@ -274,12 +245,14 @@ void screens_connect(const struct seat_app *seat, const struct keys_app *keys) {
 		}
 	}
 	for (size_t i = 0; i < screen_count && color_manager != NULL; i++) {
-		colors_ask(screens[i]);
+		struct screen *screen = screens[i];
+		screen->colors = white_read(&screen->reading, color_manager, screen->monitor.output, colors_done, screen);
+		colors_awaited++;
 	}
 	wl_display_roundtrip(display); /* the screens' names */
 	while (colors_awaited > 0 && wl_display_dispatch(display) >= 0) {
 	}
-	if (compositor == NULL || shm == NULL || screen_count == 0 || !grab_globals()) {
+	if (compositor == NULL || shm == NULL || screen_count == 0 || !capture_globals()) {
 		fail("the compositor gives no pictures of its screens");
 	}
 	alarm(0);

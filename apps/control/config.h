@@ -16,7 +16,6 @@ enum {
 	border = 1,
 	font_size = 15,
 	label_width = 130, /* "Wi-Fi", "Power mode": the column before the values */
-	volume_step = 5,   /* percent, for Left and Right */
 	brightness_step = 5,
 	brightness_least = 5, /* Left stops here: a screen at 0 shows nothing */
 };
@@ -44,8 +43,7 @@ static const char clock_format[] = "%A %e %B   %H:%M";
  * while the built-in keyboard sleeps (docs/design.md, "The built-in
  * keyboard"), and its own Fn keys do it.
  */
-#define SPEAKERS "@DEFAULT_AUDIO_SINK@"
-#define MICROPHONE "@DEFAULT_AUDIO_SOURCE@"
+#include "../common/audio.h"
 /* Bluetooth on and off, and the power profiles, through tw's commands. */
 static const char bluetooth_command[] = "tw-bluetooth";
 static const char profile_command[] = "tw-power";

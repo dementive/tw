@@ -11,6 +11,7 @@
 
 #include "../common/utf8.h"
 #include "proto.h"
+#include "rights.h"
 
 struct vp_msg vp_make(enum vp_type type, int a, int b, int c, int d, int e) {
 	return (struct vp_msg){.type = type, .a = a, .b = b, .c = c, .d = d, .e = e};
@@ -25,20 +26,107 @@ bool vp_send(int socket, const struct vp_msg *message, const int *fds, int fd_co
 	struct iovec iov = {(void *)message, size};
 	char control[CMSG_SPACE(sizeof(int) * vp_fds_max)] = {0};
 	struct msghdr header = {.msg_iov = &iov, .msg_iovlen = 1};
-	if (fd_count > 0) {
-		header.msg_control = control;
-		header.msg_controllen = CMSG_SPACE(sizeof(int) * (size_t)fd_count);
-		struct cmsghdr *cmsg = CMSG_FIRSTHDR(&header);
-		cmsg->cmsg_level = SOL_SOCKET;
-		cmsg->cmsg_type = SCM_RIGHTS;
-		cmsg->cmsg_len = CMSG_LEN(sizeof(int) * (size_t)fd_count);
-		memcpy(CMSG_DATA(cmsg), fds, sizeof(int) * (size_t)fd_count);
+	if (fd_count < 0 || fd_count > vp_fds_max || message->text_length >= vp_text_max) {
+		errno = EINVAL;
+		return false;
 	}
+	rights_attach(&header, control, fds, fd_count);
 	ssize_t sent;
 	do {
 		sent = sendmsg(socket, &header, MSG_NOSIGNAL | MSG_DONTWAIT);
 	} while (sent < 0 && errno == EINTR);
 	return sent == (ssize_t)size;
+}
+
+void vp_close_fds(int *fds, int count) {
+	for (int i = 0; i < count; i++) {
+		close(fds[i]);
+	}
+}
+
+bool vp_cursor_valid(int shape) {
+	return shape == SEAT_CURSOR_DEFAULT || shape == SEAT_CURSOR_POINTER ||
+		shape == SEAT_CURSOR_TEXT || shape == SEAT_CURSOR_RESIZE_COLUMN;
+}
+
+struct vp_pending {
+	struct vp_pending *next;
+	struct vp_msg message;
+	int fds[vp_fds_max], count;
+};
+
+static void pop(struct vp_out *out) {
+	struct vp_pending *first = out->first;
+	out->first = first->next;
+	if (out->first == NULL) {
+		out->last = NULL;
+	}
+	out->count--;
+	vp_close_fds(first->fds, first->count);
+	free(first);
+}
+
+void vp_clear(struct vp_out *out) {
+	while (out->first != NULL) {
+		pop(out);
+	}
+}
+
+bool vp_flush(struct vp_out *out, int socket) {
+	while (out->first != NULL) {
+		struct vp_pending *p = out->first;
+		if (!vp_send(socket, &p->message, p->fds, p->count)) {
+			return errno == EAGAIN || errno == EWOULDBLOCK;
+		}
+		pop(out);
+	}
+	return true;
+}
+
+bool vp_submit(struct vp_out *out, int socket, struct vp_msg message, const int *fds, int count) {
+	if (out->first == NULL) {
+		if (vp_send(socket, &message, fds, count)) {
+			return true;
+		}
+		if (errno != EAGAIN && errno != EWOULDBLOCK) {
+			return false;
+		}
+	}
+	if (message.type == VP_MOTION) {
+		return true;
+	}
+	/* Consecutive sizes and cursor changes replace one another. Reserve
+	 * space for releases and closing even during a flood of input. */
+	if (out->last != NULL && out->last->message.type == message.type &&
+			(message.type == VP_SIZE || message.type == VP_CURSOR || message.type == VP_SUSPENDED)) {
+		out->last->message = message;
+		return true;
+	}
+	unsigned limit = message.type == VP_KEY || message.type == VP_SCROLL ? 48 : 64;
+	if (out->count >= limit || count < 0 || count > vp_fds_max) {
+		return false;
+	}
+	struct vp_pending *p = calloc(1, sizeof(*p));
+	if (p == NULL) {
+		return false;
+	}
+	p->message = message;
+	for (; p->count < count; p->count++) {
+		p->fds[p->count] = fcntl(fds[p->count], F_DUPFD_CLOEXEC, 0);
+		if (p->fds[p->count] < 0) {
+			vp_close_fds(p->fds, p->count);
+			free(p);
+			return false;
+		}
+	}
+	if (out->last == NULL) {
+		out->first = p;
+	} else {
+		out->last->next = p;
+	}
+	out->last = p;
+	out->count++;
+	return true;
 }
 
 int vp_recv(int socket, struct vp_msg *message, int *fds, int *fd_count) {
@@ -55,28 +143,10 @@ int vp_recv(int socket, struct vp_msg *message, int *fds, int *fd_count) {
 	if (got < 0) {
 		return errno == EAGAIN || errno == EWOULDBLOCK ? -1 : 0;
 	}
-	for (struct cmsghdr *cmsg = CMSG_FIRSTHDR(&header); cmsg != NULL; cmsg = CMSG_NXTHDR(&header, cmsg)) {
-		if (cmsg->cmsg_level == SOL_SOCKET && cmsg->cmsg_type == SCM_RIGHTS) {
-			size_t count = (cmsg->cmsg_len - CMSG_LEN(0)) / sizeof(int);
-			int taken[vp_fds_max * 4];
-			if (count > sizeof(taken) / sizeof(taken[0])) {
-				count = sizeof(taken) / sizeof(taken[0]);
-			}
-			memcpy(taken, CMSG_DATA(cmsg), count * sizeof(int));
-			for (size_t i = 0; i < count; i++) {
-				if (*fd_count < vp_fds_max) {
-					fds[(*fd_count)++] = taken[i];
-				} else {
-					close(taken[i]);
-				}
-			}
-		}
-	}
+	*fd_count = rights_take(&header, fds, vp_fds_max);
 	/* A datagram cut short, or longer than we know of, is the end of the line. */
 	if (got == 0 || (size_t)got < offsetof(struct vp_msg, text) || (header.msg_flags & MSG_TRUNC) != 0) {
-		for (int i = 0; i < *fd_count; i++) {
-			close(fds[i]);
-		}
+		vp_close_fds(fds, *fd_count);
 		*fd_count = 0;
 		return got == 0 ? 0 : -1;
 	}
@@ -94,16 +164,18 @@ void vp_send_simple(int socket, enum vp_type type, int value) {
 	vp_send(socket, &message, NULL, 0);
 }
 
-void vp_send_clip(int socket, enum vp_type type, const char *text, size_t length) {
+bool vp_send_clip(struct vp_out *out, int socket, enum vp_type type, const char *text, size_t length) {
 	int fd = text != NULL && length > 0 && length <= vp_clip_max ?
 		memory_copy("tw-clip-text", text, length, type == VP_CLIP_SET ? MFD_ALLOW_SEALING : 0) : -1;
 	if (fd >= 0) {
 		struct vp_msg message = vp_make(type, (int)length, 0, 0, 0, 0);
-		vp_send(socket, &message, &fd, 1);
+		bool ok = vp_submit(out, socket, message, &fd, 1);
 		close(fd);
+		return ok;
 	} else if (type == VP_CLIP_DATA) {
-		vp_send_simple(socket, type, 0);
+		return vp_submit(out, socket, vp_make(type, 0, 0, 0, 0, 0), NULL, 0);
 	}
+	return true;
 }
 
 char *vp_read_clip(int fd, const struct vp_msg *message) {
@@ -124,6 +196,32 @@ char *vp_read_clip(int fd, const struct vp_msg *message) {
 	}
 	text[length] = '\0';
 	return text;
+}
+
+bool vp_append(struct vp_list *list, const char *path) {
+	size_t length = strlen(path) + 1;
+	if (length > SIZE_MAX / 2 - list->used) {
+		return false;
+	}
+	if (list->used + length > list->room) {
+		size_t room = (list->used + length) * 2;
+		char *paths = realloc(list->paths, room);
+		if (paths == NULL) {
+			return false;
+		}
+		list->paths = paths;
+		list->room = room;
+	}
+	memcpy(list->paths + list->used, path, length);
+	list->used += length;
+	return true;
+}
+
+int vp_write_files(struct vp_list *list) {
+	int fd = list->used > 0 ? memory_copy("tw-files-list", list->paths, list->used, 0) : -1;
+	free(list->paths);
+	*list = (struct vp_list){0};
+	return fd;
 }
 
 char **vp_read_files(int fd, int count) {

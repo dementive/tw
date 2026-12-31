@@ -33,7 +33,7 @@ static struct zwp_idle_inhibit_manager_v1 *inhibit_manager;
 static struct zwp_idle_inhibitor_v1 *inhibitor;
 static struct wp_content_type_manager_v1 *content_manager;
 static struct wp_content_type_v1 *content_type;
-static bool want_inhibit, want_video, want_fullscreen;
+static bool want_video, want_fullscreen;
 static bool told_fullscreen; /* as the compositor last had it */
 static struct wl_data_device_manager *data_manager;
 static struct wl_data_device *data_device;
@@ -66,33 +66,31 @@ void win_timer(int ms) {
 	timer_after(timer_fd, ms);
 }
 
-void win_inhibit(bool on) {
-	want_inhibit = on;
-	if (window.wl == NULL || inhibit_manager == NULL) {
-		return;
-	}
-	if (on && inhibitor == NULL) {
+static void video_apply(bool on) {
+	if (on && inhibit_manager != NULL) {
 		inhibitor = zwp_idle_inhibit_manager_v1_create_inhibitor(inhibit_manager, window.wl);
-	} else if (!on && inhibitor != NULL) {
+	} else if (inhibitor != NULL) {
 		zwp_idle_inhibitor_v1_destroy(inhibitor);
 		inhibitor = NULL;
 	}
-	if (display != NULL) {
-		wl_display_flush(display);
+	if (content_manager != NULL) {
+		if (content_type == NULL && on) {
+			content_type = wp_content_type_manager_v1_get_surface_content_type(content_manager, window.wl);
+		}
+		if (content_type != NULL) {
+			wp_content_type_v1_set_content_type(content_type,
+				on ? WP_CONTENT_TYPE_V1_TYPE_VIDEO : WP_CONTENT_TYPE_V1_TYPE_NONE);
+		}
 	}
 }
 
-void win_content_video(bool on) {
-	want_video = on;
-	if (window.wl == NULL || content_manager == NULL) {
+void win_video(bool on) {
+	if (on == want_video) {
 		return;
 	}
-	if (content_type == NULL) {
-		content_type = wp_content_type_manager_v1_get_surface_content_type(content_manager,
-			window.wl);
-	}
-	wp_content_type_v1_set_content_type(content_type, on ? WP_CONTENT_TYPE_V1_TYPE_VIDEO : WP_CONTENT_TYPE_V1_TYPE_NONE);
-	if (display != NULL) {
+	want_video = on;
+	if (window.wl != NULL) {
+		video_apply(on);
 		wl_display_flush(display);
 	}
 }
@@ -270,8 +268,9 @@ void win_open(void) {
 	if (want_fullscreen) {
 		xdg_toplevel_set_fullscreen(toplevel, NULL);
 	}
-	win_inhibit(want_inhibit);
-	win_content_video(want_video);
+	if (want_video) {
+		video_apply(true);
+	}
 	wl_surface_commit(window.wl);
 }
 
@@ -726,6 +725,15 @@ static struct watch watched[12];
 
 void win_watch(int fd, void (*ready)(void)) {
 	watch_set(WATCHES(watched), fd, ready);
+}
+
+void win_writable(int fd, bool on) {
+	for (size_t i = 0; i < LENGTH(watched); i++) {
+		if (watched[i].ready != NULL && watched[i].fd == fd) {
+			watched[i].writable = on;
+			return;
+		}
+	}
 }
 
 void win_run(void) {

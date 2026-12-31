@@ -13,7 +13,7 @@ set -eu
 keys_bin=$3
 control_bin=$(cd "$(dirname "$4")" && pwd)/$(basename "$4")
 
-for program in pipewire wireplumber wpctl awk dbus-daemon; do
+for program in pipewire wireplumber wpctl dbus-daemon; do
 	command -v "$program" >/dev/null 2>&1 || { echo "skipped: no $program"; exit 77; }
 done
 
@@ -78,9 +78,7 @@ wait_until "the speakers at 40%" volume_is SINK 0.40
 # --- tw's keys -------------------------------------------------------------------
 # The commands of src/config.h, run by tw with the real wpctl: what they set,
 # and what they say of it.
-for program in wpctl awk; do
-	ln -s "$(command -v "$program")" "$bin_dir/$program"
-done
+ln -s "$(command -v wpctl)" "$bin_dir/wpctl"
 fake_program notify-send "for last; do :; done; echo \"\$last\" >>'$run_dir/notified.log'"
 : >"$run_dir/notified.log"
 start_tw

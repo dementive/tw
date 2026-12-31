@@ -21,6 +21,7 @@
 #include <unistd.h>
 #include <wlr/util/log.h>
 
+#include "../apps/common/sysroot.h"
 #include "tw.h"
 #include "config.h"
 
@@ -146,11 +147,11 @@ void power_init(struct tw_server *server) {
 	 * runs the machine: its power is that session's business. The tests say
 	 * otherwise by pointing TW_SYS at a made-up machine. */
 	const char *sys = getenv("TW_SYS");
-	if (server->session == NULL && sys == NULL) {
+	if (!machine_managed(server)) {
 		return;
 	}
 	char dir[PATH_MAX];
-	snprintf(dir, sizeof(dir), "%s/class/power_supply", sys != NULL ? sys : "/sys");
+	snprintf(dir, sizeof(dir), "%s/class/power_supply", sys_root());
 
 	struct tw_supplies now = supplies_read(dir);
 	if (!now.battery) {

@@ -46,4 +46,13 @@ const char *lang_name(const struct lang *lang);
 uint8_t lang_line(const struct lang *lang, uint8_t state, const char *line, size_t length,
 	uint8_t *classes);
 
+/* Heading marker after indentation, followed by whitespace or end of line. */
+static inline size_t heading_level(const char *s, size_t n) {
+	size_t i = 0;
+	while (i < n && i < 7 && s[i] == '#') {
+		i++;
+	}
+	return i <= 6 && (i == n || s[i] == ' ' || s[i] == '\t') ? i : 0;
+}
+
 #endif

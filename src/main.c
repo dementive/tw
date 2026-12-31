@@ -42,6 +42,7 @@
 #include <wlr/types/wlr_xdg_output_v1.h>
 #include <wlr/util/log.h>
 
+#include "../apps/common/sysroot.h"
 #include "tw.h"
 #include "config.h"
 
@@ -356,9 +357,8 @@ static void usage(FILE *out, const char *name, const struct tw_machine *machine)
  * that name, else the last, for every other machine.
  */
 static const struct tw_machine *machine_pick(void) {
-	const char *sys = getenv("TW_SYS");
 	char path[PATH_MAX], board[128] = "";
-	snprintf(path, sizeof(path), "%s/class/dmi/id/board_name", sys != NULL ? sys : "/sys");
+	snprintf(path, sizeof(path), "%s/class/dmi/id/board_name", sys_root());
 	int fd = open(path, O_RDONLY | O_CLOEXEC);
 	if (fd >= 0) {
 		ssize_t length = read(fd, board, sizeof(board) - 1);

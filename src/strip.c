@@ -953,7 +953,7 @@ static void motion_visit(struct tw_window *window, void *data) {
 /* Whether the window is part of what a drag is carrying (its column, or a
  * dialog itself). Those are left where the pointer put them until it drops. */
 static bool overview_drags(const struct tw_server *server, const struct tw_window *window) {
-	if (!server->overview_dragging || server->overview_drag == NULL) {
+	if (server->overview_drag == NULL) {
 		return false;
 	}
 	const struct tw_window *drag = server->overview_drag;
@@ -965,7 +965,7 @@ static bool overview_drags(const struct tw_server *server, const struct tw_windo
 
 /* Lets go of the windows a drag raised, and of the drag itself. */
 static void overview_drag_reset(struct tw_server *server) {
-	if (!server->overview_dragging) {
+	if (server->overview_drag == NULL) {
 		return;
 	}
 	/* A dialog was raised over the others to be carried: back among them,
@@ -976,7 +976,6 @@ static void overview_drag_reset(struct tw_server *server) {
 			wlr_scene_node_raise_to_top(&window->scene_tree->node);
 		}
 	}
-	server->overview_dragging = false;
 	server->overview_drag = NULL;
 	server->overview_press_window = NULL;
 	wl_list_for_each(window, &server->scaled, overview_link) {
@@ -1134,15 +1133,19 @@ static bool overview_cells_for(struct tw_output *output, struct tw_box cells[TW_
 	return true;
 }
 
+void overview_backdrop_clear(struct tw_output *output) {
+	if (output->overview_backdrop != NULL) {
+		wlr_scene_node_destroy(&output->overview_backdrop->node);
+		output->overview_backdrop = NULL;
+	}
+}
+
 /* The dim behind the cards, as dark as the overview is open. A closed one
  * keeps none. */
 static void overview_backdrop(struct tw_output *output, const struct wlr_box *full,
 		double shade) {
 	if (shade <= 0) {
-		if (output->overview_backdrop != NULL) {
-			wlr_scene_node_destroy(&output->overview_backdrop->node);
-			output->overview_backdrop = NULL;
-		}
+		overview_backdrop_clear(output);
 		return;
 	}
 	if (output->overview_backdrop == NULL) {
@@ -1227,7 +1230,7 @@ static void overview_mark(struct tw_server *server) {
 		return;
 	}
 	struct tw_workspace *active = server->active;
-	struct tw_window *selected = server->overview_dragging ?
+	struct tw_window *selected = server->overview_drag != NULL ?
 		server->overview_drag : active->focused;
 	struct tw_window *window;
 	wl_list_for_each(window, &server->scaled, overview_link) {
@@ -1324,6 +1327,11 @@ static void workspace_arrange(struct tw_server *server, struct tw_workspace *wor
 static void windows_moved(struct tw_server *server) {
 	idle_update_inhibited(server);
 	pointer_refocus(server);
+}
+
+static void focus_arrange(struct tw_server *server) {
+	focus_update(server);
+	strip_arrange(server);
 }
 
 void strip_arrange(struct tw_server *server) {
@@ -1605,8 +1613,7 @@ void strip_swipe_end(struct tw_server *server, bool cancelled, uint32_t time_mse
 		/* A sideways drag has nowhere to go in the overview; the vertical
 		 * swipe's workspace change is handled before this is reached. */
 		workspace->view_velocity = 0;
-		focus_update(server);
-		strip_arrange(server);
+		focus_arrange(server);
 		return;
 	}
 	/* Fingers that came to rest before lifting set the strip down there,
@@ -1617,8 +1624,7 @@ void strip_swipe_end(struct tw_server *server, bool cancelled, uint32_t time_mse
 	if (!cancelled && workspace_boxes(workspace, &area, &full)) {
 		workspace_snap(workspace, &area);
 	}
-	focus_update(server);
-	strip_arrange(server);
+	focus_arrange(server);
 }
 
 /* --- Focus ------------------------------------------------------------------ */
@@ -1837,8 +1843,7 @@ bool strip_add(struct tw_window *window) {
 		 * after all, sized by itself. */
 		window_set_floating(window, true);
 	}
-	focus_update(server);
-	strip_arrange(server);
+	focus_arrange(server);
 	return true;
 }
 
@@ -1850,7 +1855,7 @@ void strip_remove(struct tw_window *window) {
 	if (server->overview_return_window == window) {
 		server->overview_return_window = NULL;
 	}
-	if (server->overview_dragging && overview_drags(server, window)) {
+	if (overview_drags(server, window)) {
 		/* What was being carried is gone: let go of it, and of what was
 		 * raised with it, before its column goes too. */
 		overview_drag_reset(server);
@@ -1871,8 +1876,7 @@ void strip_remove(struct tw_window *window) {
 		 * activated if it maps again. */
 		server->focused = NULL;
 	}
-	focus_update(server);
-	strip_arrange(server);
+	focus_arrange(server);
 }
 
 /*
@@ -1930,8 +1934,7 @@ void strip_send(struct tw_window *window, unsigned number) {
 		to->tiled = to->tiled != NULL ? to->tiled : window;
 	}
 	to->focused = to->focused != NULL ? to->focused : window;
-	focus_update(window->server);
-	strip_arrange(window->server);
+	focus_arrange(window->server);
 }
 
 void strip_set_width(struct tw_window *window, int thousandths) {
@@ -1987,8 +1990,7 @@ static void window_carry(struct tw_server *server, struct tw_window *window,
 	if (follow) {
 		workspace_activate(server, to);
 	}
-	focus_update(server);
-	strip_arrange(server);
+	focus_arrange(server);
 }
 
 /*
@@ -2355,8 +2357,7 @@ static void workspace_show(struct tw_server *server, struct tw_workspace *worksp
 			!workspace_activate(server, workspace)) {
 		return;
 	}
-	focus_update(server);
-	strip_arrange(server);
+	focus_arrange(server);
 }
 
 void strip_show_workspace(struct tw_server *server, const char *monitor, unsigned number) {
@@ -2552,12 +2553,18 @@ static void overview_drag_shift(struct tw_window *window, int dx, int dy) {
 	window_scale(window, &box, window->overview_zoom);
 }
 
-void overview_drag_begin(struct tw_server *server) {
+void overview_press_cancel(struct tw_server *server) {
+	server->overview_pressed = false;
+	server->overview_press_window = NULL;
+}
+
+static void overview_drag_update(struct tw_server *server);
+
+static void overview_drag_begin(struct tw_server *server) {
 	struct tw_window *window = server->overview_press_window;
 	if (window == NULL || !window->overviewed || window->workspace == NULL) {
 		return;
 	}
-	server->overview_dragging = true;
 	server->overview_drag = window;
 	/* The press is the drag's now: its release must not also click. */
 	server->overview_pressed = false;
@@ -2581,8 +2588,8 @@ void overview_drag_begin(struct tw_server *server) {
 	cursor_set_name(server, "grabbing");
 }
 
-void overview_drag_update(struct tw_server *server) {
-	if (!server->overview_dragging || server->overview_drag == NULL) {
+static void overview_drag_update(struct tw_server *server) {
+	if (server->overview_drag == NULL) {
 		return;
 	}
 	int x = (int)lround(server->cursor->x);
@@ -2606,21 +2613,96 @@ void overview_drag_update(struct tw_server *server) {
 	overview_mark(server);
 }
 
+static bool box_contains_window(const struct tw_window *window, double lx, double ly) {
+	const struct wlr_box *box = &window->overview_box;
+	return window->overviewed && lx >= box->x && lx < box->x + box->width &&
+		ly >= box->y && ly < box->y + box->height;
+}
+
+static int overview_workspace_at(struct tw_output *output, double lx, double ly) {
+	struct tw_box cells[TW_WORKSPACES];
+	struct wlr_box full;
+	if (!overview_cells_for(output, cells, &full)) {
+		return -1;
+	}
+	if (lx < full.x || lx >= full.x + full.width ||
+			ly < full.y || ly >= full.y + full.height) {
+		return -1;
+	}
+	return tw_overview_card_at(cells, TW_WORKSPACES, (int)floor(lx), (int)floor(ly));
+}
+
+static struct tw_window *overview_window_at(struct tw_workspace *workspace,
+		double lx, double ly) {
+	struct tw_window *window;
+	/* Dialogs first: they are above the strip. A window being carried is
+	 * drawn at the pointer and is not what is under it. */
+	wl_list_for_each(window, &workspace->floating, link) {
+		if (box_contains_window(window, lx, ly) && !overview_drags(window->server, window)) {
+			return window;
+		}
+	}
+	struct tw_column *column;
+	wl_list_for_each(column, &workspace->columns, link) {
+		wl_list_for_each(window, &column->windows, link) {
+			if (box_contains_window(window, lx, ly) && !overview_drags(window->server, window)) {
+				return window;
+			}
+		}
+	}
+	return NULL;
+}
+
+struct overview_hit {
+	struct tw_output *output;
+	struct tw_workspace *workspace;
+	struct tw_window *window;
+};
+
+static struct overview_hit overview_hit(struct tw_server *server, double x, double y) {
+	struct tw_output *output = output_at(server, x, y);
+	struct overview_hit hit = {.output = output};
+	if (output != NULL && output->desk != NULL) {
+		int index = overview_workspace_at(output, x, y);
+		if (index >= 0) {
+			hit.workspace = &output->desk->workspaces[index];
+			hit.window = overview_window_at(hit.workspace, x, y);
+		}
+	}
+	return hit;
+}
+
+void overview_press(struct tw_server *server, double x, double y) {
+	server->overview_pressed = true;
+	server->overview_press_x = x;
+	server->overview_press_y = y;
+	server->overview_press_window = overview_hit(server, x, y).window;
+}
+
+void overview_motion(struct tw_server *server) {
+	if (server->overview_drag != NULL) {
+		overview_drag_update(server);
+	} else if (server->overview_pressed && server->overview_press_window != NULL) {
+		double dx = server->cursor->x - server->overview_press_x;
+		double dy = server->cursor->y - server->overview_press_y;
+		if (dx * dx + dy * dy >= overview_drag_threshold * overview_drag_threshold) {
+			overview_drag_begin(server);
+		}
+	}
+}
+
 void overview_drag_end(struct tw_server *server, double lx, double ly) {
-	if (!server->overview_dragging || server->overview_drag == NULL) {
+	if (server->overview_drag == NULL) {
 		return;
 	}
 	struct tw_window *window = server->overview_drag;
-	struct tw_output *output = output_at(server, lx, ly);
-	int index = output != NULL ? overview_workspace_at(output, lx, ly) : -1;
-	struct tw_workspace *to =
-		index >= 0 ? &output->desk->workspaces[index] : NULL;
+	struct overview_hit hit = overview_hit(server, lx, ly);
+	struct tw_workspace *to = hit.workspace;
 	/* Beside the column under the pointer, on the side its middle is on; in
 	 * a gap between columns or past the last, beside the nearest one. The
 	 * carried column is drawn at the pointer, so it is never the one under
 	 * it, and its own place, between its neighbours, drops where it was. */
-	struct tw_window *under = to != NULL ?
-		overview_window_at(output, index, lx, ly) : NULL;
+	struct tw_window *under = hit.window;
 	struct tw_column *beside = NULL;
 	bool before = false;
 	if (to != NULL && !window->floating) {
@@ -2632,7 +2714,7 @@ void overview_drag_end(struct tw_server *server, double lx, double ly) {
 			struct tw_column *column;
 			wl_list_for_each(column, &to->columns, link) {
 				struct tw_window *first = wl_container_of(column->windows.next, first, link);
-				if (!first->overviewed || overview_drags(output->server, first)) {
+				if (!first->overviewed || overview_drags(server, first)) {
 					continue;
 				}
 				double middle = first->overview_box.x + first->overview_box.width / 2.0;
@@ -2664,7 +2746,7 @@ void overview_drag_end(struct tw_server *server, double lx, double ly) {
 }
 
 void overview_drag_cancel(struct tw_server *server) {
-	if (!server->overview_dragging) {
+	if (server->overview_drag == NULL) {
 		return;
 	}
 	overview_drag_reset(server);
@@ -2712,8 +2794,7 @@ static void overview_close(struct tw_server *server, bool back) {
 	}
 	server->overview_open = false;
 	overview_drag_reset(server);
-	server->overview_pressed = false;
-	server->overview_press_window = NULL;
+	overview_press_cancel(server);
 	server->overview_scroll_sum[0] = server->overview_scroll_sum[1] = 0;
 	struct tw_window *window;
 	wl_list_for_each(window, &server->scaled, overview_link) {
@@ -2724,8 +2805,7 @@ static void overview_close(struct tw_server *server, bool back) {
 		overview_go_back(server);
 	}
 	server->overview_return_window = NULL;
-	focus_update(server);
-	strip_arrange(server);
+	focus_arrange(server);
 	wlr_log(WLR_DEBUG, "overview closed");
 }
 
@@ -2775,11 +2855,9 @@ void action_overview(struct tw_server *server, const union tw_arg *arg) {
 		workspace->view_velocity = 0;
 	}
 	server->overview_open = true;
-	server->overview_pressed = false;
-	server->overview_press_window = NULL;
+	overview_press_cancel(server);
 	server->overview_scroll_sum[0] = server->overview_scroll_sum[1] = 0;
-	focus_update(server);
-	strip_arrange(server);
+	focus_arrange(server);
 	wlr_log(WLR_DEBUG, "overview open");
 }
 
@@ -2827,86 +2905,32 @@ void action_focus_window_or_workspace(struct tw_server *server, const union tw_a
 	window_focus(to);
 }
 
-static bool box_contains_window(const struct tw_window *window, double lx, double ly) {
-	const struct wlr_box *box = &window->overview_box;
-	return window->overviewed && lx >= box->x && lx < box->x + box->width &&
-		ly >= box->y && ly < box->y + box->height;
-}
-
-int overview_workspace_at(struct tw_output *output, double lx, double ly) {
-	struct tw_box cells[TW_WORKSPACES];
-	struct wlr_box full;
-	if (!overview_cells_for(output, cells, &full)) {
-		return -1;
+static void overview_select(struct overview_hit hit) {
+	if (hit.window != NULL) {
+		focus_only(hit.window);
+	} else {
+		workspace_show(hit.output->server, hit.workspace);
 	}
-	if (lx < full.x || lx >= full.x + full.width ||
-			ly < full.y || ly >= full.y + full.height) {
-		return -1;
-	}
-	return tw_overview_card_at(cells, TW_WORKSPACES, (int)floor(lx), (int)floor(ly));
-}
-
-struct tw_window *overview_window_at(struct tw_output *output, int index,
-		double lx, double ly) {
-	if (output == NULL || output->desk == NULL || index < 0 || index >= TW_WORKSPACES) {
-		return NULL;
-	}
-	struct tw_workspace *workspace = &output->desk->workspaces[index];
-	struct tw_window *window;
-	/* Dialogs first: they are above the strip. A window being carried is
-	 * drawn at the pointer and is not what is under it. */
-	wl_list_for_each(window, &workspace->floating, link) {
-		if (box_contains_window(window, lx, ly) && !overview_drags(output->server, window)) {
-			return window;
-		}
-	}
-	struct tw_column *column;
-	wl_list_for_each(column, &workspace->columns, link) {
-		wl_list_for_each(window, &column->windows, link) {
-			if (box_contains_window(window, lx, ly) && !overview_drags(output->server, window)) {
-				return window;
-			}
-		}
-	}
-	return NULL;
 }
 
 bool overview_focus_under(struct tw_server *server, double lx, double ly) {
-	struct tw_output *output = output_at(server, lx, ly);
-	if (output == NULL || output->desk == NULL) {
+	struct overview_hit hit = overview_hit(server, lx, ly);
+	if (hit.workspace == NULL) {
 		return false;
 	}
-	int index = overview_workspace_at(output, lx, ly);
-	if (index < 0) {
-		return false;
-	}
-	struct tw_window *window = overview_window_at(output, index, lx, ly);
-	if (window != NULL) {
-		focus_only(window);
-	} else {
-		workspace_show(server, &output->desk->workspaces[index]);
-	}
+	overview_select(hit);
 	strip_arrange(server);
 	return true;
 }
 
 void overview_click(struct tw_server *server, double lx, double ly) {
-	struct tw_output *output = output_at(server, lx, ly);
-	if (output == NULL) {
-		strip_overview_close(server);
+	struct overview_hit hit = overview_hit(server, lx, ly);
+	if (hit.workspace != NULL) {
+		overview_select(hit);
+	} else if (hit.output != NULL) {
+		/* The backdrop: focus that monitor, stay open. */
+		strip_focus_output(server, hit.output);
 		return;
-	}
-	int index = overview_workspace_at(output, lx, ly);
-	if (index < 0) {
-		/* The backdrop: focus that monitor, stay open (niri). */
-		strip_focus_output(server, output);
-		return;
-	}
-	struct tw_window *window = overview_window_at(output, index, lx, ly);
-	if (window != NULL) {
-		focus_only(window);
-	} else {
-		workspace_show(server, &output->desk->workspaces[index]);
 	}
 	strip_overview_close(server);
 }
@@ -3075,8 +3099,7 @@ static void desks_merge(struct tw_server *server) {
 	} else if (bring != NULL) {
 		workspace_activate(server, bring);
 	}
-	focus_update(server);
-	strip_arrange(server);
+	focus_arrange(server);
 }
 
 /* Arms the wait for monitors that went away, or disarms it: it runs only
@@ -3266,10 +3289,7 @@ void strip_output_leave(struct tw_output *output) {
 	desk->drawn = false;
 	/* The overview's dim, which is placed where this monitor was: another
 	 * may move there. Nor would a fade that was under way ever end. */
-	if (output->overview_backdrop != NULL) {
-		wlr_scene_node_destroy(&output->overview_backdrop->node);
-		output->overview_backdrop = NULL;
-	}
+	overview_backdrop_clear(output);
 	if (server->active->desk == desk) {
 		struct tw_output *heir = output_oldest(server, output);
 		struct tw_workspace *to = heir != NULL ? output_workspace(heir) : NULL;

@@ -812,10 +812,8 @@ void edit_status(const struct text *t, char *out, size_t size) {
 	if (to > from) {
 		snprintf(selected, sizeof(selected), "   %zu selected", to - from);
 	}
-	char zoom[24] = "";
-	if (text_font() != code_size) {
-		snprintf(zoom, sizeof(zoom), "   zoom %d%%", text_font() * 100 / code_size);
-	}
+	char zoom[24];
+	text_zoom(zoom);
 	snprintf(out, size, "EDIT   %s   line %zu, column %zu%s   %s%s%s", lang_name(t->lang), line + 1, col, selected,
 		buffer_crlf(t->buf) ? "CRLF" : "LF", zoom, buffer_modified(t->buf) ? "   modified" : "");
 }
@@ -1145,10 +1143,7 @@ bool edit_key(struct text *t, xkb_keysym_t sym, const char *text, unsigned mods)
 	}
 	switch (sym) {
 	case XKB_KEY_Escape:
-		if (t->needle[0] != '\0') {
-			t->needle[0] = '\0';
-			t->matched = false;
-		} else {
+		if (!find_clear(t)) {
 			edit_leave(t, false);
 		}
 		break;

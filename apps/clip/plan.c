@@ -1,7 +1,3 @@
-#include <inttypes.h>
-#include <stdio.h>
-#include <string.h>
-
 #include "plan.h"
 #include "../common/clip_box.h"
 
@@ -59,18 +55,4 @@ int plan_corner(struct plan_box taken, int width, int height, int size) {
 		}
 	}
 	return -1;
-}
-
-bool plan_choice(const char *line, struct plan_choice *choice) {
-	*choice = (struct plan_choice){0};
-	struct plan_box *box = &choice->box;
-	int end = 0;
-	if (sscanf(line, "window %" SCNu32 " %63s %d %d %d %d%n", &choice->id, choice->output,
-			&box->x, &box->y, &box->width, &box->height, &end) == 6 && end > 0) {
-		choice->window = true;
-	} else if (sscanf(line, "region %63s %d %d %d %d%n", choice->output, &box->x, &box->y,
-			&box->width, &box->height, &end) != 5 || end == 0) {
-		return false;
-	}
-	return line[end + (int)strspn(line + end, "\r\n")] == '\0' && box->width > 0 && box->height > 0;
 }

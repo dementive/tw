@@ -32,6 +32,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "sysroot.h"
 #include "monotonic.h"
 #include "dbus.h"
 #include "say.h"
@@ -48,7 +49,7 @@ enum {
 #define LOGIND_MANAGER "org.freedesktop.login1.Manager"
 
 static int settle_ms = 120000;
-static const char *sys = "/sys", *proc = "/proc"; /* the tests' own, for them */
+static const char *sys, *proc = "/proc"; /* the tests' own, for them */
 
 static bool held = true;   /* somebody holds sleep off, or that is not known yet */
 static bool asking;        /* whether they do */
@@ -330,7 +331,7 @@ int main(int argc, char *argv[]) {
 			return 2;
 		}
 	}
-	sys = getenv("TW_SYS") != NULL ? getenv("TW_SYS") : sys;
+	sys = sys_root();
 	proc = getenv("TW_PROC") != NULL ? getenv("TW_PROC") : proc;
 	if (disk_on_usb()) {
 		fprintf(stderr, "tw-sleep: the system runs from a USB drive, which sleep takes away\n");

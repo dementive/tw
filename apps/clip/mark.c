@@ -1,7 +1,5 @@
 #define _GNU_SOURCE
-#include <glob.h>
 #include <math.h>
-#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,10 +8,8 @@
 #include <wayland-client.h>
 
 #include "capture.h"
-#include "dbus.h"
 #include "idle-inhibit-unstable-v1-client-protocol.h"
 #include "mark.h"
-#include "path.h"
 #include "say.h"
 #include "set.h"
 #include "viewporter-client-protocol.h"
@@ -21,7 +17,6 @@
 
 enum {
 	finer = 3, /* drawn at so many times its size, for screens of any scale */
-	answer_ms = 500,
 };
 
 static struct wl_compositor *compositor;
@@ -204,37 +199,8 @@ void mark_awake(struct wl_output *output) {
 	wl_surface_commit(pixel);
 }
 
-/* --- The light ----------------------------------------------------------------------- */
-
-static size_t answers;
-
-static void answered(const struct bus_message *reply, void *data) {
-	answers++;
-}
-
 void mark_light(bool on) {
-	const char *sys = getenv("TW_SYS");
-	char pattern[256];
-	glob_t found;
-	snprintf(pattern, sizeof(pattern), "%s/class/leds/*::scrolllock", sys != NULL ? sys : "/sys");
-	if (glob(pattern, 0, NULL, &found) != 0) {
-		return;
-	}
-	if (dbus_open(DBUS_SYSTEM, NULL, NULL)) {
-		answers = 0;
-		for (size_t i = 0; i < found.gl_pathc; i++) {
-			struct light light = {.subsystem = "leds", .most = 1};
-			snprintf(light.name, sizeof(light.name), "%s", path_base(found.gl_pathv[i]));
-			light_set(&light, on, answered, NULL);
-		}
-		while (answers < found.gl_pathc && dbus_fd() >= 0) {
-			struct pollfd bus = {.fd = dbus_fd(), .events = POLLIN};
-			if (poll(&bus, 1, answer_ms) <= 0 || !dbus_read()) {
-				break;
-			}
-		}
-		dbus_close();
+	if (light_scroll_lock(on)) {
 		say("light: %s", on ? "on" : "off");
 	}
-	globfree(&found);
 }

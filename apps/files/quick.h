@@ -16,6 +16,7 @@
 /* Shows the selected file (or the one the keyboard is on). False if there is
  * none to show. */
 bool quick_open(void);
+bool quick_contains(int x, int y);
 bool quick_is_open(void);
 /* The viewer has changes that are not saved: it is not closed by a click elsewhere. */
 bool quick_modified(void);

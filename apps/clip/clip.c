@@ -72,10 +72,6 @@ static struct capture_output *screen;
 static int white; /* how bright it shows that, if it is in HDR; else 0 */
 static char identifier[64];
 
-/* Of the windows, as tw says them: the one that has the focus, or the one
- * that was chosen. */
-static struct capture_snapshot latest;
-
 /* What the process that waits has to know of the one that records. */
 static struct shared {
 	char path[4096]; /* "": no file yet */
@@ -157,25 +153,25 @@ static struct capture_output *screen_named(const char *name) {
 	return NULL;
 }
 
-static bool chosen_window(uint32_t id) {
-	return id == latest.id && choice.window && (choice.id != 0 ? id == choice.id :
-		(latest.flags & TW_WINDOWS_V1_FLAGS_FOCUSED) != 0);
+static bool chosen_window(const struct capture_snapshot *window) {
+	return choice.window && (choice.id != 0 ? window->id == choice.id :
+		(window->flags & TW_WINDOWS_V1_FLAGS_FOCUSED) != 0);
 }
 
-static void windows_identifier(void *data, struct tw_windows_v1 *proxy, uint32_t id,
-		const char *text) {
-	if (chosen_window(id)) {
+static void windows_identifier(const struct capture_snapshot *window, const char *text) {
+	if (chosen_window(window)) {
 		snprintf(identifier, sizeof(identifier), "%s", text);
 	}
 }
 
-static void windows_place(void *data, struct tw_windows_v1 *proxy, uint32_t id,
-		int32_t x, int32_t y, int32_t width, int32_t height) {
-	if (chosen_window(id)) {
-		snprintf(choice.output, sizeof(choice.output), "%s", latest.monitor);
-		choice.box = (struct plan_box){x, y, width, height};
+static void windows_place(const struct capture_snapshot *window, struct plan_box box) {
+	if (chosen_window(window)) {
+		snprintf(choice.output, sizeof(choice.output), "%s", window->monitor);
+		choice.box = box;
 	}
 }
+
+static struct capture_snapshot latest = {.place = windows_place, .identifier = windows_identifier};
 
 static void windows_locked(void *data, struct tw_windows_v1 *proxy) {
 	end("The session was locked");
@@ -189,8 +185,6 @@ static void windows_colors(void *data, struct tw_windows_v1 *proxy, const char *
 }
 
 static struct tw_windows_v1_listener windows_listener = {
-	.place = windows_place,
-	.identifier = windows_identifier,
 	.locked = windows_locked,
 	.colors = windows_colors,
 };
@@ -243,7 +237,7 @@ static bool choose(void) {
 		_exit(127);
 	}
 	close(out[1]);
-	char line[256];
+	char line[choice_line_max];
 	size_t used = 0;
 	for (bool stopped = false; child > 0;) {
 		struct pollfd fds[] = {
@@ -257,15 +251,8 @@ static bool choose(void) {
 			stopped = true; /* the key again */
 			kill(child, SIGTERM);
 		}
-		if (fds[0].revents != 0) {
-			char rest[64];
-			bool room = used < sizeof(line) - 1;
-			ssize_t got = read(out[0], room ? line + used : rest,
-				room ? sizeof(line) - 1 - used : sizeof(rest));
-			if (got == 0 || (got < 0 && errno != EINTR)) {
-				break;
-			}
-			used += room && got > 0 ? (size_t)got : 0;
+		if (fds[0].revents != 0 && proc_collect(out[0], line, sizeof(line) - 1, &used) <= 0) {
+			break;
 		}
 	}
 	close(out[0]);

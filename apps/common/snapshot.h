@@ -3,20 +3,23 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "choice.h"
 
 enum { screens_most = 16 };
 
 struct capture_output {
 	struct wl_output *output;
-	char name[64];
+	char name[OUTPUT_NAME_MAX + 1];
 	int width, height;
 };
 
 /* The identifier and placement that follow a window refer to that window. */
 struct capture_snapshot {
 	uint32_t id, flags;
-	char monitor[64], active[64];
+	char monitor[OUTPUT_NAME_MAX + 1], active[OUTPUT_NAME_MAX + 1];
 	bool done;
+	void (*place)(const struct capture_snapshot *, struct plan_box);
+	void (*identifier)(const struct capture_snapshot *, const char *);
 };
 
 struct wl_registry;

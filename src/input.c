@@ -275,7 +275,7 @@ static void handle_new_shortcuts_inhibitor(struct wl_listener *listener, void *d
 static void binding_run(struct tw_server *server, tw_action action, const union tw_arg *arg) {
 	/* A key lets go of a window being carried: bindings act on the layout,
 	 * and a drag must not be left holding a column they may change. */
-	if (server->overview_dragging) {
+	if (server->overview_drag != NULL) {
 		overview_drag_cancel(server);
 	}
 	struct tw_window *before_window = NULL, *window = NULL;
@@ -814,7 +814,7 @@ static void pointer_enter(struct tw_server *server, uint32_t time_msec,
 	bool held = seat->drag == NULL && grab != seat->pointer_state.default_grab &&
 		seat->pointer_state.button_count > 0;
 	if (surface == NULL) {
-		cursor_set_name(server, server->overview_dragging ? "grabbing" : "default");
+		cursor_set_name(server, server->overview_drag != NULL ? "grabbing" : "default");
 		/* Through the grab, like the enter below: a drag over nothing
 		 * must leave the window it was over, or it would drop there. */
 		if (held) {
@@ -908,15 +908,7 @@ static void focus_follow(struct tw_server *server, struct tw_window *under,
 static void pointer_update(struct tw_server *server, uint32_t time_msec,
 		double from_x, double from_y) {
 	if (server->overview_open && !server->locked) {
-		if (server->overview_dragging) {
-			overview_drag_update(server);
-		} else if (server->overview_pressed && server->overview_press_window != NULL) {
-			double dx = server->cursor->x - server->overview_press_x;
-			double dy = server->cursor->y - server->overview_press_y;
-			if (dx * dx + dy * dy >= overview_drag_threshold * overview_drag_threshold) {
-				overview_drag_begin(server);
-			}
-		}
+		overview_motion(server);
 		double sx = 0, sy = 0;
 		struct wlr_surface *surface = NULL;
 		window_at(server, server->cursor->x, server->cursor->y, &surface, &sx, &sy);
@@ -927,7 +919,7 @@ static void pointer_update(struct tw_server *server, uint32_t time_msec,
 			pointer_hold(server, &focus, &sx, &sy);
 		}
 		pointer_enter(server, time_msec, focus, sx, sy);
-		if (server->overview_dragging && focus != NULL) {
+		if (server->overview_drag != NULL && focus != NULL) {
 			/* Over a layer surface, which may set a cursor of its own on
 			 * entering: the hand still carries a card. */
 			cursor_set_name(server, "grabbing");
@@ -1143,7 +1135,7 @@ static bool overview_hot_corner_check(struct tw_server *server) {
 	/* Nor under a pointer a program keeps in its window: a game that scrolls
 	 * its map at the edge of the screen goes to that corner. */
 	/* A press on a card is tw's own and counts for no seat button. */
-	if (server->moving || server->overview_pressed || server->overview_dragging ||
+	if (server->moving || server->overview_pressed || server->overview_drag != NULL ||
 			seat->pointer_state.button_count > 0 ||
 			seat->drag != NULL || server->active_constraint != NULL ||
 			seat->pointer_state.grab != seat->pointer_state.default_grab) {
@@ -1169,7 +1161,7 @@ static bool overview_hot_corner_check(struct tw_server *server) {
 static void overview_axis(struct tw_server *server,
 		const struct wlr_pointer_axis_event *event) {
 	struct tw_output *output = output_at(server, server->cursor->x, server->cursor->y);
-	if (output == NULL || server->overview_dragging) {
+	if (output == NULL || server->overview_drag != NULL) {
 		/* A card being carried is dropped where it is; the column does not
 		 * move under it. */
 		return;
@@ -1430,12 +1422,11 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
 	if (event->button == BTN_LEFT &&
 			event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
 		/* A press whose release tw never saw cannot own the next one. */
-		server->overview_pressed = false;
-		server->overview_press_window = NULL;
+		overview_press_cancel(server);
 	}
 	/* A press that turned into a drag: its release drops what it carries.
 	 * A click (a press that moved less than the threshold) selects. */
-	if (server->overview_dragging && event->button == BTN_LEFT &&
+	if (server->overview_drag != NULL && event->button == BTN_LEFT &&
 			event->state == WL_POINTER_BUTTON_STATE_RELEASED) {
 		overview_drag_end(server, server->cursor->x, server->cursor->y);
 		return;
@@ -1444,8 +1435,7 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
 			event->state == WL_POINTER_BUTTON_STATE_RELEASED) {
 		bool select = server->overview_open && !server->locked;
 		double x = server->overview_press_x, y = server->overview_press_y;
-		server->overview_pressed = false;
-		server->overview_press_window = NULL;
+		overview_press_cancel(server);
 		if (select) {
 			overview_click(server, x, y);
 		}
@@ -1487,20 +1477,7 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
 		}
 		if (event->button == BTN_LEFT &&
 				event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
-			server->overview_pressed = true;
-			server->overview_press_x = server->cursor->x;
-			server->overview_press_y = server->cursor->y;
-			/* What a drag would carry: the window on the card the press
-			 * is on, else nothing (the backdrop). */
-			server->overview_press_window = NULL;
-			struct tw_output *output =
-				output_at(server, server->cursor->x, server->cursor->y);
-			int index = output != NULL ? overview_workspace_at(output,
-				server->cursor->x, server->cursor->y) : -1;
-			if (index >= 0) {
-				server->overview_press_window = overview_window_at(output, index,
-					server->cursor->x, server->cursor->y);
-			}
+			overview_press(server, server->cursor->x, server->cursor->y);
 		}
 		/* Everything else in the overview is tw's, press and release. */
 		return;
@@ -1723,7 +1700,7 @@ static void handle_pointer_focus_change(struct wl_listener *listener, void *data
 	struct wlr_seat_pointer_focus_change_event *event = data;
 	if (event->new_surface == NULL) {
 		/* Also as a card is carried off a layer surface. */
-		cursor_set_name(server, server->overview_dragging ? "grabbing" : "default");
+		cursor_set_name(server, server->overview_drag != NULL ? "grabbing" : "default");
 	}
 	pointer_constraint_update(server);
 }

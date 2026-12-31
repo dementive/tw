@@ -9,4 +9,6 @@
 /* `reply` is told how it went, as with dbus_send(). */
 void light_set(const struct light *light, long level, dbus_reply reply, void *data);
 
+bool light_scroll_lock(bool on);
+
 #endif

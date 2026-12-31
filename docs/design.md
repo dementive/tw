@@ -539,7 +539,10 @@ each monitor to the workspace and scroll it had when the overview opened, and
 the focus to the window it had, wherever that has since been moved (not into
 the scratchpad). What was moved stays moved.
 Pointer focus is the same: a top or overlay layer under the pointer can be
-clicked, and everything else is the overview's. A left click on a card (a
+clicked, and everything else is the overview's. Input passes the press and
+motion to the strip. Its `overview_hit()` finds the monitor, workspace and
+window for a press, a click, focus or a drop. The window being carried is
+also what tells input that a drag is in progress. A left click on a card (a
 press that moved less than `overview_drag_threshold`) focuses its window and
 closes; a click on the backdrop focuses that monitor and stays; a plain wheel
 steps the workspace of the monitor under the pointer (50 ms apart), Shift or
@@ -762,7 +765,9 @@ not even a password into the lock screen, and Ctrl+Alt+F<n> would be gone.
 
 **Levels.** The volume, brightness and keyboard-light keys run a command
 from `config.h` that changes the level and then shows the new one with
-`notify-send`. Each sends the same tag (the `x-canonical-private-synchronous`
+`notify-send`. The volume commands read the two decimal places from
+`wpctl get-volume` in the shell. The device names, step and volume limit
+live in `apps/common/audio.h` for the keys and tw-control. Each sends the same tag (the `x-canonical-private-synchronous`
 hint) every time, and `tw-notify` replaces the notification with that tag
 rather than add one, so holding a key shows one line counting up. A level
 changed any other way (a mixer, the kernel's own keys) does not show:
@@ -1728,7 +1733,10 @@ A name being edited whose file went is let be, and a cursor whose entry went
 stays where it was, on what took its place. The place scrolled to is kept. The
 window draws only when something changed: the pointer moving to another
 entry, a key, a change in the folder. Only the entries in view are worked
-out, and a folder's item count (the Size column) only when its row is drawn.
+out. The Size column counts a folder's entries only if the column and row
+are visible. The status line can ask for the same count. Both use the
+entry's real path, including in the trash. A failed count, like a successful
+one, lasts until the next folder read.
 
 **Layout.** Everything is in logical pixels, from `config.h`: the toolbar,
 which is the location bar alone (no Back, Forward, Up or Home buttons, no
@@ -2062,9 +2070,21 @@ deleted). Wayland cannot share a surface between processes, so this is
 what embedded has to be; tw-view's memory (decoders, a text mapped into
 memory) never joins tw-files, and it is gone when Quick Look is.
 
-`proto.c` reads the list within the bounds of the file and handles clipboard
-text in both directions. The receiver closes the descriptors after handling
-the message. The embedded loop uses the same descriptor watches as a window,
+`proto.c` writes the list and reads it within the bounds of the file. It
+also handles clipboard text in both directions. The receiver closes the
+descriptors after handling the message. The socket and the viewer's file
+readers share the descriptor handling in `rights.h`.
+
+When the socket fills, each end keeps up to 64 messages in order and watches
+for room to write only while something waits. A queued descriptor has its
+own copy, closed when the message goes or the connection ends. Pointer
+motion can be dropped. Consecutive resizes replace one another, and keys
+and scrolling stop at 48 queued messages to leave room for buffer releases
+and closing. The viewer waits for the queue to drain before drawing again.
+Each new pair of pictures has a generation number. A late release of an old
+picture cannot free the same slot in a newer pair.
+
+The embedded loop uses the same descriptor watches as a window,
 with its socket in place of the Wayland connection. Image, mesh and DXF
 readers use `load.c` for whole files, each with its own size limit and room
 for the terminators its parser needs.
@@ -2366,9 +2386,10 @@ double click is fullscreen, a click or drag on the bar seeks (by keyframes
 while dragging, exactly when let go). With `keep-open` the file pauses on its
 last frame at the end and `p` plays it again. While one plays the viewer
 asks for the screen to be kept on and for the window to be marked as video
-(`zwp_idle_inhibitor_v1` and `wp_content_type_v1`, `win_inhibit()` and
-`win_content_video()` in `win.c`; in Quick Look it sends `VP_INHIBIT` and
-tw-files sets them on its own window), so tw neither blanks the screen nor caps
+through `win_video()` in `win.c`. It creates the idle inhibitor and content
+type only when playback first needs them, using whichever protocols are
+available. In Quick Look the viewer sends `VP_INHIBIT` and tw-files makes
+the same call on its own window, so tw neither blanks the screen nor caps
 the frames on battery. Audio files play the same way and show their cover. A
 1080p30 clip (software-rendered) costs 225 MB resident and about a quarter of
 a core in the viewer's thread, the decoders' threads on top.
@@ -2657,6 +2678,11 @@ list for both tw-shot and tw-clip. It keeps only the last window's id, flags
 and monitor for the placement and identifier that follow it. The chooser
 keeps the placements it needs. The recorder takes just its target and also
 listens for the session locking and the monitor changing colour mode.
+The snapshot reader checks each identifier and placement against the
+current window before passing it on. `common/session.c` owns the Wayland
+capture source, session and frame. The caller chooses the buffer and whether
+to keep the session for another frame. `common/choice.c` writes and reads
+the single line that `tw-shot choose` sends to tw-clip.
 
 | Key | What it runs |
 | --- | --- |
@@ -2906,9 +2932,10 @@ begins the next recording.
 
 ## The screen's and the keyboard's light (tw-light)
 
-The brightness keys run `tw-light screen 5%+`, the keyboard-light keys
-`tw-light keyboard 1+` (`src/config.h`), and the notification asks it for
-the level. It is tw's own because what it replaced is one more program
+The brightness keys run `tw-light screen 5%+ --print`, the keyboard-light keys
+`tw-light keyboard 1+ --print` (`src/config.h`). One invocation finds the
+device, sets it and reads back its brightness for the notification.
+It is tw's own because what it replaced is one more program
 whose output and permissions an update can change, for very little: reading
 two numbers under `/sys` and making one call.
 
@@ -2919,7 +2946,9 @@ kernel's documentation asks; the keyboard's is the LED named
 `org.freedesktop.login1.Session.SetBrightness` on the caller's session,
 which logind allows whoever is at the seat: no udev rule, group or setuid.
 `tw-light` runs for that one call. `tw-control` uses the same two files and
-its own bus connection.
+its own bus connection. The recorder asks `set.c` to set every Scroll Lock
+indicator. These short-lived requests share a monotonic deadline across all
+replies, three seconds for tw-light and half a second for the indicators.
 
 ## Between the agent and the desktop: tw-agent
 

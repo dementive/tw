@@ -242,6 +242,7 @@ bool md_item_in(const struct md_page *page, size_t index, size_t from, size_t to
 
 /* Fenced code, both on the page and in the block being edited. */
 size_t md_row_end(const char *line, size_t length, size_t at, int columns);
+void md_run_place(struct md_item *item, int *x64, int y, int line_height, int cell64, size_t chars);
 size_t md_colour_run(const char *line, const uint8_t *classes, size_t at, size_t end,
 	uint8_t *class, size_t *chars);
 

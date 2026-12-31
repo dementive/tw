@@ -86,6 +86,12 @@ enum light_found light_find(const char *sys, enum light_kind kind, struct light 
 	return LIGHT_FOUND;
 }
 
+bool light_readback(const char *sys, struct light *light) {
+	char directory[384];
+	return snprintf(directory, sizeof(directory), "%s/class/%s", sys, light->subsystem) < (int)sizeof(directory) &&
+		number_of(directory, light->name, "brightness", &light->now) && light->now <= light->most;
+}
+
 int light_percent(const struct light *light) {
 	return light->most > 0 ? (int)((light->now * 100 + light->most / 2) / light->most) : 0;
 }
