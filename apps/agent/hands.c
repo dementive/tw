@@ -5,7 +5,6 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <math.h>
-#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,7 +32,6 @@ static struct tw_agent_v1 *agent;
 static struct tw_windows_v1 *lister;
 static bool stopped;
 static struct held *all_held;
-static unsigned sizes; /* how often a window has said how large it is, or that it is closed */
 
 /* --- What waits for an answer --------------------------------------------------------- */
 
@@ -110,7 +108,8 @@ struct listing {
 	bool done, failed;
 	uint32_t target;
 	struct classification *info;
-	char *where;
+	struct window *details;
+	char *app;
 	size_t size;
 };
 
@@ -137,13 +136,18 @@ static void on_window(void *data, struct tw_windows_v1 *object, uint32_t id, con
 	}
 	app = app ? app : "";
 	if (list->info) {
-		if (id == list->target) {
+		if (id == list->target && !list->info->found) {
 			*list->info = (struct classification){.found = true,
 				.own = app_is(app, own_apps, LENGTH(own_apps)),
 				.firefox = app_is(app, firefox_apps, LENGTH(firefox_apps)),
 				.terminal = app_is(app, terminal_apps, LENGTH(terminal_apps))};
-			if (list->where) {
-				snprintf(list->where, list->size, "window:%s", app);
+			if (list->details) {
+				list->details->app = strdup(app);
+				list->details->title = strdup(title ? title : "");
+				list->failed = !list->details->app || !list->details->title;
+			}
+			if (list->app) {
+				snprintf(list->app, list->size, "%s", app);
 			}
 		}
 		return;
@@ -257,10 +261,21 @@ bool windows_now(struct window **windows, size_t *count, unsigned *shown) {
 	return ok;
 }
 
-struct classification window_classify(uint32_t window, char *where, size_t size) {
+struct classification window_classify(uint32_t window, char *app, size_t size, struct window *details) {
 	struct classification info = {0};
-	struct listing mine = {.target = window, .info = &info, .where = where, .size = size};
-	return request_list(&mine) ? info : (struct classification){0};
+	if (details) {
+		*details = (struct window){0};
+	}
+	struct listing mine = {.target = window, .info = &info, .details = details, .app = app, .size = size};
+	if (!request_list(&mine)) {
+		if (details) {
+			free(details->app);
+			free(details->title);
+			*details = (struct window){0};
+		}
+		return (struct classification){0};
+	}
+	return info;
 }
 
 bool app_is(const char *app, const char *const *apps, size_t count) {
@@ -300,7 +315,11 @@ static void copy_end(void) {
 	}
 }
 
-static void copy_read(void) {
+int hands_copy_fd(void) {
+	return copy_pipe;
+}
+
+void hands_copy_read(void) {
 	char bytes[16384];
 	ssize_t got = read(copy_pipe, bytes, sizeof(bytes));
 	if (got > 0 && copying.length + (size_t)got <= copied_most) {
@@ -313,8 +332,7 @@ static void copy_read(void) {
 
 /* It is still coming, from a program that may take its time. */
 static void copy_wait(void) {
-	for (long long until = now_ms() + 2000; copy_pipe >= 0 && now_ms() < until && !halted();) {
-		wait_for(NULL, 10);
+	for (long long until = now_ms() + 2000; copy_pipe >= 0 && wait_change(until);) {
 	}
 }
 
@@ -352,13 +370,11 @@ static void on_size(void *data, struct tw_agent_window_v1 *object, int32_t width
 	held->height = height;
 	held->scale = scale > 0 ? (int)scale : 120;
 	held->sized = true;
-	sizes++;
 }
 
 static void on_closed(void *data, struct tw_agent_window_v1 *object) {
 	struct held *held = data;
 	held->closed = held->sized = true;
-	sizes++;
 	page_forget_window(held->id);
 	show_closed(held->id);
 	app_event("{\"event\":\"window\",\"window\":%u,\"is\":\"closed\"}", held->id);
@@ -502,7 +518,7 @@ struct held *hold(uint32_t id) {
 	main_again();
 	/* It may be dropped while this waits, so it is looked up again. */
 	for (long long until = now_ms() + answer_limit; !held->sized && now_ms() < until && !halted();) {
-		wait_above(&sizes, sizes, 1000);
+		wait_change(until);
 		held = held_find(id);
 		if (held == NULL) {
 			return NULL;
@@ -1081,7 +1097,7 @@ uint32_t hand_pick(int *x, int *y) {
 	pick_serial = answer.serial;
 	tw_agent_v1_pick(agent);
 	main_again();
-	while (!wait_for(&answer.done, 60000) && !halted()) {
+	while (!answer.done && wait_change(0)) {
 		/* as long as the owner takes */
 	}
 	answer_drop(&answer);
@@ -1169,14 +1185,4 @@ bool hands_ready(bool readable) {
 		return true;
 	}
 	return wl_display_read_events(display) >= 0 && wl_display_dispatch_pending(display) >= 0;
-}
-
-void hands_fds(struct pollfd *add, size_t *count) {
-	if (add == NULL) {
-		if (copy_pipe >= 0) {
-			copy_read();
-		}
-	} else if (copy_pipe >= 0) {
-		add[(*count)++] = (struct pollfd){.fd = copy_pipe, .events = POLLIN};
-	}
 }

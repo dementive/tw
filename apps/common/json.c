@@ -326,12 +326,19 @@ void text_put(struct text *text, const char *string) {
 }
 
 void text_format(struct text *text, const char *format, ...) {
+	va_list args;
+	va_start(args, format);
+	text_vformat(text, format, args);
+	va_end(args);
+}
+
+void text_vformat(struct text *text, const char *format, va_list given) {
 	if (text->failed) {
 		return;
 	}
 	size_t left = text->room - text->length;
 	va_list args;
-	va_start(args, format);
+	va_copy(args, given);
 	int length = vsnprintf(left ? text->data + text->length : NULL, left, format, args);
 	va_end(args);
 	if (length < 0 || (size_t)length >= left) {
@@ -342,7 +349,7 @@ void text_format(struct text *text, const char *format, ...) {
 			text->failed = true;
 			return;
 		}
-		va_start(args, format);
+		va_copy(args, given);
 		vsnprintf(text->data + text->length, (size_t)length + 1, format, args);
 		va_end(args);
 	}

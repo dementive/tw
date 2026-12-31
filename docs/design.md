@@ -2879,11 +2879,20 @@ the lock held before it queues a message to the add-on. The same check guards
 a program launch and the first input after waiting for a window's size.
 A stopped request cannot use an approval that arrived with the stop.
 
+Workers waiting for a turn, an approval or a click have no timer. They
+recheck their condition when input arrives or another worker lets them
+through, including when it asks the owner or finishes waking Firefox.
+The clipboard pipe has its own place in the poll set. A reader waits for
+the copy to finish with one two-second deadline, even across partial reads.
+
 **Window lists.** tw answers in order. Each request owns its list and the
 bits telling which workspaces are shown. If the worker stops waiting, the
 remaining events for its number are discarded through the matching `done`.
 To identify a single app the listener checks its ID as it arrives, without
-copying any titles. A row checks the app once at entry. Only a key that
+copying any titles. Native accessibility asks for the full app ID and title
+of just that window. A recorded action or a window watch takes one list,
+as does checking whether Firefox is running and which window has focus.
+A row checks the app once at entry. Only a key that
 could open Firefox's developer tools needs that particular check again.
 
 **Pictures and changes.** For a capture of at least 2 MiB, tw-agent seals

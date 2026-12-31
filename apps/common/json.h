@@ -5,6 +5,7 @@
 #ifndef TW_JSON_H
 #define TW_JSON_H
 
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -47,6 +48,7 @@ struct text {
 bool text_reserve(struct text *text, size_t more);
 void text_add(struct text *text, const char *bytes, size_t length);
 void text_put(struct text *text, const char *string);
+void text_vformat(struct text *text, const char *format, va_list args) __attribute__((format(printf, 2, 0)));
 void text_format(struct text *text, const char *format, ...) __attribute__((format(printf, 2, 3)));
 /* A string as JSON has it, with its quotes. NULL becomes null. Bytes that are no
  * UTF-8 become the replacement character. */

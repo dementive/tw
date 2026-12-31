@@ -84,11 +84,6 @@ void native_interrupt(void) {
 	}
 }
 
-static bool fail(char *why, const char *words) {
-	snprintf(why, why_most, "%s", words);
-	return false;
-}
-
 /* Callers hold the agent lock, released only while waiting for the socket.
  * Closing the bus before returning from a timeout also ends its callback. */
 struct reply {

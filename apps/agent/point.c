@@ -14,10 +14,6 @@ static struct said { struct said *next; struct json line; } *said;
 static bool telling;
 static bool pointing; /* from when it began until the add-on says that it is over */
 
-static const char *words_of(const struct json *json, const char *key) {
-	return json_string(json_get(json, key), "");
-}
-
 /* Every string in it, a line each. */
 static void words_put(struct text *all, const struct json *json) {
 	if (json == NULL) {

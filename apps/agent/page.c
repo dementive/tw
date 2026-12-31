@@ -222,8 +222,14 @@ static void on_line(const char *text, size_t length) {
 	json_free(&line);
 }
 
-void page_ready(bool readable, bool writable) {
-	if ((writable && !channel_flush(&firefox)) || (readable && !channel_read(&firefox, on_line))) {
+void page_flush(void) {
+	if (!channel_flush(&firefox)) {
+		gone();
+	}
+}
+
+void page_receive(void) {
+	if (!channel_read(&firefox, on_line)) {
 		gone();
 	}
 }
@@ -291,8 +297,7 @@ bool page_call(char *why) {
 }
 
 static bool wake(char *why) {
-	while (!here && waking && !halted()) {
-		wait_for(NULL, 20);
+	while (!here && waking && wait_change(0)) {
 	}
 	if (here || halted()) {
 		return here;
@@ -305,6 +310,7 @@ static bool wake(char *why) {
 		page_call(why);
 	}
 	waking = false;
+	wake_waiters();
 	return here;
 }
 

@@ -52,24 +52,33 @@ bool halted(void) {
 	return halt != NULL && *halt;
 }
 
-static bool wait_until(const bool *done, const unsigned *counter, unsigned above, int limit) {
-	long long until = now_ms() + limit;
-	struct timespec end = {until / 1000, (long)(until % 1000) * 1000000};
+void wake_waiters(void) {
+	if (waiting > 0) {
+		pthread_cond_broadcast(&changed);
+	}
+}
+
+bool wait_change(long long until) {
+	if (halted()) {
+		return false;
+	}
 	waiting++;
-	bool in_time = true;
-	while (!(done != NULL && *done) && !(counter != NULL && *counter > above) && in_time && !halted()) {
-		in_time = pthread_cond_timedwait(&changed, &lock, &end) != ETIMEDOUT;
+	int result;
+	if (until == 0) {
+		result = pthread_cond_wait(&changed, &lock);
+	} else {
+		struct timespec end = {until / 1000, (long)(until % 1000) * 1000000};
+		result = pthread_cond_timedwait(&changed, &lock, &end);
 	}
 	waiting--;
-	return (done != NULL && *done) || (counter != NULL && *counter > above);
+	return result == 0 && !halted();
 }
 
 bool wait_for(const bool *done, int limit) {
-	return wait_until(done, NULL, 0, limit);
-}
-
-bool wait_above(const unsigned *counter, unsigned above, int limit) {
-	return wait_until(NULL, counter, above, limit);
+	long long until = now_ms() + limit;
+	while ((done == NULL || !*done) && limit > 0 && wait_change(until)) {
+	}
+	return done != NULL && *done;
 }
 
 /* --- Work ----------------------------------------------------------------------------- */
@@ -85,8 +94,7 @@ static void *work_run(void *data) {
 	pthread_mutex_lock(&lock);
 	work.work(work.data);
 	working--;
-	/* Whoever waits for its turn with the same window has it now. */
-	pthread_cond_broadcast(&changed);
+	wake_waiters();
 	pthread_mutex_unlock(&lock);
 	return NULL;
 }
@@ -129,28 +137,25 @@ void app_say(struct text *line) {
 
 void app_event(const char *format, ...) {
 	struct text line = {0};
-	char words[512];
 	va_list args;
 	va_start(args, format);
-	vsnprintf(words, sizeof(words), format, args);
+	text_vformat(&line, format, args);
 	va_end(args);
-	text_put(&line, words);
 	app_say(&line);
 }
 
 /* --- Waiting for what comes --------------------------------------------------------------- */
 
 static bool turn(void) {
-	enum { TW, APP, AGAIN, LISTENER, FIREFOX, NATIVE, FIRST_PIPE };
-	struct pollfd wait[FIRST_PIPE + 2];
-	size_t count = FIRST_PIPE;
+	enum { TW, APP, AGAIN, LISTENER, FIREFOX, NATIVE, COPY, COUNT };
+	struct pollfd wait[COUNT];
 	int limit = hold_expire(), look = show_turn();
 	limit = look >= 0 && (limit < 0 || look < limit) ? look : limit;
 	if (!channel_flush(&app) || !hands_flush()) {
 		return false;
 	}
 	if (page_here()) {
-		page_ready(false, true);
+		page_flush();
 	}
 	wait[TW] = (struct pollfd){.fd = hands_fd(), .events = POLLIN};
 	wait[APP] = (struct pollfd){.fd = app.fd, .events = (short)(POLLIN | (channel_waits(&app) ? POLLOUT : 0))};
@@ -158,9 +163,9 @@ static bool turn(void) {
 	wait[LISTENER] = (struct pollfd){.fd = page_listener(), .events = POLLIN};
 	wait[FIREFOX] = (struct pollfd){.fd = page_fd(), .events = (short)(POLLIN | (page_waits() ? POLLOUT : 0))};
 	wait[NATIVE] = (struct pollfd){.fd = native_fd(), .events = POLLIN};
-	hands_fds(wait, &count);
+	wait[COPY] = (struct pollfd){.fd = hands_copy_fd(), .events = POLLIN};
 	pthread_mutex_unlock(&lock);
-	int ready = poll(wait, count, limit);
+	int ready = poll(wait, COUNT, limit);
 	pthread_mutex_lock(&lock);
 	if (ready < 0 && errno != EINTR) {
 		hands_ready(false);
@@ -168,6 +173,10 @@ static bool turn(void) {
 	}
 	if (ready <= 0) {
 		return hands_ready(false);
+	}
+	/* Dispatching tw can replace the blocking pipe that poll saw. */
+	if (wait[COPY].revents != 0) {
+		hands_copy_read();
 	}
 	if (!hands_ready(wait[TW].revents != 0)) {
 		return false;
@@ -180,7 +189,7 @@ static bool turn(void) {
 		return false;
 	}
 	if (page_fd() >= 0 && wait[FIREFOX].fd == page_fd() && (wait[FIREFOX].revents & (POLLIN | POLLHUP | POLLERR)) != 0) {
-		page_ready(true, false);
+		page_receive();
 	}
 	if (wait[LISTENER].revents != 0) {
 		page_accept();
@@ -188,12 +197,7 @@ static bool turn(void) {
 	if (wait[NATIVE].revents != 0 && wait[NATIVE].fd == native_fd()) {
 		native_ready();
 	}
-	if (count > FIRST_PIPE && wait[FIRST_PIPE].revents != 0) {
-		hands_fds(NULL, NULL);
-	}
-	if (waiting > 0) {
-		pthread_cond_broadcast(&changed);
-	}
+	wake_waiters();
 	return true;
 }
 

@@ -10,7 +10,6 @@
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <math.h>
-#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,20 +20,6 @@
 #include "tw-agent-v1-client-protocol.h"
 
 #define LENGTH(array) (sizeof(array) / sizeof((array)[0]))
-
-static bool fail(char *why, const char *format, ...) __attribute__((format(printf, 2, 3)));
-
-static bool fail(char *why, const char *format, ...) {
-	va_list args;
-	va_start(args, format);
-	vsnprintf(why, why_most, format, args);
-	va_end(args);
-	return false;
-}
-
-static double get(const struct json *json, const char *key, double fallback) {
-	return json_number(json_get(json, key), fallback);
-}
 
 /* --- What the owner does ------------------------------------------------------------------- */
 
@@ -132,13 +117,13 @@ static void pass_run(void *data) {
 			app_say(&line);
 		} else {
 			char app[256], why[why_most];
-			bool terminal, there = work_app(did->window, app, sizeof(app), &terminal);
-			if (there && work_is_firefox(did->window)) {
+			struct classification info = window_classify(did->window, app, sizeof(app), NULL);
+			if (info.firefox) {
 				/* It was started since, or anew. */
 				if (!pages_told && noting && now_ms() - pages_tried > 5000) {
 					pages_begin(why);
 				}
-			} else if (there && noting) {
+			} else if (info.found && noting) {
 				did_put(did, app);
 			}
 		}
@@ -192,8 +177,7 @@ bool show_note(const struct json *json, struct text *line, char *why) {
 	if (!(seconds > 0)) {
 		if (noting) {
 			/* What was done last is told before the end. */
-			for (int i = 0; i < 40 && passing; i++) {
-				wait_for(NULL, 25);
+			for (long long until = now_ms() + 1000; passing && wait_change(until);) {
 			}
 			hands_note(0);
 		}
@@ -585,7 +569,7 @@ bool show_watch(const struct json *json, struct text *line, char *why) {
 	struct watch watch = {.window = (uint32_t)get(json, "window", 0), .tab = get(json, "tab", -1), .n = get(json, "n", -1),
 		.every = (int)fmax(5, fmin(get(json, "every", 0), 3600)), .quiet = (int)(fmax(1, fmin(get(json, "quiet", 10), 600)) * 1000),
 		.anew = json_true(json_get(json, "anew"), false)};
-	bool found = false, terminal = false, already = false;
+	bool found = false, already = false;
 	for (size_t i = 0; i < LENGTH(kinds); i++) {
 		if (strcmp(kind, kinds[i].name) == 0) {
 			watch.kind = kinds[i].kind;
@@ -596,15 +580,17 @@ bool show_watch(const struct json *json, struct text *line, char *why) {
 		return fail(why, "\"for\" is \"text\", \"gone\", \"rest\", \"end\" or \"change\"");
 	}
 	char app[256] = "";
+	struct classification info = {0};
 	if (watch.tab < 0) {
-		if (!work_app(watch.window, app, sizeof(app), &terminal)) {
+		info = window_classify(watch.window, app, sizeof(app), NULL);
+		if (!info.found) {
 			return fail(why, "%s", status_words(GONE));
 		}
-		if (work_is_own(watch.window)) {
+		if (info.own) {
 			return fail(why, "that is the window the owner speaks to you in: nothing is waited for there");
 		}
 		/* A window of Firefox stands for the tab that is in front of it. */
-		if (work_is_firefox(watch.window) && watch.kind != REST && watch.kind != END && !work_front_tab(watch.window, &watch.tab, why)) {
+		if (info.firefox && watch.kind != REST && watch.kind != END && !work_front_tab(watch.window, &watch.tab, why)) {
 			return false;
 		}
 	} else if (watch.kind == REST) {
@@ -623,7 +609,7 @@ bool show_watch(const struct json *json, struct text *line, char *why) {
 			return fail(why, "which place? In a tab the number of it, in a window \"at\"");
 		}
 	}
-	bool good = watch.tab >= 0 ? page_begin(&watch, &already, why) : window_begin(&watch, terminal, app, why);
+	bool good = watch.tab >= 0 ? page_begin(&watch, &already, why) : window_begin(&watch, info.terminal, app, why);
 	struct watch *free_one = NULL;
 	for (size_t i = 0; i < watches_most && free_one == NULL; i++) {
 		free_one = watches[i].number == 0 ? &watches[i] : NULL;
@@ -639,7 +625,7 @@ bool show_watch(const struct json *json, struct text *line, char *why) {
 		return good;
 	}
 	watch.number = ++watch_count;
-	watch.next = watch.kind == REST || (watch.kind == END && watch.tab < 0 && !terminal) ? 0 : now_ms() + watch.every * 1000LL;
+	watch.next = watch.kind == REST || (watch.kind == END && watch.tab < 0 && !info.terminal) ? 0 : now_ms() + watch.every * 1000LL;
 	*free_one = watch;
 	window_kept(watch.tab < 0 ? watch.window : 0);
 	text_format(line, ",\"watch\":%u,\"every\":%d", watch.number, watch.next == 0 ? 0 : watch.every);

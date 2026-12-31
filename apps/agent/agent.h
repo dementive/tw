@@ -8,7 +8,6 @@
 #ifndef TW_AGENT_H
 #define TW_AGENT_H
 
-#include <poll.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -17,13 +16,25 @@
 
 enum { why_most = 1200 };
 
+bool fail(char *why, const char *format, ...) __attribute__((format(printf, 2, 3)));
+
+static inline double get(const struct json *json, const char *key, double fallback) {
+	return json_number(json_get(json, key), fallback);
+}
+
+static inline const char *words_of(const struct json *json, const char *key) {
+	return json_string(json_get(json, key), "");
+}
+
 /* --- main.c --------------------------------------------------------------------- */
 
 /* Gives up the lock until `*done`, at most for `limit` ms; false if that was too
  * short. NULL waits out the time. */
 bool wait_for(const bool *done, int limit);
-/* The same as long as `*counter` is not above `above`. */
-bool wait_above(const unsigned *counter, unsigned above, int limit);
+/* Recheck the caller's condition after a notification. Absolute monotonic
+ * deadline in ms, or 0 for none. False on timeout or cancellation. */
+bool wait_change(long long until);
+void wake_waiters(void);
 /* The thread that calls this waits for nothing any more once `*flag` is true: whatever loops
  * around a wait asks halted(). */
 void halt_with(const bool *flag);
@@ -83,8 +94,9 @@ bool windows_now(struct window **windows, size_t *count, unsigned *shown);
 struct classification {
 	bool found, own, firefox, terminal;
 };
-/* Only the requested app ID is examined. Optional where receives "window:APP". */
-struct classification window_classify(uint32_t window, char *where, size_t size);
+/* Optional app receives the app ID. With details, the caller owns the
+ * full app ID and title of the matching window. */
+struct classification window_classify(uint32_t window, char *app, size_t size, struct window *details);
 void windows_free(struct window *windows, size_t count);
 bool app_is(const char *app, const char *const *apps, size_t count);
 
@@ -173,7 +185,8 @@ uint32_t hands_copy_window(void);
 uint32_t hands_clip_owner(bool given);
 unsigned hands_clip_version(void);
 uint32_t work_writer(void);
-void hands_fds(struct pollfd *add, size_t *count); /* pipes to be watched */
+int hands_copy_fd(void);
+void hands_copy_read(void);
 
 /* --- native.c: optional window-scoped AT-SPI observations ----------------------------------- */
 
@@ -202,7 +215,8 @@ int page_listener(void);
 int page_fd(void);
 bool page_waits(void);
 void page_accept(void);
-void page_ready(bool readable, bool writable);
+void page_receive(void);
+void page_flush(void);
 bool page_here(void);
 /* Asks the add-on, waking it if need be: `line` is an object missing only
  * its closing brace, and is taken over. False with `why`; the answer is freed by the caller. */
@@ -276,10 +290,6 @@ int show_turn(void);
 void show_close(void);
 /* The tab in front of a window of Firefox's: false with `why`, as for a private one. (work.c) */
 bool work_front_tab(uint32_t window, double *tab, char *why);
-bool work_is_own(uint32_t window);
-bool work_is_firefox(uint32_t window);
-/* Which app a window is of; false if it is gone. */
-bool work_app(uint32_t window, char *app, size_t size, bool *terminal);
 
 /* --- helper.c: between Firefox and tw-agent ----------------------------------------------------- */
 
