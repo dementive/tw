@@ -384,6 +384,9 @@ static void trust_learn(struct stitch *stitch, int moved) {
 static void ranks_make(struct stitch *stitch) {
 	const int cells = stitch->cells, height = stitch->height;
 	uint8_t *ranks = stitch->ranks;
+	if (cells <= 0) {
+		return;
+	}
 	/* Sweep whole rows in memory order. Only STANDS propagates. */
 	for (int pass = 0; pass < 2; pass++) {
 		memset(stitch->since, 0, (size_t)cells);
