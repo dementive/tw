@@ -46,6 +46,7 @@ expect_after() { # <name> <point> <line> <description>
 start_tw -d
 files choose --pick-folder "$tree"
 expect_said choose "draw 640x720" "the folder picker to be drawn"
+wait_settled
 pointer_to 550 706
 click
 wait "$files_pid"
