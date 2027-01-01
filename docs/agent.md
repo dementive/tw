@@ -20,7 +20,7 @@ app** has the model and talks to the owner. It is in another repository; tw know
 `tw_agent_v1` and may use `tw_windows_v1` to go somewhere without the keyboard. If the program runs already the key only sends
 summoned; one that runs without a tw-agent, because somebody else started it, is only gone to. When the program goes, tw-agent goes, and with it all it held. `action_agent_stop` (Mod+Shift+A) cuts the agent's input at once.
 
-tw and tw-agent use version 5 of their private Wayland protocol. The helper
+tw and tw-agent use version 6 of their private Wayland protocol. Version 5 still allows clicks without area selection. The helper
 requires observation, guarded input and a conversation number on each copy.
 tw reports the initial lock state and both transitions. It checks the lock
 itself before sending input or returning window details.
@@ -64,7 +64,7 @@ including when the talk name is empty or omitted. For the owner's own pointing a
 | `act` | `view`, `steps`, optional `show` and `expect` | `verified` when requested, `view` (a new one), `done`, `of`, `stopped`, `changed`, `rest`, `took`, `opened`, `downloads`, `note`, and what a look has |
 | `arrange` | `window`; `what`: `focus`, `workspace`, `width`, `fullscreen`, `close` or `order`; `value` as in the protocol, without which only `focus`, `close` and `fullscreen` go | refused if there is no such window, while the screen is locked and after the stop key |
 | `mark` | `window` or `view`, `at`: the number of a line or a box [x, y, width, height] in 0 to 1000 of a picture; `clear`: true takes all away, in that window or without one in every window. They go by themselves three minutes after the last | refused for a tab that is not in front |
-| `pick` | one after the other | `window`, `at` [x, y] in 0 to 1000 of it, and `tab`, `view`, `line` if it is in Firefox. With `show`: `picture` also a `picture` of what is around it and `spot`, the place in that in 0 to 1000, or `blind`: why there is none |
+| `pick` | one after the other | `window`, `at` [x, y] in 0 to 1000 of it, and `tab`, `view`, `line` if it is in Firefox. For a drag, `at` is the top left and `area` is [width, height] in the same units. The picture then contains just the rectangle, with no `spot` or element. With `show`: `picture` also a `picture` of what is around it and `spot`, the place in that in 0 to 1000, or `blind`: why there is none |
 | `point` | `end`: true ends it | the owner points at something in the page that is in front in Firefox: `window`, `tab`. What they click comes as `pointed`, see below. Its window comes to the front |
 | `copied` | | `text`: what the agent last copied |
 | `may` | `address` | whether it may be fetched by the app itself: `ok`, or `why` not. Nothing is opened. It may first ask the owner, as below |

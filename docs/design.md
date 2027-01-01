@@ -1347,6 +1347,12 @@ are for a model that reads small letters. What is made smaller is drawn large an
 halved, so every pixel is the mean of those it stands for. 640x720 take 1 to 4 ms
 with the software renderer.
 
+**Picking** starts with a frame over the part a click would take (two fifths of the window on each axis).
+The first corner stays in the window where the press landed. Dragging at least three pixels on both axes
+frames a rectangle clipped to that window. The overlay hides for hit testing and goes away before capture.
+On release tw-agent gets either a point for element lookup or the rectangle for a single crop.
+Escape and a non-left press cancel the pick.
+
 **What the user sees** is an outline, marks and a second pointer. They are buffers in the
 scene that say they are not there when the mouse asks (rectangles cannot). No picture of
 a window has them, being drawn from its surfaces. While somebody records or

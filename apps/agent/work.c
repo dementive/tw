@@ -3638,9 +3638,27 @@ static void picked_native(uint32_t window, int x, int y, struct text *line) {
 	}
 }
 
+/* A drag selects just these pixels. The usual view expands a crop to the window's aspect ratio. */
+static void picked_area(struct held *held, int x, int y, int width, int height, struct text *line) {
+	/* Keep even a narrow strip in proportion. It is a standalone attachment, not a model view. */
+	double scale = fmin(held->scale / 120.0, sqrt(picture_most / ((double)width * height)));
+	scale = fmin(scale, 8192.0 / fmax(width, height));
+	int across = (int)fmax(1, floor(width * scale)), down = (int)fmax(1, floor(height * scale));
+	char why[why_most] = "";
+	size_t start = line->length;
+	picture_begin(line, across, down, (double[]){x * 1000.0 / held->width, y * 1000.0 / held->height,
+		width * 1000.0 / held->width, height * 1000.0 / held->height});
+	bool taken = picture_take(held->id, x, y, width, height, across, down, line, why);
+	if (picture_end(line, start, taken)) {
+		all_unread(PRIVATE);
+	} else {
+		line_string(line, "blind", why);
+	}
+}
+
 static void do_pick(struct request *request) {
-	int x, y;
-	uint32_t window = hand_pick(&x, &y);
+	int x, y, width, height;
+	uint32_t window = hand_pick(&x, &y, &width, &height);
 	struct text line = {0};
 	struct classification info = window ? window_classify(window, NULL, 0, NULL) : (struct classification){0};
 	if (info.own) {
@@ -3658,7 +3676,12 @@ static void do_pick(struct request *request) {
 	double tab = -1;
 	char why[why_most];
 	struct json page;
-	if (info.firefox && work_front_tab(window, &tab, why) && ask(&page, why, "\"do\":\"look\",\"tab\":%.0f,\"show\":\"none\"", tab)) {
+	if (width > 0 && height > 0) {
+		text_format(&line, ",\"area\":[%.0f,%.0f]", width * 1000.0 / held->width, height * 1000.0 / held->height);
+		if (info.firefox && work_front_tab(window, &tab, why)) {
+			text_format(&line, ",\"tab\":%.0f", tab);
+		}
+	} else if (info.firefox && work_front_tab(window, &tab, why) && ask(&page, why, "\"do\":\"look\",\"tab\":%.0f,\"show\":\"none\"", tab)) {
 		held = hold(window);
 		double px = x, py = y;
 		firefox_point(held, &page, false, &px, &py);
@@ -3680,7 +3703,11 @@ static void do_pick(struct request *request) {
 	}
 	/* Of a private window there is none. */
 	if (strcmp(words_of(&request->json, "show"), "picture") == 0 && tab != tab_hidden) {
-		picked_picture(window, x, y, &line);
+		if (width == 0) {
+			picked_picture(window, x, y, &line);
+		} else if ((held = hold(window)) != NULL && (!info.firefox || tab >= 0)) {
+			picked_area(held, x, y, width, height, &line);
+		}
 	}
 	hold_picked();
 	text_put(&line, "}");

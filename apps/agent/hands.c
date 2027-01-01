@@ -1011,7 +1011,7 @@ void hand_wait(uint32_t id, int quiet) {
 
 /* --- The desktop --------------------------------------------------------------------------------- */
 
-static int picked_x, picked_y;
+static int picked_x, picked_y, picked_width, picked_height;
 static uint32_t pick_serial;
 
 static void on_started(void *data, struct tw_agent_v1 *object, uint32_t serial, uint32_t id) {
@@ -1026,6 +1026,13 @@ static void on_picked(void *data, struct tw_agent_v1 *object, uint32_t id, int32
 	picked_x = x;
 	picked_y = y;
 	answered(0, pick_serial, id, 0);
+}
+
+static void on_picked_area(void *data, struct tw_agent_v1 *object, uint32_t id,
+		int32_t x, int32_t y, int32_t width, int32_t height) {
+	picked_width = width;
+	picked_height = height;
+	on_picked(data, object, id, x, y);
 }
 
 static void on_summoned(void *data, struct tw_agent_v1 *object, uint32_t id) {
@@ -1076,6 +1083,7 @@ static const struct tw_agent_v1_listener agent_events = {
 	.lock_state = on_lock_state,
 	.started = on_started,
 	.picked = on_picked,
+	.picked_area = on_picked_area,
 	.summoned = on_summoned,
 	.stopped = on_stopped,
 	.noted = on_noted,
@@ -1113,16 +1121,19 @@ bool hand_arrange(uint32_t id, const char *what, int value) {
 	return false;
 }
 
-uint32_t hand_pick(int *x, int *y) {
+uint32_t hand_pick(int *x, int *y, int *width, int *height) {
 	struct answer answer;
 	answer_expect(&answer, 0);
 	pick_serial = answer.serial;
+	picked_width = picked_height = 0;
 	tw_agent_v1_pick(agent);
 	main_again();
 	while (!answer.done && wait_change(0)) {
 		/* as long as the owner takes */
 	}
 	answer_drop(&answer);
+	*width = picked_width;
+	*height = picked_height;
 	*x = picked_x;
 	*y = picked_y;
 	return answer.status;
@@ -1142,7 +1153,8 @@ void hands_resume(void) {
 
 static void on_global(void *data, struct wl_registry *registry, uint32_t name, const char *interface, uint32_t version) {
 	if (strcmp(interface, tw_agent_v1_interface.name) == 0 && version >= TW_AGENT_V1_IDENTIFY_SINCE_VERSION) {
-		agent = wl_registry_bind(registry, name, &tw_agent_v1_interface, TW_AGENT_V1_IDENTIFY_SINCE_VERSION);
+		agent = wl_registry_bind(registry, name, &tw_agent_v1_interface,
+			version >= TW_AGENT_V1_PICKED_AREA_SINCE_VERSION ? TW_AGENT_V1_PICKED_AREA_SINCE_VERSION : TW_AGENT_V1_IDENTIFY_SINCE_VERSION);
 		tw_agent_v1_add_listener(agent, &agent_events, NULL);
 	} else if (strcmp(interface, tw_windows_v1_interface.name) == 0 &&
 			version >= TW_WINDOWS_V1_ACTIVE_SINCE_VERSION) {

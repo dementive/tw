@@ -703,6 +703,10 @@ sleep 0.2
 pointer_to 330 240
 click
 answered 'picked 1 330,240' "the place the user pointed at"
+ask pick
+sleep 0.2
+press down move:130,160:1280,720 up
+answered 'area 1 130,160 200x80' "a rectangle drawn backwards"
 not_said two 'a press.*' "the window was clicked too"
 ask pick
 press Escape

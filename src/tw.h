@@ -1349,6 +1349,8 @@ void agent_user_called(struct tw_server *server);
 /* The user is to point at something, and the next press is that: true for
  * that press. */
 bool agent_picking(const struct tw_server *server);
+void agent_pick_motion(struct tw_server *server);
+void agent_pick_release(struct tw_server *server);
 bool agent_picks(struct tw_server *server, uint32_t button);
 /* The user's pointer or keyboard is about to enter the surface. */
 void agent_pointer_yield(struct tw_server *server, struct wlr_surface *surface);

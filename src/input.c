@@ -907,6 +907,10 @@ static void focus_follow(struct tw_server *server, struct tw_window *under,
  */
 static void pointer_update(struct tw_server *server, uint32_t time_msec,
 		double from_x, double from_y) {
+	if (agent_picking(server)) {
+		agent_pick_motion(server);
+		return;
+	}
 	if (server->overview_open && !server->locked) {
 		overview_motion(server);
 		double sx = 0, sy = 0;
@@ -1450,6 +1454,9 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
 	if (event->state == WL_POINTER_BUTTON_STATE_PRESSED && agent_picks(server, event->button)) {
 		server->buttons_taken |= button_bit(event->button);
 		return;
+	}
+	if (event->state == WL_POINTER_BUTTON_STATE_RELEASED && event->button == BTN_LEFT && agent_picking(server)) {
+		agent_pick_release(server);
 	}
 	if (button_take(server, event)) {
 		return;

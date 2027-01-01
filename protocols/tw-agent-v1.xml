@@ -2,7 +2,7 @@
 <protocol name="tw_agent_v1">
   <!-- tw's own: how tw-agent works in the user's windows without taking their keyboard, mouse or focus. Only the
        tw-agent that tw itself started, over a connection made for it, is shown this global: docs/agent.md. -->
-  <interface name="tw_agent_v1" version="5">
+  <interface name="tw_agent_v1" version="6">
     <description summary="work in the user's windows beside the user">
       Windows are named by the ids of tw_windows_v1, which this client may also use to go to a window or a workspace
       without having the keyboard. While the session is locked nothing is sent to a window and nothing is captured:
@@ -73,7 +73,7 @@
     <request name="pick">
       <description summary="have the user point at something">
         The cursor becomes a cross, and the next click names a place instead of going to the window under it. Answered
-        by picked, with the window 0 if the user pressed Escape or the stop key, clicked where no window is, or the
+        by picked_area for a drag since version 6, otherwise by picked, with the window 0 if the user pressed Escape or the stop key, clicked where no window is, or the
         session was locked. It is the user's own act, so it works also after stopped.
       </description>
     </request>
@@ -155,9 +155,17 @@
       <description summary="on binding and whenever the session locks or unlocks"/>
       <arg name="locked" type="uint"/>
     </event>
+    <event name="picked_area" since="6">
+      <description summary="instead of picked for a drag, in window coordinates"/>
+      <arg name="id" type="uint"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </event>
   </interface>
 
-  <interface name="tw_agent_window_v1" version="5">
+  <interface name="tw_agent_window_v1" version="6">
     <description summary="a window the agent works in">
       Points are in the window's own logical pixels, from the top left of its window geometry (so without a shadow).
       Queued requests are answered once in order, by done or by the event they name.

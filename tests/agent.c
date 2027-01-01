@@ -176,6 +176,10 @@ static const struct tw_agent_window_v1_listener window_listener = {
 static void event_started(void *data, struct tw_agent_v1 *proxy, uint32_t which, uint32_t id) {
 	printf("started %u\n", id);
 }
+static void event_area(void *data, struct tw_agent_v1 *proxy, uint32_t id, int32_t x, int32_t y, int32_t w, int32_t h) {
+	printf("area %u %d,%d %dx%d\n", id, x, y, w, h);
+}
+
 static void event_picked(void *data, struct tw_agent_v1 *proxy, uint32_t id, int32_t x, int32_t y) {
 	printf("picked %u %d,%d\n", id, x, y);
 }
@@ -214,6 +218,7 @@ static const struct tw_agent_v1_listener agent_listener = {
 	.lock_state = event_lock_state,
 	.started = event_started,
 	.picked = event_picked,
+	.picked_area = event_area,
 	.summoned = event_summoned,
 	.stopped = event_stopped,
 	.noted = event_noted,
@@ -223,7 +228,7 @@ static const struct tw_agent_v1_listener agent_listener = {
 static void registry_global(void *data, struct wl_registry *registry, uint32_t name,
 		const char *interface, uint32_t version) {
 	if (strcmp(interface, tw_agent_v1_interface.name) == 0) {
-		agent = wl_registry_bind(registry, name, &tw_agent_v1_interface, 5);
+		agent = wl_registry_bind(registry, name, &tw_agent_v1_interface, 6);
 		tw_agent_v1_add_listener(agent, &agent_listener, NULL);
 	} else if (strcmp(interface, tw_windows_v1_interface.name) == 0) {
 		windows = wl_registry_bind(registry, name, &tw_windows_v1_interface, 1);

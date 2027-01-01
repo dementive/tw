@@ -884,7 +884,16 @@ static void pick_end(struct tw_agent *agent, uint32_t id, int x, int y) {
 		return;
 	}
 	agent->picking = false;
-	if (agent->resource != NULL) {
+	agent->pick_window = 0;
+	if (agent->pick_tree != NULL) {
+		wlr_scene_node_destroy(&agent->pick_tree->node);
+		agent->pick_tree = NULL;
+	}
+	struct wlr_box box = agent->pick_area;
+	agent->pick_area = (struct wlr_box){0};
+	if (id != 0 && box.width > 0 && agent->resource != NULL) {
+		tw_agent_v1_send_picked_area(agent->resource, id, box.x, box.y, box.width, box.height);
+	} else if (agent->resource != NULL) {
 		tw_agent_v1_send_picked(agent->resource, id, x, y);
 	}
 	cursor_set_name(agent->server, "default");
@@ -1012,19 +1021,77 @@ void agent_user_button(struct tw_server *server, uint32_t button, bool pressed) 
 	agent_clip_return(agent, client);
 }
 
+static int within(int n, int limit) {
+	return n < 0 ? 0 : n > limit ? limit : n;
+}
+
+/* Hide the frame before hit testing: scene rectangles take the mouse. */
+static struct tw_window *pick_target(struct tw_server *server) {
+	struct tw_agent *agent = server->agent;
+	if (agent->pick_tree != NULL) {
+		wlr_scene_node_set_enabled(&agent->pick_tree->node, false);
+	}
+	if (server->locked || server->overview_open) {
+		return NULL;
+	}
+	if (agent->pick_window != 0) {
+		return window_by_id(server, agent->pick_window);
+	}
+	double sx, sy;
+	struct wlr_surface *surface = NULL;
+	return window_at(server, server->cursor->x, server->cursor->y, &surface, &sx, &sy);
+}
+
+void agent_pick_motion(struct tw_server *server) {
+	struct tw_agent *agent = server->agent;
+	struct tw_window *window = pick_target(server);
+	agent->pick_area = (struct wlr_box){0};
+	if (window == NULL || !window->seen || agent->pick_tree == NULL) {
+		return;
+	}
+	struct wlr_box size = window_geometry(window);
+	int x = within((int)(server->cursor->x - window->to.x), size.width);
+	int y = within((int)(server->cursor->y - window->to.y), size.height);
+	int w = size.width * 2 / 5, h = size.height * 2 / 5;
+	struct wlr_box box = {within(x - w / 2, size.width - w), within(y - h / 2, size.height - h), w, h};
+	if (agent->pick_window != 0) {
+		int a = within(agent->pick_x, size.width), b = within(agent->pick_y, size.height);
+		if (abs(x - a) >= 3 && abs(y - b) >= 3) {
+			box = (struct wlr_box){x < a ? x : a, y < b ? y : b, abs(x - a), abs(y - b)};
+			agent->pick_area = box;
+		}
+	}
+	wlr_scene_node_set_position(&agent->pick_tree->node, window->to.x + box.x, window->to.y + box.y);
+	for (int i = 0; i < 4; i++) {
+		struct wlr_scene_rect *edge = agent->pick_edges[i];
+		wlr_scene_rect_set_size(edge, i < 2 ? box.width : 2, i < 2 ? 2 : box.height);
+		wlr_scene_node_set_position(&edge->node, i == 3 ? box.width - 2 : 0, i == 1 ? box.height - 2 : 0);
+	}
+	wlr_scene_node_set_enabled(&agent->pick_tree->node, true);
+}
+
+void agent_pick_release(struct tw_server *server) {
+	struct tw_agent *agent = server->agent;
+	if (agent->pick_window != 0) {
+		agent_pick_motion(server);
+		struct tw_window *window = pick_target(server);
+		pick_end(agent, window != NULL && window->seen ? window->id : 0, agent->pick_x, agent->pick_y);
+	}
+}
+
 bool agent_picks(struct tw_server *server, uint32_t button) {
 	if (!agent_picking(server)) {
 		return false;
 	}
-	double sx, sy;
-	struct wlr_surface *surface = NULL;
-	struct tw_window *window = button != BTN_LEFT || server->locked || server->overview_open ? NULL :
-		window_at(server, server->cursor->x, server->cursor->y, &surface, &sx, &sy);
-	if (window != NULL) {
-		pick_end(server->agent, window->id, (int)(server->cursor->x - window->to.x),
-			(int)(server->cursor->y - window->to.y));
+	struct tw_agent *agent = server->agent;
+	struct tw_window *window = button == BTN_LEFT ? pick_target(server) : NULL;
+	if (window == NULL) {
+		pick_end(agent, 0, 0, 0);
 	} else {
-		pick_end(server->agent, 0, 0, 0);
+		agent->pick_x = (int)(server->cursor->x - window->to.x);
+		agent->pick_y = (int)(server->cursor->y - window->to.y);
+		agent->pick_window = window->id;
+		agent_pick_motion(server);
 	}
 	return true;
 }
@@ -1043,6 +1110,17 @@ static void agent_pick(struct wl_client *client, struct wl_resource *resource) {
 	wlr_seat_pointer_end_grab(seat);
 	wlr_seat_pointer_notify_clear_focus(seat);
 	agent->picking = true;
+	if (wl_resource_get_version(resource) >= TW_AGENT_V1_PICKED_AREA_SINCE_VERSION) {
+		agent->pick_tree = wlr_scene_tree_create(server->layer_trees[ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY]);
+		for (int i = 0; agent->pick_tree != NULL && i < 4; i++) {
+			agent->pick_edges[i] = wlr_scene_rect_create(agent->pick_tree, 1, 1, agent_mark_color);
+			if (agent->pick_edges[i] == NULL) {
+				wlr_scene_node_destroy(&agent->pick_tree->node);
+				agent->pick_tree = NULL;
+			}
+		}
+	}
+	agent_pick_motion(server);
 	cursor_set_name(server, "crosshair");
 }
 

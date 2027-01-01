@@ -188,6 +188,7 @@ static bool plain_letters; /* an X11 program, that has only some letters */
 static bool no_addon;      /* the key that wakes it does nothing */
 static bool private_window, tab_behind, no_starting, points_later;
 static unsigned picks;
+static bool drag_pick;
 static uint32_t points_at = 7;
 static bool keep_input; /* as when the owner is typing: what is to be done waits */
 static double hello_next, title_marks;
@@ -455,7 +456,9 @@ static void do_arrange(struct wl_client *client, struct wl_resource *resource, u
 
 static void do_pick(struct wl_client *client, struct wl_resource *resource) {
 	picks++;
-	if (!points_later) {
+	if (drag_pick) {
+		tw_agent_v1_send_picked_area(resource, points_at, 80, 60, 400, 120);
+	} else if (!points_later) {
 		tw_agent_v1_send_picked(resource, points_at, 400, 150);
 	}
 }
@@ -942,6 +945,10 @@ static void test_windows(void) {
 	expect(ask("\"do\":\"pick\",\"show\":\"picture\"") && SAYS("\"spot\"") && did_later("drop 20;"),
 		"a pick alone releases the window as soon as its picture is taken");
 	points_at = 7;
+	drag_pick = true;
+	expect(ask("\"do\":\"pick\",\"show\":\"picture\"") && SAYS("\"part\":[100,100,500,200]") &&
+		SAYS("\"area\":[500,200]") && !SAYS("\"spot\""), "a drag takes only the rectangle");
+	drag_pick = false;
 	/* Two at once: one click of theirs for each. */
 	points_later = true;
 	picks = 0;
@@ -1419,7 +1426,7 @@ int main(int argc, char **argv) {
 	setenv("TW_AGENT_FIREFOX", own, 1);
 	terminal_start();
 	display = wl_display_create();
-	wl_global_create(display, &tw_agent_v1_interface, 5, NULL, bind_agent);
+	wl_global_create(display, &tw_agent_v1_interface, 6, NULL, bind_agent);
 	wl_global_create(display, &tw_windows_v1_interface, 4, NULL, bind_lister);
 	int wayland[2], lines[2];
 	assert(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, wayland) == 0 && socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, lines) == 0);

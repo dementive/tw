@@ -175,7 +175,7 @@ bool hands_note(unsigned seconds);
 /* False if there is no such thing to do. */
 bool hand_arrange(uint32_t id, const char *what, int value);
 /* Has the owner point at something: the window, or 0. */
-uint32_t hand_pick(int *x, int *y);
+uint32_t hand_pick(int *x, int *y, int *width, int *height);
 bool hands_stopped(void);
 void hands_resume(void);
 /* What was copied last because of the agent: its text, or NULL, and from which window. */

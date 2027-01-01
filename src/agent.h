@@ -69,6 +69,11 @@ struct tw_agent {
 	struct wl_list starts; /* tw_agent_start.link */
 	unsigned started;      /* how many programs were started */
 	bool picking;
+	uint32_t pick_window;
+	int pick_x, pick_y;
+	struct wlr_box pick_area;
+	struct wlr_scene_tree *pick_tree;
+	struct wlr_scene_rect *pick_edges[4];
 	/* What the user did last in any program, held or not: a window that is held
 	 * after it takes it over. */
 	const struct wl_client *user_client;   /* compared, never followed */
