@@ -201,6 +201,9 @@ remove what an earlier version put there, so a renamed unit, rule or
 drop-in leaves its old self behind on every machine that has tw. Renaming
 one is its own change, with the cleanup said in `docs/setup.md`.
 
+**Work on `main`.** It is the default branch on GitHub and the branch CI
+runs on. Check the branch before committing or pushing.
+
 **Pushed work is finished when its CI run is green.** CI builds what a
 machine here does not (every codec, none, warnings as errors), daily too,
 and opens an issue when it fails. A new push to a branch cancels the run

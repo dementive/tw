@@ -20,12 +20,12 @@ the test that caused it. So does a window that hears of the keyboard before it h
 `x11`, which runs alone and first (the reasons are in `meson.build`); the
 suite takes about a minute, the longest of its tests (`files`, `gpu`).
 
-GitHub runs the same suite on every push to `master` and daily
+GitHub runs the same suite on every push to `main` and daily
 (`.github/workflows/test.yml`), on Arch Linux with the packages
 [setup.md](setup.md) names, as a user and not root, in three builds: the
 dev one, the optimized one, and one with every format of `tw-view` turned
 off and no `tw-clip`, all with warnings as errors. The daily run is there to show a system
-update that breaks tw before a laptop is rebuilt. A run of `master` that
+update that breaks tw before a laptop is rebuilt. A run of `main` that
 fails opens an issue, which the next passing one closes.
 `tests/notify.sh` measures its notifications in Noto Sans, so it passes
 only where that is the font for `sans-serif`. GitHub stops a scheduled run
