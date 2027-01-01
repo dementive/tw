@@ -43,33 +43,39 @@ expect_after() { # <name> <point> <line> <description>
 	wait_until "$4" sh -c "tail -n +$(($2 + 1)) '$run_dir/$1.log' | grep -qx '$3'"
 }
 
+gone() { ! kill -0 "$1" 2>/dev/null; }
+picker_result() {
+	output=$run_dir/$1.out
+	wait_until "$1 to close" gone "$files_pid"
+	wait "$files_pid" || fail "$1 exited with an error"
+	shift
+	# Compare all bytes, including the NUL after each path.
+	expected=$(for path do printf '%s\0' "$path"; done | od -An -v -tx1)
+	[ "$(od -An -v -tx1 "$output")" = "$expected" ] || fail "unexpected paths in $output"
+}
+
 start_tw -d
 files choose --pick-folder "$tree"
 expect_said choose "draw 640x720" "the folder picker to be drawn"
 wait_settled
 pointer_to 550 706
 click
-wait "$files_pid"
-printf '%s\0' "$tree" | cmp - "$run_dir/choose.out" || fail "the folder shown"
+picker_result choose "$tree"
 files selected --pick-folder "$tree"
 press s u b ctrl+Return
-wait "$files_pid"
-printf '%s\0' "$tree/sub" | cmp - "$run_dir/selected.out" || fail "the folder selected"
+picker_result selected "$tree/sub"
 files attach --pick-files "$tree/sub"
 press i n n Return
-wait "$files_pid"
-printf '%s\0' "$tree/sub/inner.txt" | cmp - "$run_dir/attach.out" || fail "the file selected"
+picker_result attach "$tree/sub/inner.txt"
 mkdir "$home/picks"
 : >"$home/picks/a file"
 : >"$home/picks/b"
 files many --pick-files "$home/picks"
 press ctrl+a ctrl+Return
-wait "$files_pid"
-printf '%s\0' "$home/picks/a file" "$home/picks/b" | cmp - "$run_dir/many.out" || fail "both files"
+picker_result many "$home/picks/a file" "$home/picks/b"
 files cancel --pick-folder "$tree"
 press Escape
-wait "$files_pid"
-[ ! -s "$run_dir/cancel.out" ] || fail "a canceled chooser returned a path"
+picker_result cancel
 files fm "$tree"
 fm_pid=$files_pid
 expect_said fm "go $tree" "the folder to be shown"
@@ -1130,7 +1136,6 @@ printf 'a\n' >"$jobs/a.txt"
 printf 'theirs\n' >"$jobs/into/a.txt"
 : >"$gate"
 job_gate=$gate
-gone() { ! kill -0 "$1" 2>/dev/null; }
 # jobs_window <name>: a window on $jobs with a.txt copied.
 jobs_window() {
 	files "$1" "$jobs"
