@@ -10,6 +10,7 @@ What is particular to it, as [g533zw.md](g533zw.md) and
 | Wi-Fi | Intel AX210, behind the PCI port 0000:00:1c.0 |
 | Memory | 128 GB |
 | Disk | the system is on the NVMe drive, on partitions of its own beside Windows |
+| Monitor | Samsung Odyssey G60SD, an OLED: darkened after 90 s without input (`monitors` in `src/machines.h`) |
 | Keyboard and mouse | the K70 and the G502 HERO, as on the laptops |
 
 ## Sleep

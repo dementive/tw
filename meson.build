@@ -1355,6 +1355,8 @@ headless_tests = {
 	# in four, as they wait on timers and the slowest part is the whole
 	# suite's wait
 	'idle': [tw, test_client, test_keys],
+	# an OLED screen darkened before it goes off
+	'idledim': [tw, test_client, test_keys, test_capture],
 	'idlerules': [tw, test_client, test_keys],
 	'idlelock': [tw, test_client, test_keys],
 	'idlefull': [tw, test_client, test_keys],

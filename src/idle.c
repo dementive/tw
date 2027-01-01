@@ -1,8 +1,8 @@
 /*
- * Idle handling: power the outputs off after a period without input, lock
- * the session after a longer one and, on a machine that may (machines.h),
- * send it to sleep; and let a video player or a fullscreen window hold all of
- * it off while it is on screen.
+ * Idle handling: darken an OLED screen after a while without input, power
+ * the outputs off after a longer one, lock the session after one longer still
+ * and, on a machine that may (machines.h), send it to sleep; and let a video
+ * player or a fullscreen window hold all of it off while it is on screen.
  *
  * This is built in rather than left to a helper such as swayidle: no extra
  * process, and it can do what a helper cannot, which is tell every client to
@@ -61,7 +61,50 @@ static int64_t blank_clock(const struct tw_server *server) {
 		server->woken_ms : server->last_activity_ms;
 }
 
-/* Sets the timer for whatever is due next: blanking, locking or sleep.
+/* Whether a screen that is on gains from a darker picture. Without one the
+ * timer is not set for dimming either. */
+static bool oled_shown(struct tw_server *server) {
+	struct tw_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		if (output_in_use(output) && output_oled(output)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* Lays dim_color over the OLED screens, or takes it away. The shade is there
+ * only meanwhile: no cost otherwise, and one repaint each time. */
+static void set_dimmed(struct tw_server *server, bool dimmed) {
+	if (server->dimmed == dimmed) {
+		return;
+	}
+	server->dimmed = dimmed;
+	wlr_log(WLR_DEBUG, "screen %s", dimmed ? "dimmed" : "no longer dimmed");
+	if (!dimmed) {
+		if (server->dim_tree != NULL) {
+			wlr_scene_node_destroy(&server->dim_tree->node);
+			server->dim_tree = NULL;
+		}
+		return;
+	}
+	server->dim_tree = wlr_scene_tree_create(&server->scene->tree);
+	struct tw_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		if (server->dim_tree == NULL || !output_in_use(output) || !output_oled(output)) {
+			continue;
+		}
+		struct wlr_box box;
+		wlr_output_layout_get_box(server->output_layout, output->wlr_output, &box);
+		struct wlr_scene_rect *shade = wlr_scene_rect_create(server->dim_tree,
+			box.width, box.height, dim_color);
+		if (shade != NULL) {
+			wlr_scene_node_set_position(&shade->node, box.x, box.y);
+		}
+	}
+}
+
+/* Sets the timer for whatever is due next: dimming, blanking, locking or sleep.
  * Call when one of those has just happened, the screen came back on, an
  * inhibitor let go or the user came back to tw's VT; never per input event
  * (see the top of this file). */
@@ -77,6 +120,12 @@ static void idle_timer_start(struct tw_server *server) {
 	int64_t next = 0; /* when the next step is due, on now_ms()'s clock; 0 if none */
 	if (!server->blanked && server->blank_after_ms > 0) {
 		next = blank_clock(server) + server->blank_after_ms;
+	}
+	if (!server->blanked && !server->dimmed && server->dim_after_ms > 0 && oled_shown(server)) {
+		int64_t due = blank_clock(server) + server->dim_after_ms;
+		if (next == 0 || due < next) {
+			next = due;
+		}
 	}
 	if (!server->locked && server->lock_after_ms > 0) {
 		int64_t due = server->last_activity_ms + server->lock_after_ms;
@@ -187,6 +236,7 @@ static void set_blanked(struct tw_server *server, bool blanked) {
 		/* No overview on a screen that goes dark; it comes back to the
 		 * normal view. */
 		strip_overview_close(server);
+		set_dimmed(server, false);
 	}
 	server->blanked = blanked;
 	outputs_power(server, !blanked);
@@ -224,6 +274,10 @@ static int handle_idle_timer(void *data) {
 			now_ms() - blank_clock(server) >= server->blank_after_ms) {
 		set_blanked(server, true);
 	}
+	if (!server->blanked && server->dim_after_ms > 0 && oled_shown(server) &&
+			now_ms() - blank_clock(server) >= server->dim_after_ms) {
+		set_dimmed(server, true);
+	}
 	if (server->sleep_after_ms > 0 && server->sleeper_exit == NULL &&
 			!server->sleep_failed && idle_ms >= server->sleep_after_ms) {
 		set_blanked(server, true);
@@ -239,6 +293,10 @@ void idle_activity(struct tw_server *server) {
 	/* What the frame cap on battery held back shows at once. */
 	outputs_release_frames(server);
 	wlr_idle_notifier_v1_notify_activity(server->idle_notifier, server->seat);
+	if (server->dimmed) {
+		set_dimmed(server, false);
+		idle_timer_start(server); /* it was set for what comes after dimming */
+	}
 	if (server->blanked) {
 		set_blanked(server, false);
 	} else if (server->last_activity_ms - server->lit_check_ms >= 1000) {
@@ -268,6 +326,12 @@ void action_blank(struct tw_server *server, const union tw_arg *arg) {
 	set_blanked(server, true);
 }
 
+void idle_outputs_changed(struct tw_server *server) {
+	/* Dimmed again at once if that is still due, where the screens are now. */
+	set_dimmed(server, false);
+	idle_timer_start(server);
+}
+
 void idle_unlocked(struct tw_server *server) {
 	/* Locked, the timer had no lock to wait for, and may have had nothing. */
 	idle_clock_restart(server);
@@ -280,6 +344,7 @@ void idle_wake(struct tw_server *server) {
 		return;
 	}
 	server->woken_ms = now_ms();
+	set_dimmed(server, false);
 	if (server->blanked) {
 		set_blanked(server, false); /* sets the timer */
 	} else {
@@ -324,7 +389,9 @@ static void update_inhibited(struct tw_server *server, struct wlr_idle_inhibitor
 	}
 	server->idle_inhibited = inhibited;
 	wlr_idle_notifier_v1_set_inhibited(server->idle_notifier, inhibited);
-	if (!inhibited) {
+	if (inhibited) {
+		set_dimmed(server, false); /* a video that began by itself */
+	} else {
 		/* The idle clock starts over when the inhibitor goes away, unless
 		 * that was because the screen went off. */
 		if (!server->blanked) {
@@ -395,7 +462,7 @@ void idle_init(struct tw_server *server) {
 	if (server->idle_timer == NULL) {
 		wlr_log(WLR_ERROR, "cannot time idleness: the screen will not blank, "
 			"the session lock or the machine sleep by itself");
-		server->blank_after_ms = server->sleep_after_ms = 0;
+		server->dim_after_ms = server->blank_after_ms = server->sleep_after_ms = 0;
 	}
 	idle_timer_start(server);
 	if (server->session != NULL) {

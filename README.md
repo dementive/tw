@@ -130,16 +130,18 @@ Everything is compile-time: edit, `meson compile -C build-release`, install.
 | Whether Bluetooth is kept off, and the Thunderbolt rule | build options `-Dbluetooth`, `-Dthunderbolt` |
 | Programs to start with the session, without a rebuild | `~/.config/tw/autostart`, an executable script |
 
-`tw -h` lists its options: `-d` logs what it does, `-b`, `-l`, `-z`
-and `-x` override the screen-off, lock, sleep and X11 timeouts. `tw-session` hands its options on to `tw`.
+`tw -h` lists its options: `-d` logs what it does, `-i`, `-b`, `-l`, `-z`
+and `-x` override the dimming, screen-off, lock, sleep and X11 timeouts. `tw-session` hands its options on to `tw`.
 
 ## What tw does by itself
 
-- **Screen and lock.** The screen goes off after 5 minutes without input
+- **Screen and lock.** An OLED screen (`oled` in `src/machines.h`) is
+  darkened after 90 seconds without input, which spares it and draws less.
+  The screen goes off after 5 minutes without input
   and locks nothing; any input, or a notification, turns it back on. The
   session locks after 15 minutes without input. Closing the lid with no
   monitor plugged in locks too. A window that inhibits idling (a playing
-  video) holds the screen on while it is visible.
+  video), or a fullscreen one, keeps the screen bright and on while it is visible.
 - **Sleep.** The laptops never sleep. The desktop is locked and sleeps after
   10 minutes without input, once no program holds that off, the processor
   has nothing to do and no sound plays. Any key wakes it. Woken by the clock

@@ -86,7 +86,7 @@ static bool rule_for(const struct tw_output_rule *rule, const struct wlr_output 
 /* What machines.h says about this output: the machine's entry for it, else
  * the monitor's, else scale 1 at AUTO. */
 static const struct tw_output_rule *output_rule(struct tw_output *output) {
-	static const struct tw_output_rule other = {NULL, 1.0f, TW_AUTO, TW_AUTO, false};
+	static const struct tw_output_rule other = {NULL, 1.0f, TW_AUTO, TW_AUTO, false, false};
 	const struct tw_output_rule *rules = output->server->machine->outputs;
 	for (size_t i = 0; i < TW_MACHINE_OUTPUTS && rules[i].name != NULL; i++) {
 		if (rule_for(&rules[i], output->wlr_output)) {
@@ -99,6 +99,10 @@ static const struct tw_output_rule *output_rule(struct tw_output *output) {
 		}
 	}
 	return &other;
+}
+
+bool output_oled(struct tw_output *output) {
+	return output_rule(output)->oled;
 }
 
 /* Its scale: the monitors tool's choice, else machines.h's. */
@@ -1102,6 +1106,7 @@ static void handle_layout_change(struct wl_listener *listener, void *data) {
 	layers_arrange(server);
 	lock_arrange(server);
 	strip_arrange(server);
+	idle_outputs_changed(server);
 	outputs_publish(server);
 }
 

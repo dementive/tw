@@ -399,7 +399,7 @@ struct tw_server {
 	/* Stacking order, bottom to top: layer_trees[background], [bottom],
 	 * overview_tree, window_tree, layer_trees[top], fullscreen_tree,
 	 * float_tree, popup_tree, layer_trees[overlay], lock_tree,
-	 * drag_icon_tree. */
+	 * drag_icon_tree, dim_tree. */
 	struct wlr_scene_tree *layer_trees[4]; /* by zwlr_layer_shell_v1_layer */
 	/* The overview's dim, above the wallpaper and bottom layers and below
 	 * every window (strip.c). */
@@ -632,6 +632,9 @@ struct tw_server {
 	struct wl_listener new_idle_inhibitor;
 	struct wl_listener session_active; /* only with a session */
 	struct wl_event_source *idle_timer;
+	int dim_after_ms;     /* 0 never dims */
+	bool dimmed;
+	struct wlr_scene_tree *dim_tree; /* the shade over OLED screens; only while dimmed */
 	int blank_after_ms;   /* 0 never blanks */
 	int lock_after_ms;    /* 0 never locks by itself */
 	int64_t last_activity_ms;
@@ -781,6 +784,7 @@ struct tw_output_rule {
 	float scale;
 	int x, y; /* position in the screen area, or TW_AUTO */
 	bool hdr; /* shows HDR as it appears, where it can (hdr.c) */
+	bool oled; /* darkened before it goes off (idle.c) */
 };
 
 /* What depends on the machine (machines.h); main() picks one by its board. */
@@ -865,6 +869,8 @@ void outputs_release_frames(struct tw_server *server);
  * now, since the power cable may have gone in or out while it was off.
  */
 bool output_set_power(struct tw_output *output, bool on);
+/* Whether machines.h says that its pixels make their own light. */
+bool output_oled(struct tw_output *output);
 /*
  * The lid is `closed`: takes the laptop's own screen out of use while another
  * output is there, brings it back otherwise, and locks the session when that
@@ -1258,12 +1264,14 @@ void idle_init(struct tw_server *server);
 void idle_finish(struct tw_server *server);
 /* The user did something: restarts the idle clock and wakes the outputs. */
 void idle_activity(struct tw_server *server);
+/* The screens, or where they are, changed: what is dimmed is looked at anew. */
+void idle_outputs_changed(struct tw_server *server);
 /* The session has been unlocked: the idle clock starts over. */
 void idle_unlocked(struct tw_server *server);
 /* Re-checks whether a visible surface or fullscreen window is keeping the
  * screen on. */
 void idle_update_inhibited(struct tw_server *server);
-/* Turns the screen on, if it is off, for another blank_after_seconds, as a
+/* Turns the screen on, if it is off or dimmed, for another blank_after_seconds, as a
  * notification does: something wants to be seen. Not behind a closed lid with
  * no monitor, where nothing would be. Not input: the lock clock goes on, so
  * notifications never keep an empty desk unlocked. */

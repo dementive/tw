@@ -328,8 +328,10 @@ static void handle_session_destroy(struct wl_listener *listener, void *data) {
 }
 
 static void usage(FILE *out, const char *name, const struct tw_machine *machine) {
-	fprintf(out, "Usage: %s [-h] [-d] [-b seconds] [-l seconds] [-z seconds] [-x seconds]\n"
+	fprintf(out, "Usage: %s [-h] [-d] [-i seconds] [-b seconds] [-l seconds] [-z seconds] [-x seconds]\n"
 		"          [-m seconds] [-c seconds] [-a seconds] [-s startup-command]\n"
+		"  -i  darken an OLED screen after this long without input (0: never;\n"
+		"      default %d)\n"
 		"  -b  turn the screen off after this long without input (0: never;\n"
 		"      default %d)\n"
 		"  -l  lock the session after this long without input (0: never;\n"
@@ -347,7 +349,7 @@ static void usage(FILE *out, const char *name, const struct tw_machine *machine)
 		"  -d  log debug output\n"
 		"  -s  run a shell command once the compositor is up\n"
 		"  -h  show this help\n",
-		name, blank_after_seconds, lock_after_seconds, machine->sleep_after_seconds,
+		name, dim_after_seconds, blank_after_seconds, lock_after_seconds, machine->sleep_after_seconds,
 		x11_idle_seconds, monitor_wait_seconds, hide_cursor_after_seconds);
 }
 
@@ -412,6 +414,7 @@ int main(int argc, char *argv[]) {
 	const char *startup_cmd = NULL;
 	enum wlr_log_importance verbosity = WLR_ERROR;
 	const struct tw_machine *machine = machine_pick();
+	int dim_after = dim_after_seconds;
 	int blank_after = blank_after_seconds;
 	int lock_after = lock_after_seconds;
 	int sleep_after = machine->sleep_after_seconds;
@@ -421,9 +424,12 @@ int main(int argc, char *argv[]) {
 	int motion = -1;
 
 	int c;
-	while ((c = getopt(argc, argv, "a:b:c:dl:m:s:x:z:h")) != -1) {
+	while ((c = getopt(argc, argv, "a:b:c:di:l:m:s:x:z:h")) != -1) {
 		int *seconds = NULL;
 		switch (c) {
+		case 'i':
+			seconds = &dim_after;
+			break;
 		case 'b':
 			seconds = &blank_after;
 			break;
@@ -472,6 +478,7 @@ int main(int argc, char *argv[]) {
 
 	struct tw_server server = {0};
 	server.machine = machine;
+	server.dim_after_ms = seconds_to_ms(dim_after);
 	server.blank_after_ms = seconds_to_ms(blank_after);
 	server.lock_after_ms = seconds_to_ms(lock_after);
 	server.sleep_after_ms = seconds_to_ms(sleep_after);

@@ -807,14 +807,14 @@ its first frame on.
 
 ## Screen off and lock
 
-**Idle** (`idle.c`). Two steps, each after its own time without input:
-the outputs go off (`blank_after_seconds`, 300) and the session locks
+**Idle** (`idle.c`). Three steps, each after its own time without input:
+an OLED screen is darkened (`dim_after_seconds`, 90), the outputs go off (`blank_after_seconds`, 300) and the session locks
 (`lock_after_seconds`, 900). Blanking is only
 that: nothing is locked, programs go on working, and any input brings the
 screen back. The screen is 2.4 W of an idle laptop's 6.4
 ([g533zw.md](g533zw.md#the-screen-and-what-a-frame-costs)), so it goes off
 soon, and locking comes much later so that one is not forever unlocking.
-One timer serves both, not re-armed per input event: input records a
+One timer serves them all, not re-armed per input event: input records a
 timestamp, and when the timer fires it does what is due and sleeps until
 the next thing is. A notification turns the screen back on for another
 `blank_after_seconds` (`idle_wake()`, from `layer.c`: a surface on the top
@@ -845,6 +845,20 @@ one included, which wlroots steps with a timer, would otherwise stay on the
 dark screen. The client under the pointer gets it back as the outputs come
 on. Input and an
 inhibitor letting go restart the clock the same way (`idle_clock_restart()`).
+
+**Dimming an OLED screen.** Its pixels make their own light, so a darker
+picture draws less and wears them less; a backlight would shine on behind it,
+so only screens that `machines.h` calls `oled` are dimmed, and a tw without one
+never sets the timer for it. `set_dimmed()` lays a black rectangle of
+`dim_color`'s strength over each, above everything, the lock screen too, and
+destroys it after: one repaint each way, and nothing in between. Windows go on
+drawing. Its clock is blanking's: what holds blanking off holds it off, a
+fullscreen window above all, and a notification brightens the screen.
+`window_at()` looks through the shade, which the scene would otherwise take for
+what the pointer is over. A change of the screens takes it away and lays it
+anew (`idle_outputs_changed()`). There is no fade, which would be frames drawn
+for nobody. A picture of the screen taken by a program meanwhile shows the
+shade; `tw-clip` holds an inhibitor as it records, and Print is a key.
 
 **Sleep, on the desktop only.** Neither of the owner's laptops came back
 from sleep dependably ([g533zw.md](g533zw.md#sleep),

@@ -113,7 +113,7 @@ struct tw_window *window_at(struct tw_server *server, double lx, double ly,
 		drifts = drifts || desk->motion.left > 0;
 	}
 	struct wlr_scene_node *node;
-	if (server->locked || !drifts) {
+	if (server->locked || (!drifts && server->dim_tree == NULL)) {
 		/* While locked, only the lock screen can be pointed at. */
 		struct wlr_scene_node *root = server->locked ?
 			&server->lock_tree->node : &server->scene->tree.node;
@@ -122,9 +122,12 @@ struct tw_window *window_at(struct tw_server *server, double lx, double ly,
 	}
 	/* The scene knows where things are drawn. It is asked layer by layer, and
 	 * within those of the windows one by one, for all but those that are drawn
-	 * somewhere other than where they are. */
+	 * somewhere other than where they are, and the shade on a dimmed screen. */
 	struct wlr_scene_node *layer, *child;
 	wl_list_for_each_reverse(layer, &server->scene->tree.children, link) {
+		if (server->dim_tree != NULL && layer == &server->dim_tree->node) {
+			continue; /* seen through, and pointed through */
+		}
 		if (layer != &server->window_tree->node && layer != &server->fullscreen_tree->node &&
 				layer != &server->float_tree->node) {
 			node = wlr_scene_node_at(layer, lx, ly, sx, sy);

@@ -256,6 +256,18 @@ static const int swipe_workspace_distance = 60;
 /* --- Screen off and lock ------------------------------------------------------ */
 
 /*
+ * Darken the OLED screens (`oled` in machines.h) after this many seconds
+ * without input; 0 never does. Each of their pixels makes its own light: a
+ * darker picture draws less and wears them less, where a backlight would
+ * shine on behind it. What holds blanking off holds this off too, so never
+ * under a fullscreen window or a video. `tw -i` overrides this. dim_color is
+ * drawn over everything (premultiplied; alpha 0 is no change, 1 is black): at
+ * 0.4 text can still be read, for who reads longer than that without a key.
+ */
+static const int dim_after_seconds = 90;
+static const float dim_color[4] = {0.0f, 0.0f, 0.0f, 0.4f};
+
+/*
  * Turn the screen off after this many seconds without input; 0 never does.
  * Only the screen: programs go on working, nothing is locked, and any input
  * turns it back on. Windows are told to stop drawing while it is off. A

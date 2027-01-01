@@ -43,8 +43,8 @@ subprojects' own tests. `--skip-subprojects` keeps wlroots' headers and
 library out of `/usr/local`.
 
 `-d` turns on debug logging; tw logs a `map <app_id> <w>x<h>` line per
-window and an `output <name>` line per monitor. `-b <seconds>`,
-`-l <seconds>` and `-z <seconds>` override the screen-blanking, locking and sleep timeouts,
+window and an `output <name>` line per monitor. `-i <seconds>`, `-b <seconds>`,
+`-l <seconds>` and `-z <seconds>` override the dimming, screen-blanking, locking and sleep timeouts,
 `-x <seconds>` how long after the last X11 program the X
 server is stopped, `-m <seconds>` how long a monitor that went away is
 waited for before its windows move, `-c <seconds>` how long the pointer
@@ -71,7 +71,7 @@ what it would do and starts nothing.
 | `src/strip.c` | Where windows go: each monitor's nine workspaces and scratchpad (its desk) and what happens to them when it goes away, columns, floating dialogs and pinned windows, fullscreen, focus, `strip_arrange()`, scroll animation and swipes, what slides and zooms (only where it is drawn), the overview, and the actions bound to keys |
 | `src/input.c` | Keyboards and pointers (real and virtual), bindings of keys, programs holding the keyboard, the pointer hiding, mouse buttons and the wheel, a mouse button held as Mod, pointer lock and confinement, drag and drop, moving windows and holding the strip with Mod and the mouse, touchpad settings and gestures, the hot corner and the overview's keys and pointer, lid switch, seat |
 | `src/clipboard.c` | Keeps what was copied for when its program exits |
-| `src/idle.c` | Screen blanking, locking and sleep after inactivity (`tw-sleep`), idle inhibitors and a fullscreen window holding them off, keyboards and mice let sleep while the screen is off (`tw-power away`, `back`) |
+| `src/idle.c` | Dimming an OLED screen, screen blanking, locking and sleep after inactivity (`tw-sleep`), idle inhibitors and a fullscreen window holding them off, keyboards and mice let sleep while the screen is off (`tw-power away`, `back`) |
 | `src/graphics.c` | What the open windows want of the graphics card (a game, a program that shares it, nothing), and the command that says so |
 | `src/lock.c` | Session lock (ext-session-lock-v1): the curtain, the lock surfaces and where they go; locking by itself (`lock_now()`) and starting the locker |
 | `src/agent.c`, `agent_input.c`, `agent_clip.c`, `agent_look.c`, `agent_note.c` | The agent (Mod+A): `tw_agent_v1` for the one `tw-agent` that tw started, whose program works in windows beside the user. `agent.c`: starting and stopping it, its requests in a row, the windows and menus its input opens; `agent_input.c`: clicks, keys and text to a window without the focus, lending the keyboard and the mouse, waiting for the user; `agent_clip.c`: a clipboard of its own; `agent_look.c`: when a window has come to rest, pictures of it, the outline, marks and pointer the user sees; `agent_note.c`: what the user does, told while they show something and a frame is around the screens |
@@ -164,8 +164,9 @@ in its code. A program that must not be cut off holds a systemd inhibitor.
 
 **Stay out of the pixel business.** tw draws nothing around windows: no
 borders, blur, shadows, rounded corners or text. They need custom shaders
-or a font stack, and they defeat direct scanout. The two exceptions, which
-the owner asked for, are flat rectangles: in the overview, where no window is
+or a font stack, and they defeat direct scanout. The three exceptions, which
+the owner asked for, are flat rectangles: one darkens an OLED screen nobody
+has touched for a while; in the overview, where no window is
 scanned out, they frame the selected window and shade the others; and they
 outline the window the agent works in, with its marks and its pointer, for as
 long as it holds it.
@@ -229,6 +230,8 @@ machines. What they have decided, so that it is not put to them again:
   (they want tw's own small programs in `apps/` over outside ones); no
   clipboard helper; no
   autostart of the session from the shell (they type `tw-session`).
+- An OLED screen is darkened after 90 seconds without input, never under a
+  fullscreen window or a video.
 - The screen goes off after 5 minutes without input and locks nothing; a
   notification turns it back on (Claude Code sends one when it is done);
   the session locks after 15 minutes. On battery, frames are capped at 2 a
