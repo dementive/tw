@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="944" height="424" viewBox="0 0 944 424">
+<title>What tw turns down, by the time since the last input (not to scale)</title>
+<style>
+rect { fill: #fff }
+text { font: 13px ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, monospace; fill: #1f2328 }
+.s { font-size: 12px; fill: #59636e }
+.t { text-anchor: middle }
+path { fill: none; stroke: #1f2328; stroke-width: 1.5 }
+.g { stroke: #d1d9e0; stroke-width: 1; stroke-dasharray: 2 3 }
+@media (prefers-color-scheme: dark) {
+rect { fill: #0d1117 }
+text { fill: #e6e6e6 }
+.s { fill: #9198a1 }
+path { stroke: #e6e6e6 }
+.g { stroke: #3d444d }
+}
+</style>
+<rect width="944" height="424"/>
+<path class="g" d="M200 30V412"/><text class="t" x="200" y="20">0</text><path class="g" d="M290 30V412"/><text class="t" x="290" y="20">5 s</text><path class="g" d="M400 30V412"/><text class="t" x="400" y="20">90 s</text><path class="g" d="M530 30V412"/><text class="t" x="530" y="20">5 min</text><path class="g" d="M680 30V412"/><text class="t" x="680" y="20">10 min</text><path class="g" d="M810 30V412"/><text class="t" x="810" y="20">15 min</text>
+<text x="12" y="63">OLED screen</text>
+<text class="s" x="208" y="60">bright</text>
+<text class="s" x="408" y="68">dimmed</text>
+<text class="s" x="538" y="64">off</text>
+<path d="M200 46H400V55H530V70H930"/>
+<text x="12" y="103">other screens</text>
+<text class="s" x="208" y="100">bright</text>
+<text class="s" x="538" y="104">off</text>
+<path d="M200 86H530V110H930"/>
+<text x="12" y="143">app drawing</text>
+<text class="s" x="208" y="140">normal</text>
+<text class="s" x="538" y="144">paused</text>
+<path d="M200 126H530V150H930"/>
+<text x="12" y="183">app drawing, battery</text>
+<text class="s" x="208" y="180">normal</text>
+<text class="s" x="298" y="188">2 frames a second</text>
+<text class="s" x="538" y="184">paused</text>
+<path d="M200 166H290V175H530V190H930"/>
+<text x="12" y="223">keyboard, mouse</text>
+<text class="s" x="208" y="220">awake</text>
+<text class="s" x="538" y="224">may sleep</text>
+<path d="M200 206H530V230H930"/>
+<text x="12" y="277">desktop, lock</text>
+<text class="s" x="208" y="274">unlocked</text>
+<text class="s" x="688" y="278">locked</text>
+<path d="M200 260H680V284H930"/>
+<text x="12" y="317">desktop, power</text>
+<text class="s" x="208" y="314">on</text>
+<text class="s" x="688" y="318">asleep</text>
+<path d="M200 300H680V324H930"/>
+<text x="12" y="357">laptops, lock</text>
+<text class="s" x="208" y="354">unlocked</text>
+<text class="s" x="818" y="358">locked</text>
+<path d="M200 340H810V364H930"/>
+<text x="12" y="397">laptops, power</text>
+<text class="s" x="208" y="394">on, never sleeps</text>
+<path d="M200 380H930"/>
+</svg>

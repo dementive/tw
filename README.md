@@ -135,6 +135,11 @@ and `-x` override the dimming, screen-off, lock, sleep and X11 timeouts. `tw-ses
 
 ## What tw does by itself
 
+![Timing diagram. OLED screen: dimmed at 90 s, off at 5 min. Other screens: off at 5 min. Apps: drawing paused at 5 min, on battery 2 frames a second from 5 s. Keyboard and mouse: may sleep from 5 min. Desktop: locked and asleep at 10 min. Laptops: locked at 15 min, never asleep.](docs/idle.svg)
+
+Time since the last input, not to scale. Any input starts it over. Apps keep
+running while their drawing is paused.
+
 - **Screen and lock.** An OLED screen (`oled` in `src/machines.h`) is
   darkened after 90 seconds without input, which spares it and draws less.
   The screen goes off after 5 minutes without input
