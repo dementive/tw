@@ -100,26 +100,40 @@ static char *database_all(const char *name) {
 
 /* --- Types, interned ------------------------------------------------------------- */
 
+/* The strings stay put while the sorted array of pointers grows. */
 static char **types;
 static size_t type_count, type_room;
 
-static const char *intern(const char *text, size_t length) {
-	for (size_t i = 0; i < type_count; i++) {
-		if (strncmp(types[i], text, length) == 0 && types[i][length] == '\0') {
-			return types[i];
+static const char *intern(const char *text) {
+	size_t lo = 0, hi = type_count;
+	while (lo < hi) {
+		size_t mid = lo + (hi - lo) / 2;
+		int order = strcmp(types[mid], text);
+		if (!order) {
+			return types[mid];
+		}
+		if (order < 0) {
+			lo = mid + 1;
+		} else {
+			hi = mid;
 		}
 	}
 	if (type_count == type_room) {
 		size_t more = type_room == 0 ? 256 : type_room * 2;
-		char **grown = realloc(types, more * sizeof(*grown));
+		char **grown = reallocarray(types, more, sizeof(*grown));
 		if (grown == NULL) {
 			return NULL;
 		}
 		types = grown;
 		type_room = more;
 	}
-	types[type_count] = strndup(text, length);
-	return types[type_count] != NULL ? types[type_count++] : NULL;
+	char *copy = strdup(text);
+	if (copy) {
+		memmove(types + lo + 1, types + lo, (type_count - lo) * sizeof(*types));
+		types[lo] = copy;
+		type_count++;
+	}
+	return copy;
 }
 
 /* --- Names to types ---------------------------------------------------------------- */
@@ -128,6 +142,7 @@ struct glob {
 	const char *type;
 	char *pattern;
 	int weight;
+	unsigned int order;
 	size_t length;
 	bool exact;    /* the pattern has no wildcard */
 	bool suffix;   /* "*" and then no wildcard */
@@ -137,6 +152,17 @@ struct glob {
 static struct glob *globs;
 static size_t glob_count;
 static bool globs_read;
+
+static int priority(const void *a, const void *b) {
+	const struct glob *x = a, *y = b;
+	if (x->weight != y->weight) {
+		return x->weight > y->weight ? -1 : 1;
+	}
+	if (x->length != y->length) {
+		return x->length > y->length ? -1 : 1;
+	}
+	return (x->order > y->order) - (x->order < y->order);
+}
 
 static void globs_load(void) {
 	globs_read = true;
@@ -173,16 +199,18 @@ static void globs_load(void) {
 		}
 		/* A glob that minds case is listed again without the flag, for readers
 		 * that know none: taken too, *.C would match every .c file. */
+		const char *mime = intern(type);
 		struct glob *before = glob_count > 0 ? &globs[glob_count - 1] : NULL;
 		if (flags == NULL && before != NULL && before->case_sensitive &&
-				before->type == intern(type, (size_t)(pattern - 1 - type)) &&
+				before->type == mime &&
 				strcmp(before->pattern, pattern) == 0) {
 			continue;
 		}
 		bool wild = strpbrk(pattern, "*?[") != NULL;
 		bool suffix = pattern[0] == '*' && strpbrk(pattern + 1, "*?[") == NULL;
 		globs[glob_count] = (struct glob){
-			.type = intern(type, (size_t)(pattern - 1 - type)),
+			.type = mime,
+			.order = (unsigned int)glob_count,
 			.pattern = strdup(pattern),
 			.weight = atoi(line),
 			.length = strlen(pattern),
@@ -192,13 +220,21 @@ static void globs_load(void) {
 		};
 		if (globs[glob_count].type != NULL && globs[glob_count].pattern != NULL) {
 			glob_count++;
+		} else {
+			free(globs[glob_count].pattern);
 		}
 	}
 	free(text);
+	if (glob_count > 1) {
+		qsort(globs, glob_count, sizeof(*globs), priority);
+	}
 }
 
 static bool glob_matches(const struct glob *glob, const char *name, size_t length) {
 	if (glob->exact) {
+		if (length != glob->length) {
+			return false;
+		}
 		return glob->case_sensitive ? strcmp(glob->pattern, name) == 0 : strcasecmp(glob->pattern, name) == 0;
 	}
 	if (glob->suffix) {
@@ -217,24 +253,14 @@ const char *mime_of_name(const char *name) {
 		globs_load();
 	}
 	size_t length = strlen(name);
-	const struct glob *best = NULL;
 	for (size_t i = 0; i < glob_count; i++) {
-		const struct glob *glob = &globs[i];
-		/* The heavier glob, and of two as heavy the longer. */
-		if (best != NULL && (glob->weight < best->weight ||
-				(glob->weight == best->weight && glob->length <= best->length))) {
-			continue;
+		if (glob_matches(&globs[i], name, length)) {
+			return globs[i].type;
 		}
-		if (glob_matches(glob, name, length)) {
-			best = glob;
-		}
-	}
-	if (best != NULL) {
-		return best->type;
 	}
 	/* shared-mime-info has no *.cppm (a C++ module interface) yet. */
 	if (length >= 5 && strcasecmp(name + length - 5, ".cppm") == 0) {
-		const char *type = intern("text/x-c++src", strlen("text/x-c++src"));
+		const char *type = intern("text/x-c++src");
 		return type != NULL ? type : "text/x-c++src";
 	}
 	return "application/octet-stream";
@@ -323,11 +349,32 @@ const char *mime_of_file(const char *path, const char *name, mode_t mode) {
 
 struct pair {
 	char *first, *second;
+	size_t order;
 };
+
+static int pair_order(const void *a, const void *b) {
+	const struct pair *x = a, *y = b;
+	int order = strcmp(x->first, y->first);
+	return order ? order : (x->order > y->order) - (x->order < y->order);
+}
+
+/* Equal keys are contiguous and retain the precedence of the databases. */
+static size_t pair_start(const struct pair *list, size_t count, const char *key) {
+	size_t lo = 0;
+	while (lo < count) {
+		size_t mid = lo + (count - lo) / 2;
+		if (strcmp(list[mid].first, key) < 0) {
+			lo = mid + 1;
+		} else {
+			count = mid;
+		}
+	}
+	return lo;
+}
 
 static struct pair *subclasses, *icon_files, *generic_files;
 static size_t subclass_count, icon_file_count, generic_count;
-static bool relations_read;
+static bool relations_read, icons_read;
 
 /* "a b" or "a:b" lines of a database file. */
 static struct pair *pairs_load(const char *file, char separator, size_t *count) {
@@ -357,10 +404,17 @@ static struct pair *pairs_load(const char *file, char separator, size_t *count) 
 		list[*count].first = strdup(line);
 		list[*count].second = strdup(second);
 		if (list[*count].first != NULL && list[*count].second != NULL) {
+			list[*count].order = *count;
 			(*count)++;
+		} else {
+			free(list[*count].first);
+			free(list[*count].second);
 		}
 	}
 	free(text);
+	if (*count > 1) {
+		qsort(list, *count, sizeof(*list), pair_order);
+	}
 	return list;
 }
 
@@ -375,26 +429,25 @@ static void pairs_free(struct pair *list, size_t count) {
 static void relations_load(void) {
 	relations_read = true;
 	subclasses = pairs_load("subclasses", ' ', &subclass_count);
+}
+
+static void icons_load(void) {
+	icons_read = true;
 	icon_files = pairs_load("icons", ':', &icon_file_count);
 	generic_files = pairs_load("generic-icons", ':', &generic_count);
 }
 
 static const char *lookup(const struct pair *list, size_t count, const char *key) {
-	for (size_t i = 0; i < count; i++) {
-		if (strcmp(list[i].first, key) == 0) {
-			return list[i].second;
-		}
-	}
-	return NULL;
+	size_t i = pair_start(list, count, key);
+	return i < count && strcmp(list[i].first, key) == 0 ? list[i].second : NULL;
 }
 
 /* The parents of a type: the ones listed, then what every type is a kind of. */
 static size_t parents_of(const char *type, const char **out, size_t max) {
 	size_t count = 0;
-	for (size_t i = 0; i < subclass_count && count < max; i++) {
-		if (strcmp(subclasses[i].first, type) == 0) {
-			out[count++] = subclasses[i].second;
-		}
+	for (size_t i = pair_start(subclasses, subclass_count, type);
+			i < subclass_count && count < max && strcmp(subclasses[i].first, type) == 0; i++) {
+		out[count++] = subclasses[i].second;
 	}
 	/* Every text type is plain text, every other something to open as bytes. */
 	if (count < max && strncmp(type, "text/", 5) == 0 && strcmp(type, "text/plain") != 0) {
@@ -453,6 +506,9 @@ size_t mime_icon_names(const char *type, const char **names, size_t max) {
 		relations_load();
 	}
 	size_t count = 0;
+	if (!icons_read) {
+		icons_load();
+	}
 	/* The type, then what it is a kind of, breadth first, each by the name the
 	 * database gives it and by its own name; the generic names at the end. */
 	const char *queue[24];
@@ -521,19 +577,25 @@ const char *mime_comment(const char *type) {
 		start += 9;
 		comment = strndup(start, (size_t)(end - start));
 		/* The entities XML has. */
+		char *out = comment;
 		for (char *at = comment; at != NULL && *at != '\0'; at++) {
 			static const struct {
 				const char *entity;
 				char replacement;
 			} entities[] = {{"&amp;", '&'}, {"&lt;", '<'}, {"&gt;", '>'}, {"&quot;", '"'}, {"&apos;", '\''}};
-			for (size_t i = 0; i < LENGTH(entities); i++) {
+			*out = *at;
+			for (size_t i = 0; *at == '&' && i < LENGTH(entities); i++) {
 				size_t length = strlen(entities[i].entity);
 				if (strncmp(at, entities[i].entity, length) == 0) {
-					*at = entities[i].replacement;
-					memmove(at + 1, at + length, strlen(at + length) + 1);
+					*out = entities[i].replacement;
+					at += length - 1;
 					break;
 				}
 			}
+			out++;
+		}
+		if (out) {
+			*out = '\0';
 		}
 	}
 	free(text);
@@ -573,7 +635,7 @@ void mime_close(void) {
 	pairs_free(generic_files, generic_count);
 	subclasses = icon_files = generic_files = NULL;
 	subclass_count = icon_file_count = generic_count = 0;
-	relations_read = false;
+	relations_read = icons_read = false;
 	for (size_t i = 0; i < dashed_count; i++) {
 		free(dashed[i]);
 	}

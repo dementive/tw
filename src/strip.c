@@ -209,11 +209,20 @@ static struct tw_column *column_new(struct tw_workspace *workspace, struct wl_li
 	return column;
 }
 
+/* A hidden workspace needs another suspension pass when a window arrives. */
+static void workspace_join(struct tw_window *window, struct tw_workspace *workspace) {
+	window->workspace = workspace;
+	workspace->asleep = false;
+	if (window->pin != TW_PIN_NONE) {
+		workspace->desk->pins_at = NULL;
+	}
+}
+
 static void column_insert(struct tw_column *column, struct tw_window *window,
 		struct wl_list *after) {
 	wl_list_insert(after, &window->link);
 	window->column = column;
-	window->workspace = column->workspace;
+	workspace_join(window, column->workspace);
 	window->slid = false; /* opens there */
 }
 
@@ -445,17 +454,20 @@ static struct wl_list *opening_link(const struct tw_window *window,
 	if (beside == NULL || beside->floating) {
 		return workspace->columns.prev;
 	}
+	if (workspace->tiled == NULL || workspace->tiled->column == beside->column) {
+		return &beside->column->link;
+	}
 	struct tw_column *column;
 	wl_list_for_each(column, &workspace->columns, link) {
 		if (column == beside->column) {
 			break;
 		}
-		if (workspace->tiled != NULL && column == workspace->tiled->column) {
+		if (column == workspace->tiled->column) {
 			return &beside->column->link;
 		}
 	}
-	*before = workspace->tiled != NULL && workspace->tiled->column != beside->column;
-	return *before ? beside->column->link.prev : &beside->column->link;
+	*before = true;
+	return beside->column->link.prev;
 }
 
 /* The strip is longer on the left by this column: what is in view stays where
@@ -469,13 +481,9 @@ static void strip_lengthen(struct tw_column *column) {
 	int by = column_width(column, &area) + gap;
 	workspace->view_x += by;
 	workspace->view_pos += by;
-	struct tw_column *other;
-	bool passed = false;
-	wl_list_for_each(other, &workspace->columns, link) {
-		if (passed) {
-			other->x += by;
-		}
-		passed = passed || other == column;
+	for (struct tw_column *other = column_neighbour(column, 1); other != NULL;
+			other = column_neighbour(other, 1)) {
+		other->x += by;
 	}
 }
 
@@ -622,7 +630,7 @@ static void workspace_place(struct tw_server *server, struct tw_workspace *works
 	bool trim = wl_list_length(&server->output_layout->outputs) > 1;
 
 	wl_list_for_each(column, &workspace->columns, link) {
-		int width = column_width(column, area);
+		int width = workspace->placed ? column->w : column_width(column, area);
 		bool on_screen = shown && tw_column_visible(view, area->width, x, width);
 		/* Also wake the windows the view is heading for. */
 		bool wanted = on_screen ||
@@ -686,6 +694,9 @@ static void pins_follow(struct tw_server *server) {
 			continue;
 		}
 		struct tw_workspace *to = &desk->workspaces[desk->shown];
+		if (desk->pins_at == to) {
+			continue;
+		}
 		for (size_t i = 0; i < TW_SLOTS; i++) {
 			struct tw_workspace *from = &desk->workspaces[i];
 			struct tw_window *window, *next;
@@ -701,26 +712,30 @@ static void pins_follow(struct tw_server *server) {
 					from->focused = from->tiled != NULL ? from->tiled : first_floating(from);
 				}
 				/* Behind the dialogs there, and without the focus. */
-				window->workspace = to;
+				workspace_join(window, to);
 				wl_list_insert(to->floating.prev, &window->link);
 			}
 		}
+		desk->pins_at = to;
 	}
 }
 
 /* Takes every window of a workspace that no output shows off screen. Its
  * layout is left alone until it is shown again: sizes depend on the output. */
+static void suspend_one(struct tw_window *window, void *data) {
+	struct tw_workspace *workspace = data;
+	window_show(window, false, false);
+	if (window->held || window->captures || window->drifting) {
+		workspace->asleep = false;
+	}
+}
+
 static void workspace_suspend(struct tw_workspace *workspace) {
-	struct tw_column *column;
-	struct tw_window *window;
-	wl_list_for_each(column, &workspace->columns, link) {
-		wl_list_for_each(window, &column->windows, link) {
-			window_show(window, false, false);
-		}
+	if (workspace->asleep && !workspace->leaving) {
+		return;
 	}
-	wl_list_for_each(window, &workspace->floating, link) {
-		window_show(window, false, false);
-	}
+	workspace->asleep = !workspace->leaving;
+	workspace_walk(workspace, 0, suspend_one, workspace);
 	workspace->on_output = false;
 	workspace->placed = workspace->sliding = false;
 }
@@ -764,46 +779,34 @@ struct motion_start {
 	int dy;      /* what is not drawn yet comes from this far below its place */
 	int out;     /* what leaves goes this far below it */
 	bool own;    /* and to where it is in its strip, from its card */
+	/* workspace_walk visits each stack in order, including hidden windows. */
+	const struct tw_column *column;
+	int x, y, width, count, index;
 };
 
-/* Where a window is in the strip of its workspace, which need not be the one
- * shown nor have been laid out for this monitor. */
-static struct wlr_box window_rest(const struct tw_window *window,
-		const struct wlr_box *area, const struct wlr_box *full) {
-	const struct tw_workspace *workspace = window->workspace;
-	if (window->floating) {
-		return window_floating_box(window, area);
-	}
-	int x = gap - workspace->view_x, y = area->y + gap, index = 0;
-	const struct tw_column *column;
-	wl_list_for_each(column, &workspace->columns, link) {
-		if (column == window->column) {
-			break;
-		}
-		x += column_width(column, area) + gap;
-	}
-	if (window->fullscreen) {
-		return (struct wlr_box){full->x + x, full->y, full->width, full->height};
-	}
-	int count = wl_list_length(&window->column->windows), avail = area->height - 2 * gap;
-	const struct tw_window *above;
-	wl_list_for_each(above, &window->column->windows, link) {
-		if (above == window) {
-			break;
-		}
-		y += tw_stack_height(avail, gap, count, index++) + gap;
-	}
-	return (struct wlr_box){area->x + x, y, column_width(window->column, area),
-		tw_stack_height(avail, gap, count, index)};
-}
-
 static void motion_window(struct tw_window *window, void *data) {
-	const struct motion_start *start = data;
+	struct motion_start *start = data;
+	struct wlr_box rest = {0};
+	if (start->own && !window->floating) {
+		if (start->column != window->column) {
+			start->x = start->column ? start->x + start->width + gap : gap - window->workspace->view_x;
+			start->column = window->column;
+			start->width = column_width(window->column, start->area);
+			start->y = start->area->y + gap;
+			start->index = 0;
+			start->count = wl_list_length(&window->column->windows);
+		}
+		rest.x = start->x + (window->fullscreen ? start->full->x : start->area->x);
+		rest.y = window->fullscreen ? start->full->y : start->y;
+		start->y += tw_stack_height(start->area->height - 2 * gap, gap, start->count, start->index++) + gap;
+	}
 	bool drawn = window->drawn_on == start->desk;
 	window->away = (struct tw_spot){0};
 	if (start->leaves) {
 		if (drawn && start->own) {
-			struct wlr_box rest = window_rest(window, start->area, start->full);
+			if (window->floating) {
+				rest = window_floating_box(window, start->area);
+			}
 			window_leaves(window, rest.x, rest.y + start->out);
 		} else if (drawn) {
 			window_leaves(window, (int)window->to.x, (int)window->to.y + start->out);
@@ -817,7 +820,9 @@ static void motion_window(struct tw_window *window, void *data) {
 	} else if (start->own) {
 		/* It has a card and had no place on the screen: it comes from where
 		 * it is on its own workspace. */
-		struct wlr_box rest = window_rest(window, start->area, start->full);
+		if (window->floating) {
+			rest = window_floating_box(window, start->area);
+		}
 		window_departs(window, &(struct tw_spot){rest.x, rest.y + start->dy, 1.0});
 	} else if (window->pin == TW_PIN_NONE) {
 		window->away = (struct tw_spot){0, start->dy, 0};
@@ -1043,9 +1048,9 @@ static struct tw_box workspace_explode(struct tw_server *server,
 	wl_list_for_each(column, &workspace->columns, link) {
 		int count = wl_list_length(&column->windows), index = 0;
 		int avail = area->height - 2 * gap;
-		int width = column_width(column, area), y = 0;
+		int normal = column_width(column, area), width = normal, y = 0;
 		wl_list_for_each(window, &column->windows, link) {
-			struct wlr_box box = {x, y, column_width(column, area), 0};
+			struct wlr_box box = {x, y, normal, 0};
 			if (window->fullscreen) {
 				box.width = full->width;
 				box.height = full->height;
@@ -1076,6 +1081,7 @@ static struct tw_box workspace_explode(struct tw_server *server,
 		}
 	}
 	if (card != NULL) {
+		workspace->asleep = false;
 		workspace->on_output = true;
 	}
 	return any ? (struct tw_box){0, 0, x - space, bottom} : (struct tw_box){0};
@@ -1314,6 +1320,7 @@ static void workspace_arrange(struct tw_server *server, struct tw_workspace *wor
 			workspace->view_velocity = 0;
 		}
 	}
+	workspace->asleep = false;
 	workspace->on_output = true;
 	workspace_slide(workspace, area, shown);
 	workspace_place(server, workspace, area, full, shown);
@@ -1334,13 +1341,20 @@ static void focus_arrange(struct tw_server *server) {
 	strip_arrange(server);
 }
 
-void strip_arrange(struct tw_server *server) {
+/* Only a change confined to one desk (a width, or finishing its motion)
+ * can skip the others. A focus or visibility change always visits them all. */
+static void arrange(struct tw_server *server, struct tw_desk *only) {
 	/* With the screen off or locked every window is suspended. */
 	bool shown = screen_on(server);
 	bool overview = server->overview_open && shown;
-	pins_follow(server);
+	if (!only) {
+		pins_follow(server);
+	}
 	struct tw_desk *desk;
 	wl_list_for_each(desk, &server->desks, link) {
+		if (only && only != desk) {
+			continue;
+		}
 		struct tw_output *output = desk->output;
 		bool over = overview && output != NULL;
 		struct overview_layout layout;
@@ -1411,6 +1425,10 @@ void strip_arrange(struct tw_server *server) {
 	windows_moved(server);
 }
 
+void strip_arrange(struct tw_server *server) {
+	arrange(server, NULL);
+}
+
 /* One step of the motion of an output's desk; false once it is over. */
 static bool motion_step(struct tw_output *output, int64_t now) {
 	struct tw_server *server = output->server;
@@ -1422,7 +1440,7 @@ static bool motion_step(struct tw_output *output, int64_t now) {
 	double left = tw_slide_left(now - desk->motion.start_ms, desk->motion.ms);
 	if (left <= 0 || !output_boxes(output, &area, &full)) {
 		motion_end(desk);
-		strip_arrange(server);
+		arrange(server, desk);
 		return false;
 	}
 	desk->motion.left = left;
@@ -1515,6 +1533,24 @@ void strip_swipe_begin(struct tw_server *server, uint32_t time_msec) {
 	}
 }
 
+/* workspace_slide records the destination, even while the column is
+ * moving. The last column gives the whole length until the next arrange. */
+static int strip_width(struct tw_workspace *workspace, const struct wlr_box *area) {
+	if (wl_list_empty(&workspace->columns)) {
+		return gap;
+	}
+	struct tw_column *column;
+	if (workspace->placed) {
+		column = wl_container_of(workspace->columns.prev, column, link);
+		return column->x + column->w + gap;
+	}
+	int total = gap;
+	wl_list_for_each(column, &workspace->columns, link) {
+		total += column_width(column, area) + gap;
+	}
+	return total;
+}
+
 void strip_swipe_update(struct tw_server *server, double dx, uint32_t time_msec) {
 	struct tw_workspace *workspace = swiping_workspace(server);
 	struct wlr_box area, full;
@@ -1530,11 +1566,7 @@ void strip_swipe_update(struct tw_server *server, double dx, uint32_t time_msec)
 	/* Past either end of the strip the fingers meet resistance. */
 	double move = -dx;
 	if (swipe_rubber > 0) {
-		int total = gap;
-		struct tw_column *column;
-		wl_list_for_each(column, &workspace->columns, link) {
-			total += column_width(column, &area) + gap;
-		}
+		int total = strip_width(workspace, &area);
 		double low = tw_view_clamp(INT_MIN / 2, area.width, total);
 		double high = tw_view_clamp(INT_MAX / 2, area.width, total);
 		double over = workspace->view_pos < low ? workspace->view_pos - low :
@@ -1556,10 +1588,7 @@ static void workspace_snap(struct tw_workspace *workspace, const struct wlr_box 
 	double projected = workspace->view_pos + workspace->view_velocity * 0.15;
 	struct tw_column *column;
 
-	int total = gap;
-	wl_list_for_each(column, &workspace->columns, link) {
-		total += column_width(column, area) + gap;
-	}
+	int total = strip_width(workspace, area);
 
 	/* Candidates: each column flush left, and the far end of the strip. */
 	int best = tw_view_clamp(total, area->width, total);
@@ -1569,7 +1598,7 @@ static void workspace_snap(struct tw_workspace *workspace, const struct wlr_box 
 		if (fabs(candidate - projected) < fabs(best - projected)) {
 			best = candidate;
 		}
-		x += column_width(column, area) + gap;
+		x += (workspace->placed ? column->w : column_width(column, area)) + gap;
 	}
 	workspace->view_x = best;
 
@@ -1577,8 +1606,11 @@ static void workspace_snap(struct tw_workspace *workspace, const struct wlr_box 
 	struct tw_column *first_whole = NULL, *first_partial = NULL;
 	x = gap;
 	wl_list_for_each(column, &workspace->columns, link) {
-		int width = column_width(column, area);
+		int width = (workspace->placed ? column->w : column_width(column, area));
 		int margin = column_margin(column);
+		if (x >= best + area->width) {
+			break;
+		}
 		if (x - margin >= best && x + width + margin <= best + area->width) {
 			if (column == focused) {
 				return;
@@ -1746,6 +1778,9 @@ void window_focus(struct tw_window *window) {
 static void window_float(struct tw_window *window) {
 	struct tw_workspace *workspace = window->workspace;
 	struct tw_window *next = column_take(window);
+	if (window->pin != TW_PIN_NONE) {
+		workspace->desk->pins_at = NULL;
+	}
 	if (workspace->tiled == window) {
 		workspace->tiled = next;
 	}
@@ -1810,7 +1845,7 @@ bool strip_add(struct tw_window *window) {
 	window->fullscreen = window->float_after_fullscreen = false;
 	window->home = NULL;
 	if (window->floating) {
-		window->workspace = workspace;
+		workspace_join(window, workspace);
 		if (agents) {
 			floating_push_behind(workspace, window, opening_beside(window));
 		} else {
@@ -1909,7 +1944,7 @@ static void column_link(struct tw_column *column, struct tw_workspace *to,
 	column->placed = false; /* opens there */
 	struct tw_window *member;
 	wl_list_for_each(member, &column->windows, link) {
-		member->workspace = to;
+		workspace_join(member, to);
 		member->home = NULL;
 	}
 }
@@ -1921,7 +1956,7 @@ void strip_send(struct tw_window *window, unsigned number) {
 	}
 	if (window->floating) {
 		window_remove(window);
-		window->workspace = to;
+		workspace_join(window, to);
 		window->home = NULL;
 		floating_push_behind(to, window, NULL);
 	} else {
@@ -1943,7 +1978,7 @@ void strip_set_width(struct tw_window *window, int thousandths) {
 	}
 	window->column->permille = thousandths < 100 ? 100 : thousandths > 1000 ? 1000 : thousandths;
 	window->column->maximized = false;
-	strip_arrange(window->server);
+	arrange(window->server, window->workspace->desk);
 }
 
 void strip_shift(struct tw_window *window, int places) {
@@ -1966,7 +2001,7 @@ static void window_carry(struct tw_server *server, struct tw_window *window,
 		struct tw_workspace *to, struct tw_column *beside, bool before, bool follow) {
 	if (window->floating) {
 		window_remove(window);
-		window->workspace = to;
+		workspace_join(window, to);
 		window->home = NULL;
 		floating_push(to, window);
 	} else {
@@ -3035,12 +3070,12 @@ static void workspace_merge(struct tw_workspace *from, struct tw_workspace *to) 
 		column->workspace = to;
 		column->placed = false; /* opens there */
 		wl_list_for_each(window, &column->windows, link) {
-			window->workspace = to;
+			workspace_join(window, to);
 			window->home = window->home != NULL ? window->home : home;
 		}
 	}
 	wl_list_for_each(window, &from->floating, link) {
-		window->workspace = to;
+		workspace_join(window, to);
 		window->home = window->home != NULL ? window->home : home;
 	}
 	wl_list_insert_list(to->columns.prev, &from->columns);
@@ -3145,7 +3180,7 @@ static int handle_desk_timer(void *data) {
 static void window_return(struct tw_window *window, struct tw_workspace *to) {
 	if (window->floating) {
 		window_remove(window);
-		window->workspace = to;
+		workspace_join(window, to);
 		floating_push(to, window);
 	} else {
 		struct tw_column *column = column_new(to, to->columns.prev);

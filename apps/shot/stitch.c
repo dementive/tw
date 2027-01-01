@@ -119,6 +119,8 @@ struct stitch {
 	uint32_t *keys;
 	int *places;
 	size_t table;
+	size_t *occupied;
+	uint8_t *since;
 	int *votes;          /* by distance */
 };
 
@@ -138,6 +140,8 @@ static void stitch_free(struct stitch *stitch) {
 	free(stitch->laid);
 	free(stitch->keys);
 	free(stitch->places);
+	free(stitch->since);
+	free(stitch->occupied);
 	free(stitch->votes);
 	free(stitch);
 }
@@ -171,10 +175,12 @@ struct stitch *stitch_new(int width, int height, int rows) {
 	stitch->ranks = malloc(cells);
 	stitch->keys = malloc(stitch->table * 2 * sizeof(*stitch->keys));
 	stitch->places = malloc(stitch->table * 2 * sizeof(*stitch->places));
+	stitch->occupied = malloc((size_t)height * sizeof(*stitch->occupied));
+	stitch->since = malloc((size_t)stitch->cells);
 	stitch->votes = malloc((size_t)height * sizeof(*stitch->votes));
 	if (stitch->page == NULL || stitch->second == NULL || stitch->second_at == NULL ||
 			stitch->trust == NULL || stitch->ranks == NULL || stitch->keys == NULL ||
-			stitch->places == NULL || stitch->votes == NULL) {
+			stitch->places == NULL || stitch->votes == NULL || !stitch->occupied || !stitch->since) {
 		stitch_free(stitch);
 		return NULL;
 	}
@@ -203,8 +209,9 @@ static uint32_t row_hash(const uint32_t *cells, int count, bool *plain) {
 /* Notes where in a strip each row is, together with the two below it, since a
  * picture drawn at twice its size has every row twice; `twice` for one that is
  * there more than once, and those of one colour not at all. */
-static void rows_note(const uint32_t *cells, int across, int count, int height,
-		uint32_t *keys, int *places, size_t table) {
+static size_t rows_note(const uint32_t *cells, int across, int count, int height,
+		uint32_t *keys, int *places, size_t table, size_t *occupied) {
+	size_t used = 0;
 	for (size_t i = 0; i < table; i++) {
 		places[i] = nowhere;
 	}
@@ -222,9 +229,13 @@ static void rows_note(const uint32_t *cells, int across, int count, int height,
 		while (places[at] != nowhere && keys[at] != hash) {
 			at = (at + 1) & (table - 1);
 		}
+		if (occupied && places[at] == nowhere) {
+			occupied[used++] = at;
+		}
 		places[at] = places[at] == nowhere ? y : twice;
 		keys[at] = hash;
 	}
+	return used;
 }
 
 static void vote(struct stitch *stitch) {
@@ -235,10 +246,11 @@ static void vote(struct stitch *stitch) {
 	for (int first = 0; first < stitch->cells; first += strip) {
 		int count = stitch->cells - first < strip ? stitch->cells - first : strip;
 		rows_note(stitch->last.cells + first, stitch->cells, count, height, keys[0], places[0],
-			stitch->table);
-		rows_note(stitch->next.cells + first, stitch->cells, count, height, keys[1], places[1],
-			stitch->table);
-		for (size_t i = 0; i < stitch->table; i++) {
+			stitch->table, NULL);
+		size_t used = rows_note(stitch->next.cells + first, stitch->cells, count, height, keys[1], places[1],
+			stitch->table, stitch->occupied);
+		for (size_t k = 0; k < used; k++) {
+			size_t i = stitch->occupied[k];
 			if (places[1][i] < 0) {
 				continue;
 			}
@@ -372,18 +384,25 @@ static void trust_learn(struct stitch *stitch, int moved) {
 static void ranks_make(struct stitch *stitch) {
 	const int cells = stitch->cells, height = stitch->height;
 	uint8_t *ranks = stitch->ranks;
-	for (size_t at = 0; at < (size_t)height * (size_t)cells; at++) {
-		ranks[at] = stitch->trust[at] < 0 ? STANDS : CLEAN;
+	if (cells <= 0) {
+		return;
 	}
-	/* The edge: up and down, then to the sides. */
-	for (int i = 0; i < cells; i++) {
-		for (int pass = 0; pass < 2; pass++) {
-			int since = near_rows + 1;
-			for (int step = 0; step < height; step++) {
-				uint8_t *at = &ranks[(size_t)(pass == 0 ? step : height - 1 - step) *
-					(size_t)cells + (size_t)i];
-				since = *at == STANDS ? 0 : since + 1;
-				*at = *at == CLEAN && since <= near_rows ? NEAR : *at;
+	/* Sweep whole rows in memory order. Only STANDS propagates. */
+	for (int pass = 0; pass < 2; pass++) {
+		memset(stitch->since, 0, (size_t)cells);
+		for (int step = 0; step < height; step++) {
+			size_t row = (size_t)(pass ? height - 1 - step : step) * (size_t)cells;
+			for (int i = 0; i < cells; i++) {
+				size_t at = row + (size_t)i;
+				if (!pass) {
+					ranks[at] = stitch->trust[at] < 0 ? STANDS : CLEAN;
+				}
+				if (ranks[at] == STANDS) {
+					stitch->since[i] = near_rows;
+				} else if (stitch->since[i]) {
+					stitch->since[i]--;
+					ranks[at] = NEAR;
+				}
 			}
 		}
 	}

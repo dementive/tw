@@ -910,7 +910,7 @@ static void status_text(char *out, size_t length) {
 		return;
 	}
 	off_t total;
-	long selected = view_selection(view, &total);
+	long first, selected = view_selection(view, &total, &first);
 	char size[32];
 	if (selected == 0) {
 		bool asked = space_path != NULL && view->folder.path != NULL &&
@@ -922,7 +922,7 @@ static void status_text(char *out, size_t length) {
 		snprintf(out, length, "%zu item%s%s%s", view->folder.count, view->folder.count == 1 ? "" : "s",
 			hidden, asked ? space_text : "");
 	} else if (selected == 1) {
-		struct entry *entry = &view->folder.entries[view_selected_first(view)];
+		struct entry *entry = &view->folder.entries[first];
 		if (entry_is_dir(entry)) {
 			if (entry_children(&view->folder, entry, view->show_hidden) >= 0) {
 				snprintf(out, length, "\"%s\": %d item%s", entry->name, entry->children,
@@ -1651,10 +1651,7 @@ static void band_end(void) {
 static void band_update(void) {
 	int x0, y0, x1, y1;
 	band_corners(&x0, &y0, &x1, &y1);
-	for (size_t i = 0; i < view->folder.count; i++) {
-		view->folder.entries[i].selected = band_keeps && view->folder.entries[i].banded;
-	}
-	view_select_rect(view, x0, y0, x1, y1, true);
+	view_select_rect(view, x0, y0, x1, y1, band_keeps);
 }
 
 /* How far past an edge of what is shown the pointer is, the way the view
@@ -1712,7 +1709,7 @@ static void click_view(int x, int y, unsigned mods) {
 		if (!band_keeps) {
 			view_select_none(view);
 		}
-		for (size_t i = 0; i < view->folder.count; i++) {
+		for (size_t i = 0; band_keeps && i < view->folder.count; i++) {
 			view->folder.entries[i].banded = view->folder.entries[i].selected;
 		}
 		dragging = DRAG_BAND;

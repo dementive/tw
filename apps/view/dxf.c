@@ -154,7 +154,7 @@ struct block {
 struct parser {
 	struct drawing *out;
 	struct block *blocks;
-	size_t block_count;
+	size_t block_count, block_room;
 	struct block *current;            /* the block being defined, or NULL for the drawing */
 	bool mirrored;                    /* what is added is seen from behind: its x is the other way */
 	struct { char name[64]; int colour; } *layers;
@@ -588,12 +588,15 @@ bool dxf_load(const char *path, struct drawing *out, char *error, size_t error_l
 		}
 		if (strcmp(section, "BLOCKS") == 0) {
 			if (strcmp(e->type, "BLOCK") == 0 && first(e, 2) != NULL) {
-				struct block *grown = realloc(p.blocks, (p.block_count + 1) * sizeof(*grown));
-				if (grown == NULL) {
-					ok = false;
-					break;
+				if (p.block_count == p.block_room) {
+					p.block_room = p.block_room ? p.block_room * 2 : 8;
+					struct block *grown = reallocarray(p.blocks, p.block_room, sizeof(*grown));
+					if (grown == NULL) {
+						ok = false;
+						break;
+					}
+					p.blocks = grown;
 				}
-				p.blocks = grown;
 				p.current = &p.blocks[p.block_count++];
 				*p.current = (struct block){0};
 				snprintf(p.current->name, sizeof(p.current->name), "%.63s", first(e, 2));

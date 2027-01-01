@@ -1,5 +1,7 @@
+#define _GNU_SOURCE
 #include <ctype.h>
 #include <string.h>
+#include <stdbool.h>
 
 #include "fuzzy.h"
 
@@ -44,28 +46,38 @@ static int base(const char *text, int j) {
 }
 
 int fuzzy_score(const char *pattern, const char *text) {
-	int m = (int)strlen(pattern), n = (int)strlen(text);
+	int m = (int)strnlen(pattern, pattern_max + 1), n = (int)strnlen(text, text_max);
 	if (m == 0) {
 		return 0;
 	}
-	if (m > pattern_max || !fuzzy_matches(pattern, text)) {
+	if (m > pattern_max || m > n) {
 		return FUZZY_NO_MATCH;
 	}
-	if (n > text_max) {
-		n = text_max;
+	int best = FUZZY_NO_MATCH;
+	if (m == 1) {
+		for (int j = 0; j < n; j++) {
+			if (lower(text[j]) == lower(pattern[0])) {
+				int score = base(text, j) - (j < 6 ? j : 6);
+				if (score > best) {
+					best = score;
+				}
+			}
+		}
+		return best == FUZZY_NO_MATCH ? best : best - (n - 1) / 4;
 	}
 	/* match[j]: the best score with the pattern so far ending at text[j];
 	 * gap[j]: the best of those up to j, less a point for each place since. */
-	int previous_match[text_max], previous_gap[text_max], match[text_max], gap[text_max];
+	int matches[2][text_max], gaps[2][text_max];
 	for (int i = 0; i < m; i++) {
-		for (int j = 0; j < n; j++) {
+		int *match = matches[i % 2], *gap = gaps[i % 2];
+		int *previous_match = matches[1 - i % 2], *previous_gap = gaps[1 - i % 2];
+		bool any = false;
+		for (int j = i; j <= n - m + i; j++) {
 			int here = FUZZY_NO_MATCH;
 			if (lower(text[j]) == lower(pattern[i])) {
 				int via;
 				if (i == 0) {
 					via = -(j < 6 ? j : 6); /* starting late costs a little */
-				} else if (j == 0) {
-					via = FUZZY_NO_MATCH;
 				} else {
 					via = previous_match[j - 1] > FUZZY_NO_MATCH ? previous_match[j - 1] + 6 : FUZZY_NO_MATCH;
 					if (previous_gap[j - 1] > FUZZY_NO_MATCH && previous_gap[j - 1] - 2 > via) {
@@ -74,19 +86,21 @@ int fuzzy_score(const char *pattern, const char *text) {
 				}
 				if (via > FUZZY_NO_MATCH) {
 					here = via + base(text, j);
+					any = true;
 				}
 			}
+			if (i == m - 1) {
+				if (here > best) {
+					best = here;
+				}
+				continue;
+			}
 			match[j] = here;
-			int carried = j > 0 && gap[j - 1] > FUZZY_NO_MATCH ? gap[j - 1] - 1 : FUZZY_NO_MATCH;
+			int carried = j > i && gap[j - 1] > FUZZY_NO_MATCH ? gap[j - 1] - 1 : FUZZY_NO_MATCH;
 			gap[j] = here > carried ? here : carried;
 		}
-		memcpy(previous_match, match, (size_t)n * sizeof(int));
-		memcpy(previous_gap, gap, (size_t)n * sizeof(int));
-	}
-	int best = FUZZY_NO_MATCH;
-	for (int j = 0; j < n; j++) {
-		if (previous_match[j] > best) {
-			best = previous_match[j];
+		if (!any) {
+			return FUZZY_NO_MATCH;
 		}
 	}
 	/* A whole name matched is better than a part of a longer one. */

@@ -94,22 +94,42 @@ static struct entry *entry_add(void) {
 	return entry;
 }
 
-static struct entry *entry_find(const char *id) {
-	for (size_t i = 0; i < entry_count; i++) {
-		if (entries[i].id != NULL && strcmp(entries[i].id, id) == 0) {
-			return &entries[i];
-		}
+/* Keep indices, since adding another desktop file can move entries. The
+ * table lasts only through desktop and usage file loading. */
+static size_t *ids, id_room;
+
+static size_t id_slot(const char *id) {
+	size_t hash = 5381;
+	for (const char *at = id; *at; at++) {
+		hash = hash * 33 + (unsigned char)*at;
 	}
-	return NULL;
+	size_t slot = hash & (id_room - 1);
+	while (ids[slot] && strcmp(entries[ids[slot] - 1].id, id)) {
+		slot = (slot + 1) & (id_room - 1);
+	}
+	return slot;
 }
 
 static void entry_read(const struct desktop_entry *app, void *data) {
 	(void)data;
-	if (entry_find(app->id) != NULL) {
+	if (entry_count * 2 >= id_room) {
+		id_room = id_room ? id_room * 2 : 256;
+		free(ids);
+		ids = calloc(id_room, sizeof(*ids));
+		if (!ids) {
+			die("out of memory");
+		}
+		for (size_t i = 0; i < entry_count; i++) {
+			ids[id_slot(entries[i].id)] = i + 1;
+		}
+	}
+	size_t slot = id_slot(app->id);
+	if (ids[slot]) {
 		return;
 	}
 	struct entry *entry = entry_add();
 	entry->id = copy(app->id);
+	ids[slot] = entry_count;
 	if (app->shown) {
 		entry->shown = true;
 		entry->file = copy(app->file);
@@ -129,7 +149,9 @@ static void lines_read(void) {
 	size_t size = 0;
 	ssize_t length;
 	while ((length = getline(&line, &size, stdin)) >= 0) {
-		line[strcspn(line, "\n")] = '\0';
+		if (length && line[length - 1] == '\n') {
+			line[length - 1] = '\0';
+		}
 		if (line[0] != '\0') {
 			struct entry *entry = entry_add();
 			entry->name = copy(line);
@@ -162,9 +184,9 @@ static void uses_read(void) {
 		if (id == line || *id != ' ' || uses <= 0 || uses > INT_MAX) {
 			continue;
 		}
-		struct entry *entry = entry_find(id + 1); /* the rest of the line: a name may have spaces */
-		if (entry != NULL) {
-			entry->uses = (int)uses;
+		size_t index = ids ? ids[id_slot(id + 1)] : 0; /* the rest of the line: a name may have spaces */
+		if (index) {
+			entries[index - 1].uses = (int)uses;
 		}
 	}
 	free(line);
@@ -193,6 +215,7 @@ static void uses_write(struct entry *started) {
 
 static char query[256]; /* what is typed */
 static size_t query_length;
+static size_t *order;   /* stable tie order for every query */
 static size_t *matches; /* indices into entries, best first */
 static size_t match_count;
 static size_t selected; /* in `matches`: what Return starts */
@@ -211,14 +234,14 @@ static bool word_start(const char *text, const char *at) {
  * does, 2 it holds it, 1 it holds its characters in order; 0 not at all.
  * Upper and lower case are the same. */
 static int match_text(const char *text) {
-	if (text == NULL) {
+	if (text == NULL || !*text) {
 		return 0;
 	}
 	if (strncasecmp(text, query, query_length) == 0) {
 		return 4;
 	}
 	int found = 0;
-	for (const char *at = strcasestr(text, query); at != NULL; at = strcasestr(at + 1, query)) {
+	for (const char *at = strcasestr(text + 1, query); at != NULL; at = strcasestr(at + 1, query)) {
 		if (word_start(text, at)) {
 			return 3;
 		}
@@ -250,49 +273,63 @@ static int entry_score(const struct entry *entry) {
 	if (name >= 2) {
 		return name + 2;
 	}
-	int other = match_text(entry->generic) >= 2 || match_text(entry->keywords) >= 2;
+	bool other = (entry->generic && strcasestr(entry->generic, query)) ||
+		(entry->keywords && strcasestr(entry->keywords, query));
 	return other ? 3 : name == 1 ? 2 : 0;
 }
 
 /* Best match first; among equals the most started, then by name. */
 static int match_order(const void *a, const void *b) {
 	const struct entry *x = &entries[*(const size_t *)a], *y = &entries[*(const size_t *)b];
-	if (x->score != y->score) {
-		return y->score - x->score;
-	}
 	if (x->uses != y->uses) {
 		return y->uses - x->uses;
 	}
 	int names = strcasecmp(x->name, y->name);
-	return names != 0 ? names : (x < y ? -1 : 1);
+	return names != 0 ? names : (x > y) - (x < y);
 }
 
-static void matches_update(void) {
+static void matches_update(bool appended) {
+	static size_t shown;
 	if (matches == NULL && entry_count > 0) {
-		matches = calloc(entry_count, sizeof(*matches));
-		if (matches == NULL) {
+		matches = reallocarray(NULL, entry_count, sizeof(*matches));
+		if (!dmenu) {
+			order = reallocarray(NULL, entry_count, sizeof(*order));
+		}
+		if (matches == NULL || (!dmenu && order == NULL)) {
 			die("out of memory");
+		}
+		if (!dmenu) {
+			for (size_t i = 0; i < entry_count; i++) {
+				if (entries[i].shown) {
+					order[shown++] = i;
+				}
+			}
+			qsort(order, shown, sizeof(*order), match_order);
+		} else {
+			shown = entry_count;
+		}
+	}
+	/* A longer query cannot bring back a name that already failed.
+	 * Within each score keep usage order, or stdin order for --dmenu. */
+	size_t slots[7] = {0};
+	for (size_t i = 0; i < shown; i++) {
+		struct entry *entry = &entries[dmenu ? i : order[i]];
+		if (!appended || entry->score) {
+			entry->score = entry_score(entry);
+			slots[entry->score]++;
 		}
 	}
 	match_count = 0;
-	for (size_t i = 0; i < entry_count; i++) {
-		entries[i].score = entry_score(&entries[i]);
-		if (entries[i].score > 0) {
-			matches[match_count++] = i;
-		}
+	for (int score = 6; score > 0; score--) {
+		size_t count = slots[score];
+		slots[score] = match_count;
+		match_count += count;
 	}
-	/* --dmenu keeps the order it was given. */
-	if (!dmenu) {
-		if (match_count > 0) { /* nothing installed leaves no list at all */
-			qsort(matches, match_count, sizeof(*matches), match_order);
-		}
-	} else if (query_length > 0) {
-		for (size_t i = 1; i < match_count; i++) {
-			size_t moved = matches[i], at = i;
-			for (; at > 0 && entries[matches[at - 1]].score < entries[moved].score; at--) {
-				matches[at] = matches[at - 1];
-			}
-			matches[at] = moved;
+	for (size_t i = 0; i < shown; i++) {
+		size_t index = dmenu ? i : order[i];
+		int score = entries[index].score;
+		if (score) {
+			matches[slots[score]++] = index;
 		}
 	}
 	selected = first = 0;
@@ -407,12 +444,21 @@ static void draw(struct picture *picture) {
 	/* The line typed in: the prompt, then the end of what is typed that
 	 * fits, then the cursor. */
 	int x = text_line(picture, inside, right, inside + lift, prompt_text, colour_prompt);
-	const char *shown = query;
+	const char *query_end = query + query_length, *shown = query_end;
 	int room = (right - x - box_px(2)) * 64;
-	while (*shown != '\0' && text_fit(shown, room, false) < strlen(shown)) {
-		text_character(&shown);
+	while (shown > query) {
+		const char *prev = shown - 1;
+		while (prev > query && (*prev & 0xc0) == 0x80) {
+			prev--;
+		}
+		const char *at = prev;
+		room -= text_advance(text_character(&at));
+		if (room < 0 && shown != query_end) {
+			break;
+		}
+		shown = prev;
 	}
-	x = text_draw(picture, x, inside + lift, shown, strlen(shown), false, colour_text);
+	x = text_draw(picture, x, inside + lift, shown, (size_t)(query_end - shown), false, colour_text);
 	picture_fill(picture, x + box_px(1), inside + (row - font_line_height()) / 2,
 		box_px(2) > 0 ? box_px(2) : 1, font_line_height(), colour_text);
 
@@ -481,7 +527,7 @@ static void query_erase(bool word) {
 	if (end != query_length) {
 		query_length = end;
 		query[end] = '\0';
-		matches_update();
+		matches_update(false);
 	}
 }
 
@@ -537,7 +583,7 @@ static void key(xkb_keysym_t sym, const char *text, bool ctrl, bool alt) {
 		case XKB_KEY_u:
 			query_length = 0;
 			query[0] = '\0';
-			matches_update();
+			matches_update(false);
 			break;
 		}
 		return;
@@ -548,7 +594,7 @@ static void key(xkb_keysym_t sym, const char *text, bool ctrl, bool alt) {
 	}
 	memcpy(query + query_length, text, length + 1);
 	query_length += length;
-	matches_update();
+	matches_update(true);
 }
 
 /* A click on a match starts it. */
@@ -582,6 +628,7 @@ static void entries_free(void) {
 		}
 	}
 	free(entries);
+	free(order);
 	free(matches);
 }
 
@@ -614,8 +661,10 @@ int main(int argc, char *argv[]) {
 		}
 		desktop_scan(NULL, entry_read, NULL);
 		uses_read();
+		free(ids);
+		ids = NULL;
 	}
-	matches_update();
+	matches_update(false);
 
 	static const struct box_app app = {
 		.name = "launcher",

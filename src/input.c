@@ -894,8 +894,8 @@ static void focus_follow(struct tw_server *server, struct tw_window *under,
 		return;
 	}
 	struct tw_output *output = output_at(server, server->cursor->x, server->cursor->y);
-	if (output != NULL && output != output_at(server, from_x, from_y) &&
-			output != output_focused(server)) {
+	if (output != NULL && output != output_focused(server) &&
+			output != output_at(server, from_x, from_y)) {
 		strip_focus_output(server, output);
 	}
 }

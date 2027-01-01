@@ -251,16 +251,21 @@ struct content_look {
 
 static void buffer_content(struct wlr_scene_buffer *buffer, int sx, int sy, void *data) {
 	struct content_look *look = data;
+	if (look->moving) {
+		return;
+	}
 	struct wlr_scene_surface *scene_surface = wlr_scene_surface_try_from_buffer(buffer);
-	if (look->moving || scene_surface == NULL) {
+	if (scene_surface == NULL) {
 		return;
 	}
 	/* A subsurface (a browser's video) may say it itself, else its window's word counts. */
 	struct wlr_surface *surface = scene_surface->surface;
-	struct wlr_surface *root = wlr_surface_get_root_surface(surface);
 	enum wp_content_type_v1_type type = wlr_surface_get_content_type_v1(look->manager, surface);
 	if (type == WP_CONTENT_TYPE_V1_TYPE_NONE) {
-		type = wlr_surface_get_content_type_v1(look->manager, root);
+		struct wlr_surface *root = wlr_surface_get_root_surface(surface);
+		if (root != surface) {
+			type = wlr_surface_get_content_type_v1(look->manager, root);
+		}
 	}
 	look->moving = type == WP_CONTENT_TYPE_V1_TYPE_VIDEO || type == WP_CONTENT_TYPE_V1_TYPE_GAME;
 }
@@ -289,8 +294,8 @@ static bool frame_capped(const struct tw_output *output, struct wlr_scene_output
 			now - server->last_activity_ms < (int64_t)battery_idle_after_seconds * 1000) {
 		return false;
 	}
-	return (output_workspace(output) == NULL ||
-		workspace_fullscreen(output_workspace(output)) == NULL) &&
+	struct tw_workspace *workspace = output_workspace(output);
+	return (workspace == NULL || workspace_fullscreen(workspace) == NULL) &&
 		!output_plays(scene_output, server);
 }
 

@@ -186,6 +186,29 @@ static void history(void) {
 	buffer_free(buffer);
 }
 
+static void mixed_deletions(void) {
+	struct buffer *buffer = buffer_new();
+	const char *start = "0123456789abcdefghijklmnopqrstuvwxyz\nend";
+	CHECK(buffer_load(buffer, start, strlen(start)));
+	size_t caret = 18;
+	for (int i = 0; i < 12; i++) {
+		CHECK(buffer_replace(buffer, caret - 1, 1, "", 0, &caret));
+		CHECK(buffer_replace(buffer, caret, 1, "", 0, &caret));
+	}
+	CHECK(is(buffer, "012345uvwxyz\nend"));
+	CHECK(buffer_line_start(buffer, 1) == 13);
+	CHECK(buffer_undo(buffer, &caret) && is(buffer, start));
+	CHECK(buffer_redo(buffer, &caret) && is(buffer, "012345uvwxyz\nend"));
+	CHECK(buffer_replace(buffer, 0, 2, "a\n", 2, &caret));
+	CHECK(buffer_line_start(buffer, 1) == 2 && buffer_line_start(buffer, 2) == 13);
+	int fd = open("/tmp", O_RDWR | O_TMPFILE, 0600);
+	CHECK(fd >= 0 && buffer_write(buffer, fd));
+	char back[32] = "";
+	CHECK(pread(fd, back, sizeof(back), 0) == 16 && !strcmp(back, "a\n2345uvwxyz\nend"));
+	close(fd);
+	buffer_free(buffer);
+}
+
 static void moving(void) {
 	struct buffer *buffer = buffer_new();
 	buffer_load(buffer, "caf\xc3\xa9 foo_bar, baz\n  next", 24);
@@ -226,6 +249,11 @@ static void finding(void) {
 	buffer_replace(buffer, 9, 0, "XY", 2, &caret);
 	CHECK(!buffer_find(buffer, "oXYo", 0, false, false, &at));
 	CHECK(buffer_find(buffer, "fXYo", 0, false, false, &at) && at == 8);
+	CHECK(buffer_find(buffer, "fXYo", 9, true, false, &at) && at == 8);
+	CHECK(!buffer_find(buffer, "fXYo", 8, true, false, &at));
+	CHECK(buffer_find(buffer, "FOO", 11, false, false, &at) && at == 18);
+	CHECK(buffer_find(buffer, "f", 21, true, false, &at) && at == 8);
+	CHECK(!buffer_find(buffer, "f", 80, false, false, &at));
 	buffer_free(buffer);
 }
 
@@ -389,6 +417,7 @@ int main(void) {
 	line_endings();
 	history();
 	history_bytes_after_undo();
+	mixed_deletions();
 	moving();
 	finding();
 	random_edits();

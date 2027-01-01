@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include <ctype.h>
 #include <dirent.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -158,30 +159,31 @@ static void squeeze(const char *pattern, char *out, size_t size) {
 }
 
 /* The folders in `dir` whose names match `last`. */
-static void in_folder(const char *dir, const char *shown_dir, const char *last, struct hit *hits, size_t *used, size_t max) {
+static void in_folder(const char *dir, const char *last, struct hit *hits, size_t *used, size_t max) {
 	char pattern[128];
 	squeeze(last, pattern, sizeof(pattern));
+	size_t length = strlen(pattern);
 	DIR *open = opendir(dir);
 	for (struct dirent *item; open != NULL && (item = readdir(open)) != NULL;) {
 		if (strcmp(item->d_name, ".") == 0 || strcmp(item->d_name, "..") == 0 ||
 				(item->d_name[0] == '.' && last[0] != '.')) {
 			continue;
 		}
-		char *path = path_join(dir, item->d_name);
 		struct stat info;
-		bool directory = path != NULL && (item->d_type == DT_DIR || ((item->d_type == DT_LNK || item->d_type == DT_UNKNOWN) &&
-			stat(path, &info) == 0 && S_ISDIR(info.st_mode)));
+		bool directory = (item->d_type == DT_DIR || ((item->d_type == DT_LNK || item->d_type == DT_UNKNOWN) &&
+			fstatat(dirfd(open), item->d_name, &info, 0) == 0 && S_ISDIR(info.st_mode)));
 		int score = directory ? fuzzy_score(pattern, item->d_name) : FUZZY_NO_MATCH;
 		if (score > FUZZY_NO_MATCH) {
 			/* What is typed from the start of the name counts for more. */
-			if (strncasecmp(item->d_name, pattern, strlen(pattern)) == 0) {
+			if (strncasecmp(item->d_name, pattern, length) == 0) {
 				score += 30;
 			}
-			char *shown = path_join(shown_dir, item->d_name);
-			free(path);
-			offer(hits, used, max, shown, score);
-		} else {
-			free(path);
+			if (*used < max || (max && score > hits[max - 1].score)) {
+				char *shown = path_join(dir, item->d_name);
+				if (shown != NULL) {
+					offer(hits, used, max, shown, score);
+				}
+			}
 		}
 	}
 	if (open != NULL) {
@@ -197,7 +199,7 @@ size_t jump_find(const struct jump *jump, const char *typed, const char *base, c
 	}
 	char pattern[128];
 	squeeze(typed, pattern, sizeof(pattern));
-	size_t base_length = strlen(base);
+	size_t base_length = strlen(base), length = strlen(pattern);
 	for (size_t i = 0; max > 0 && pattern[0] != '\0' && i < jump->count; i++) {
 		const char *path = jump->paths[i];
 		bool inside = strncmp(path, base, base_length) == 0 && (path[base_length] == '/' || path[base_length] == '\0');
@@ -205,21 +207,30 @@ size_t jump_find(const struct jump *jump, const char *typed, const char *base, c
 		if (relative[0] == '\0' || !fuzzy_matches(pattern, relative)) {
 			continue;
 		}
-		const char *name = path_base(path);
-		int by_name = fuzzy_score(pattern, name), by_path = fuzzy_score(pattern, relative);
-		int score = by_name > FUZZY_NO_MATCH ? by_name + 25 : by_path;
+		int depth = 0;
+		const char *name = relative;
+		for (const char *at = relative; *at != '\0'; at++) {
+			if (*at == '/') {
+				depth++;
+				name = at + 1;
+			}
+		}
+		int score = fuzzy_score(pattern, name);
+		if (score > FUZZY_NO_MATCH) {
+			score += 25;
+		} else if (name != relative) {
+			score = fuzzy_score(pattern, relative);
+		}
 		if (score <= FUZZY_NO_MATCH) {
 			continue;
 		}
-		if (strncasecmp(name, pattern, strlen(pattern)) == 0) {
+		if (strncasecmp(name, pattern, length) == 0) {
 			score += 20;
 		}
-		/* The near ones before the deep ones. */
-		int depth = 0;
-		for (const char *at = relative; *at != '\0'; at++) {
-			depth += *at == '/';
-		}
 		score += (jump->boost[i] == jump_file ? 0 : jump->boost[i]) - depth * 3;
+		if (used == max && hits[max - 1].score >= score) {
+			continue;
+		}
 		char *copy = strdup(path);
 		if (copy != NULL) {
 			offer(hits, &used, max, copy, score);
@@ -260,11 +271,7 @@ size_t jump_suggest(const struct jump *jump, const char *typed, const char *home
 		}
 		free(head_text);
 		if (dir != NULL) {
-			char *shown = strdup(dir);
-			if (shown != NULL) {
-				in_folder(dir, shown, last, hits, &used, max);
-			}
-			free(shown);
+			in_folder(dir, last, hits, &used, max);
 		}
 		free(dir);
 	} else if (typed[0] != '\0') {

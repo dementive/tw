@@ -2181,6 +2181,25 @@ static void fuzzy(void) {
 	memset(long_text, 'a', sizeof(long_text) - 1);
 	long_text[sizeof(long_text) - 1] = '\0';
 	CHECK(fuzzy_score("aaa", long_text) > FUZZY_NO_MATCH);
+	long_text[400] = 'z';
+	CHECK(fuzzy_matches("az", long_text) && fuzzy_score("az", long_text) == FUZZY_NO_MATCH);
+	long_text[399] = 'z';
+	CHECK(fuzzy_score("az", long_text) > FUZZY_NO_MATCH);
+	long_text[399] = long_text[400] = 'a';
+	CHECK(fuzzy_score("x", "x") == 26);
+	CHECK(fuzzy_score("xyz", "xyz") == 58);
+	struct jump jump = {0};
+	jump_add(&jump, "/base/one/abc", 0);
+	jump_add(&jump, "/base/two/abc", 0);
+	jump_add(&jump, "/base/three/abc", 0);
+	char *found[2];
+	CHECK(jump_find(&jump, "abc", "/base", found, 0) == 0);
+	size_t count = jump_find(&jump, "abc", "/base", found, 2);
+	CHECK(count == 2 && !strcmp(found[0], jump.paths[0]) && !strcmp(found[1], jump.paths[1]));
+	for (size_t i = 0; i < count; i++) {
+		free(found[i]);
+	}
+	jump_free(&jump);
 	CHECK(fuzzy_score("zzz", long_text) == FUZZY_NO_MATCH);
 	char long_pattern[200];
 	memset(long_pattern, 'a', sizeof(long_pattern) - 1);
