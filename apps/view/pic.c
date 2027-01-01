@@ -315,6 +315,20 @@ static const struct level *level_get(struct slot *slot, int index) {
 			int x0 = x * f, x1 = MIN(x0 + f, from->width);
 			/* Straight alpha: the colours count in proportion to how much of them there is. */
 			uint64_t a = 0, r = 0, g = 0, b = 0, weight = 0, count = 0;
+			if (!slot->alpha && x1 - x0 == f && y1 - y0 == f) {
+				for (int sy = y0; sy < y1; sy++) {
+					const uint32_t *row = from->pixels + (size_t)sy * (size_t)from->width;
+					for (int sx = x0; sx < x1; sx++) {
+						r += row[sx] >> 16 & 255;
+						g += row[sx] >> 8 & 255;
+						b += row[sx] & 255;
+					}
+				}
+				int bits = index * 2;
+				to[(size_t)y * (size_t)w + (size_t)x] = 0xff000000 |
+					(uint32_t)(r >> bits) << 16 | (uint32_t)(g >> bits) << 8 | (uint32_t)(b >> bits);
+				continue;
+			}
 			for (int sy = y0; sy < y1; sy++) {
 				const uint32_t *row = from->pixels + (size_t)sy * (size_t)from->width;
 				for (int sx = x0; sx < x1; sx++) {
@@ -573,12 +587,7 @@ static void render(struct pic *p, int area_w, int area_h) {
 		level_index = MIN(levels_max - 1, (int)floor(log2(1 / zoom)));
 	}
 	const struct level *level = level_get(slot, level_index);
-	int actual_index = 0;
-	for (int i = 0; i < levels_max; i++) {
-		if (&slot->levels[i] == level) {
-			actual_index = i;
-		}
-	}
+	int actual_index = level == &slot->levels[0] ? 0 : level_index;
 	double scale = zoom * (double)(1 << actual_index); /* level pixels to screen pixels */
 	const uint32_t *source = slot->frames > 1 ? slot->pixels + (size_t)p->frame * (size_t)slot->width * (size_t)slot->height :
 		level->pixels;
@@ -589,24 +598,66 @@ static void render(struct pic *p, int area_w, int area_h) {
 	to_picture(p, 1, 0, scale, &right_u, &right_v);
 	to_picture(p, 0, 1, scale, &down_u, &down_v);
 	double half_w = area_w / 2.0, half_h = area_h / 2.0;
-	for (int y = 0; y < area_h && y < canvas->height; y++) {
+	/* Rotation is always a quarter turn. For the common upright case each
+	 * column samples the same pair of source columns on every row. */
+	int width = MIN(area_w, canvas->width), height = MIN(area_h, canvas->height);
+	bool upright = right_u > 0;
+	if (upright && scale == 1 && centre_u - half_w == floor(centre_u - half_w) &&
+			centre_v - half_h == floor(centre_v - half_h)) {
+		nearest = true;
+	}
+	struct sample { int x0, x1; uint32_t weight; };
+	struct sample *columns = upright && !nearest && height >= 16 && width > 0 ?
+		malloc((size_t)width * sizeof(*columns)) : NULL;
+	int first = 0;
+	if (upright) {
+		while (first < width && centre_u + (first + 0.5 - half_w) * right_u < 0) {
+			first++;
+		}
+		while (width > first && centre_u + (width - 0.5 - half_w) * right_u >= level->width) {
+			width--;
+		}
+		for (int x = first; columns && x < width; x++) {
+			double u = centre_u + (x + 0.5 - half_w) * right_u - 0.5;
+			int ix = (int)floor(u);
+			columns[x] = (struct sample){MAX(0, ix), MIN(ix + 1, level->width - 1),
+				(uint32_t)((u - ix) * 256)};
+		}
+	}
+	for (int y = 0; y < height; y++) {
 		double dy = y + 0.5 - half_h;
 		uint32_t *out = &canvas->pixels[(size_t)y * (size_t)canvas->width];
-		for (int x = 0; x < area_w && x < canvas->width; x++) {
+		double row_v = centre_v + dy * down_v;
+		if (upright && (row_v < 0 || row_v >= level->height)) {
+			continue;
+		}
+		int iy = (int)floor(row_v - 0.5);
+		uint32_t weight = (uint32_t)((row_v - 0.5 - iy) * 256);
+		for (int x = first; x < width; x++) {
 			double dx = x + 0.5 - half_w;
 			double u = centre_u + dx * right_u + dy * down_u, v = centre_v + dx * right_v + dy * down_v;
-			if (u < 0 || v < 0 || u >= level->width || v >= level->height) {
+			if (!upright && (u < 0 || v < 0 || u >= level->width || v >= level->height)) {
 				continue;
 			}
 			uint32_t pixel;
 			if (nearest) {
 				pixel = source[(size_t)v * (size_t)level->width + (size_t)u];
 			} else {
-				double fu = u - 0.5, fv = v - 0.5;
-				int x0 = (int)floor(fu), y0 = (int)floor(fv);
-				uint32_t wx = (uint32_t)((fu - x0) * 256), wy = (uint32_t)((fv - y0) * 256);
-				int x1 = MIN(x0 + 1, level->width - 1), y1 = MIN(y0 + 1, level->height - 1);
-				x0 = MAX(x0, 0);
+				int x0, x1, y0 = iy;
+				uint32_t wx, wy = weight;
+				if (columns) {
+					x0 = columns[x].x0;
+					x1 = columns[x].x1;
+					wx = columns[x].weight;
+				} else {
+					x0 = (int)floor(u - 0.5);
+					wx = (uint32_t)((u - 0.5 - x0) * 256);
+					x1 = MIN(x0 + 1, level->width - 1);
+					x0 = MAX(x0, 0);
+					y0 = (int)floor(v - 0.5);
+					wy = (uint32_t)((v - 0.5 - y0) * 256);
+				}
+				int y1 = MIN(y0 + 1, level->height - 1);
 				y0 = MAX(y0, 0);
 				const uint32_t *row0 = source + (size_t)y0 * (size_t)level->width, *row1 = source + (size_t)y1 * (size_t)level->width;
 				/* The last weight is what is left, so the four add up to 256 and opaque stays opaque. */
@@ -616,7 +667,9 @@ static void render(struct pic *p, int area_w, int area_h) {
 			uint32_t alpha = pixel >> 24;
 			if (alpha == 255) {
 				out[x] = pixel & 0xffffff;
-			} else if (alpha != 0 || slot->alpha) {
+			} else if (!alpha && slot->alpha) {
+				out[x] = checker(x, y);
+			} else if (alpha != 0) {
 				uint32_t under = checker(x, y);
 				uint32_t result = 0;
 				for (int shift = 0; shift < 24; shift += 8) {
@@ -627,6 +680,7 @@ static void render(struct pic *p, int area_w, int area_h) {
 			}
 		}
 	}
+	free(columns);
 }
 
 static void pic_draw(void *state, int width, int height) {

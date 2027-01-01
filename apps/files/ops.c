@@ -89,8 +89,6 @@ static volatile sig_atomic_t stopped;
 static bool replace_all, skip_all;
 static long long copied, total;
 static long long last_report;
-static struct step *done_steps;
-static size_t done_count;
 
 static void on_term(int signal) {
 	(void)signal;
@@ -134,11 +132,6 @@ static void report(const char *what, bool force) {
 }
 
 static void did(enum step_kind kind, const char *a, const char *b, const char *c) {
-	struct step *grown = realloc(done_steps, (done_count + 1) * sizeof(*grown));
-	if (grown != NULL) {
-		done_steps = grown;
-		done_steps[done_count++] = step_make(kind, a, b, c);
-	}
 	char kind_text[8];
 	snprintf(kind_text, sizeof(kind_text), "%d", (int)kind);
 	char *both = NULL;
@@ -859,7 +852,7 @@ static struct job_events events;
 static pid_t child_pid;
 static int read_fd = -1, answer_fd = -1;
 static char *pending;
-static size_t pending_length;
+static size_t pending_length, pending_room;
 static struct step *started;
 static size_t started_count;
 static void *running_owner;
@@ -1028,18 +1021,18 @@ static void finish(void) {
 	child_pid = 0;
 	free(pending);
 	pending = NULL;
-	pending_length = 0;
+	pending_length = pending_room = 0;
 }
 
 static struct step *finished_steps;
-static size_t finished_count;
+static size_t finished_count, finished_room;
 
 /* The job running is over: the window is told, and what was waiting goes next. */
 static void job_end(bool cancelled) {
 	struct step *done = finished_steps;
 	size_t done_n = finished_count;
 	finished_steps = NULL;
-	finished_count = 0;
+	finished_count = finished_room = 0;
 	size_t undo_n = 0;
 	struct step *undo = inverse(done, done_n, &undo_n);
 	void *owner = running_owner;
@@ -1087,12 +1080,17 @@ static void line_handle(char *line) {
 		/* "<kind> <a>" is in the first field, escaped as one. */
 		int kind = atoi(first);
 		const char *a = strchr(first, ' ');
-		struct step *grown = realloc(finished_steps, (finished_count + 1) * sizeof(*grown));
-		if (grown != NULL) {
+		if (finished_count == finished_room) {
+			size_t room = finished_room ? finished_room * 2 : 8;
+			struct step *grown = reallocarray(finished_steps, room, sizeof(*grown));
+			if (grown == NULL) {
+				return;
+			}
 			finished_steps = grown;
-			finished_steps[finished_count++] = step_make((enum step_kind)kind, a ? a + 1 : "",
-				*b ? b : NULL, *c ? c : NULL);
+			finished_room = room;
 		}
+		finished_steps[finished_count++] = step_make((enum step_kind)kind, a ? a + 1 : "",
+			*b ? b : NULL, *c ? c : NULL);
 	} else if (tag == 'E' && events.error != NULL) {
 		events.error(first, b);
 	} else if (tag == 'F') {
@@ -1101,39 +1099,42 @@ static void line_handle(char *line) {
 }
 
 void job_ready(void) {
-	char buffer[4096];
-	ssize_t got;
-	/* This job's pipe is read, not that of one its end sets going. */
+	ssize_t got = 0;
 	unsigned job = ended;
-	while (read_fd >= 0 && (got = read(read_fd, buffer, sizeof(buffer))) != 0) {
+	while (read_fd >= 0) {
+		if (pending_room - pending_length < 4097) {
+			size_t room = pending_room ? pending_room * 2 : 8192;
+			char *grown = realloc(pending, room);
+			if (grown == NULL) {
+				return;
+			}
+			pending = grown;
+			pending_room = room;
+		}
+		got = read(read_fd, pending + pending_length, 4096);
+		if (got == 0) {
+			break;
+		}
 		if (got < 0) {
 			if (errno == EINTR) {
 				continue;
 			}
 			break;
 		}
-		char *grown = realloc(pending, pending_length + (size_t)got + 1);
-		if (grown == NULL) {
-			return;
-		}
-		pending = grown;
-		memcpy(pending + pending_length, buffer, (size_t)got);
+		char *line = pending, *newline, *scan = pending + pending_length;
 		pending_length += (size_t)got;
 		pending[pending_length] = '\0';
-		char *newline;
-		while ((newline = strchr(pending, '\n')) != NULL) {
+		while ((newline = strchr(scan, '\n')) != NULL) {
 			*newline = '\0';
-			char *line = strdup(pending);
-			size_t used = (size_t)(newline - pending) + 1;
-			memmove(pending, pending + used, pending_length - used + 1);
-			pending_length -= used;
-			if (line != NULL) {
-				line_handle(line);
-				free(line);
-			}
+			line_handle(line);
 			if (ended != job) {
-				return; /* that was the last line of the job */
+				return; /* finish() released the batch and may have started another job */
 			}
+			line = scan = newline + 1;
+		}
+		pending_length -= (size_t)(line - pending);
+		if (pending_length && line != pending) {
+			memmove(pending, line, pending_length);
 		}
 	}
 	if (read_fd >= 0 && got == 0) {

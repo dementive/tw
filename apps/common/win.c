@@ -39,6 +39,7 @@ static struct wl_data_device_manager *data_manager;
 static struct wl_data_device *data_device;
 
 static struct surface window;
+static struct frame playback;
 static struct xdg_surface *xdg_surface;
 static struct xdg_toplevel *toplevel;
 static bool configured, dirty, running, closing;
@@ -166,13 +167,23 @@ static void paint(void) {
 	if (!configured) {
 		return;
 	}
-	struct picture picture;
-	if (!frontend_picture(&picture, app->font, win_px(width), win_px(height))) {
-		running = false;
-		return;
+	struct picture once;
+	struct picture *picture = want_video ? frame_get(&playback, win_px(width), win_px(height)) : NULL;
+	if (picture) {
+		font_open(app->font);
+	} else {
+		if (!frontend_picture(&once, app->font, win_px(width), win_px(height))) {
+			running = false;
+			return;
+		}
+		picture = &once;
 	}
-	app->draw(&picture, width, height);
-	surface_show(&window, &picture, width, height);
+	app->draw(picture, width, height);
+	if (picture == &once) {
+		surface_show(&window, picture, width, height);
+	} else {
+		frame_show(&playback, &window, width, height);
+	}
 	painted = true;
 	say("draw %dx%d", win_px(width), win_px(height));
 }
@@ -739,6 +750,9 @@ void win_writable(int fd, bool on) {
 void win_run(void) {
 	running = true;
 	while (running) {
+		if (!want_video || suspended) {
+			frame_drop(&playback);
+		}
 		if (dirty) {
 			paint();
 		}
@@ -795,6 +809,7 @@ void win_disconnect(void) {
 			xdg_toplevel_destroy(toplevel);
 			xdg_surface_destroy(xdg_surface);
 		}
+		frame_drop(&playback);
 		surface_close(&window);
 		inhibitor = NULL;
 		content_type = NULL;

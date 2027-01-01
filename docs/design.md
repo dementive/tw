@@ -468,6 +468,15 @@ would only be woken by a configure that says nothing new.
 That is the battery win of a scrolling layout: most windows are not being
 drawn.
 
+Once a hidden workspace has put all its windows away, `workspace_suspend()`
+can skip it. A window joining it, a capture starting or the agent taking a
+window clears that flag. It stays clear while a window is held, recorded
+or moving. The desk remembers where it collected its pinned windows and
+looks again when the shown workspace changes or a pin arrives. A change
+of width through `strip_set_width()` and the end of a slide arrange just
+that desk. The positions and widths measured at arrangement give the
+length of the strip during a swipe.
+
 **The overview (Mod+O).** Exploded, as an assembly is in a CAD drawing:
 every monitor shows the workspaces of its own desk that have windows, each
 with all of its windows at once, and nothing hides anything else. A workspace
@@ -511,7 +520,13 @@ surface tree, `dest_size = size * zoom`, and for every node its position
 scaled. wlroots resets a surface buffer's destination on each client commit
 and moves subsurface nodes back, so the unscaled values are kept in
 `window->overview_nodes` and re-applied before every frame
-(`window_scale_apply()`). No texture is made. A buffer's opaque region is
+(`window_scale_apply()`). The records are in scene traversal order. Each
+walk takes matching records off the old list and appends them to the new
+one. In an unchanged tree the first record always matches. Leftovers are
+freed without touching the vanished nodes. Position and size are scaled
+again only when the zoom or the corresponding geometry changes. The walk
+still checks opacity on each frame, including commits to subsurfaces.
+No texture is made. A buffer's opaque region is
 not scaled with it and would reach past what is drawn, leaving old pixels
 there, so a card's buffers are given none; the client's next commit puts its
 own back. Behind the cards is one dim
@@ -1590,6 +1605,11 @@ entry ID, written anew once a program has started (writing waits for the
 disk, and the program does not), and an entry no longer installed drops out of
 it.
 
+The ID table is temporary, freed after reading the usage counts. The
+launcher sorts the visible entries by usage and name once. Each change
+of query groups them by score in that order, or in input order for
+`--dmenu`. Extending the query skips entries that already failed.
+
 **Starting.** The `Exec` line is split as the specification says (double
 quotes, their four escapes), the field codes for files, URLs and the icon
 go, `%c` and `%k` become the name and the entry's file. A terminal program
@@ -1612,9 +1632,17 @@ reads nothing else.
 
 **Drawing** is `tw-notify`'s (`apps/common/draw.c`): a picture in shared
 memory at the screen's own scale, text through fontconfig and FreeType.
+The apps share the same drawing code. Within an app up to 128 small glyph
+masks are kept across redraws, keyed by character, font and pixel size.
+They are allocated on use, at most 512 bytes of coverage each, and
+released at font shutdown. Large glyphs are drawn straight from FreeType.
 `apps/common/surface.c` is what every app's surface is made of: the globals it
 needs, its scale (fractional scale and a viewport), the picture handed over
-and the one before it destroyed. A surface is never destroyed while the
+and the one before it destroyed. During playback a window keeps one
+mapped frame for reuse after `wl_buffer.release`. If it is still busy, the
+window draws a one-shot picture as usual. Pausing, suspension, resizing
+and closing drop the mapping. At 1920 by 1080 it covers about 7.9 MiB,
+shared with the compositor. A surface is never destroyed while the
 compositor's events are being handled: libwayland (1.26) loses a reference to
 one destroyed while an event naming it waits in the queue, so a screen going,
 which brings both at once, is acted on after the dispatch. The
@@ -1729,6 +1757,16 @@ through a link leads to where the link is. What must know that two names are
 one folder (a paste into the folder copied from) compares device and inode.
 A folder removed while shown gives way to the nearest one above that is
 there, and Back and Forward pass over folders that cannot be shown any more.
+
+**Reading a folder.** One no-follow metadata lookup suffices for a regular
+entry. Only a link gets a second lookup, and a broken link keeps the first
+result. Ordinary names share blocks freed with the folder. A reload builds
+a temporary hash table of the previous entries and checks full keys on
+collisions. The trash uses the stored name and trash root together.
+The search bar scores the full path only when its last component fails.
+It makes copies only for candidates that can enter the result list.
+A bulk job decodes complete lines in place. Only the incomplete tail
+moves, once per batch. The parent alone keeps the undo steps.
 
 **Idle.** Nothing is polled. A folder is watched with one inotify descriptor
 on the folder shown; a burst of changes is one reload 150 ms after the first
@@ -2049,6 +2087,17 @@ held. The mouse back and forward buttons go back and forward.
 folder, which the arrow keys go through. Text with colours, pictures, video and
 3D meshes and DXF drawings are done; STEP is staged in the plan the
 owner approved, one renderer at a time. It runs only while it is looked at.
+
+In the editor, the line starts after the last change share one byte
+offset. Moving the edit to another line adjusts only the line starts
+crossed. Repeated typing on the same line changes one offset. LF saves
+write the two spans on either side of the gap directly. CR LF saves
+expand line breaks a block at a time. Exact searches check the two spans
+and the matches that could cross the gap.
+
+Upright pictures reuse horizontal sampling weights for the duration of
+one redraw. An aligned pixel at unit scale needs just one sample. Mesh
+lighting happens after culling and viewport rejection.
 
 On Markdown pages, selecting text and placing the editing caret share
 the search for the nearest word. Within it, a single pass adds character
@@ -2682,6 +2731,11 @@ the pointer, as Left and Right do, but switches nothing on or off (Wi-Fi,
 Bluetooth, the microphone): a wheel passes over rows it does not mean.
 
 ## Pictures of the screen: tw-shot
+
+For a PDF the PNG is written inside the output stream itself. Its IDAT
+chunks are compacted in place and the reserved length filled in before
+writing the remaining objects. A scrolling capture visits occupied row
+hash slots when voting and sweeps whole rows when ranking cells.
 
 `apps/common/snapshot.c` reads the output names and modes and the window
 list for both tw-shot and tw-clip. It keeps only the last window's id, flags

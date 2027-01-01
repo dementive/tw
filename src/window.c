@@ -160,8 +160,11 @@ struct origin_look {
  * origin, offset from it only by the clip (window_update_clip()). */
 static void origin_find(struct wlr_scene_buffer *buffer, int lx, int ly, void *data) {
 	struct origin_look *look = data;
+	if (look->found) {
+		return;
+	}
 	struct wlr_scene_surface *scene_surface = wlr_scene_surface_try_from_buffer(buffer);
-	if (!look->found && scene_surface != NULL && scene_surface->surface == look->surface) {
+	if (scene_surface != NULL && scene_surface->surface == look->surface) {
 		look->found = true;
 		look->x = lx - buffer->node.x;
 		look->y = ly - buffer->node.y;
@@ -185,7 +188,19 @@ bool surface_origin(struct tw_server *server, struct wlr_surface *surface, int *
 		return window->seen;
 	}
 	struct origin_look look = {.surface = surface};
-	wlr_scene_node_for_each_buffer(&server->scene->tree.node, origin_find, &look);
+	struct wlr_scene_node *node = &server->scene->tree.node;
+	int ox = 0, oy = 0;
+	if (window != NULL && window->surface_tree != NULL) {
+		node = &window->surface_tree->node;
+		if (!wlr_scene_node_coords(node, &ox, &oy)) {
+			return false;
+		}
+		ox -= node->x;
+		oy -= node->y;
+	}
+	wlr_scene_node_for_each_buffer(node, origin_find, &look);
+	look.x += ox;
+	look.y += oy;
 	*x = look.x;
 	*y = look.y;
 	return look.found;
@@ -337,26 +352,27 @@ static void window_resize(struct tw_window *window, int width, int height, bool 
  * buffer's destination on each commit and moves subsurface nodes back, so the
  * unscaled values are remembered here and re-applied before each frame.
  *
- * The cache holds only the nodes that exist right now. A walk marks what it
- * saw and the rest is dropped without being touched, since a client may
+ * The cache holds only the nodes that exist right now. A walk takes what it
+ * sees in order and the rest is dropped without being touched, since a client may
  * destroy a subsurface at any time.
  */
 struct tw_overview_node {
 	struct wl_list link; /* tw_window.overview_nodes */
 	struct wlr_scene_node *node;
 	bool buffer;
-	bool seen;
+	double zoom;
 	int base_x, base_y, applied_x, applied_y;
 	int base_w, base_h, applied_w, applied_h;
 };
 
-static struct tw_overview_node *overview_node_find(struct tw_window *window,
+static struct tw_overview_node *overview_node_find(struct wl_list *old,
 		struct wlr_scene_node *node) {
 	struct tw_overview_node *entry;
-	wl_list_for_each(entry, &window->overview_nodes, link) {
+	wl_list_for_each(entry, old, link) {
 		/* An address can be reused by a node of another type before the
 		 * next walk drops the entry for the node that had it. */
 		if (entry->node == node && entry->buffer == (node->type == WLR_SCENE_NODE_BUFFER)) {
+			wl_list_remove(&entry->link);
 			return entry;
 		}
 	}
@@ -366,35 +382,43 @@ static struct tw_overview_node *overview_node_find(struct tw_window *window,
 static void overview_node_apply(struct tw_overview_node *entry, double zoom) {
 	/* A position wlroots put back is adopted as the unscaled one; the value
 	 * written by this function is left alone. */
-	if (entry->node->x != entry->applied_x || entry->node->y != entry->applied_y) {
+	bool resized = entry->zoom != zoom;
+	entry->zoom = zoom;
+	bool moved = entry->node->x != entry->applied_x || entry->node->y != entry->applied_y;
+	if (moved) {
 		entry->base_x = entry->node->x;
 		entry->base_y = entry->node->y;
 	}
-	int x = (int)lround(entry->base_x * zoom);
-	int y = (int)lround(entry->base_y * zoom);
-	wlr_scene_node_set_position(entry->node, x, y);
-	entry->applied_x = x;
-	entry->applied_y = y;
+	if (resized || moved) {
+		int x = (int)lround(entry->base_x * zoom);
+		int y = (int)lround(entry->base_y * zoom);
+		wlr_scene_node_set_position(entry->node, x, y);
+		entry->applied_x = x;
+		entry->applied_y = y;
+	}
 	if (!entry->buffer) {
 		return;
 	}
 	struct wlr_scene_buffer *buffer = wlr_scene_buffer_from_node(entry->node);
-	if (buffer->dst_width != entry->applied_w || buffer->dst_height != entry->applied_h) {
+	bool changed = buffer->dst_width != entry->applied_w || buffer->dst_height != entry->applied_h;
+	if (changed) {
 		entry->base_w = buffer->dst_width;
 		entry->base_h = buffer->dst_height;
 	}
-	int width = (int)lround(entry->base_w * zoom);
-	int height = (int)lround(entry->base_h * zoom);
-	/* Never down to 0: wlroots takes that for the buffer's own size. */
-	width = width < 1 && entry->base_w > 0 ? 1 : width;
-	height = height < 1 && entry->base_h > 0 ? 1 : height;
-	wlr_scene_buffer_set_dest_size(buffer, width, height);
-	entry->applied_w = width;
-	entry->applied_h = height;
+	if (resized || changed) {
+		int width = (int)lround(entry->base_w * zoom);
+		int height = (int)lround(entry->base_h * zoom);
+		/* Never down to 0: wlroots takes that for the buffer's own size. */
+		width = width < 1 && entry->base_w > 0 ? 1 : width;
+		height = height < 1 && entry->base_h > 0 ? 1 : height;
+		wlr_scene_buffer_set_dest_size(buffer, width, height);
+		entry->applied_w = width;
+		entry->applied_h = height;
+	}
 	/* The opaque region is not scaled with it: it would reach past what is
 	 * drawn, and what is behind would be left out there. None at all is
 	 * right until the next commit, which puts the client's back. */
-	if (zoom != 1.0) {
+	if (zoom != 1.0 && pixman_region32_not_empty(&buffer->opaque_region)) {
 		pixman_region32_t none;
 		pixman_region32_init(&none);
 		wlr_scene_buffer_set_opaque_region(buffer, &none);
@@ -402,10 +426,12 @@ static void overview_node_apply(struct tw_overview_node *entry, double zoom) {
 	}
 }
 
-static void overview_walk(struct tw_window *window, struct wlr_scene_node *node,
-		double zoom) {
-	struct tw_overview_node *entry = overview_node_find(window, node);
-	if (entry == NULL) {
+/* Consume the previous walk in order. With an unchanged tree the first
+ * entry always matches. New and reordered children can still search ahead. */
+static void overview_walk(struct wl_list *old, struct wl_list *keep,
+		struct wlr_scene_node *node, double zoom) {
+	struct tw_overview_node *entry = overview_node_find(old, node);
+	if (entry == NULL && keep != NULL) {
 		entry = calloc(1, sizeof(*entry));
 		if (entry == NULL) {
 			wlr_log(WLR_ERROR, "out of memory: a window cannot be scaled");
@@ -424,32 +450,33 @@ static void overview_walk(struct tw_window *window, struct wlr_scene_node *node,
 		entry->base_y = node->y;
 		entry->applied_x = node->x;
 		entry->applied_y = node->y;
-		wl_list_insert(&window->overview_nodes, &entry->link);
 	}
-	entry->seen = true;
-	overview_node_apply(entry, zoom);
-	if (node->type == WLR_SCENE_NODE_TREE) {
-		struct wlr_scene_node *child;
-		wl_list_for_each(child, &wlr_scene_tree_from_node(node)->children, link) {
-			overview_walk(window, child, zoom);
-		}
-	}
-}
-
-static void overview_prune(struct tw_window *window) {
-	struct tw_overview_node *entry, *tmp;
-	wl_list_for_each_safe(entry, tmp, &window->overview_nodes, link) {
-		if (!entry->seen) {
-			wl_list_remove(&entry->link);
+	if (entry != NULL) {
+		overview_node_apply(entry, zoom);
+		if (keep != NULL) {
+			wl_list_insert(keep->prev, &entry->link);
+		} else {
 			free(entry);
 		}
 	}
+	if (node->type == WLR_SCENE_NODE_TREE) {
+		struct wlr_scene_node *child;
+		wl_list_for_each(child, &wlr_scene_tree_from_node(node)->children, link) {
+			overview_walk(old, keep, child, zoom);
+		}
+	}
 }
 
-static void overview_mark_unseen(struct tw_window *window) {
-	struct tw_overview_node *entry;
-	wl_list_for_each(entry, &window->overview_nodes, link) {
-		entry->seen = false;
+static void overview_apply(struct tw_window *window, double zoom, bool restore) {
+	struct wl_list old;
+	wl_list_init(&old);
+	wl_list_insert_list(&old, &window->overview_nodes);
+	wl_list_init(&window->overview_nodes);
+	overview_walk(&old, restore ? NULL : &window->overview_nodes, &window->surface_tree->node, zoom);
+	struct tw_overview_node *entry, *tmp;
+	wl_list_for_each_safe(entry, tmp, &old, link) {
+		wl_list_remove(&entry->link);
+		free(entry);
 	}
 }
 
@@ -459,9 +486,7 @@ static void window_zoom(struct tw_window *window, double zoom) {
 		window->scaled = true;
 		wl_list_insert(&window->server->scaled, &window->overview_link);
 	}
-	overview_mark_unseen(window);
-	overview_walk(window, &window->surface_tree->node, zoom);
-	overview_prune(window);
+	overview_apply(window, zoom, false);
 }
 
 static void window_unscale(struct tw_window *window) {
@@ -476,13 +501,7 @@ static void window_unscale(struct tw_window *window) {
 	 * it only when the surface commits, so a window that does not commit
 	 * before the next overview would have 0x0 taken for its real size and
 	 * be drawn unscaled there. */
-	overview_mark_unseen(window);
-	overview_walk(window, &window->surface_tree->node, 1.0);
-	struct tw_overview_node *entry, *tmp;
-	wl_list_for_each_safe(entry, tmp, &window->overview_nodes, link) {
-		wl_list_remove(&entry->link);
-		free(entry);
-	}
+	overview_apply(window, 1.0, true);
 	wl_list_remove(&window->overview_link);
 	window->scaled = false;
 }
@@ -975,6 +994,7 @@ static void capture_count(struct tw_capture *capture, int change) {
 	bool was_recorded = window->captures > 0;
 	window->captures += change;
 	if (was_recorded != (window->captures > 0) && window->mapped) {
+		window->workspace->asleep = false;
 		strip_arrange(capture->server);
 	}
 }

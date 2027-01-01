@@ -47,6 +47,7 @@ struct view {
 	bool descending;
 	bool show_hidden;
 	int scroll;          /* down for icons and the detailed list, right for compact */
+	long sole;           /* index plus one after selecting a single entry, otherwise 0 */
 	long cursor;         /* the entry the keyboard is on, or -1 */
 	long anchor;         /* where a range selection started */
 	long hover;          /* under the pointer, or -1 */
@@ -87,7 +88,7 @@ void view_zoom(struct view *view, int step); /* +1 larger, -1 smaller, 0 back to
 void view_set_mode(struct view *view, enum view_mode mode);
 
 /* The selection. */
-long view_selection(const struct view *view, off_t *bytes);
+long view_selection(const struct view *view, off_t *bytes, long *first);
 long view_selected_count(const struct view *view);
 /* First selected, or the only one selected, respectively. Neither falls back to the cursor. */
 long view_selected_first(const struct view *view);

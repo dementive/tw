@@ -544,12 +544,13 @@ int main(int argc, char **argv) {
 			fprintf(stderr, "usage: tw-view [-d] file...\n");
 			return 2;
 		} else {
-			char *real = realpath(argv[i], NULL);
-			char **grown = realloc(paths, (count + 1) * sizeof(*grown));
-			if (grown == NULL) {
-				return 1;
+			if (!paths) {
+				paths = reallocarray(NULL, (size_t)argc - 1, sizeof(*paths));
+				if (!paths) {
+					return 1;
+				}
 			}
-			paths = grown;
+			char *real = realpath(argv[i], NULL);
 			paths[count++] = real != NULL ? real : strdup(argv[i]);
 		}
 	}

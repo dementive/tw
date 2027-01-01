@@ -170,13 +170,6 @@ static void render_one(const struct meshdata *mesh, const struct camera *camera,
 				v[j].x = cx + p[0] * focal / d;
 				v[j].y = cy - p[1] * focal / d;
 				v[j].inverse = camera->orthographic ? (p[2] + radius * 2) / (radius * 4) + 1.0f : 1.0f / d;
-				float n[3];
-				rotate_only(&basis, mesh->normals + corner * 3, n);
-				float light = light_for(n);
-				uint32_t colour = mesh->colours != NULL && mesh->colours[corner] != 0 ? mesh->colours[corner] : surface;
-				v[j].r = (float)(colour >> 16 & 0xff) * light;
-				v[j].g = (float)(colour >> 8 & 0xff) * light;
-				v[j].b = (float)(colour & 0xff) * light;
 			}
 			if (!ok) {
 				continue;
@@ -191,6 +184,19 @@ static void render_one(const struct meshdata *mesh, const struct camera *camera,
 			y0 = MAX(y0, 0);
 			x1 = MIN(x1, width - 1);
 			y1 = MIN(y1, height - 1);
+			if (x0 > x1 || y0 > y1) {
+				continue;
+			}
+			for (int j = 0; j < 3; j++) {
+				size_t corner = t * 3 + (size_t)j;
+				float n[3];
+				rotate_only(&basis, mesh->normals + corner * 3, n);
+				float light = light_for(n);
+				uint32_t colour = mesh->colours != NULL && mesh->colours[corner] != 0 ? mesh->colours[corner] : surface;
+				v[j].r = (float)(colour >> 16 & 0xff) * light;
+				v[j].g = (float)(colour >> 8 & 0xff) * light;
+				v[j].b = (float)(colour & 0xff) * light;
+			}
 			float inverse_area = 1.0f / area;
 			for (int y = y0; y <= y1; y++) {
 				float py = (float)y + 0.5f;
