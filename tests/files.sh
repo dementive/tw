@@ -30,7 +30,7 @@ files() {
 	env XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 PATH="$bin_dir" \
 		HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_DATA_HOME="$home/.local/share" \
 		TW_MOUNTINFO="$run_dir/mountinfo" TW_FILES_JOB_GATE="${job_gate:-}" \
-		"$files_bin" -d "$@" >"$run_dir/$name.log" 2>&1 &
+		"$files_bin" -d "$@" >"$run_dir/$name.out" 2>"$run_dir/$name.log" &
 	files_pid=$!
 	client_pids="$client_pids $files_pid"
 	wait_until "$name to have the keyboard" grep -qx keyboard "$run_dir/$name.log"
@@ -44,6 +44,31 @@ expect_after() { # <name> <point> <line> <description>
 }
 
 start_tw -d
+files choose --pick-folder "$tree"
+expect_said choose "draw 640x720" "the folder picker to be drawn"
+pointer_to 550 706
+click
+wait "$files_pid"
+printf '%s\0' "$tree" | cmp - "$run_dir/choose.out" || fail "the folder shown"
+files selected --pick-folder "$tree"
+press s u b ctrl+Return
+wait "$files_pid"
+printf '%s\0' "$tree/sub" | cmp - "$run_dir/selected.out" || fail "the folder selected"
+files attach --pick-files "$tree/sub"
+press i n n Return
+wait "$files_pid"
+printf '%s\0' "$tree/sub/inner.txt" | cmp - "$run_dir/attach.out" || fail "the file selected"
+mkdir "$home/picks"
+: >"$home/picks/a file"
+: >"$home/picks/b"
+files many --pick-files "$home/picks"
+press ctrl+a ctrl+Return
+wait "$files_pid"
+printf '%s\0' "$home/picks/a file" "$home/picks/b" | cmp - "$run_dir/many.out" || fail "both files"
+files cancel --pick-folder "$tree"
+press Escape
+wait "$files_pid"
+[ ! -s "$run_dir/cancel.out" ] || fail "a canceled chooser returned a path"
 files fm "$tree"
 fm_pid=$files_pid
 expect_said fm "go $tree" "the folder to be shown"

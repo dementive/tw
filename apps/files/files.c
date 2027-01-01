@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/inotify.h>
+#include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -27,6 +28,7 @@
 #include "fs.h"
 #include "jump.h"
 #include "look.h"
+#include "ops.h"
 #include "popup.h"
 #include "probe.h"
 #include "proc.h"
@@ -362,6 +364,58 @@ void spawn(char *const argv[]) {
 	}
 }
 
+/* In a chooser only confirmation writes to the caller. A close is cancellation. */
+static enum { BROWSE, PICK_FOLDER, PICK_FILES } picking;
+static FILE *reply;
+static bool accepted;
+enum { accept_width = 148, cancel_width = 80 };
+
+static void accept_selection(void) {
+	if (job_busy() || view->folder.trash) {
+		message_set("Finish work and choose outside Trash");
+		return;
+	}
+	long count = view_selected_count(view);
+	if (picking == PICK_FOLDER) {
+		if (count > 1 || (count == 1 && !entry_is_dir(&view->folder.entries[view_selected_first(view)]))) {
+			message_set("Select one folder or clear the selection to use this folder");
+			return;
+		}
+	} else {
+		if (count == 0) {
+			message_set("Select one or more files");
+			return;
+		}
+		for (size_t i = 0; i < view->folder.count; i++) {
+			const struct entry *entry = &view->folder.entries[i];
+			if (entry->selected && !S_ISREG(entry->mode)) {
+				message_set("Select files only");
+				return;
+			}
+		}
+	}
+	accepted = true;
+	win_quit();
+}
+
+static bool write_selection(void) {
+	if (view_selected_count(view) == 0) {
+		return fprintf(reply, "%s%c", view->folder.path, 0) >= 0;
+	}
+	for (size_t i = 0; i < view->folder.count; i++) {
+		const struct entry *entry = &view->folder.entries[i];
+		if (entry->selected) {
+			char *path = path_join(view->folder.path, entry->name);
+			bool ok = path != NULL && fprintf(reply, "%s%c", path, 0) >= 0;
+			free(path);
+			if (!ok) {
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
 static void open_entry(long index) {
 	const struct entry *entry = &view->folder.entries[index];
 	if (view->folder.trash) {
@@ -375,13 +429,23 @@ static void open_entry(long index) {
 	if (entry_is_dir(entry)) {
 		go(path, NULL);
 	} else {
-		actions_open_file(index);
+		if (picking == BROWSE) {
+			actions_open_file(index);
+		} else {
+			view_select_only(view, index);
+			accept_selection();
+		}
 	}
 	free(path);
 }
 
 static void open_selected(void) {
 	long selected = view_selected_count(view);
+	if (picking != BROWSE && selected > 0 &&
+			(selected > 1 || !entry_is_dir(&view->folder.entries[view_selected_first(view)]))) {
+		accept_selection();
+		return;
+	}
 	if (selected == 0 && view->cursor >= 0) {
 		open_entry(view->cursor);
 		return;
@@ -883,7 +947,17 @@ static void status_draw(void) {
 	ui_font(font_size - 1);
 	char text[600];
 	status_text(text, sizeof(text));
-	ui_text(padding + 4, top + (status_height - ui_line_height()) / 2, text, width - 24,
+	int y = top + (status_height - ui_line_height()) / 2;
+	int end = width;
+	if (picking != BROWSE) {
+		int x = width - accept_width;
+		ui_round(x, top + 2, accept_width - 4, status_height - 4, 5, colour_accent, 255);
+		const char *label = picking == PICK_FOLDER ? "Select Folder" : "Open Files";
+		ui_text(x + 12, y, label, accept_width - 16, 0xffffff);
+		end = x - cancel_width;
+		ui_text(end + 8, y, "Cancel", cancel_width - 12, colour_text);
+	}
+	ui_text(padding + 4, y, text, MAX(0, end - 24),
 		message[0] != '\0' ? colour_text : colour_dim);
 }
 
@@ -1475,6 +1549,14 @@ static void key(xkb_keysym_t sym, const char *text, unsigned mods) {
 		location_key(sym, text, mods);
 		return;
 	}
+	if (picking != BROWSE && sym == XKB_KEY_Escape && mods == 0) {
+		actions_close();
+		return;
+	}
+	if (picking != BROWSE && mods == KEYS_CTRL && (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter)) {
+		accept_selection();
+		return;
+	}
 	if (typing && (sym == XKB_KEY_BackSpace) && mods == 0) {
 		field_key(&typeahead, sym, mods);
 		if (typeahead.length == 0) {
@@ -1805,6 +1887,11 @@ static void button(int x, int y, uint32_t which, bool pressed, unsigned mods) {
 		return;
 	}
 	if (y >= height - status_height) {
+		if (picking != BROWSE && x >= width - accept_width) {
+			accept_selection();
+		} else if (picking != BROWSE && x >= width - accept_width - cancel_width) {
+			actions_close();
+		}
 		return;
 	}
 	bool close_mark;
@@ -1995,6 +2082,10 @@ int main(int argc, char **argv) {
 	for (int i = 1; i < argc; i++) {
 		if (strcmp(argv[i], "-d") == 0) {
 			verbose = true;
+		} else if (strcmp(argv[i], "--pick-folder") == 0) {
+			picking = PICK_FOLDER;
+		} else if (strcmp(argv[i], "--pick-files") == 0) {
+			picking = PICK_FILES;
 		} else if (argv[i][0] != '-') {
 			/* A folder, or its file:// address, as a program that opens
 			 * folders is started with. */
@@ -2002,8 +2093,15 @@ int main(int argc, char **argv) {
 			start_decoded = strncmp(argv[i], "file://", 7) == 0 ? path_unescape(argv[i] + 7) : NULL;
 			start = start_decoded != NULL ? start_decoded : argv[i];
 		} else {
-			fprintf(stderr, "usage: tw-files [-d] [folder]\n");
+			fprintf(stderr, "usage: tw-files [-d] [--pick-folder | --pick-files] [folder]\n");
 			return 2;
+		}
+	}
+	if (picking != BROWSE) {
+		/* Programs opened from the manager must never inherit the reply pipe. */
+		reply = fdopen(fcntl(STDOUT_FILENO, F_DUPFD_CLOEXEC, 3), "w");
+		if (reply == NULL || freopen("/dev/null", "w", stdout) == NULL) {
+			return 1;
 		}
 	}
 	const char *env = getenv("HOME");
@@ -2032,6 +2130,10 @@ int main(int argc, char **argv) {
 	win_open();
 	shown();
 	win_run();
+	bool ok = !accepted || write_selection();
+	if (reply != NULL && fclose(reply) != 0) {
+		ok = false;
+	}
 	quick_close();
 	actions_exit();
 	look_close();
@@ -2052,5 +2154,5 @@ int main(int argc, char **argv) {
 	if (watch_fd >= 0) {
 		close(watch_fd);
 	}
-	return 0;
+	return ok ? 0 : 1;
 }

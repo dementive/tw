@@ -1672,6 +1672,12 @@ resident. `tw-files` does those itself, as plain files and programs, and has
 no daemon: it runs while a window is open and does nothing between two
 events (one `poll` with no timeout; the timers are one-shots).
 
+With `--pick-folder` or `--pick-files`, Select Folder or Open Files
+(Ctrl+Return) returns the selected paths on stdout, each terminated by NUL.
+With no selection Select Folder returns the folder shown. Return enters a
+folder as usual. Cancel, Escape or closing the window returns no paths.
+A caller discards the result on a nonzero exit status.
+
 **The parts.** `apps/common/win.c` is an ordinary xdg-shell toplevel the
 compositor sizes, with its surface from `surface.c`, the clipboard, and keys
 and the mouse from `keys.c` and `seat.c`. It shares connection setup, picture
