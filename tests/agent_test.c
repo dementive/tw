@@ -403,10 +403,17 @@ static void do_notify(struct wl_client *client, struct wl_resource *resource, ui
 	}
 }
 
+static void drop_window(struct wl_client *client, struct wl_resource *resource) {
+	if (wl_resource_get_user_data(resource) != NULL) {
+		text_format(&did, "drop %u;", id_of(resource));
+	}
+	wl_resource_destroy(resource);
+}
+
 static const struct tw_agent_window_v1_interface held_do = {
 	.input_scope = do_scope, .still = do_still, .wait_user = do_still, .only_if_still = do_nothing,
 	.clear_marks = do_clear, .quiet = do_nothing, .observe = do_observe, .notify_change = do_notify,
-	.destroy = ignore, .click = do_click, .drag = do_drag, .scroll = do_scroll, .key = do_key, .text = do_text, .paste = do_paste,
+	.destroy = drop_window, .click = do_click, .drag = do_drag, .scroll = do_scroll, .key = do_key, .text = do_text, .paste = do_paste,
 	.settle = do_settle, .capture = do_capture, .mark = do_mark, .wait = do_wait,
 };
 
@@ -930,6 +937,11 @@ static void test_windows(void) {
 	listings = identities = 0;
 	expect(ask("\"do\":\"pick\"") && SAYS("\"at\":[500,250]"), "the owner points at something");
 	expect(listings == 0 && identities == 1, "one classification identifies both the owner and Firefox when picking");
+	expect(!DID("drop 7;"), "a pick leaves existing work alone");
+	points_at = 20;
+	expect(ask("\"do\":\"pick\",\"show\":\"picture\"") && SAYS("\"spot\"") && did_later("drop 20;"),
+		"a pick alone releases the window as soon as its picture is taken");
+	points_at = 7;
 	/* Two at once: one click of theirs for each. */
 	points_later = true;
 	picks = 0;

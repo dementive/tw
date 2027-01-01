@@ -508,7 +508,11 @@ static void hold_drop(struct held *held, enum status status) {
 	free(held);
 }
 
-struct held *hold(uint32_t id) {
+/* A pick borrows a busy window without extending its outline. A new
+ * hold lasts only through the capture unless another request takes it. */
+static _Thread_local uint32_t picking;
+
+static struct held *hold_for(uint32_t id, bool first) {
 	struct held *held = held_find(id);
 	if (held != NULL && held->closed) {
 		hold_drop(held, GONE);
@@ -524,10 +528,15 @@ struct held *hold(uint32_t id) {
 		held->quiet = -1;
 		held->object = tw_agent_v1_hold(agent, id);
 		tw_agent_window_v1_add_listener(held->object, &held_events, held);
+		held->picks = picking == id ? 1 : 0;
 		held->next = all_held;
 		all_held = held;
+	} else if (picking != id) {
+		held->picks = 0;
+	} else if (first && held->picks) {
+		held->picks++;
 	}
-	if (held->quiet < 0) {
+	if (held->quiet < 0 && (picking != id || held->picks)) {
 		held->used = now_ms();
 	}
 	if (!held->sized) {
@@ -544,12 +553,30 @@ struct held *hold(uint32_t id) {
 	return held->closed || !held->sized ? NULL : held;
 }
 
+struct held *hold(uint32_t id) {
+	return hold_for(id, false);
+}
+
+struct held *hold_pick(uint32_t id) {
+	picking = id;
+	return hold_for(id, true);
+}
+
+void hold_picked(void) {
+	struct held *held = held_find(picking);
+	picking = 0;
+	if (held && held->picks && --held->picks == 0 && held->quiet < 0) {
+		hold_drop(held, GONE);
+		main_again();
+	}
+}
+
 int hold_expire(void) {
 	long long now = now_ms();
 	int next = -1;
 	for (struct held *held = all_held, *after; held != NULL; held = after) {
 		after = held->next;
-		if (held->quiet >= 0 && held->used == 0) {
+		if (held->picks || (held->quiet >= 0 && held->used == 0)) {
 			continue;
 		}
 		long long left = held->used ? held->used + (held->marked ? marks_kept : hold_kept) - now : 0;

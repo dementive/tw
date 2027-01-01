@@ -1352,6 +1352,10 @@ scene that say they are not there when the mouse asks (rectangles cannot). No pi
 a window has them, being drawn from its surfaces. While somebody records or
 photographs the screen they are switched off, and half a second later on again.
 
+Pointing borrows an existing hold without extending it. A window held
+just for a pick loses its outline as soon as the last capture finishes,
+even if the picture stays in the draft. Work begun meanwhile keeps its hold.
+
 **What the user shows** (`agent_note.c`). A key or click of theirs is told to the agent only by
 `say()`, and that asks `noting`, which is set where the frame is drawn and cleared where it is taken
 away. The hooks sit in `agent_user_key()` and `agent_user_button()`, behind everything that a

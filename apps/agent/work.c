@@ -3647,8 +3647,9 @@ static void do_pick(struct request *request) {
 		refuse(request, own_words);
 		return;
 	}
-	struct held *held = window != 0 ? hold(window) : NULL;
+	struct held *held = window != 0 ? hold_pick(window) : NULL;
 	if (held == NULL) {
+		hold_picked();
 		refuse(request, "the owner pointed at nothing");
 		return;
 	}
@@ -3681,6 +3682,7 @@ static void do_pick(struct request *request) {
 	if (strcmp(words_of(&request->json, "show"), "picture") == 0 && tab != tab_hidden) {
 		picked_picture(window, x, y, &line);
 	}
+	hold_picked();
 	text_put(&line, "}");
 	answer(request, &line);
 }

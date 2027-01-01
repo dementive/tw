@@ -175,7 +175,7 @@ static const struct tw_raise agent_program = {.app_id = "ai-desktop", .command =
 
 /* The outline around a window it works in, and its pointer there; and the
  * marks it puts around what it is talking about. */
-static const float agent_outline_color[4] = {1.0f, 0.6f, 0.2f, 1.0f};
+static const float agent_outline_color[4] = {0.76f, 0.49f, 0.29f, 1.0f};
 static const float agent_mark_color[4] = {1.0f, 0.35f, 0.55f, 1.0f};
 static const int agent_outline_width = 2;
 /* Around every screen while what the user does is noted (agent_note.c). */

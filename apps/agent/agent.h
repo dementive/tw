@@ -120,6 +120,7 @@ struct held {
 	int menus_x, menus_y, menus_width, menus_height;
 	uint32_t opened[8];       /* windows that came of what the agent did; the latest */
 	unsigned opened_count;    /* how many there ever were */
+	unsigned picks;           /* holds used only to answer picks */
 	bool marked;              /* something is shown to the owner there */
 	int pid;                  /* whose window it is, or 0 */
 	int quiet;                /* -1 unobserved, 0 watched without a rest timer, else ms */
@@ -127,6 +128,8 @@ struct held {
 };
 
 struct held *hold(uint32_t id); /* NULL if it is gone */
+struct held *hold_pick(uint32_t id);
+void hold_picked(void);
 int hold_expire(void);          /* lets go of what is not used; ms until the next, or -1 */
 void hold_drop_all(void);
 
