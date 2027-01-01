@@ -10,39 +10,16 @@
 
 #include "encode.h"
 
-struct sink {
-	unsigned char *data;
-	size_t size, room;
-};
-
-static void sink_write(png_structp png, png_bytep data, size_t length) {
-	struct sink *sink = png_get_io_ptr(png);
-	if (sink->room - sink->size < length) {
-		size_t room = sink->room * 2 > sink->size + length ? sink->room * 2 : sink->size + length;
-		unsigned char *grown = realloc(sink->data, room);
-		if (grown == NULL) {
-			png_error(png, "out of memory");
-		}
-		sink->data = grown;
-		sink->room = room;
-	}
-	memcpy(sink->data + sink->size, data, length);
-	sink->size += length;
-}
-
-static void sink_flush(png_structp png) {
-}
-
 /* Everything between setjmp() and a longjmp() out of libpng: what it changes
- * is in `sink` and `line`, the caller's. `line` has room for a row as it is
+ * is in the stream and `line`, the caller's. `line` has room for a row as it is
  * given and, over it, as it is written. */
-static bool encode(png_structp png, png_infop info, struct sink *sink, uint32_t *line,
+static bool encode(png_structp png, png_infop info, FILE *stream, uint32_t *line,
 		void (*row)(uint32_t *out, int y, void *data), void *data,
 		int width, int height, int level) {
 	if (setjmp(png_jmpbuf(png)) != 0) {
 		return false;
 	}
-	png_set_write_fn(png, sink, sink_write, sink_flush);
+	png_init_io(png, stream);
 	png_set_compression_level(png, level);
 	/* The one filter that does for both text and pictures, instead of trying
 	 * all five on every row. */
@@ -50,6 +27,14 @@ static bool encode(png_structp png, png_infop info, struct sink *sink, uint32_t 
 	png_set_IHDR(png, info, (png_uint_32)width, (png_uint_32)height, 8, PNG_COLOR_TYPE_RGB,
 		PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
 	png_write_info(png, info);
+#if defined(PNG_WRITE_FILLER_SUPPORTED) && defined(PNG_WRITE_BGR_SUPPORTED) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+	png_set_bgr(png);
+	png_set_filler(png, 0, PNG_FILLER_AFTER);
+	for (int y = 0; y < height; y++) {
+		row(line, y, data);
+		png_write_row(png, (png_bytep)line);
+	}
+#else
 	for (int y = 0; y < height; y++) {
 		row(line, y, data);
 		unsigned char *out = (unsigned char *)line;
@@ -61,26 +46,36 @@ static bool encode(png_structp png, png_infop info, struct sink *sink, uint32_t 
 		}
 		png_write_row(png, out);
 	}
+#endif
 	png_write_end(png, NULL);
 	return true;
 }
 
-unsigned char *png_encode(void (*row)(uint32_t *out, int y, void *data), void *data,
-		int width, int height, int level, size_t *size) {
-	struct sink sink = {0};
+static bool png_write(FILE *stream, void (*row)(uint32_t *out, int y, void *data), void *data,
+		int width, int height, int level) {
 	png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
 	png_infop info = png != NULL ? png_create_info_struct(png) : NULL;
 	uint32_t *line = malloc((size_t)width * sizeof(*line));
 	bool ok = info != NULL && line != NULL &&
-		encode(png, info, &sink, line, row, data, width, height, level);
+		encode(png, info, stream, line, row, data, width, height, level);
 	png_destroy_write_struct(&png, &info);
 	free(line);
-	if (!ok) {
-		free(sink.data);
+	return ok;
+}
+
+unsigned char *png_encode(void (*row)(uint32_t *out, int y, void *data), void *data,
+		int width, int height, int level, size_t *size) {
+	char *out = NULL;
+	FILE *stream = open_memstream(&out, size);
+	if (!stream) {
 		return NULL;
 	}
-	*size = sink.size;
-	return sink.data;
+	bool ok = png_write(stream, row, data, width, height, level);
+	if (fclose(stream) != 0 || !ok) {
+		free(out);
+		return NULL;
+	}
+	return (unsigned char *)out;
 }
 
 /* --- JPEG ------------------------------------------------------------------------ */
@@ -188,13 +183,6 @@ static size_t png_pixels(unsigned char *png, size_t size) {
 
 unsigned char *pdf_encode(void (*row)(uint32_t *out, int y, void *data), void *data,
 		int width, int height, int level, size_t *size) {
-	/* A PDF's compression and filters are PNG's: the pixels go in as they are. */
-	size_t png_size = 0;
-	unsigned char *png = png_encode(row, data, width, height, level, &png_size);
-	if (png == NULL) {
-		return NULL;
-	}
-	size_t pixels = png_pixels(png, png_size);
 	double scale = 0.75, longest = width > height ? width : height;
 	if (longest * scale > 14400) {
 		scale = 14400 / longest; /* the largest page a reader has to take */
@@ -204,7 +192,6 @@ unsigned char *pdf_encode(void (*row)(uint32_t *out, int y, void *data), void *d
 	size_t length = 0;
 	FILE *pdf = open_memstream(&out, &length);
 	if (pdf == NULL) {
-		free(png);
 		return NULL;
 	}
 	char content[128];
@@ -222,10 +209,26 @@ unsigned char *pdf_encode(void (*row)(uint32_t *out, int y, void *data), void *d
 	at[4] = ftell(pdf);
 	fprintf(pdf, "4 0 obj\n<</Type/XObject/Subtype/Image/Width %d/Height %d/ColorSpace/DeviceRGB"
 		"/BitsPerComponent 8/Filter/FlateDecode/DecodeParms<</Predictor 15/Colors 3"
-		"/BitsPerComponent 8/Columns %d>>/Length %zu>>\nstream\n", width, height, width, pixels);
-	fwrite(png, 1, pixels, pdf);
+		"/BitsPerComponent 8/Columns %d>>/Length ", width, height, width);
+	/* Write into the final allocation, compact the IDAT chunks there and
+	 * fill the reserved length field before appending the other objects. */
+	long field = ftell(pdf);
+	fprintf(pdf, "%20d>>\nstream\n", 0);
+	long start = ftell(pdf);
+	if (field < 0 || start < 0 || !png_write(pdf, row, data, width, height, level) ||
+			fflush(pdf) != 0 || length < (size_t)start) {
+		fclose(pdf);
+		free(out);
+		return NULL;
+	}
+	size_t pixels = png_pixels((unsigned char *)out + start, length - (size_t)start);
+	if (!pixels || fseek(pdf, field, SEEK_SET) || fprintf(pdf, "%20zu", pixels) != 20 ||
+			fseek(pdf, start + (long)pixels, SEEK_SET)) {
+		fclose(pdf);
+		free(out);
+		return NULL;
+	}
 	fprintf(pdf, "\nendstream\nendobj\n");
-	free(png);
 	at[5] = ftell(pdf);
 	fprintf(pdf, "5 0 obj\n<</Length %d>>\nstream\n%s\nendstream\nendobj\n", content_length,
 		content);

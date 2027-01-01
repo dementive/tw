@@ -441,6 +441,19 @@ static void text_refresh(struct text *t) {
 size_t text_columns(const char *s, size_t n) {
 	size_t col = 0;
 	for (size_t i = 0; i < n;) {
+		size_t start = i;
+		while (i < n && (unsigned char)s[i] >= ' ' && (unsigned char)s[i] < 0x7f) {
+			i++;
+		}
+		col += i - start;
+		if (i == n) {
+			break;
+		}
+		if (i > start && ((unsigned char)s[i] & 0xc0) == 0x80) {
+			/* A stray continuation still belongs to the previous step. */
+			i--;
+			col--;
+		}
 		size_t length;
 		col += (size_t)text_step(s + i, n - i, col, &length);
 		i += length;
@@ -454,18 +467,24 @@ size_t text_columns(const char *s, size_t n) {
 int *text_wrap_starts;
 static size_t wrap_room;
 
+static bool wrap_reserve(size_t rows) {
+	if (rows <= wrap_room) {
+		return true;
+	}
+	size_t room = wrap_room ? wrap_room * 2 : 16;
+	int *bigger = realloc(text_wrap_starts, room * sizeof(*bigger));
+	if (bigger == NULL) {
+		return false;
+	}
+	text_wrap_starts = bigger;
+	wrap_room = room;
+	return true;
+}
+
 int text_wrap_layout(const struct text *t, const char *s, size_t n) {
 	n = MIN(n, (size_t)line_max);
-	if (wrap_room < n + 2) {
-		int *bigger = realloc(text_wrap_starts, (n + 64) * sizeof(*bigger));
-		if (bigger == NULL) {
-			if (text_wrap_starts != NULL) {
-				text_wrap_starts[0] = 0;
-			}
-			return 1;
-		}
-		text_wrap_starts = bigger;
-		wrap_room = n + 64;
+	if (!wrap_reserve(1)) {
+		return 1;
 	}
 	text_wrap_starts[0] = 0;
 	if (t->hex || !t->wrap || t->cols <= 0) {
@@ -477,6 +496,9 @@ int text_wrap_layout(const struct text *t, const char *s, size_t n) {
 		size_t length;
 		int width = text_step(s + i, n - i, (size_t)col, &length);
 		if (col + width > row_start + t->cols) {
+			if (!wrap_reserve((size_t)rows + 1)) {
+				return 1;
+			}
 			if (c == ' ') {
 				/* a space that does not fit stays at the end of its row */
 				row_start = col + width;

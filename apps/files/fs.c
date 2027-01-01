@@ -38,6 +38,31 @@ static uint32_t new_id(void) {
 	return ++last != 0 ? last : ++last;
 }
 
+struct names {
+	struct names *next;
+	size_t left;
+	char bytes[];
+};
+
+static char *name_copy(struct folder *folder, const char *name) {
+	size_t length = strlen(name) + 1;
+	struct names *block = folder->names;
+	if (!block || block->left < length) {
+		size_t room = folder->count < 32 ? 512 : 4096;
+		if (length > room) {
+			room = length;
+		}
+		block = malloc(sizeof(*block) + room);
+		if (!block) {
+			return NULL;
+		}
+		*block = (struct names){folder->names, room};
+		folder->names = block;
+	}
+	block->left -= length;
+	return memcpy(block->bytes + block->left, name, length);
+}
+
 bool folder_read(struct folder *folder, const char *path, bool show_hidden) {
 	*folder = (struct folder){0};
 	DIR *dir = opendir(path);
@@ -66,18 +91,15 @@ bool folder_read(struct folder *folder, const char *path, bool show_hidden) {
 			room = more;
 		}
 		struct stat info;
-		bool link = false;
-		if (fstatat(fd, name, &info, 0) != 0) {
-			/* A link to nothing is shown as the link it is. */
-			if (fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) != 0) {
-				continue;
-			}
+		if (fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) != 0) {
+			continue;
 		}
-		struct stat own;
-		if (fstatat(fd, name, &own, AT_SYMLINK_NOFOLLOW) == 0) {
-			link = S_ISLNK(own.st_mode);
+		bool link = S_ISLNK(info.st_mode);
+		struct stat target;
+		if (link && fstatat(fd, name, &target, 0) == 0) {
+			info = target; /* A broken link keeps its own metadata. */
 		}
-		char *copy = strdup(name);
+		char *copy = name_copy(folder, name);
 		if (copy == NULL) {
 			break;
 		}
@@ -104,11 +126,18 @@ bool folder_read(struct folder *folder, const char *path, bool show_hidden) {
 
 void folder_free(struct folder *folder) {
 	for (size_t i = 0; i < folder->count; i++) {
-		free(folder->entries[i].name);
+		if (!folder->names) {
+			free(folder->entries[i].name);
+		}
 		free(folder->entries[i].original);
 		free(folder->entries[i].trash);
 		free(folder->entries[i].stored);
 		image_free(folder->entries[i].thumb);
+	}
+	while (folder->names) {
+		struct names *block = folder->names;
+		folder->names = block->next;
+		free(block);
 	}
 	free(folder->entries);
 	free(folder->path);
@@ -127,17 +156,25 @@ bool folder_read_trash(struct folder *folder) {
 		errno = ENOMEM;
 		return false;
 	}
+	/* trash_list groups each drive's entries. Reuse its directory for
+	 * metadata, even if an info file no longer has a matching file. */
+	int files = -1;
+	const char *root = NULL;
 	for (size_t i = 0; i < count; i++) {
 		struct entry *entry = &folder->entries[folder->count];
-		char *file = path_join(list[i].trash, "files");
-		char *path = file != NULL ? path_join(file, list[i].name) : NULL;
-		free(file);
-		struct stat info;
-		if (path == NULL || lstat(path, &info) != 0) {
-			free(path);
-			continue; /* an info file with nothing to go with it */
+		if (root == NULL || strcmp(root, list[i].trash) != 0) {
+			if (files >= 0) {
+				close(files);
+			}
+			root = list[i].trash;
+			char *dir = path_join(root, "files");
+			files = dir ? open(dir, O_PATH | O_DIRECTORY | O_CLOEXEC) : -1;
+			free(dir);
 		}
-		free(path);
+		struct stat info;
+		if (files < 0 || fstatat(files, list[i].name, &info, AT_SYMLINK_NOFOLLOW) != 0) {
+			continue;
+		}
 		struct tm when = {0};
 		bool dated = strptime(list[i].deleted, "%Y-%m-%dT%H:%M:%S", &when) != NULL;
 		when.tm_isdst = -1;
@@ -149,19 +186,19 @@ bool folder_read_trash(struct folder *folder) {
 			.link = S_ISLNK(info.st_mode),
 			.hidden = false,
 			.children = -1,
-			.original = strdup(list[i].original),
-			.trash = strdup(list[i].trash),
-			.stored = strdup(list[i].name),
+			.original = list[i].original,
+			.trash = list[i].trash,
+			.stored = list[i].name,
 			.id = new_id(),
 		};
-		if (entry->name == NULL || entry->original == NULL || entry->trash == NULL || entry->stored == NULL) {
-			free(entry->name);
-			free(entry->original);
-			free(entry->trash);
-			free(entry->stored);
+		if (!entry->name) {
 			continue;
 		}
+		list[i].original = list[i].trash = list[i].name = NULL;
 		folder->count++;
+	}
+	if (files >= 0) {
+		close(files);
 	}
 	trash_list_free(list, count);
 	return true;
@@ -216,27 +253,44 @@ static int key_compare(const struct entry *a, const struct entry *b) {
 	return order != 0 ? order : strcmp(a->trash, b->trash);
 }
 
-static int key_compare_pointers(const void *a, const void *b) {
-	return key_compare(*(struct entry *const *)a, *(struct entry *const *)b);
+/* Temporary slots contain indices plus one. Only matching names need
+ * the full comparison (including the trash they came from). */
+static size_t key_slot(const struct folder *old, const size_t *slots, size_t mask,
+		const struct entry *entry) {
+	const char *name = entry->stored ? entry->stored : entry->name;
+	size_t hash = 5381;
+	for (; *name; name++) {
+		hash = hash * 33 + (unsigned char)*name;
+	}
+	size_t slot = hash & mask;
+	while (slots[slot] && key_compare(&old->entries[slots[slot] - 1], entry)) {
+		slot = (slot + 1) & mask;
+	}
+	return slot;
 }
 
 void folder_merge(struct folder *next, struct folder *old) {
-	struct entry **before = old->count > 0 ? malloc(old->count * sizeof(*before)) : NULL;
-	if (before == NULL) {
+	if (!old->count || !next->count) {
+		return;
+	}
+	size_t room = 8;
+	while (room < old->count + old->count / 2 + 1) {
+		room *= 2;
+	}
+	size_t *before = calloc(room, sizeof(*before));
+	if (!before) {
 		return;
 	}
 	for (size_t i = 0; i < old->count; i++) {
-		before[i] = &old->entries[i];
+		before[key_slot(old, before, room - 1, &old->entries[i])] = i + 1;
 	}
-	qsort(before, old->count, sizeof(*before), key_compare_pointers);
 	for (size_t i = 0; i < next->count; i++) {
-		struct entry *entry = &next->entries[i], *key = entry;
-		struct entry **found = bsearch(&key, before, old->count, sizeof(*before),
-			key_compare_pointers);
-		if (found == NULL) {
+		struct entry *entry = &next->entries[i];
+		size_t found = before[key_slot(old, before, room - 1, entry)];
+		if (!found) {
 			continue;
 		}
-		struct entry *was = *found;
+		struct entry *was = &old->entries[found - 1];
 		entry->id = was->id;
 		entry->selected = was->selected;
 		entry->banded = was->banded;

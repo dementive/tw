@@ -955,7 +955,7 @@ static const char *permissions_text(mode_t mode, char *out) {
 
 static void properties(void) {
 	off_t total;
-	long selected_count = view_selection(view, &total);
+	long index, selected_count = view_selection(view, &total, &index);
 	char *text = NULL, *title = NULL;
 	time_t now = time(NULL);
 	if (selected_count > 1) {
@@ -968,7 +968,6 @@ static void properties(void) {
 		title = strdup("Properties");
 	} else {
 		/* One entry, or the folder shown. */
-		long index = selected_count == 1 ? view_selected_first(view) : -1;
 		char *path = index >= 0 ? entry_path(&view->folder, &view->folder.entries[index]) :
 			view->folder.trash ? NULL : strdup(view->folder.path);
 		struct stat info;
@@ -1260,8 +1259,10 @@ static struct menu *arrange_menu(void) {
  * corner at x,y. */
 static void actions_menu(int x, int y) {
 	struct menu *menu = menu_new();
-	long selected = view_selected_count(view);
-	long first = selected == 1 ? view_selected_first(view) : -1;
+	long first, selected = view_selection(view, NULL, &first);
+	if (selected != 1) {
+		first = -1;
+	}
 	bool folder_one = first >= 0 && entry_is_dir(&view->folder.entries[first]);
 	if (view->folder.trash) {
 		if (selected > 0) {

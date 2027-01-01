@@ -42,6 +42,17 @@ void surface_open(struct surface *surface, void (*rescaled)(void *data), void *d
 uint32_t surface_scale(const struct surface *surface);
 /* Logical pixels to the picture's. */
 int surface_px(const struct surface *surface, int logical);
+/* A single reusable frame, only while playing. If still in use, the
+ * caller can present a normal one-shot picture without waiting. */
+struct frame {
+	struct picture picture;
+	struct wl_buffer *buffer;
+	bool busy;
+};
+struct picture *frame_get(struct frame *frame, int width, int height);
+void frame_show(struct frame *frame, struct surface *surface, int width, int height);
+void frame_drop(struct frame *frame);
+
 /* Shows the picture, which is closed with it, at width x height logical pixels. */
 void surface_show(struct surface *surface, struct picture *picture, int width, int height);
 /*

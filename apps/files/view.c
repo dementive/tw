@@ -121,6 +121,7 @@ static bool load(struct view *view, const char *path, const char *select) {
 	}
 	folder_free(&view->folder);
 	view->folder = next;
+	view->sole = 0;
 	view->scroll = 0;
 	view->cursor = view->anchor = view->hover = -1;
 	view->name_width = -1;
@@ -198,6 +199,7 @@ bool view_reload(struct view *view) {
 	folder_merge(&next, &view->folder);
 	folder_free(&view->folder);
 	view->folder = next;
+	view->sole = 0;
 	view->cursor = folder_find_id(&view->folder, cursor);
 	if (cursor != 0 && view->cursor < 0) {
 		/* Gone: the keyboard stays where it was, on what has taken its place. */
@@ -219,6 +221,7 @@ void view_resort(struct view *view, enum sort_column column, bool descending) {
 	view->sort = column;
 	view->descending = descending;
 	folder_sort(&view->folder, column, descending);
+	view->sole = 0;
 	view->cursor = folder_find_id(&view->folder, cursor);
 	view->anchor = view->cursor;
 	view->edit = folder_find_id(&view->folder, edit);
@@ -235,7 +238,11 @@ static int name_width_measure(struct view *view) {
 		int widest = 0;
 		for (size_t i = 0; i < view->folder.count; i++) {
 			const char *name = view->folder.entries[i].name;
-			widest = MAX(widest, ui_text_width(name, strlen(name)));
+			int width = ui_text_width(name, strlen(name));
+			widest = MAX(widest, width);
+			if (widest >= compact_name_max) {
+				break;
+			}
 		}
 		view->name_width = MIN(widest, compact_name_max);
 	}
@@ -412,11 +419,27 @@ void view_set_mode(struct view *view, enum view_mode mode) {
 
 /* --- Selection ---------------------------------------------------------------- */
 
-long view_selection(const struct view *view, off_t *bytes) {
+long view_selection(const struct view *view, off_t *bytes, long *first) {
+	if (view->sole) {
+		const struct entry *entry = &view->folder.entries[view->sole - 1];
+		if (bytes) {
+			*bytes = entry_is_dir(entry) ? 0 : entry->size;
+		}
+		if (first) {
+			*first = view->sole - 1;
+		}
+		return 1;
+	}
 	off_t total = 0;
 	long count = 0;
+	if (first) {
+		*first = -1;
+	}
 	for (size_t i = 0; i < view->folder.count; i++) {
 		const struct entry *entry = &view->folder.entries[i];
+		if (first && !count && entry->selected) {
+			*first = (long)i;
+		}
 		count += entry->selected;
 		if (bytes != NULL && entry->selected && !entry_is_dir(entry)) {
 			total += entry->size;
@@ -429,10 +452,13 @@ long view_selection(const struct view *view, off_t *bytes) {
 }
 
 long view_selected_count(const struct view *view) {
-	return view_selection(view, NULL);
+	return view_selection(view, NULL, NULL);
 }
 
 long view_selected_first(const struct view *view) {
+	if (view->sole) {
+		return view->sole - 1;
+	}
 	for (size_t i = 0; i < view->folder.count; i++) {
 		if (view->folder.entries[i].selected) {
 			return (long)i;
@@ -447,6 +473,9 @@ long view_selected_or_cursor(const struct view *view) {
 }
 
 long view_selected_only(const struct view *view) {
+	if (view->sole) {
+		return view->sole - 1;
+	}
 	long first = view_selected_first(view);
 	for (size_t i = (size_t)(first + 1); first >= 0 && i < view->folder.count; i++) {
 		if (view->folder.entries[i].selected) {
@@ -457,6 +486,11 @@ long view_selected_only(const struct view *view) {
 }
 
 void view_select_none(struct view *view) {
+	if (view->sole) {
+		view->folder.entries[view->sole - 1].selected = false;
+		view->sole = 0;
+		return;
+	}
 	for (size_t i = 0; i < view->folder.count; i++) {
 		view->folder.entries[i].selected = false;
 	}
@@ -466,12 +500,14 @@ void view_select_only(struct view *view, long index) {
 	view_select_none(view);
 	if (index >= 0 && (size_t)index < view->folder.count) {
 		view->folder.entries[index].selected = true;
+		view->sole = index + 1;
 		view->cursor = view->anchor = index;
 	}
 }
 
 void view_select_toggle(struct view *view, long index) {
 	if (index >= 0 && (size_t)index < view->folder.count) {
+		view->sole = 0;
 		view->folder.entries[index].selected = !view->folder.entries[index].selected;
 		view->cursor = view->anchor = index;
 	}
@@ -481,6 +517,7 @@ void view_select_range(struct view *view, long from, long to, bool keep) {
 	if (!keep) {
 		view_select_none(view);
 	}
+	view->sole = 0;
 	if (from < 0) {
 		from = to;
 	}
@@ -493,12 +530,14 @@ void view_select_range(struct view *view, long from, long to, bool keep) {
 }
 
 void view_select_all(struct view *view) {
+	view->sole = 0;
 	for (size_t i = 0; i < view->folder.count; i++) {
 		view->folder.entries[i].selected = true;
 	}
 }
 
 void view_select_invert(struct view *view) {
+	view->sole = 0;
 	for (size_t i = 0; i < view->folder.count; i++) {
 		view->folder.entries[i].selected = !view->folder.entries[i].selected;
 	}
@@ -506,11 +545,23 @@ void view_select_invert(struct view *view) {
 
 void view_select_rect(struct view *view, int x0, int y0, int x1, int y1, bool keep) {
 	int left = MIN(x0, x1), right = MAX(x0, x1), top = MIN(y0, y1), bottom = MAX(y0, y1);
-	if (!keep) {
-		view_select_none(view);
+	view->sole = 0;
+	/* Only rows intersecting the band, including those scrolled out of sight.
+	 * Compact mode scrolls by column instead. */
+	const struct metrics *m = &view->m;
+	bool compact = view->mode == VIEW_COMPACT;
+	int step = compact ? m->cell_width : m->cell_height;
+	if (step <= 0) {
+		return;
 	}
-	/* Also what has scrolled out of sight: the rectangle is where it is. */
+	long origin = (view->mode == VIEW_DETAILS ? m->top : padding) - view->scroll;
+	long across = view->mode == VIEW_DETAILS ? 1 : m->columns;
+	long first = MAX(0, ((compact ? left : top) - origin) / step) * across;
+	long end = MAX(0, ((compact ? right : bottom) - origin) / step + 1) * across;
 	for (size_t i = 0; i < view->folder.count; i++) {
+		view->folder.entries[i].selected = keep && view->folder.entries[i].banded;
+	}
+	for (long i = first; i < end && (size_t)i < view->folder.count; i++) {
 		int x, y, width, height;
 		view_item_rect(view, (long)i, &x, &y, &width, &height);
 		if (x < right && x + width > left && y < bottom && y + height > top) {

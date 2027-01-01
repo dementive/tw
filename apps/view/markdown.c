@@ -978,16 +978,21 @@ static char *slug_make(struct lay *l, const struct md_node *node) {
 	if (l->failed || !slug_grow(l)) {
 		return NULL;
 	}
-	char *slug = calloc(1, 1);
-	size_t used = 0;
-	for (size_t i = 0; slug != NULL && i < node->run_count; i++) {
-		const struct md_run *run = &l->doc->runs[node->run_first + i];
-		char *bigger = realloc(slug, used + run->length * 2 + 2);
-		if (bigger == NULL) {
-			free(slug);
+	size_t room = 1;
+	for (size_t i = 0; i < node->run_count; i++) {
+		size_t length = l->doc->runs[node->run_first + i].length;
+		if (length > SIZE_MAX - room) {
 			return NULL;
 		}
-		slug = bigger;
+		room += length;
+	}
+	char *slug = malloc(room);
+	if (slug == NULL) {
+		return NULL;
+	}
+	size_t used = 0;
+	for (size_t i = 0; i < node->run_count; i++) {
+		const struct md_run *run = &l->doc->runs[node->run_first + i];
 		for (size_t k = 0; k < run->length; k++) {
 			unsigned char c = (unsigned char)run->text[k];
 			if (isalnum(c)) {
@@ -998,11 +1003,8 @@ static char *slug_make(struct lay *l, const struct md_node *node) {
 				slug[used++] = (char)c;
 			}
 		}
-		slug[used] = '\0';
 	}
-	if (slug == NULL) {
-		return NULL;
-	}
+	slug[used] = '\0';
 	struct slug *place = slug_place(l, slug), *first = place;
 	while (place->name != NULL) {
 		char *numbered = NULL;

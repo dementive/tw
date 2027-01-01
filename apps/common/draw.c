@@ -51,10 +51,19 @@ struct wl_buffer *picture_finish(struct picture *picture, struct wl_shm *shm, ui
 
 void picture_fill(struct picture *picture, int x, int y, int width, int height,
 		uint32_t colour) {
-	for (int row = y < 0 ? 0 : y; row < y + height && row < picture->height; row++) {
-		for (int column = x < 0 ? 0 : x; column < x + width && column < picture->width;
-				column++) {
-			picture->pixels[row * picture->width + column] = colour;
+	if (width <= 0 || height <= 0) {
+		return;
+	}
+	int left = x < 0 ? 0 : x, top = y < 0 ? 0 : y;
+	int right = (int64_t)x + width > picture->width ? picture->width : x + width;
+	int bottom = (int64_t)y + height > picture->height ? picture->height : y + height;
+	if (left >= right) {
+		return;
+	}
+	for (int row = top; row < bottom; row++) {
+		uint32_t *pixels = picture->pixels + (size_t)row * (size_t)picture->width;
+		for (int column = left; column < right; column++) {
+			pixels[column] = colour;
 		}
 	}
 }
@@ -86,6 +95,17 @@ struct fontset {
 	} advances[256];
 };
 
+/* The face's slot is overwritten on every load. Keep small masks only,
+ * shared across all font sizes, with at most 128 * 512 bytes of coverage. */
+struct mask {
+	struct fontset *set;
+	uint32_t code;
+	int size, advance, left, top;
+	FT_Bitmap bitmap;
+	unsigned char pixels[];
+};
+static struct mask *masks[128];
+
 static bool freetype_ready;
 static FT_Library library;
 static struct fontset sets[fonts_max];
@@ -107,6 +127,10 @@ static void fontset_free(struct fontset *set) {
 }
 
 void font_close(void) {
+	for (size_t i = 0; i < LENGTH(masks); i++) {
+		free(masks[i]);
+		masks[i] = NULL;
+	}
 	bool any = set_count > 0;
 	for (int i = 0; i < fonts_max; i++) {
 		fontset_free(&sets[i]);
@@ -267,9 +291,9 @@ static FT_GlyphSlot glyph_load(uint32_t code, bool render) {
 int text_advance(uint32_t code) {
 	struct fontset *set = current;
 	size_t slot = code % LENGTH(set->advances);
-	if (set->advances[slot].code != code || set->advances[slot].advance == 0) {
+	if (set->advances[slot].code != code + 1) {
 		FT_GlyphSlot glyph = glyph_load(code, false);
-		set->advances[slot].code = code;
+		set->advances[slot].code = code + 1;
 		set->advances[slot].advance = glyph != NULL ? (int)glyph->advance.x : 0;
 	}
 	return set->advances[slot].advance;
@@ -280,10 +304,14 @@ int text_advance(uint32_t code) {
 uint32_t text_character(const char **text) {
 	const unsigned char *bytes = (const unsigned char *)*text;
 	uint32_t code = bytes[0];
+	if (code < 0x80) {
+		(*text)++;
+		return code < 0x20 ? ' ' : code;
+	}
 	int more = code >= 0xf0 ? 3 : code >= 0xe0 ? 2 : code >= 0xc0 ? 1 : 0, used = 1;
 	if (more > 0) {
 		code &= 0x3fu >> more;
-	} else if (code >= 0x80) {
+	} else {
 		code = 0xfffd;
 	}
 	for (; more > 0 && (bytes[used] & 0xc0) == 0x80; more--, used++) {
@@ -313,30 +341,68 @@ size_t text_fit(const char *text, int width, bool words) {
 /* Draws one character with its pen at x, and returns its advance. */
 static int glyph_draw(struct picture *picture, uint32_t code, int x, int baseline,
 		uint32_t colour) {
-	FT_GlyphSlot glyph = glyph_load(code, true);
-	if (glyph == NULL) {
-		return 0;
-	}
-	const FT_Bitmap *bitmap = &glyph->bitmap;
-	if (bitmap->pixel_mode != FT_PIXEL_MODE_GRAY) {
-		return (int)glyph->advance.x;
-	}
-	if (x + glyph->bitmap_left >= picture->width ||
-			x + glyph->bitmap_left + (int)bitmap->width <= 0) {
-		return (int)glyph->advance.x; /* beside it */
-	}
-	for (int row = 0; row < (int)bitmap->rows; row++) {
-		int at_y = baseline - glyph->bitmap_top + row;
-		if (at_y < 0 || at_y >= picture->height) {
-			continue;
+	size_t slot = code % LENGTH(masks);
+	struct mask *mask = masks[slot];
+	const FT_Bitmap *bitmap;
+	int advance, left, top;
+	if (mask && mask->code == code && mask->set == current && mask->size == current->px) {
+		bitmap = &mask->bitmap;
+		advance = mask->advance;
+		left = mask->left;
+		top = mask->top;
+	} else {
+		FT_GlyphSlot glyph = glyph_load(code, true);
+		if (glyph == NULL) {
+			return 0;
 		}
-		for (int column = 0; column < (int)bitmap->width; column++) {
-			int at_x = x + glyph->bitmap_left + column;
-			uint32_t cover = bitmap->buffer[row * bitmap->pitch + column];
-			if (cover == 0 || at_x < 0 || at_x >= picture->width) {
+		advance = (int)glyph->advance.x;
+		size_t index = code % LENGTH(current->advances);
+		current->advances[index].code = code + 1;
+		current->advances[index].advance = advance;
+		bitmap = &glyph->bitmap;
+		if (bitmap->pixel_mode != FT_PIXEL_MODE_GRAY) {
+			return advance;
+		}
+		left = glyph->bitmap_left;
+		top = glyph->bitmap_top;
+		size_t bytes = (size_t)bitmap->rows * (size_t)bitmap->pitch;
+		if (bitmap->pitch >= 0 && bytes <= 512) {
+			mask = realloc(mask, sizeof(*mask) + bytes);
+			if (mask) {
+				masks[slot] = mask;
+				*mask = (struct mask){current, code, current->px, advance, left, top, *bitmap};
+				if (bytes) {
+					memcpy(mask->pixels, bitmap->buffer, bytes);
+				}
+				mask->bitmap.buffer = mask->pixels;
+			}
+		}
+	}
+	left += x;
+	top = baseline - top;
+	int right = (int)bitmap->width, bottom = (int)bitmap->rows;
+	if (right > picture->width - left) {
+		right = picture->width - left;
+	}
+	if (bottom > picture->height - top) {
+		bottom = picture->height - top;
+	}
+	int first = left < 0 ? -left : 0;
+	if (first >= right) {
+		return advance;
+	}
+	for (int row = top < 0 ? -top : 0; row < bottom; row++) {
+		uint32_t *pixel = picture->pixels + (top + row) * picture->width + (left + first);
+		const unsigned char *covers = bitmap->buffer + row * bitmap->pitch;
+		for (int column = first; column < right; column++, pixel++) {
+			uint32_t cover = covers[column], mixed = 0;
+			if (cover == 0) {
 				continue;
 			}
-			uint32_t *pixel = &picture->pixels[at_y * picture->width + at_x], mixed = 0;
+			if (cover == 255) {
+				*pixel = colour & 0xffffff;
+				continue;
+			}
 			for (int shift = 0; shift < 24; shift += 8) {
 				uint32_t under = *pixel >> shift & 0xff, over = colour >> shift & 0xff;
 				mixed |= (under * (255 - cover) + over * cover + 127) / 255 << shift;
@@ -344,7 +410,7 @@ static int glyph_draw(struct picture *picture, uint32_t code, int x, int baselin
 			*pixel = mixed;
 		}
 	}
-	return (int)glyph->advance.x;
+	return advance;
 }
 
 int text_draw(struct picture *picture, int x, int baseline, const char *text, size_t length,
@@ -365,10 +431,23 @@ int text_line(struct picture *picture, int x, int right, int baseline,
 		return x;
 	}
 	int width = (right - x) * 64;
-	size_t length = text_fit(text, width, false);
-	bool cut = text[length] != '\0';
-	if (cut) {
-		length = text_fit(text, width - text_advance(0x2026), false);
+	const char *at = text, *safe = text;
+	int pen = 0, ellipsis = -1;
+	while (*at && *at != '\n') {
+		const char *start = at;
+		pen += text_advance(text_character(&at));
+		if (pen > width && start != text) {
+			at = start;
+			break;
+		}
+		if (ellipsis < 0) {
+			ellipsis = text_advance(0x2026);
+		}
+		if (pen <= width - ellipsis || start == text) {
+			safe = at;
+		}
 	}
+	bool cut = *at != '\0';
+	size_t length = (size_t)((cut ? safe : at) - text);
 	return text_draw(picture, x, baseline, text, length, cut, colour);
 }

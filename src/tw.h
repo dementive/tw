@@ -104,6 +104,7 @@ struct tw_workspace {
 	double view_velocity; /* pixels per second */
 	bool swiping;
 	uint32_t swipe_time_msec; /* of the last swipe event, to measure speed */
+	bool asleep; /* hidden, with no moving, captured or held window */
 	bool on_output; /* an output showed it when it was last arranged */
 	/* Columns slide to their places (strip.c, slide_ms): `placed` is set once
 	 * the columns' places have been measured on an output, and while `sliding`
@@ -131,6 +132,7 @@ struct tw_desk {
 	struct wl_list link; /* tw_server.desks */
 	char *name;          /* NULL for the spare */
 	struct tw_output *output; /* NULL while out of sight */
+	struct tw_workspace *pins_at; /* where pinned dialogs were last collected */
 	size_t shown;        /* index of the workspace its output shows */
 	size_t previous;     /* the one it showed before, for going back */
 	/* Where the focus went when the output went with it, or NULL: the

@@ -193,7 +193,7 @@ struct material {
 	uint32_t colour;
 };
 
-static void mtl_load(const char *folder, const char *name, struct material **materials, size_t *count) {
+static void mtl_load(const char *folder, const char *name, struct material **materials, size_t *count, size_t *room) {
 	char *path = path_join(folder, name);
 	size_t size;
 	char error[64];
@@ -214,12 +214,16 @@ static void mtl_load(const char *folder, const char *name, struct material **mat
 			line++;
 		}
 		if (strncmp(line, "newmtl ", 7) == 0 && *count < 4096) {
-			struct material *grown = realloc(*materials, (*count + 1) * sizeof(**materials));
-			if (grown == NULL) {
-				break;
+			if (*count == *room) {
+				size_t more = *room ? *room * 2 : 8;
+				struct material *grown = realloc(*materials, more * sizeof(**materials));
+				if (grown == NULL) {
+					break;
+				}
+				*materials = grown;
+				*room = more;
 			}
-			*materials = grown;
-			current = &grown[(*count)++];
+			current = &(*materials)[(*count)++];
 			*current = (struct material){.colour = 0};
 			snprintf(current->name, sizeof(current->name), "%.63s", line + 7);
 			current->name[strcspn(current->name, "\r")] = '\0';
@@ -247,7 +251,7 @@ static bool obj_load(const char *path, struct soup *soup, char *error, size_t er
 	size_t corner_room = 0;
 	size_t v_count = 0, v_room = 0, n_count = 0, n_room = 0;
 	struct material *materials = NULL;
-	size_t material_count = 0;
+	size_t material_count = 0, material_room = 0;
 	uint32_t colour = 0;
 	bool ok = true;
 	for (char *line = text, *next; ok && *line != '\0'; line = next) {
@@ -303,7 +307,7 @@ static bool obj_load(const char *path, struct soup *soup, char *error, size_t er
 			char name[256];
 			snprintf(name, sizeof(name), "%.255s", line + 7);
 			name[strcspn(name, "\r")] = '\0';
-			mtl_load(folder, name, &materials, &material_count);
+			mtl_load(folder, name, &materials, &material_count, &material_room);
 		} else if (strncmp(line, "usemtl ", 7) == 0) {
 			colour = 0;
 			char name[64];

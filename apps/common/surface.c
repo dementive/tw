@@ -2,6 +2,8 @@
 #include <string.h>
 #include <wayland-client.h>
 
+#include "capture.h"
+#include "say.h"
 #include "proxies.h"
 #include "fractional-scale-v1-client-protocol.h"
 #include "surface.h"
@@ -71,8 +73,7 @@ void surface_open(struct surface *surface, void (*rescaled)(void *data), void *d
 	}
 }
 
-void surface_show(struct surface *surface, struct picture *picture, int width, int height) {
-	struct wl_buffer *drawn = picture_finish(picture, shm, WL_SHM_FORMAT_XRGB8888);
+static void present(struct surface *surface, struct wl_buffer *drawn, int width, int height) {
 	wl_surface_attach(surface->wl, drawn, 0, 0);
 	if (surface->viewport != NULL) {
 		wp_viewport_set_destination(surface->viewport, width, height);
@@ -82,7 +83,59 @@ void surface_show(struct surface *surface, struct picture *picture, int width, i
 	if (surface->buffer != NULL) {
 		wl_buffer_destroy(surface->buffer);
 	}
+	surface->buffer = NULL;
+}
+
+void surface_show(struct surface *surface, struct picture *picture, int width, int height) {
+	struct wl_buffer *drawn = picture_finish(picture, shm, WL_SHM_FORMAT_XRGB8888);
+	present(surface, drawn, width, height);
 	surface->buffer = drawn;
+}
+
+static void released(void *data, struct wl_buffer *buffer) {
+	struct frame *frame = data;
+	frame->busy = false;
+}
+
+static const struct wl_buffer_listener frame_listener = {.release = released};
+
+void frame_drop(struct frame *frame) {
+	if (frame->buffer) {
+		wl_buffer_destroy(frame->buffer);
+		picture_drop(&frame->picture);
+		*frame = (struct frame){0};
+	}
+}
+
+struct picture *frame_get(struct frame *frame, int width, int height) {
+	struct picture *picture = &frame->picture;
+	if (frame->buffer && (picture->width != width || picture->height != height)) {
+		frame_drop(frame);
+	}
+	if (frame->busy) {
+		return NULL;
+	}
+	if (frame->buffer) {
+		say("reuse released frame");
+		memset(picture->pixels, 0, picture->size);
+		return picture;
+	}
+	if (!picture_open(picture, width, height)) {
+		return NULL;
+	}
+	frame->buffer = shm_buffer(shm, picture->fd, (int32_t)picture->size, width, height,
+		width * 4, WL_SHM_FORMAT_XRGB8888);
+	if (!frame->buffer) {
+		picture_drop(picture);
+		return NULL;
+	}
+	wl_buffer_add_listener(frame->buffer, &frame_listener, frame);
+	return picture;
+}
+
+void frame_show(struct frame *frame, struct surface *surface, int width, int height) {
+	frame->busy = true;
+	present(surface, frame->buffer, width, height);
 }
 
 void surface_close(struct surface *surface) {

@@ -53,6 +53,22 @@ static void long_text(void) {
 	}
 }
 
+/* Reuse, eviction and clipping must agree with a freshly drawn mask. */
+static void masks(void) {
+	uint32_t first[80 * 32], second[80 * 32];
+	struct picture picture = {.width = 80, .height = 32, .pixels = first};
+	int other = font_add("monospace");
+	for (int i = 0; i < 3; i++) {
+		font_use(i == 1 ? other : 0);
+		font_size_set(i == 1 ? 22 : 15);
+		picture_fill(&picture, -1, -1, 82, 34, 0x324256);
+		text_line(&picture, -4, 80, 10, "Wide text ending", 0xabcdef);
+		text_line(&picture, 0, 80, 34, "WWiiii", 0xffffff);
+		picture.pixels = second;
+	}
+	CHECK(!memcmp(first, second, sizeof(first)));
+}
+
 static void clicks(void) {
 	static uint32_t pixels[600 * 60];
 	struct picture picture = {.pixels = pixels, .width = 600, .height = 60, .fd = -1};
@@ -121,6 +137,7 @@ static void watches(void) {
 int main(void) {
 	watches();
 	font_open("sans-serif");
+	masks();
 	long_text();
 	clicks();
 	wrapped();

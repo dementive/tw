@@ -397,6 +397,7 @@ if command -v ffmpeg >/dev/null 2>&1 && case " $TW_VIEW_FORMATS " in *" -DHAVE_M
 	press comma period shift+Right shift+Left Up Down m m bracketright bracketleft Home p
 	at=$(mark video)
 	expect_after video "$at" "video ended" "the clip to play to its end"
+	said video "reuse released frame" || fail "video playback never reused a released frame"
 	at=$(mark video)
 	press p
 	expect_after video "$at" "video restarted" "p to play it again from the start"

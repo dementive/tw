@@ -56,6 +56,7 @@ struct folder {
 	char *path;
 	bool trash;      /* the trash, which is every trash there is */
 	struct entry *entries;
+	struct names *names; /* ordinary entries share blocks of names */
 	size_t count;
 	size_t hidden;   /* entries left out because they are hidden */
 };

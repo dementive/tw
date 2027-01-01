@@ -591,6 +591,7 @@ static void agent_hold(struct wl_client *client, struct wl_resource *resource, u
 	held->client = wl_resource_get_client(window->xdg_toplevel->resource);
 	held->x11 = x11_client(agent->server, held->client);
 	window->held = held;
+	window->workspace->asleep = false;
 	if (agent->user_client == held->client) {
 		held->program_typed_ms = agent->user_typed_ms;
 		held->program_acted_ms = agent->user_acted_ms;
