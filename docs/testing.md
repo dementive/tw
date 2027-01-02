@@ -346,6 +346,69 @@ to German and back produced the expected letters. With that text workload
 idle, the terminal had one thread and no change in voluntary context
 switches over three seconds.
 
+### Where the terminal spends its time
+
+The default fonts above gave different grids in the same window. Foot
+1.29.0 had 106×45 cells and tw-term had 70×35. In a second comparison on
+the i9-13900K, both reported 70×35 after the window settled. Foot ran
+as a server with four workers, `font=monospace:pixelsize=15`,
+`line-height=20px`, `pad=4x4` and `scrollback.lines=4096`. Foot rounds
+the combined grid up to a power of two. The same requested history
+length therefore gives different capacities. tw-term also has a byte cap.
+
+The machine was busy enough that elapsed time sometimes varied tenfold.
+The figures below are **millions of user-space instructions on the
+terminal's main thread** per workload, rounded. They measure the work
+in that thread only. They exclude kernel time, Foot's rendering workers,
+the writer and the compositor. A single instruction can copy many bytes.
+These ratios cannot be read as elapsed time, total CPU or energy savings.
+
+| Input | tw-term at e1301a6 | Foot 1.29.0 |
+| --- | ---: | ---: |
+| 100,000 rows of 60 ASCII characters with CRLF | 215 | 303 |
+| 300 clear-and-rewrite operations on the primary screen | 10.7 | 24.5 |
+| Same rewrites on the alternate screen | 23.8 | 24.5 |
+| 100,000 rows of `ok` with CRLF | 158 | 42 |
+| 6.2 MB of ASCII without line breaks | 2,725 | 300 |
+| 100,000 rows with a red prefix and plain text | 1,460 | 340 |
+| 100,000 rows of 30 wide characters (界) | 2,941 | 1,215 |
+| 10,000 rows scrolling the alternate screen | 62 | 30 |
+| 10,000 rows scrolling lines 2 through 34 | 61 | 31 |
+| Ten copies of the C sources and headers in apps/term | 293 | 40 |
+| Same sources after expanding tabs | 90 | 45 |
+| Ten copies of the coloured Git diff adding apps/term | 397 | 54 |
+
+The writer used a raw pty, hid the cursor and waited for a status reply
+before the measurement. The terminal's main thread and writer ran on
+separate performance cores. `perf stat` counted `cpu_core/instructions/u`
+on the main thread across five repetitions after warmup. Each repetition
+held drawing with DEC 2026 while writing, waited for a status reply,
+released the hold and waited for another reply. Drawing can occur between
+repetitions. Trials with normal drawing also showed the large increases
+on wraps, tabs and colour. The two original throughput leads for Foot
+did not consistently recur with matched grids.
+
+The line tests used 100 lines per write, the wrap test 6,200 bytes per
+write, and the rewrites the same 28×58 payload as above. The coloured
+line was red `warn`, a reset, a space and 55 x's. File inputs used CRLF,
+one copy per write, in C locale order. The diff was
+`git show --format= --color=always e1301a6 -- apps/term`.
+
+Three controls narrow down the cost.
+
+* Going from 70 to 71 printable characters before CRLF multiplied
+  tw-term's instruction count by 6.3 and Foot's by 1.08. A pending wrap
+  takes tw-term out of the ASCII path. The ordinary decoder can then
+  process up to 1,024 code points before the next chance to use it.
+* A tab followed by 52 x's took 6.7 times the instructions of eight
+  spaces and the same text in tw-term. Cursor-forward by eight gave the
+  same increase. A gap or a change of style expands the row. In a separate
+  `perf record` run on the sources, about 60% of user-cycle samples were
+  in `sb_pushline_from_row` and 10% in `pack`.
+* On the alternate screen about 83% of sampled cycles during scrolling
+  landed on libc's `rep movsb`. Each one-line scroll moved 34 × 70 × 52
+  bytes of cells. The primary screen already rotates on a full scroll.
+
 ## Fuzzing
 
 What reads files and messages from outside has a target in `tests/fuzz/`:
