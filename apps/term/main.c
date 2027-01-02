@@ -211,7 +211,7 @@ static uint32_t colour(VTermColor c) {
 	if (VTERM_COLOR_IS_DEFAULT_BG(&c)) {
 		return background;
 	}
-	vterm_screen_convert_color_to_rgb(term.screen, &c);
+	vterm_state_convert_color_to_rgb(term.state, &c);
 	return c.rgb.red << 16 | c.rgb.green << 8 | c.rgb.blue;
 }
 
@@ -223,25 +223,26 @@ static void draw_row(struct picture *p, int row) {
 	strip.pixels += (size_t)y * p->width;
 	strip.height = ch;
 	int baseline = font_ascent();
-	/* A uniform row needs only one fill, then the visible glyphs.
+	/* ASCII with foreground changes needs one fill and one lookup per colour.
 	 * Cursor and selection overlays take the ordinary cell path. */
-	if (term.anchor < 0 && !term.offset && (!term.visible || term.cursor.row != row)) {
-		int len;
-		VTermColor fg, bg;
-		const char *text = vterm_screen_ascii(term.screen, row, &len, &fg, &bg);
+	if (term.anchor < 0 && (term.offset || !term.visible || term.cursor.row != row)) {
+		int len, count;
+		const struct text_run *runs;
+		const char *text = term_ascii(&term, row, &len, &runs, &count);
 		if (text) {
-			uint32_t ink = colour(fg), paper = colour(bg);
-			if (paper == background) {
-				picture_fill(&strip, 0, 0, p->width, ch, paper);
-			} else {
-				int right = pad + term.cols * cw;
-				picture_fill(&strip, 0, 0, pad, ch, background);
-				picture_fill(&strip, pad, 0, right - pad, ch, paper);
-				picture_fill(&strip, right, 0, p->width - right, ch, background);
-			}
-			for (int col = 0; col < len; col++) {
-				if (text[col] != ' ') {
-					glyph_draw(&strip, text[col], pad + col * cw, baseline, ink);
+			picture_fill(&strip, 0, 0, p->width, ch, background);
+			int col = 0, i = 0;
+			while (col < len) {
+				uint32_t ink = foreground;
+				int end = i < count ? runs[i].start : len;
+				if (end == col) {
+					ink = colour(runs[i].pen.fg);
+					end = runs[i++].end;
+				}
+				for (; col < end; col++) {
+					if (text[col] && text[col] != ' ') {
+						glyph_draw(&strip, text[col], pad + col * cw, baseline, ink);
+					}
 				}
 			}
 			return;
@@ -402,11 +403,10 @@ static void draw(struct picture *p, int slot, bool fresh, int *top, int *bottom)
 		repaint[slot] = false;
 	}
 	for (int row = range.first; row < range.end; row++) {
-		/* An identical neighbour is already rasterized, including its background.
-		 * Only the live grid has contiguous rows and no history lookup. */
-		if (row > range.first && !term.offset && term.anchor < 0 &&
-				(!term.visible || (term.cursor.row != row && term.cursor.row != row - 1)) &&
-				vterm_screen_same_rows(term.screen, row - 1, row)) {
+		/* An identical neighbour is already rasterized, including its background. */
+		if (row > range.first && term.anchor < 0 &&
+				(term.offset || !term.visible || (term.cursor.row != row && term.cursor.row != row - 1)) &&
+				term_same_rows(&term, row - 1, row)) {
 			size_t stride = (size_t)p->width * ch;
 			uint32_t *dst = p->pixels + (size_t)(pad + row * ch) * p->width;
 			memcpy(dst, dst - stride, stride * sizeof(*dst));

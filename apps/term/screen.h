@@ -10,16 +10,33 @@
 enum { query_limit = 256 };
 
 struct line;
+struct pen {
+	VTermScreenCellAttrs attrs;
+	VTermColor fg, bg;
+};
+
+struct text_run {
+	uint16_t start, end;
+	struct pen pen;
+};
+
+struct grid {
+	struct line **lines;
+	int first;
+};
+
 struct terminal {
 	VTerm *vt;
-	VTermScreen *screen;
+	VTermState *state;
+	struct grid primary, alt;
+	struct pen pen, normal;
+	bool reverse;
+	int first_dirty, end_dirty;
 	int rows, cols;
 	struct line *lines[history_lines];
 	int head, count, offset;
 	/* Selection in cells from the oldest stored row. -1 means none. */
 	int anchor, tip;
-	struct line **backfill;
-	int remaining;
 	bool sync;
 	void (*synchronize)(bool on);
 	void (*bell)(void);
@@ -47,6 +64,9 @@ void term_prompt(struct terminal *t, bool older);
 char *term_url(struct terminal *t, int index);
 void term_scroll(struct terminal *t, int lines);
 VTermScreenCell term_cell(struct terminal *t, int row, int col);
+const char *term_ascii(struct terminal *t, int row, int *length,
+		const struct text_run **runs, int *count);
+bool term_same_rows(struct terminal *t, int a, int b);
 size_t term_text(VTermScreenCell cell, char *out);
 static inline int term_top(const struct terminal *t) {
 	return (t->count - t->offset) * t->cols;

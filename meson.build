@@ -807,7 +807,7 @@ if apps_draw
 	vterm = subproject('libvterm', default_options: ['werror=false', 'warning_level=0']).get_variable('vterm_dep')
 	install_data('data/libvterm.LICENSE', install_dir: datadir / 'licenses/tw-term')
 	tw_term = executable(
-		'tw-term', 'apps/term/main.c', 'apps/term/screen.c',
+		'tw-term', 'apps/term/main.c', 'apps/term/screen.c', 'apps/term/row.c',
 		'apps/term/wayland.c', 'apps/term/keyboard.c', 'apps/term/cluster.c', 'apps/common/proc.c',
 		client_header['primary-selection-unstable-v1'], protocol_code['primary-selection-unstable-v1'],
 		'apps/common/win.c', 'apps/common/surface.c', 'apps/common/draw.c',
@@ -1096,7 +1096,7 @@ test('view-parts', executable(
 ), args: tw_view.found() ? [tw_view] : [], depends: view_modules)
 
 if apps_draw
-	test('term-screen', executable('tw-test-term', 'tests/term_test.c', 'apps/term/screen.c',
+	test('term-screen', executable('tw-test-term', 'tests/term_test.c', 'apps/term/screen.c', 'apps/term/row.c',
 		include_directories: ['apps/common', 'apps/term'], dependencies: vterm))
 	# The text field of tw-files and the viewer, as it is drawn.
 	test('ui-field', executable(

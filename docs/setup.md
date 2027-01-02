@@ -129,7 +129,7 @@ files the earlier one put there for it, and says which.
 
 Meson downloads the pinned sources on the first `setup`. It builds wlroots
 and libdisplay-info into tw, md4c into `tw-view` for Markdown, and libvterm
-into `tw-term` for the terminal screen. Everything else comes from the
+into `tw-term` for terminal parsing. Everything else comes from the
 packages above. If one is missing or older than wlroots needs (Wayland
 1.24, wayland-protocols 1.47, libdrm 2.4.129, xkbcommon 1.8, pixman 0.43),
 `setup` stops and names it: update the system and run it again. It never
@@ -735,8 +735,8 @@ pin update the directory in `data/tw-gate` and `tests/upgrade.sh`, the Meson
 file and `tw.patch` in `subprojects/packagefiles/libvterm/` and the copy of its licence in
 `data/libvterm.LICENSE` too.
 
-If an older build already extracted libvterm and a rebuild cannot find
-`vterm_screen_ascii`, run `meson subprojects update --reset libvterm`
+If an older build already extracted libvterm and a rebuild reports missing
+`putcodes` or `saved_pending` fields, run `meson subprojects update --reset libvterm`
 from the repository root and rebuild. Meson applies the patch at extraction.
 
 **Moving wlroots, libdisplay-info or md4c to a new version.** Each is pinned to

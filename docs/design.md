@@ -3271,22 +3271,29 @@ The queue can grow to 17 MiB to take the window library's largest paste
 (16 MiB) with its delimiters and is freed when empty. A pidfd tells the
 window when the command ends, even if a descendant still has the pty open.
 
-`screen.c` uses the pinned libvterm for UTF-8, escape sequences, colours,
-the alternate screen and key and mouse modes.
-The alternate grid is allocated on first use. History is a ring of rows,
-allocated as they leave the screen with empty trailing cells omitted.
-An erased primary row starts with one pair of colours and space for one
-byte per column. Ordinary ASCII can go straight from the pty into that
-row, then to the glyph cache and history. A gap, a change of style, a
-complex character or a request for individual cells expands the row
-into its slot in the full grid. The next whole-row erase makes it
-compact again. History stores plain ASCII at one byte per cell and other
-rows as full cells. History holds up to 4096
-rows or 8 MiB of row data, whichever comes first. The program can change
-the window title. Repeated titles stay local. The terminal has no OSC
+The pinned libvterm decodes UTF-8 and escape sequences and handles
+cursor, keyboard and mouse modes. Its state callbacks write directly to
+the grids in `screen.c`. The alternate grid is allocated on first use.
+Each grid is a ring of row pointers. A full scroll changes the first
+row and clears the incoming rows. A scroll inside vertical margins moves
+row pointers. Only edits that cut across columns copy individual cells.
+
+`row.c` stores ASCII as bytes, with zero for an unwritten column, and
+ordinary Unicode as code points with a marker for the second column of
+a wide character. Up to eight non-default style ranges follow the text
+in the same allocation. Overlapping style edits, more ranges or a
+multi-code-point glyph switch that row to individual cells, with extra
+storage only for glyphs that need it. Looking at a row never expands it.
+The drawing path reads ASCII with foreground changes straight from the
+row, looking up each colour once per range.
+
+Rows leaving the primary grid move into history by pointer. The ring
+holds up to 4096 rows or 8 MiB, counting reserved space and combining
+characters. An incoming row can reuse an evicted allocation.
+
+The program can change the window title. Repeated titles stay local. The terminal has no OSC
 clipboard callback. Only an explicit paste takes text from Wayland, checks UTF-8,
-removes control
-characters except tabs and line breaks and asks the terminal library for
+removes control characters except tabs and line breaks and asks the terminal library for
 brackets if the program requested them. Copy grows the text as needed.
 The clipboard reader leaves room for one byte beyond the limit to tell
 an exact fit from an oversized paste. On exit, all clipboard readers
@@ -3298,7 +3305,7 @@ picture. The initial picture that starts the pty is released when the
 first output replaces it. After that, up to two reusable buffers each
 remember which rows have changed since their last use. Only that span is
 painted and damaged. A fresh buffer or a one-use picture when both are busy
-takes a full repaint. Adjacent identical live rows can share the work of
+takes a full repaint. Adjacent identical compact rows can share the work of
 drawing glyphs. The window copies the preceding strip only when neither
 row has a cursor or selection. Moving an invisible cursor alone causes
 no repaint. While suspended the window drops both
@@ -3317,11 +3324,14 @@ grid, invalidates both pictures and tells the pty the new size.
 
 Copy, search and Ctrl+click join soft wraps. On resize, `screen.c` reads
 the history and primary grid in order, breaking each logical line at the
-new width. A complete history line that fits moves by pointer. Reflow
-keeps wide cells together, tracks the cursor and prompt marks and takes the last screenful back out of the ring. The alternate
-screen stays a separate grid. The patch in `subprojects/packagefiles/libvterm/`
-exposes line metadata and the resize callbacks, rotates the primary grid
-on a full scroll and writes runs of ASCII with one damage report.
+new width. A height change moves rows by pointer. On a width change,
+complete lines that already fit can also move by pointer. Reflow keeps
+wide cells together and tracks the cursor, a pending wrap and prompt
+marks even while the primary screen is hidden. The alternate screen
+keeps its rectangular layout. The patch in `subprojects/packagefiles/libvterm/`
+exposes the cursor and line metadata, passes ASCII runs across soft wraps
+and CRLF, and groups ordinary Unicode characters of equal width. Each
+pty read reports the combined span of changed rows.
 
 The parser uses utf8proc to group characters across reads, with room for
 ten code points per cell. Single characters go directly to the shared

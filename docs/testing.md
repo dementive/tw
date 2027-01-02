@@ -95,7 +95,7 @@ tests run each script against a made-up machine: a directory standing in for
 | `powercap` | the frame cap on battery (`power`'s other half, apart for its waits): an animating window held to 2 frames a second after 5 s without input, the full rate back at a key press, and no cap under a window keeping the screen on |
 | `powercap2` | the rest of that: no cap under a window saying it shows a video, for a fullscreen window, also one asking for tearing, and on mains |
 | `view-parts` | `apps/view/`: reader watch cleanup on reply and cancellation, the language of a file by its name and its `#!` line (case, `env`, `python3.11`, the names without an extension); the colours of a line in C (keywords, types, functions, numbers, strings with escapes, constants, directives and `<file>`, a block comment over three lines), Python (a triple-quoted string over lines, decorators), Lua (a long comment), JSON (keys), shell (variables), CSS (properties, colours), HTML (tags, attributes, comments over lines, entities), Markdown (headings, a fence that holds over lines, inline code, emphasis, links), diffs and settings files; the messages between tw-files and the viewer: a key with its text, clipboard text and an empty reply, a list of paths and a missing terminator, two descriptors passed and the memory behind them shared, a title cut short not in the middle of a character, a datagram too short, a text that claims to be longer than it is, the end of the conversation told from silence; the eight Exif orientations turning a marked pixel (and every frame) to where it belongs, an Exif block in both byte orders with the camera, exposure and date read and every shorter piece of it read without reading past the end, wrapped as a JPEG and as a HEIF, numbers too long to write out cut; a 16 x 8 picture with a white block decoded from PNG, JPEG, WebP, GIF, AVIF, HEIC and (where `ffmpeg` is) JPEG XL, an animated GIF with its frames and delays, an interlaced GIF with its rows in order, a JPEG on its side turned upright with its camera read, one cut short, empty, not a picture, missing and every seventh-byte piece of a PNG refused without a crash, an SVG through `rsvg-convert` where it is installed; meshes: a cube as binary STL (twelve triangles, the area and the volume, sharp edges kept, every corner's normal a unit along one axis), one cut short refused, text STL, empty and not-a-mesh refused, OBJ with quads, negative indices, a normal, a material's colour and a face naming a vertex that is not there, PLY in text and in binary of both orders with every third byte's piece of it read without reading past, a point cloud, one cut off (only the points that are there, and said to be cut), glTF with a base64 buffer, a node's translation and a base colour, a GLB with four components per vertex colour, JSON cut at every fifth byte, nested three hundred deep, and an accessor that claims a million vertices of a twelve-byte buffer; smoothing across a 10 degree crease and not across a 45 degree one; the rasterizer: a cube in the middle and not in the corners from the front and from a corner, culled and with the wire, smoothed, every hundredth triangle, and the near of two triangles hiding the far whichever is drawn first; DXF: a line, a circle, an arc, a closed polyline, a block inserted moved and doubled in size and a text counted and not drawn, colours by layer and by entity, `$INSUNITS`, a bulge of one drawing a half circle, the old POLYLINE with its VERTEX and SEQEND, a drawing with nothing in it, a binary one and one that is not DXF refused, every seventh byte's piece of a drawing read without reading past; Markdown: blocks, bold, italic, code, a link, entities, a fenced code block with its language, tasks with where the box's character is, paragraphs filled to a column with no line wider and every word there in order, a word longer than the column cut, headings found by the name a link gives them (a repeated name numbered), the way between a place in the source and a place on the page, a table shrunk to fit, a list in a quote, a tab in code, an image's description, and four hundred pieces of random punctuation and bytes through the reader and the layout; an image with no description and no other text, a small table of more cells than a page may have refused; a picture on a line of its own set in a box as wide as the column and no wider than it is, one not yet known in a box of its own, one that cannot be shown left as its description; the block being edited: which lines it is for a paragraph, a heading, a blank line, a list item with a second line, a quote, a table and a fence (a blank line inside it, the closing fence, one never closed, one indented in a list and one opened on an item's own line), marks told from words (headings, bold, italic, code that is not emphasis, links and their addresses, strike, escapes, task boxes, a quote's mark, no emphasis in a word or between blanks, three marks), the block set out as items that cover every byte of it once, in order, none wider than the column, the page laid out with it in place and not also as the page, a blank line, a list item, a quote and a fence each placed once, the page's own words knowing their place in the source, and three hundred pieces of random text through the region and the layout; and `tw-view` run as tw-files runs it, over a socketpair, with a model in a view lower than its status line, a picture moved or filled with no room for it, and a click on text that has shrunk and not been drawn since, a full Quick Look socket, ordered delivery, bounded input and closing queued descriptors |
-| `term-screen` | The grid without Wayland. Split and repeated titles, a split UTF-8 character, true colour, wide and combining characters, alternate screen, selection, resize and reflow, resizing and copying a full history ring, clearing history, comparing adjacent rows, compact rows with overwrites and gaps, DEC line drawing, hidden cursor motion, repeat before text and at the margin, resizing the primary grid behind the alternate screen, styled rows restored from history, word and row selection, searches in both directions across soft wraps, eviction of a match, filtering paste, overwriting wide cells, split emoji and flags, reflow across the history boundary, a wrapped link, keyboard flag stacks and synchronized output queries |
+| `term-screen` | The grid without Wayland. Whole reads versus byte-at-a-time input, tabs, style ranges, insertion and deletion through wide characters, scrolling inside margins, pending wraps on return from a resized alternate screen, split and repeated titles, a split UTF-8 character, true colour, wide and combining characters, alternate screen, selection, resize and reflow, resizing and copying a full history ring, clearing history, comparing adjacent rows, compact rows with overwrites and gaps, DEC line drawing, hidden cursor motion, repeat before text and at the margin, resizing the primary grid behind the alternate screen, styled rows restored from history, word and row selection, searches in both directions across soft wraps, eviction of a match, filtering paste, overwriting wide cells, split emoji and flags, reflow across the history boundary, a wrapped link, keyboard flag stacks and synchronized output queries |
 | `term` | A shell on a real pty under headless tw. Initial size, typed and erased letters, 10,000 lines drained while hidden with no paint, a status reply, redraw on return, a 104 KiB bracketed clipboard paste held while the child is blocked, searching history and copying a match after a resize, zooming in, out and back, search and zoom keys staying out of the pty, bell urgency and Mod+U, prompt jumps, keyboard negotiation and Ctrl+I press and release, synchronized drawing and its timeout, Ctrl+click, PRIMARY paste, another shell in the changed directory and the command's exit status |
 | `ui-field` | `apps/common/ui.c`'s text field drawn at scales from 120 to 240 with a text longer than itself: the end of it there, left of the caret, not cut. An overlong name is cut between characters. Clicks and extended selections land at UTF-8 boundaries at each scale. Measuring and drawing wrapped text agree at each line limit. A descriptor watch replaced after polling ignores the old result, and dispatch stops when the app quits |
 | `buffer` | `apps/common/buffer.c` alone: lines of a text with and without a final break, a line in one piece wherever the gap is, text with a NUL or not UTF-8 (a cut character, a surrogate) refused, a change that would cut a character in two refused, CR LF held as LF and written back as it was (a mix kept as it is, each CR LF in it still one break to the line ends, the moving and a double click), undo and redo (typing and Backspace and Delete in a row one step, a replacement one, a group one, redo ended by a change, the modified state through save and undo past it), moving by character and by word, finding (case, backward, across the gap), 4000 random edits and undo cycles checked against a plain string with every line's start and end, and 200 000 lines with 2000 edits in them; the revision changing with every change, undo and redo |
@@ -408,6 +408,59 @@ Three controls narrow down the cost.
 * On the alternate screen about 83% of sampled cycles during scrolling
   landed on libc's `rep movsb`. Each one-line scroll moved 34 × 70 × 52
   bytes of cells. The primary screen already rotates on a full scroll.
+
+### Terminal with its own grid
+
+On 2 January 2027 the same matched-grid test compared the previous
+release build at `e6455a6`, the new grid and Foot 1.29.0. These are again
+millions of user-space instructions on the main thread per workload,
+averaged over five repetitions. The source input includes the new row
+code and was identical for the three binaries in this run.
+
+| Input | Previous | New grid | Foot |
+| --- | ---: | ---: | ---: |
+| 60 ASCII characters and CRLF | 215.5 | 131.1 | 303.7 |
+| Primary rewrites | 10.7 | 8.2 | 24.5 |
+| Alternate rewrites | 23.8 | 8.2 | 24.5 |
+| Two characters and CRLF | 158 | 73.1 | 42.4 |
+| Wrapped ASCII | 2724.5 | 130.1 | 300.8 |
+| Tab and 52 characters | 1450.1 | 171.3 | 285.9 |
+| Red prefix | 1460.4 | 275 | 340.3 |
+| Wide characters | 2941.4 | 589.3 | 1215.6 |
+| Alternate scroll | 62.2 | 11.7 | 30.4 |
+| Scroll inside margins | 60.5 | 17.6 | 31.6 |
+| Current C sources | 363.7 | 47.5 | 49.8 |
+| Coloured Git diff | 397.7 | 85.2 | 54.5 |
+
+The new grid reduced the instruction count in all twelve cases. Foot
+still used fewer instructions on two-character lines and the coloured
+diff. The difference on source was small. The new grid avoids converting
+rows to cells for history, including after a tab, and keeps processing
+ASCII in runs after a wrap. Scrolling the alternate screen and scrolling
+within margins no longer copy the contents of each row.
+
+A separate run allowed drawing throughout nine repetitions. After
+150 ms at rest, private clean plus private dirty memory from
+`/proc/PID/smaps_rollup` was as follows, in KiB. Each tw-term started
+fresh. Foot reused the same four-worker server across inputs, so its
+figures include any memory it kept from earlier windows.
+
+| Input | Previous | New grid | Foot server |
+| --- | ---: | ---: | ---: |
+| 60 ASCII characters and CRLF | 5084 | 4928 | 16436 |
+| Wrapped ASCII | 5140 | 5016 | 16504 |
+| Red prefix | 13056 | 5052 | 16308 |
+| Wide characters | 15452 | 8084 | 17756 |
+| Two characters and CRLF | 4960 | 4832 | 16340 |
+| Current C sources | 5032 | 4948 | 16380 |
+| Coloured Git diff | 13764 | 6140 | 16588 |
+
+The writer timed through receipt of the status reply. The median for
+wrapped ASCII fell from 129 ms to 10.6 ms. Wide text took 219 ms versus
+107 ms for Foot despite the lower instruction count. Load changed sharply
+during the run, with Foot taking 17 ms for plain lines and 165 ms for
+the same byte count wrapped. These timings cannot establish a general
+speed ranking or tell when pixels reached a monitor.
 
 ## Fuzzing
 

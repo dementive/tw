@@ -30,10 +30,10 @@ int main(void) {
 	VTermColor blue;
 	vterm_state_get_palette_color(vterm_obtain_state(t.vt), 4, &blue);
 	CHECK(blue.rgb.red == palette[4] >> 16);
-	int len;
-	VTermColor fg, bg;
+	int len, count;
+	const struct text_run *runs;
 	feed("ab");
-	const char *text = vterm_screen_ascii(t.screen, 0, &len, &fg, &bg);
+	const char *text = term_ascii(&t, 0, &len, &runs, &count);
 	CHECK(text && len == 2 && !memcmp(text, "ab", 2));
 	feed("c\033[2D\033[38;2;1;2;3mX\033[0m");
 	VTermScreenCell cell = term_cell(&t, 0, 1);
@@ -206,9 +206,9 @@ int main(void) {
 	term_open(&t, 2, 5);
 	term_resize(&t, 5, 10);
 	feed("\033[?1049hfoo\r\nfoo\r\n\033[1mfoo\033[0m\r\nfoó\r\nfoo      !");
-	CHECK(t.alternate && vterm_screen_same_rows(t.screen, 0, 1));
+	CHECK(t.alternate && term_same_rows(&t, 0, 1));
 	for (int row = 2; row < 5; row++) {
-		CHECK(!vterm_screen_same_rows(t.screen, 0, row));
+		CHECK(!term_same_rows(&t, 0, row));
 	}
 	feed("\033[?1049l");
 	CHECK(!t.alternate && !term_cell(&t, 0, 0).chars[0]);
@@ -244,7 +244,7 @@ int main(void) {
 	CHECK(!repaints);
 	feed("ab");
 	feed("cd\rXY");
-	text = vterm_screen_ascii(t.screen, 1, &len, &fg, &bg);
+	text = term_ascii(&t, 1, &len, &runs, &count);
 	CHECK(repaints && text && len == 4 && !memcmp(text, "XYcd", 4));
 	feed("\033[7Gz");
 	CHECK(!term_cell(&t, 1, 5).chars[0] && term_cell(&t, 1, 6).chars[0] == 'z');
@@ -257,6 +257,86 @@ int main(void) {
 	term_resize(&t, 4, 14);
 	feed("\033[?1049l");
 	CHECK(term_cell(&t, 0, 0).chars[0] == 'f' && term_cell(&t, 3, 1).chars[0] == 'o');
+	term_close(&t);
+	/* Tabs leave unwritten cells. Reading or searching them does not
+	 * expand the row. A later edit across a style boundary keeps its neighbours. */
+	t = (struct terminal){0};
+	term_open(&t, 4, 16);
+	feed("a\tb\r\n\033[31mred\033[m plain\033[32mgreen\033[m");
+	CHECK(term_find(&t, "a       b", true, false));
+	text = term_ascii(&t, 0, &len, &runs, &count);
+	CHECK(text && len == 9 && !text[7] && text[8] == 'b' && !count);
+	text = term_ascii(&t, 1, &len, &runs, &count);
+	CHECK(text && count == 2 && runs[0].end == 3 && runs[1].start == 9 && runs[1].end == 14);
+	feed("\033[2;3HXY");
+	CHECK(term_cell(&t, 1, 1).fg.indexed.idx == 1 && term_cell(&t, 1, 10).fg.indexed.idx == 2);
+	cell = term_cell(&t, 1, 2);
+	CHECK(cell.chars[0] == 'X' && VTERM_COLOR_IS_DEFAULT_FG(&cell.fg));
+	feed("\033[?5h");
+	CHECK(!term_ascii(&t, 0, &len, &runs, &count) && term_cell(&t, 0, 0).attrs.reverse);
+	feed("\033[?5l\033[3;1H界語字");
+	feed("\xcc\x81");
+	CHECK(term_cell(&t, 2, 4).chars[1] == 0x301);
+	feed("\033[3;4H!");
+	CHECK(term_cell(&t, 2, 0).width == 2 && !term_cell(&t, 2, 2).chars[0]);
+	CHECK(term_cell(&t, 2, 3).chars[0] == '!' && term_cell(&t, 2, 4).width == 2);
+	feed("\033[3;4H\033[@");
+	CHECK(!term_cell(&t, 2, 3).chars[0] && term_cell(&t, 2, 4).chars[0] == '!');
+	CHECK(term_cell(&t, 2, 5).chars[1] == 0x301);
+	feed("\033[P");
+	CHECK(term_cell(&t, 2, 4).chars[1] == 0x301);
+	term_close(&t);
+
+	/* Scroll both ways inside a region, then through a wrapped ring.
+	 * Shrinking the alternate screen must leave the primary intact. */
+	t = (struct terminal){0};
+	term_open(&t, 5, 6);
+	feed("A\r\nB\r\nC\r\nD\r\nE\033[2;4r\033[4;1H\r\nF");
+	CHECK(!t.count && term_cell(&t, 0, 0).chars[0] == 'A' && term_cell(&t, 1, 0).chars[0] == 'C');
+	CHECK(term_cell(&t, 3, 0).chars[0] == 'F' && term_cell(&t, 4, 0).chars[0] == 'E');
+	feed("\033[2;1H\033M");
+	CHECK(!term_cell(&t, 1, 0).chars[0] && term_cell(&t, 2, 0).chars[0] == 'C');
+	feed("\033[r\033[5;1H\r\nG\033[?1049h\033[H1\r\n2\r\n3\r\n4\r\n5\r\n6");
+	CHECK(t.count == 1 && term_cell(&t, 0, 0).chars[0] == '2');
+	term_resize(&t, 2, 6);
+	CHECK(term_cell(&t, 0, 0).chars[0] == '5' && term_cell(&t, 1, 0).chars[0] == '6');
+	feed("\033[?1049l");
+	CHECK(term_cell(&t, 0, 0).chars[0] == 'E' && term_cell(&t, 1, 0).chars[0] == 'G');
+	term_close(&t);
+
+	/* An alternate-screen resize preserves a pending primary wrap. */
+	t = (struct terminal){0};
+	term_open(&t, 3, 6);
+	feed("123456\033[?1049h\033[Halt");
+	term_resize(&t, 3, 8);
+	feed("\033[?1049l!");
+	CHECK(term_cell(&t, 0, 6).chars[0] == '!');
+	feed("x\033[?1049h\033[Halt");
+	term_resize(&t, 4, 8);
+	feed("\033[?1049l!");
+	CHECK(term_cell(&t, 1, 0).chars[0] == '!');
+	term_close(&t);
+
+	/* Feeding the same mix byte by byte must give the same grid. */
+	struct terminal split = {0};
+	t = (struct terminal){0};
+	term_open(&t, 5, 7);
+	term_open(&split, 5, 7);
+	const char sample[] = "1234567\r\nab12345678\r\n\033[32m界語字\u0301\033[m\ta\r\nπΩë\r\nend";
+	feed(sample);
+	for (size_t i = 0; i < sizeof(sample) - 1; i++) {
+		term_feed(&split, sample + i, 1);
+	}
+	CHECK(t.count == split.count && t.cursor.row == split.cursor.row && t.cursor.col == split.cursor.col);
+	for (int i = -t.count; i < t.rows; i++) {
+		for (int j = 0; j < t.cols; j++) {
+			cell = term_cell(&t, i, j);
+			VTermScreenCell other = term_cell(&split, i, j);
+			CHECK(!memcmp(cell.chars, other.chars, sizeof(cell.chars)) && cell.width == other.width);
+			CHECK(vterm_color_is_equal(&cell.fg, &other.fg));
+		}
+	}
+	term_close(&split);
 	term_close(&t);
 	char paste[] = "a\r\nb\t\033[201~\003!";
 	size_t n = term_clean(paste, sizeof(paste) - 1);

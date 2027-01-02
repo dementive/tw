@@ -2,25 +2,28 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "screen.h"
+#include "row.h"
 #include "utf8.h"
 
-struct line {
-	int cols;
-	bool wraps, plain, prompt;
-	unsigned char data[];
-};
-
-static void changed(struct terminal *t, int first, int end) {
-	if (t->damage) {
-		t->damage(first, end);
+static void *allocate(size_t count, size_t size) {
+	void *p = calloc(count, size);
+	if (!p) {
+		perror("tw-term");
+		exit(EXIT_FAILURE);
 	}
+	return p;
 }
 
-static int damage(VTermRect rect, void *data) {
-	struct terminal *t = data;
-	changed(t, rect.start_row + t->offset, rect.end_row + t->offset);
-	return 1;
+static void changed(struct terminal *t, int first, int end) {
+	if (first >= t->rows || end <= 0) {
+		return;
+	}
+	if (!t->end_dirty || first < t->first_dirty) {
+		t->first_dirty = first;
+	}
+	if (end > t->end_dirty) {
+		t->end_dirty = end > t->rows ? t->rows : end;
+	}
 }
 
 static int cursor(VTermPos pos, VTermPos old, int visible, void *data) {
@@ -39,7 +42,14 @@ static int cursor(VTermPos pos, VTermPos old, int visible, void *data) {
 static int property(VTermProp prop, VTermValue *value, void *data) {
 	struct terminal *t = data;
 	switch (prop) {
+	case VTERM_PROP_REVERSE:
+		t->reverse = value->boolean;
+		changed(t, 0, t->rows);
+		break;
 	case VTERM_PROP_ALTSCREEN:
+		if (value->boolean && !t->alt.lines) {
+			t->alt.lines = allocate(t->rows, sizeof(struct line *));
+		}
 		t->anchor = -1;
 		t->alternate = value->boolean;
 		t->offset = 0;
@@ -82,77 +92,65 @@ static int property(VTermProp prop, VTermValue *value, void *data) {
 	return 1;
 }
 
-/* Most shell output needs just one byte per cell. Preserve every cell
- * on rows with colour, attributes, wide or combining characters. */
-static bool plain_row(const VTermScreenCell *cells, int cols) {
-	for (int i = 0; i < cols; i++) {
-		const VTermScreenCell *c = cells + i;
-		VTermScreenCellAttrs a = c->attrs;
-		if (c->chars[0] > 127 || (c->chars[0] && c->chars[1]) || c->width != 1 ||
-				!VTERM_COLOR_IS_DEFAULT_FG(&c->fg) || !VTERM_COLOR_IS_DEFAULT_BG(&c->bg) ||
-				a.bold || a.underline || a.italic || a.blink || a.reverse || a.conceal ||
-				a.strike || a.font || a.dwl || a.dhl || a.small || a.baseline) {
-			return false;
+static struct grid *active(struct terminal *t) {
+	return t->alternate ? &t->alt : &t->primary;
+}
+
+static struct line **slot(struct grid *g, int rows, int row) {
+	int i = g->first + row;
+	return &g->lines[i < rows ? i : i - rows];
+}
+
+static struct line **live(struct terminal *t, int row) {
+	return slot(active(t), t->rows, row);
+}
+
+static struct line *history(struct terminal *t, int row) {
+	return t->lines[(t->head + row) % history_lines];
+}
+
+static struct line *view(struct terminal *t, int row) {
+	row -= t->offset;
+	return row < 0 ? history(t, t->count + row) : *live(t, row);
+}
+
+static void drop_grid(struct grid *g, int rows) {
+	if (g->lines) {
+		for (int i = 0; i < rows; i++) {
+			line_free(g->lines[i]);
 		}
+		free(g->lines);
+		*g = (struct grid){0};
 	}
-	return true;
-}
-
-static size_t line_size(int cols, bool plain) {
-	return sizeof(struct line) + cols * (plain ? 1 : sizeof(VTermScreenCell));
-}
-
-static void discard(struct terminal *t, int index) {
-	struct line *line = t->lines[index];
-	t->bytes -= line_size(line->cols, line->plain);
-	free(line);
-	t->count--;
 }
 
 static int clear(void *data) {
 	struct terminal *t = data;
 	t->anchor = -1;
-	while (t->count) {
-		discard(t, (t->head + t->count - 1) % history_lines);
+	for (int i = 0; i < t->count; i++) {
+		line_free(history(t, i));
 	}
+	t->head = t->count = t->bytes = 0;
 	term_scroll(t, -t->offset);
 	return 1;
 }
 
-static struct line *pack(int cols, const VTermScreenCell *cells, bool wraps, bool prompt) {
-	while (cols && !cells[cols - 1].chars[0] && VTERM_COLOR_IS_DEFAULT_BG(&cells[cols - 1].bg)
-			&& !cells[cols - 1].attrs.reverse && !cells[cols - 1].attrs.underline) {
-		cols--;
-	}
-	bool plain = plain_row(cells, cols);
-	size_t size = line_size(cols, plain);
-	struct line *line = malloc(size);
-	if (!line) {
+/* The outgoing row keeps its allocation. The incoming row can reuse the
+ * oldest allocation once history fills. Both limits apply to storage
+ * actually reserved, including spare columns and combining characters. */
+static struct line *append(struct terminal *t, struct line *line) {
+	size_t size = line_bytes(line);
+	if (size > history_bytes) {
+		line_free(line);
 		return NULL;
 	}
-	*line = (struct line){cols, wraps, plain, prompt};
-	if (plain) {
-		for (int i = 0; i < cols; i++) {
-			line->data[i] = cells[i].chars[0];
-		}
-	} else {
-		memcpy(line->data, cells, size - sizeof(*line));
-	}
-	return line;
-}
-
-static void append(struct terminal *t, struct line *line) {
-	if (!line) {
-		return;
-	}
-	size_t size = line_size(line->cols, line->plain);
-	if (size > history_bytes) {
-		free(line);
-		return;
-	}
+	struct line *reuse = NULL;
 	while (t->count == history_lines || t->bytes + size > history_bytes) {
-		discard(t, t->head);
+		line_free(reuse);
+		reuse = t->lines[t->head];
+		t->bytes -= line_bytes(reuse);
 		t->head = (t->head + 1) % history_lines;
+		t->count--;
 		if (t->anchor >= 0) {
 			t->anchor -= t->cols;
 			t->tip -= t->cols;
@@ -163,23 +161,24 @@ static void append(struct terminal *t, struct line *line) {
 	}
 	t->lines[(t->head + t->count++) % history_lines] = line;
 	t->bytes += size;
+	return reuse;
 }
 
-static void save_line(int cols, const VTermScreenCell *cells, const unsigned char *ascii,
-		int wraps, int prompt, void *data) {
-	struct terminal *t = data;
-	struct line *line;
-	if (ascii) {
-		line = malloc(line_size(cols, true));
-		if (line) {
-			*line = (struct line){cols, wraps, true, prompt};
-			memcpy(line->data, ascii, cols);
-		}
-	} else {
-		line = pack(cols, cells, wraps, prompt);
+static struct line *marked(struct line *l, bool wrap, bool prompt) {
+	if (!l) {
+		l = allocate(1, sizeof(*l));
 	}
+	l->wraps = wrap;
+	l->prompt = prompt;
+	return l;
+}
+
+static void save(struct terminal *t, int row) {
+	struct line **out = live(t, row);
+	const VTermLineInfo *info = vterm_state_get_lineinfo(t->state, row);
+	bool wraps = row + 1 < t->rows && info[1].continuation;
+	*out = append(t, marked(*out, wraps, info->prompt));
 	t->pushed++;
-	append(t, line);
 	if (t->offset || t->anchor >= 0) {
 		if (t->offset < t->count) {
 			t->offset++;
@@ -190,48 +189,177 @@ static void save_line(int cols, const VTermScreenCell *cells, const unsigned cha
 	}
 }
 
-static VTermScreenCell blank(struct terminal *t) {
-	VTermScreenCell cell = {.width = 1};
-	vterm_state_get_default_colors(vterm_obtain_state(t->vt), &cell.fg, &cell.bg);
-	return cell;
-}
-
-static VTermScreenCell stored(struct line *line, int col, VTermScreenCell space) {
-	if (col < line->cols) {
-		if (line->plain) {
-			space.chars[0] = line->data[col];
-		} else {
-			memcpy(&space, line->data + col * sizeof(space), sizeof(space));
-		}
-	}
-	return space;
-}
-
-static int pop(int cols, VTermScreenCell *cells, void *data) {
+static void reset_pen(void *data) {
 	struct terminal *t = data;
-	if (!t->remaining && !t->count) {
-		return 0;
-	}
-	int index = (t->head + t->count - 1) % history_lines;
-	struct line *line = t->remaining ? t->backfill[--t->remaining] : t->lines[index];
-	VTermScreenCell space = blank(t);
-	for (int i = 0; i < cols; i++) {
-		cells[i] = line ? stored(line, i, space) : space;
-	}
-	if (t->backfill) {
-		free(line);
-		if (!t->remaining) {
-			free(t->backfill);
-			t->backfill = NULL;
-		}
-	} else {
-		discard(t, index);
+	t->pen = t->normal;
+}
+
+static int pen_change(VTermAttr attr, VTermValue *v, void *data) {
+	struct terminal *t = data;
+	struct pen *p = &t->pen;
+	switch (attr) {
+	case VTERM_ATTR_BOLD: p->attrs.bold = v->boolean; break;
+	case VTERM_ATTR_UNDERLINE: p->attrs.underline = v->number; break;
+	case VTERM_ATTR_ITALIC: p->attrs.italic = v->boolean; break;
+	case VTERM_ATTR_BLINK: p->attrs.blink = v->boolean; break;
+	case VTERM_ATTR_REVERSE: p->attrs.reverse = v->boolean; break;
+	case VTERM_ATTR_CONCEAL: p->attrs.conceal = v->boolean; break;
+	case VTERM_ATTR_STRIKE: p->attrs.strike = v->boolean; break;
+	case VTERM_ATTR_FONT: p->attrs.font = v->number; break;
+	case VTERM_ATTR_FOREGROUND: p->fg = v->color; break;
+	case VTERM_ATTR_BACKGROUND: p->bg = v->color; break;
+	case VTERM_ATTR_SMALL: p->attrs.small = v->boolean; break;
+	case VTERM_ATTR_BASELINE: p->attrs.baseline = v->number; break;
+	default: return 0;
 	}
 	return 1;
 }
 
-static int reflow(int rows, int cols, const VTermLineInfo *old, VTermLineInfo *info,
-	VTermPos *cursor_pos, int *pending, void *data);
+static void putrun(const char *bytes, int n, VTermPos pos, void *data) {
+	struct terminal *t = data;
+	if (pos.row < 0 || pos.row >= t->rows || pos.col < 0 || n > t->cols - pos.col) {
+		return;
+	}
+	line_write(live(t, pos.row), pos.col, bytes, n, &t->pen, &t->normal);
+	changed(t, pos.row + t->offset, pos.row + t->offset + 1);
+}
+
+static void putcodes(const uint32_t *chars, int n, int width, VTermPos pos, void *data) {
+	struct terminal *t = data;
+	if (pos.row < 0 || pos.row >= t->rows || pos.col < 0 || n * width > t->cols - pos.col) {
+		return;
+	}
+	line_codes(live(t, pos.row), pos.col, chars, n, width, &t->pen, &t->normal);
+	changed(t, pos.row + t->offset, pos.row + t->offset + 1);
+}
+
+static int putglyph(VTermGlyphInfo *info, VTermPos pos, void *data) {
+	struct terminal *t = data;
+	if (pos.row < 0 || pos.row >= t->rows || pos.col < 0 || info->width > t->cols - pos.col) {
+		return 0;
+	}
+	VTermScreenCell c = {.attrs = t->pen.attrs, .fg = t->pen.fg, .bg = t->pen.bg, .width = info->width};
+	c.attrs.protected_cell = info->protected_cell;
+	for (int i = 0; i < VTERM_MAX_CHARS_PER_CELL && info->chars[i]; i++) {
+		c.chars[i] = info->chars[i];
+	}
+	line_put(live(t, pos.row), pos.col, &c, &t->normal);
+	changed(t, pos.row + t->offset, pos.row + t->offset + 1);
+	return 1;
+}
+
+static void erase_line(struct terminal *t, int row, int first, int end, bool selective) {
+	struct line **p = live(t, row);
+	VTermScreenCell blank = {.width = 1, .fg = t->normal.fg, .bg = t->pen.bg};
+	if (!selective && end == t->cols) {
+		if (!first) {
+			line_clear(p);
+		} else {
+			line_cut(*p, first);
+		}
+		if (VTERM_COLOR_IS_DEFAULT_BG(&blank.bg)) {
+			return;
+		}
+	}
+	for (int i = first; i < end; i++) {
+		if (!selective || !line_cell(*p, i, &t->normal).attrs.protected_cell) {
+			line_put(p, i, &blank, &t->normal);
+		}
+	}
+}
+
+static int erase(VTermRect r, int selective, void *data) {
+	struct terminal *t = data;
+	if (r.start_row < 0 || r.start_col < 0) {
+		return 0;
+	}
+	for (int y = r.start_row; y < r.end_row && y < t->rows; y++) {
+		erase_line(t, y, r.start_col, r.end_col < t->cols ? r.end_col : t->cols, selective);
+	}
+	changed(t, r.start_row + t->offset, r.end_row + t->offset);
+	return 1;
+}
+
+static int lineinfo(int row, const VTermLineInfo *next, const VTermLineInfo *old, void *data) {
+	struct terminal *t = data;
+	if (next->doublewidth != old->doublewidth || next->doubleheight != old->doubleheight) {
+		if (next->doublewidth) {
+			erase_line(t, row, t->cols / 2, t->cols, false);
+		}
+		changed(t, row + t->offset, row + t->offset + 1);
+	}
+	return 1;
+}
+
+/* Only rectangular edits with a horizontal boundary need cell copies.
+ * Read a row before changing it, including both halves of a wide glyph. */
+static int move(VTermRect dest, VTermRect src, void *data) {
+	struct terminal *t = data;
+	int width = dest.end_col - dest.start_col;
+	int height = dest.end_row - dest.start_row;
+	VTermScreenCell *cells = allocate(width, sizeof(*cells));
+	for (int i = 0; i < height; i++) {
+		int y = dest.start_row > src.start_row ? height - i - 1 : i;
+		struct line *from = *live(t, src.start_row + y);
+		struct line **to = live(t, dest.start_row + y);
+		for (int x = 0; x < width; x++) {
+			cells[x] = line_cell(from, src.start_col + x, &t->normal);
+		}
+		for (int x = 0; x < width; x += cells[x].width) {
+			if (cells[x].chars[0] == UINT32_MAX || x + cells[x].width > width) {
+				cells[x].width = 1;
+				cells[x].chars[0] = 0;
+			}
+			line_put(to, dest.start_col + x, &cells[x], &t->normal);
+		}
+	}
+	free(cells);
+	return 1;
+}
+
+static int scroll(VTermRect r, int down, int right, void *data) {
+	struct terminal *t = data;
+	int start = r.start_row, end = r.end_row;
+	if (start < 0 || end > t->rows || r.start_col < 0 || r.end_col > t->cols ||
+			start >= end || r.start_col >= r.end_col) {
+		return 1;
+	}
+	if (right || r.start_col || r.end_col != t->cols) {
+		vterm_scroll_rect(r, down, right, move, erase, t);
+	} else {
+		int n = abs(down);
+		if (!start && down > 0 && !t->alternate) {
+			for (int i = 0; i < n; i++) {
+				save(t, i);
+			}
+		}
+		if (!start && end == t->rows) {
+			struct grid *g = active(t);
+			g->first += down;
+			if (g->first < 0) {
+				g->first += t->rows;
+			} else if (g->first >= t->rows) {
+				g->first -= t->rows;
+			}
+		} else {
+			for (int i = 0; i < end - start - n; i++) {
+				int y = down > 0 ? start + i : end - 1 - i;
+				struct line **a = live(t, y), **b = live(t, y + down);
+				struct line *tmp = *a;
+				*a = *b;
+				*b = tmp;
+			}
+		}
+		int first = down > 0 ? end - n : start;
+		for (int i = 0; i < n; i++) {
+			erase_line(t, first + i, 0, t->cols, false);
+		}
+	}
+	changed(t, start + t->offset, end + t->offset);
+	return 1;
+}
+
+static int resize(int rows, int cols, VTermStateFields *fields, void *data);
 static int csi(const char *leader, const long args[], int count, const char *inter,
 	char command, void *data);
 
@@ -244,48 +372,60 @@ static int bell(void *data) {
 }
 
 void term_open(struct terminal *t, int rows, int cols) {
-	static const VTermScreenCallbacks callbacks = {
-		.damage = damage, .movecursor = cursor, .settermprop = property,
-		.save_line = save_line, .reflow = reflow, .bell = bell,
-		.sb_popline = pop, .sb_clear = clear,
+	if (rows < 1 || cols < 1 || cols > UINT16_MAX) {
+		exit(EXIT_FAILURE);
+	}
+	static const VTermStateCallbacks callbacks = {
+		.putrun = putrun, .putcodes = putcodes, .putglyph = putglyph, .movecursor = cursor, .settermprop = property,
+		.scrollrect = scroll, .erase = erase, .resetpen = reset_pen, .setpenattr = pen_change, .setlineinfo = lineinfo,
+		.resize = resize, .bell = bell, .sb_clear = clear,
 	};
 	t->anchor = -1;
 	t->rows = rows;
 	t->cols = cols;
+	t->primary.lines = allocate(rows, sizeof(struct line *));
 	t->vt = vterm_new(rows, cols);
 	vterm_set_utf8(t->vt, 1);
-	t->screen = vterm_obtain_screen(t->vt);
-	vterm_screen_enable_altscreen(t->screen, 1);
+	t->state = vterm_obtain_state(t->vt);
 	static const VTermStateFallbacks fallback = {.csi = csi};
-	vterm_screen_set_unrecognised_fallbacks(t->screen, &fallback, t);
-	vterm_screen_set_callbacks(t->screen, &callbacks, t);
-	vterm_screen_set_damage_merge(t->screen, VTERM_DAMAGE_SCREEN);
-	vterm_screen_reset(t->screen, 1);
+	vterm_state_set_unrecognised_fallbacks(t->state, &fallback, t);
+	vterm_state_set_callbacks(t->state, &callbacks, t);
+	vterm_state_get_default_colors(t->state, &t->normal.fg, &t->normal.bg);
+	vterm_state_reset(t->state, 1);
 	for (int i = 0; i < 16; i++) {
 		VTermColor colour;
 		vterm_color_rgb(&colour, palette[i] >> 16, palette[i] >> 8, palette[i]);
-		vterm_state_set_palette_color(vterm_obtain_state(t->vt), i, &colour);
+		vterm_state_set_palette_color(t->state, i, &colour);
 	}
+	t->end_dirty = 0;
 }
 
 void term_close(struct terminal *t) {
 	clear(t);
+	drop_grid(&t->primary, t->rows);
+	drop_grid(&t->alt, t->rows);
 	vterm_free(t->vt);
 }
 
 void term_resize(struct terminal *t, int rows, int cols) {
+	if (rows < 1 || cols < 1 || cols > UINT16_MAX) {
+		exit(EXIT_FAILURE);
+	}
 	t->anchor = -1;
 	vterm_set_size(t->vt, rows, cols);
-	t->rows = rows;
-	t->cols = cols;
-	vterm_state_get_cursorpos(vterm_obtain_state(t->vt), &t->cursor);
-	vterm_screen_flush_damage(t->screen);
-	changed(t, 0, rows);
+	vterm_state_get_cursorpos(t->state, &t->cursor);
+	t->end_dirty = 0;
+	if (t->damage) {
+		t->damage(0, rows);
+	}
 }
 
 void term_feed(struct terminal *t, const char *bytes, size_t length) {
 	vterm_input_write(t->vt, bytes, length);
-	vterm_screen_flush_damage(t->screen);
+	if (t->end_dirty && t->damage) {
+		t->damage(t->first_dirty, t->end_dirty);
+	}
+	t->end_dirty = 0;
 }
 
 void term_scroll(struct terminal *t, int lines) {
@@ -293,19 +433,43 @@ void term_scroll(struct terminal *t, int lines) {
 	int offset = next < 0 ? 0 : next > t->count ? t->count : (int)next;
 	if (!t->alternate && offset != t->offset) {
 		t->offset = offset;
-		changed(t, 0, t->rows);
+		if (t->damage) {
+			t->damage(0, t->rows);
+		}
 	}
 }
 
 VTermScreenCell term_cell(struct terminal *t, int row, int col) {
-	row -= t->offset;
-	if (row < 0) {
-		struct line *line = t->lines[(t->head + t->count + row) % history_lines];
-		return stored(line, col, blank(t));
+	VTermScreenCell c = line_cell(view(t, row), col, &t->normal);
+	if (row >= t->offset) {
+		const VTermLineInfo *info = vterm_state_get_lineinfo(t->state, row - t->offset);
+		c.attrs.dwl = info->doublewidth;
+		c.attrs.dhl = info->doubleheight;
 	}
-	VTermScreenCell cell = {0};
-	vterm_screen_get_cell(t->screen, (VTermPos){row, col}, &cell);
-	return cell;
+	c.attrs.reverse ^= t->reverse;
+	return c;
+}
+
+const char *term_ascii(struct terminal *t, int row, int *length,
+		const struct text_run **runs, int *count) {
+	const struct line *l = view(t, row);
+	if (t->reverse || (l && l->layout != ascii)) {
+		return NULL;
+	}
+	*runs = line_styles(l);
+	*count = l ? l->runs : 0;
+	for (int i = 0; i < *count; i++) {
+		const struct pen *p = &(*runs)[i].pen;
+		if (memcmp(&p->attrs, &t->normal.attrs, sizeof(p->attrs)) || !VTERM_COLOR_IS_DEFAULT_BG(&p->bg)) {
+			return NULL;
+		}
+	}
+	*length = l ? l->cols : 0;
+	return l ? (const char *)l->data : "";
+}
+
+bool term_same_rows(struct terminal *t, int a, int b) {
+	return line_equal(view(t, a), view(t, b));
 }
 
 size_t term_text(VTermScreenCell cell, char *out) {
@@ -319,17 +483,13 @@ size_t term_text(VTermScreenCell cell, char *out) {
 }
 
 /* Rows below are numbered from the oldest line, even when out of view. */
-static struct line *history(struct terminal *t, int row) {
-	return t->lines[(t->head + row) % history_lines];
-}
-
 static bool wraps(struct terminal *t, int row) {
 	if (row < t->count) {
 		struct line *line = history(t, row);
 		return line->wraps && line->cols <= t->cols;
 	}
 	int next = row - t->count + 1;
-	return next < t->rows && vterm_state_get_lineinfo(vterm_obtain_state(t->vt), next)->continuation;
+	return next < t->rows && vterm_state_get_lineinfo(t->state, next)->continuation;
 }
 
 static VTermScreenCell at(struct terminal *t, int index) {
@@ -437,12 +597,9 @@ bool term_find(struct terminal *t, const char *query, bool older, bool again) {
 	int positions[query_limit], fallback = -1, last = -1;
 	size_t used = 0, k = 0;
 	for (int row = t->alternate ? t->count : 0; row < t->count + t->rows; row++) {
-		int cols = t->cols;
-		struct line *line = row < t->count ? history(t, row) : NULL;
-		if (line && line->cols < cols) {
-			cols = line->cols;
-		}
-		const unsigned char *plain = line && line->plain ? line->data : NULL;
+		struct line *line = row < t->count ? history(t, row) : *live(t, row - t->count);
+		int cols = line ? line->cols : 0;
+		const unsigned char *plain = line && line->layout == ascii ? line->data : NULL;
 		while (cols && !(plain ? plain[cols - 1] : at(t, row * t->cols + cols - 1).chars[0])) {
 			cols--;
 		}
@@ -503,7 +660,7 @@ found:
 
 /* Feed the old history and primary screen through one row at a time. The
  * last 'rows' lines become the new screen, earlier ones the bounded ring.
- * The alternate screen is resized in place by libvterm. */
+ * The alternate screen keeps its rectangular layout. */
 struct flow {
 	struct terminal history;
 	struct line **live;
@@ -512,116 +669,139 @@ struct flow {
 
 static void emit(struct flow *f, struct line *line) {
 	int slot = f->total++ % f->rows;
-	append(&f->history, f->live[slot]);
+	if (f->live[slot]) {
+		line_free(append(&f->history, f->live[slot]));
+	}
 	f->live[slot] = line;
 }
 
-static int reflow(int rows, int cols, const VTermLineInfo *old, VTermLineInfo *info,
-		VTermPos *cursor_pos, int *pending, void *data) {
+static int resize(int rows, int cols, VTermStateFields *fields, void *data) {
 	struct terminal *t = data;
-	struct flow *f = calloc(1, sizeof(*f));
-	struct line **live = calloc(rows, sizeof(*live)), **result = calloc(rows, sizeof(*result));
-	VTermScreenCell *out = calloc(cols, sizeof(*out));
-	if (!f || !live || !result || !out) {
-		free(f);
-		free(live);
-		free(result);
-		free(out);
-		t->offset = 0;
-		return 0;
-	}
-	f->live = live;
+	VTermPos *cursor_pos = t->alternate ? &fields->saved : &fields->pos;
+	const VTermLineInfo *old = fields->lineinfos[0];
+	VTermLineInfo *info = allocate(rows, sizeof(*info));
+	VTermLineInfo *alt = allocate(rows, sizeof(*alt));
+	struct flow *f = allocate(1, sizeof(*f));
+	f->live = allocate(rows, sizeof(*f->live));
 	f->rows = rows;
 	f->history.anchor = -1;
 	int x = 0, top = 0, cursor_row = t->count + cursor_pos->row;
 	VTermPos mapped = {0};
 	bool mark = false;
-	VTermScreenCell space = blank(t);
+	int *pending = t->alternate ? &fields->saved_pending : &fields->pending;
+	struct line *out = NULL;
 	int end = t->count + t->rows;
-	/* The trailing empty part of the screen may yield room to reflow. */
-	while (end > cursor_row + 1 && vterm_screen_is_eol(t->screen, (VTermPos){end - t->count - 1, 0})) {
+	while (end > cursor_row + 1) {
+		int r = end - t->count - 1;
+		struct line *l = *slot(&t->primary, t->rows, r);
+		if ((l && l->cols) || old[r].prompt || old[r].continuation) {
+			break;
+		}
 		end--;
 	}
 	for (int row = 0; row < end; row++) {
-		struct line *line = row < t->count ? history(t, row) : NULL;
 		int r = row - t->count;
-		bool wrap = line ? line->wraps : r + 1 < t->rows && old[r + 1].continuation;
+		struct line **src = r < 0 ? &t->lines[(t->head + row) % history_lines] :
+			slot(&t->primary, t->rows, r);
+		struct line *line = *src;
+		*src = NULL;
+		bool wrap = r < 0 ? line->wraps : r + 1 < t->rows && old[r + 1].continuation;
+		bool prompt = r < 0 ? line->prompt : old[r].prompt;
+		int n = line ? line->cols : 0;
 		if (row == t->count - t->offset) {
 			top = f->total;
 		}
-		/* A complete history line that fits already has its final form.
-		 * Transfer ownership without decoding, allocating or copying it. */
-		if (line && !x && !mark && !wrap && line->cols <= cols) {
-			t->lines[(t->head + row) % history_lines] = NULL;
-			emit(f, line);
+		if (cols == t->cols) {
+			if (row == cursor_row) {
+				mapped = (VTermPos){f->total, *pending ? cols : cursor_pos->col};
+			}
+			emit(f, marked(line, wrap, prompt));
 			continue;
 		}
-		mark |= line ? line->prompt : old[r].prompt;
-		int n = line ? line->cols : t->cols;
-		if (!line) {
-			while (n) {
-				VTermScreenCell c = at(t, row * t->cols + n - 1);
-				if (c.chars[0] || !VTERM_COLOR_IS_DEFAULT_BG(&c.bg) || c.attrs.reverse || c.attrs.underline) {
-					break;
-				}
-				n--;
-			}
+		if (!x && !mark && !wrap && n <= cols && row != cursor_row) {
+			emit(f, marked(line, false, prompt));
+			continue;
 		}
+		mark |= prompt;
 		if (row == cursor_row && n < cursor_pos->col) {
 			n = cursor_pos->col;
 		}
 		for (int col = 0; col < n; col++) {
-			VTermScreenCell c = line ? stored(line, col, space) : at(t, row * t->cols + col);
+			VTermScreenCell c = line_cell(line, col, &t->normal);
 			if (c.chars[0] == UINT32_MAX) {
 				continue;
 			}
+			if (c.width > cols) {
+				c.width = 1;
+			}
 			if (x + c.width > cols) {
-				emit(f, pack(x, out, true, mark));
+				emit(f, marked(out, true, mark));
+				out = NULL;
 				mark = false;
 				x = 0;
 			}
 			if (row == cursor_row && col <= cursor_pos->col && col + c.width > cursor_pos->col) {
 				mapped = (VTermPos){f->total, x + (*pending ? c.width : 0)};
 			}
-			out[x++] = c;
-			if (c.width == 2 && x < cols) {
-				out[x] = space;
-				out[x++].chars[0] = UINT32_MAX;
-			}
+			line_put(&out, x, &c, &t->normal);
+			x += c.width;
 		}
+		line_free(line);
 		if (row == cursor_row && cursor_pos->col >= n) {
 			mapped = (VTermPos){f->total, x};
 		}
 		if (!wrap) {
-			emit(f, pack(x, out, false, mark));
+			emit(f, marked(out, false, mark));
+			out = NULL;
 			mark = false;
 			x = 0;
 		}
 	}
 	int first = f->total > rows ? f->total - rows : 0;
-	for (int i = 0; i < f->total - first; i++) {
-		struct line *line = live[(first + i) % rows];
-		result[i] = line;
+	drop_grid(&t->primary, t->rows);
+	t->primary = (struct grid){f->live, first % rows};
+	bool continued = false;
+	for (int i = 0; i < rows; i++) {
+		struct line *line = *slot(&t->primary, rows, i);
+		int original = first + i - t->count;
+		if (cols == t->cols && original >= 0 && original < t->rows) {
+			info[i] = old[original];
+		}
 		info[i].prompt = line && line->prompt;
-		info[i].continuation = i && result[i - 1] && result[i - 1]->wraps;
+		info[i].continuation = continued;
+		continued = line && line->wraps;
 	}
 	int offset = t->offset && first > top ? first - top : 0;
-	for (int i = 0; i < t->count; i++) {
-		free(history(t, i));
-	}
 	t->count = f->history.count;
 	t->head = f->history.head;
 	t->bytes = f->history.bytes;
 	memcpy(t->lines, f->history.lines, sizeof(t->lines));
 	t->offset = offset > t->count ? t->count : offset;
-	t->backfill = result;
-	t->remaining = rows;
 	cursor_pos->row = mapped.row < first ? 0 : mapped.row - first;
+	cursor_pos->col = mapped.col >= cols ? cols - 1 : mapped.col;
 	*pending = mapped.col >= cols;
-	cursor_pos->col = *pending ? cols - 1 : mapped.col;
-	free(out);
-	free(live);
 	free(f);
+
+	if (t->alt.lines) {
+		struct grid next = {.lines = allocate(rows, sizeof(struct line *))};
+		int skip = t->alternate && fields->pos.row >= rows ? fields->pos.row + 1 - rows : 0;
+		for (int i = 0; i < rows && i + skip < t->rows; i++) {
+			struct line **src = slot(&t->alt, t->rows, i + skip);
+			next.lines[i] = *src;
+			*src = NULL;
+			line_cut(next.lines[i], cols);
+			alt[i] = fields->lineinfos[1][i + skip];
+		}
+		fields->pos.row -= skip;
+		drop_grid(&t->alt, t->rows);
+		t->alt = next;
+	}
+	free(fields->lineinfos[0]);
+	free(fields->lineinfos[1]);
+	fields->lineinfos[0] = info;
+	fields->lineinfos[1] = alt;
+	t->rows = rows;
+	t->cols = cols;
 	return 1;
 }
 
