@@ -27,24 +27,33 @@
    VTermLineInfo *lineinfos[2]; /* [1] may be NULL */
  } VTermStateFields;
 
-@@ -425,6 +427,9 @@
+@@ -425,6 +427,10 @@
  // -----------
 
  typedef struct {
-+  void (*resetpen)(void *user);
++  void (*putlines)(const char *text, const int *lengths, int count,
++                   const VTermLineInfo *info, void *user);
 +  void (*putcodes)(const uint32_t *chars, int len, int width, VTermPos pos, void *user);
 +  void (*putrun)(const char *chars, int len, VTermPos pos, void *user);
    int (*putglyph)(VTermGlyphInfo *info, VTermPos pos, void *user);
    int (*movecursor)(VTermPos pos, VTermPos oldpos, int visible, void *user);
    int (*scrollrect)(VTermRect rect, int downward, int rightward, void *user);
-@@ -509,6 +514,7 @@
+@@ -509,7 +515,15 @@
      unsigned int dhl       : 2; /* On a DECDHL line (1=top 2=bottom) */
      unsigned int small     : 1;
      unsigned int baseline  : 2;
 +    unsigned int protected_cell : 1;
  } VTermScreenCellAttrs;
++
++struct VTermPen {
++  VTermScreenCellAttrs attrs;
++  VTermColor fg, bg;
++};
++
++const struct VTermPen *vterm_state_pen(const VTermState *state);
 
  enum {
+   VTERM_UNDERLINE_OFF,
 --- a/src/state.c
 +++ b/src/state.c
 @@ -1,6 +1,7 @@
@@ -117,7 +126,7 @@
  static void set_col_tabstop(VTermState *state, int col)
  {
    unsigned char mask = 1 << (col & 7);
-@@ -269,6 +253,22 @@
+@@ -269,6 +253,118 @@
      state->lineinfo[row] = info;
  }
 
@@ -137,10 +146,106 @@
 +  advance(state, width);
 +}
 +
++/* Consume only complete, simple SGRs between runs. Leave fragments,
++ * subparameters and compound sequences untouched for the CSI parser. */
++static size_t simple_sgr(VTermState *state, const char *s, size_t len)
++{
++  if(len < 3 || s[1] != '[' || state->mode.origin)
++    return 0;
++
++  size_t i = 2;
++  long arg = 0;
++  while(i < len && i < 5 && s[i] >= '0' && s[i] <= '9')
++    arg = arg * 10 + s[i++] - '0';
++  if(i == len || s[i] != 'm')
++    return 0;
++
++  if(state->callbacks->setpenattr || state->bold_is_highbright)
++    vterm_state_setpen(state, &arg, 1);
++  else if(!arg)
++    state->pen = (struct VTermPen){ .fg = state->default_fg, .bg = state->default_bg };
++  else if(arg >= 30 && arg <= 37)
++    vterm_color_indexed(&state->pen.fg, arg-30);
++  else if(arg >= 40 && arg <= 47)
++    vterm_color_indexed(&state->pen.bg, arg-40);
++  else
++    vterm_state_setpen(state, &arg, 1);
++  return i+1;
++}
++
++/* Test eight bytes at a time without reading past a pty buffer. A high
++ * bit, a borrow below space or a carry from DEL ends the printable run.
++ * On little endian the lowest flagged byte is the first one, even if
++ * a carry or borrow affects later bytes. Recheck bytewise elsewhere. */
++static inline size_t ascii_length(const char *s, size_t len)
++{
++  size_t n = 0;
++  while(len-n >= 8) {
++    uint64_t word;
++    memcpy(&word, s+n, sizeof(word));
++    const uint64_t ones = UINT64_C(0x0101010101010101);
++    uint64_t stop = (word | (word - 32*ones) | (word + ones)) & (128*ones);
++    if(stop) {
++#if defined(__GNUC__) && defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
++      return n + __builtin_ctzll(stop) / 8;
++#else
++      break;
++#endif
++    }
++    n += 8;
++  }
++  while(n < len && (unsigned char)s[n] - 0x20u < 95u)
++    n++;
++  return n;
++}
++
++/* At the bottom of a full grid each CRLF exposes a new empty row.
++ * Group complete lines so the metadata and damage move once per batch.
++ * The caller handles the final CRLF, including any partial next line. */
++static size_t print_lines(VTermState *state, const char *s, size_t len)
++{
++  int lengths[128];
++  size_t used = 0;
++  int count = 0;
++  while(count < 128 && used+2 <= len) {
++    size_t start = used;
++    used += ascii_length(s+used, len-used);
++    if(used-start > (size_t)state->cols || used+2 > len ||
++       s[used] != '\r' || s[used+1] != '\n') {
++      used = start;
++      break;
++    }
++    lengths[count++] = used-start;
++    used += 2;
++  }
++  if(!count)
++    return 0;
++
++  state->callbacks->putlines(s, lengths, count, state->lineinfo, state->cbdata);
++  int n = count < state->rows ? count : state->rows;
++  int keep = state->rows - n;
++  if(keep)
++    memmove(state->lineinfo, state->lineinfo+n, keep * sizeof(VTermLineInfo));
++  memset(state->lineinfo+keep, 0, n * sizeof(VTermLineInfo));
++
++  size_t end = used;
++  while(count && !lengths[count-1]) {
++    count--;
++    end -= 2;
++  }
++  if(count) {
++    state->combine_chars[0] = s[end-3];
++    state->combine_chars[1] = 0;
++    state->combine_width = 1;
++    state->combine_pos = (VTermPos){ state->pos.row, lengths[count-1]-1 };
++  }
++  return used;
++}
++
  static int on_text(const char bytes[], size_t len, void *user)
  {
    VTermState *state = user;
-@@ -287,6 +287,53 @@
+@@ -287,6 +383,83 @@
      state->vt->mode.utf8   ? &state->encoding_utf8 :
                               &state->encoding[state->gr_set];
 
@@ -149,7 +254,42 @@
 +  if(!state->gsingle_set && !state->mode.insert && !state->protected_cell &&
 +     state->combine_chars[0] < 128 && state->callbacks && state->callbacks->putrun &&
 +     vterm_ascii_ready(encoding)) {
-+    while(eaten < len && (unsigned char)bytes[eaten] - 0x20u < 95u) {
++    while(eaten < len) {
++      if(bytes[eaten] == 0x1b) {
++        size_t n = simple_sgr(state, bytes+eaten, len-eaten);
++        if(!n)
++          break;
++        eaten += n;
++        continue;
++      }
++      if(bytes[eaten] == '\t') {
++        int oldcol = state->pos.col;
++        tab(state, 1, +1);
++        if(oldcol != state->pos.col)
++          state->at_phantom = 0;
++        eaten++;
++        continue;
++      }
++      if(bytes[eaten] == '\r' && eaten+1 < len && bytes[eaten+1] == '\n') {
++        eaten += 2;
++        state->pos.col = 0;
++        state->at_phantom = 0;
++        if(eaten < len && bytes[eaten] != 0x1b && state->pos.row == state->rows-1 &&
++           !state->scrollregion_top &&
++           SCROLLREGION_BOTTOM(state) == state->rows && !state->mode.leftrightmargin &&
++           state->callbacks->putlines && VTERM_COLOR_IS_DEFAULT_BG(&state->pen.bg)) {
++          while(eaten < len) {
++            size_t n = print_lines(state, bytes+eaten, len-eaten);
++            if(!n)
++              break;
++            eaten += n;
++          }
++        }
++        linefeed(state);
++        continue;
++      }
++      if((unsigned char)bytes[eaten] - 0x20u >= 95u)
++        break;
 +      if(state->at_phantom) {
 +        linefeed(state);
 +        state->pos.col = 0;
@@ -160,9 +300,10 @@
 +         state->lineinfo[state->pos.row].doubleheight)
 +        break;
 +      int room = state->cols - state->pos.col;
-+      int n = 0;
-+      while(n < room && eaten+n < len && (unsigned char)bytes[eaten+n] - 0x20u < 95u)
-+        n++;
++      size_t limit = len-eaten;
++      if(room <= 0)
++        break;
++      int n = ascii_length(bytes+eaten, limit < (size_t)room ? limit : (size_t)room);
 +      if(!n)
 +        break;
 +      state->callbacks->putrun(bytes+eaten, n, state->pos, state->cbdata);
@@ -172,13 +313,7 @@
 +      state->combine_width = 1;
 +      state->pos.col += n-1;
 +      state->combine_pos = state->pos;
-+      if(eaten+1 < len && bytes[eaten] == '\r' && bytes[eaten+1] == '\n') {
-+        eaten += 2;
-+        state->pos.col = 0;
-+        state->at_phantom = 0;
-+        linefeed(state);
-+      }
-+      else if(n < room)
++      if(n < room)
 +        state->pos.col++;
 +      else if(state->mode.autowrap)
 +        state->at_phantom = 1;
@@ -194,7 +329,7 @@
    (*encoding->enc->decode)(encoding->enc, encoding->data,
        codepoints, &npoints, state->gsingle_set ? 1 : maxpoints,
        bytes, &eaten, len);
-@@ -300,89 +347,48 @@
+@@ -300,89 +473,48 @@
    if(state->gsingle_set && npoints)
      state->gsingle_set = 0;
 
@@ -323,7 +458,7 @@
 
      if(state->at_phantom || state->pos.col + width > THISROWWIDTH(state)) {
        linefeed(state);
-@@ -391,7 +397,7 @@
+@@ -391,7 +523,7 @@
        state->lineinfo[state->pos.row].continuation = 1;
      }
 
@@ -332,7 +467,7 @@
        /* TODO: This will be a little inefficient for large bodies of text, as
         * it'll have to 'ICH' effectively before every glyph. We should scan
         * ahead and ICH as many times as required
-@@ -405,31 +411,29 @@
+@@ -405,31 +537,29 @@
        scroll(state, rect, 0, -1);
      }
 
@@ -386,7 +521,7 @@
    }
 
    updatecursor(state, &oldpos, 0);
-@@ -476,6 +480,7 @@
+@@ -476,6 +606,7 @@
      break;
 
    case 0x0d: // CR - ECMA-48 8.3.15
@@ -394,7 +529,7 @@
      state->pos.col = 0;
      break;
 
-@@ -567,6 +572,7 @@
+@@ -567,6 +698,7 @@
  {
    if(save) {
      state->saved.pos = state->pos;
@@ -402,7 +537,7 @@
      state->saved.mode.cursor_visible = state->mode.cursor_visible;
      state->saved.mode.cursor_blink   = state->mode.cursor_blink;
      state->saved.mode.cursor_shape   = state->mode.cursor_shape;
-@@ -583,8 +589,8 @@
+@@ -583,8 +715,8 @@
      settermprop_int (state, VTERM_PROP_CURSORSHAPE,   state->saved.mode.cursor_shape);
 
      vterm_state_savepen(state, 0);
@@ -413,7 +548,7 @@
    }
  }
 
-@@ -828,6 +834,8 @@
+@@ -828,6 +960,8 @@
    case 1049:
      settermprop_bool(state, VTERM_PROP_ALTSCREEN, val);
      savecursor(state, val);
@@ -422,7 +557,7 @@
      break;
 
    case 2004:
-@@ -835,6 +843,10 @@
+@@ -835,6 +969,10 @@
      break;
 
    default:
@@ -433,7 +568,7 @@
      DEBUG_LOG("libvterm: Unknown DEC mode %d\n", num);
      return;
    }
-@@ -910,6 +922,11 @@
+@@ -910,6 +1048,11 @@
        break;
 
      default:
@@ -445,7 +580,7 @@
        vterm_push_output_sprintf_ctrl(state->vt, C1_CSI, "?%d;%d$y", num, 0);
        return;
    }
-@@ -926,6 +943,9 @@
+@@ -926,6 +1069,9 @@
  static int on_csi(const char *leader, const long args[], int argcount, const char *intermed, char command, void *user)
  {
    VTermState *state = user;
@@ -455,7 +590,7 @@
    int leader_byte = 0;
    int intermed_byte = 0;
    int cancel_phantom = 1;
-@@ -1230,20 +1250,18 @@
+@@ -1230,20 +1376,18 @@
      break;
 
    case 0x62: { // REP - ECMA-48 8.3.103
@@ -487,7 +622,7 @@
      break;
    }
 
-@@ -1337,6 +1355,8 @@
+@@ -1337,6 +1481,8 @@
      break;
 
    case LEADER('?', 0x6c): // DEC private mode reset
@@ -496,7 +631,53 @@
      for(int i = 0; i < argcount; i++) {
        if(!CSI_ARG_IS_MISSING(args[i]))
          set_dec_mode(state, CSI_ARG(args[i]), 0);
-@@ -1792,6 +1812,11 @@
+@@ -1356,15 +1502,42 @@
+       switch(arg = CSI_ARG(args[argi])) {
+         case 4: // Superscript on
+           arg = 73;
+-          vterm_state_setpen(state, &arg, 1);
++          if(state->callbacks->setpenattr || state->bold_is_highbright)
++    vterm_state_setpen(state, &arg, 1);
++  else if(!arg)
++    state->pen = (struct VTermPen){ .fg = state->default_fg, .bg = state->default_bg };
++  else if(arg >= 30 && arg <= 37)
++    vterm_color_indexed(&state->pen.fg, arg-30);
++  else if(arg >= 40 && arg <= 47)
++    vterm_color_indexed(&state->pen.bg, arg-40);
++  else
++    vterm_state_setpen(state, &arg, 1);
+           break;
+         case 5: // Subscript on
+           arg = 74;
+-          vterm_state_setpen(state, &arg, 1);
++          if(state->callbacks->setpenattr || state->bold_is_highbright)
++    vterm_state_setpen(state, &arg, 1);
++  else if(!arg)
++    state->pen = (struct VTermPen){ .fg = state->default_fg, .bg = state->default_bg };
++  else if(arg >= 30 && arg <= 37)
++    vterm_color_indexed(&state->pen.fg, arg-30);
++  else if(arg >= 40 && arg <= 47)
++    vterm_color_indexed(&state->pen.bg, arg-40);
++  else
++    vterm_state_setpen(state, &arg, 1);
+           break;
+         case 24: // Super+subscript off
+           arg = 75;
+-          vterm_state_setpen(state, &arg, 1);
++          if(state->callbacks->setpenattr || state->bold_is_highbright)
++    vterm_state_setpen(state, &arg, 1);
++  else if(!arg)
++    state->pen = (struct VTermPen){ .fg = state->default_fg, .bg = state->default_bg };
++  else if(arg >= 30 && arg <= 37)
++    vterm_color_indexed(&state->pen.fg, arg-30);
++  else if(arg >= 40 && arg <= 47)
++    vterm_color_indexed(&state->pen.bg, arg-40);
++  else
++    vterm_state_setpen(state, &arg, 1);
+           break;
+       }
+     }
+@@ -1792,6 +1965,11 @@
        settermprop_string(state, VTERM_PROP_TITLE, frag);
        return 1;
 
@@ -508,7 +689,7 @@
      case 52:
        if(state->selection.callbacks)
          osc_selection(state, frag);
-@@ -1976,6 +2001,7 @@
+@@ -1976,6 +2154,7 @@
      state->tabstops = newtabstops;
    }
 
@@ -516,7 +697,7 @@
    state->rows = rows;
    state->cols = cols;
 
-@@ -1984,14 +2010,29 @@
+@@ -1984,14 +2163,29 @@
    if(state->scrollregion_right > -1)
      UBOUND(state->scrollregion_right, state->cols);
 
@@ -546,7 +727,7 @@
 
      state->lineinfos[0] = fields.lineinfos[0];
      state->lineinfos[1] = fields.lineinfos[1];
-@@ -2023,6 +2064,12 @@
+@@ -2023,6 +2217,12 @@
    }
 
    state->lineinfo = state->lineinfos[state->mode.alt_screen ? BUFIDX_ALTSCREEN : BUFIDX_PRIMARY];
@@ -559,7 +740,7 @@
 
    if(state->at_phantom && state->pos.col < cols-1) {
      state->at_phantom = 0;
-@@ -2038,7 +2085,7 @@
+@@ -2038,7 +2238,7 @@
    if(state->pos.col >= cols)
      state->pos.col = cols - 1;
 
@@ -568,7 +749,7 @@
 
    return 1;
  }
-@@ -2071,6 +2118,7 @@
+@@ -2071,6 +2271,7 @@
 
  void vterm_state_reset(VTermState *state, int hard)
  {
@@ -576,7 +757,7 @@
    state->scrollregion_top = 0;
    state->scrollregion_bottom = -1;
    state->scrollregion_left = 0;
-@@ -2081,7 +2129,10 @@
+@@ -2081,7 +2282,10 @@
    state->mode.autowrap        = 1;
    state->mode.insert          = 0;
    state->mode.newline         = 0;
@@ -588,6 +769,18 @@
    state->mode.origin          = 0;
    state->mode.leftrightmargin = 0;
    state->mode.bracketpaste    = 0;
+--- a/src/parser.c
++++ b/src/parser.c
+@@ -63,6 +63,9 @@
+
+ static void string_fragment(VTerm *vt, const char *str, size_t len, bool final)
+ {
++  if(!len && !final)
++    return;
++
+   VTermStringFragment frag = {
+     .str     = str,
+     .len     = len,
 --- a/src/encoding.c
 +++ b/src/encoding.c
 @@ -46,9 +46,12 @@
@@ -633,21 +826,384 @@
    const VTermEncoding enc;
 --- a/src/pen.c
 +++ b/src/pen.c
-@@ -169,6 +169,11 @@
+@@ -167,18 +167,27 @@
+     lookup_default_colour_ansi(col, &state->colors[col]);
+ }
 
++const struct VTermPen *vterm_state_pen(const VTermState *state)
++{
++  return &state->pen;
++}
++
  INTERNAL void vterm_state_resetpen(VTermState *state)
  {
-+  if(state->callbacks && state->callbacks->resetpen) {
+-  state->pen.bold = 0;      setpenattr_bool(state, VTERM_ATTR_BOLD, 0);
+-  state->pen.underline = 0; setpenattr_int (state, VTERM_ATTR_UNDERLINE, 0);
+-  state->pen.italic = 0;    setpenattr_bool(state, VTERM_ATTR_ITALIC, 0);
+-  state->pen.blink = 0;     setpenattr_bool(state, VTERM_ATTR_BLINK, 0);
+-  state->pen.reverse = 0;   setpenattr_bool(state, VTERM_ATTR_REVERSE, 0);
+-  state->pen.conceal = 0;   setpenattr_bool(state, VTERM_ATTR_CONCEAL, 0);
+-  state->pen.strike = 0;    setpenattr_bool(state, VTERM_ATTR_STRIKE, 0);
+-  state->pen.font = 0;      setpenattr_int (state, VTERM_ATTR_FONT, 0);
+-  state->pen.small = 0;     setpenattr_bool(state, VTERM_ATTR_SMALL, 0);
+-  state->pen.baseline = 0;  setpenattr_int (state, VTERM_ATTR_BASELINE, 0);
++  if(!state->callbacks || !state->callbacks->setpenattr) {
 +    state->pen = (struct VTermPen){ .fg = state->default_fg, .bg = state->default_bg };
-+    state->callbacks->resetpen(state->cbdata);
 +    return;
 +  }
-   state->pen.bold = 0;      setpenattr_bool(state, VTERM_ATTR_BOLD, 0);
-   state->pen.underline = 0; setpenattr_int (state, VTERM_ATTR_UNDERLINE, 0);
-   state->pen.italic = 0;    setpenattr_bool(state, VTERM_ATTR_ITALIC, 0);
++  state->pen.attrs.bold = 0;      setpenattr_bool(state, VTERM_ATTR_BOLD, 0);
++  state->pen.attrs.underline = 0; setpenattr_int (state, VTERM_ATTR_UNDERLINE, 0);
++  state->pen.attrs.italic = 0;    setpenattr_bool(state, VTERM_ATTR_ITALIC, 0);
++  state->pen.attrs.blink = 0;     setpenattr_bool(state, VTERM_ATTR_BLINK, 0);
++  state->pen.attrs.reverse = 0;   setpenattr_bool(state, VTERM_ATTR_REVERSE, 0);
++  state->pen.attrs.conceal = 0;   setpenattr_bool(state, VTERM_ATTR_CONCEAL, 0);
++  state->pen.attrs.strike = 0;    setpenattr_bool(state, VTERM_ATTR_STRIKE, 0);
++  state->pen.attrs.font = 0;      setpenattr_int (state, VTERM_ATTR_FONT, 0);
++  state->pen.attrs.small = 0;     setpenattr_bool(state, VTERM_ATTR_SMALL, 0);
++  state->pen.attrs.baseline = 0;  setpenattr_int (state, VTERM_ATTR_BASELINE, 0);
+
+   state->pen.fg = state->default_fg;  setpenattr_col(state, VTERM_ATTR_FOREGROUND, state->default_fg);
+   state->pen.bg = state->default_bg;  setpenattr_col(state, VTERM_ATTR_BACKGROUND, state->default_bg);
+@@ -192,16 +201,16 @@
+   else {
+     state->pen = state->saved.pen;
+
+-    setpenattr_bool(state, VTERM_ATTR_BOLD,      state->pen.bold);
+-    setpenattr_int (state, VTERM_ATTR_UNDERLINE, state->pen.underline);
+-    setpenattr_bool(state, VTERM_ATTR_ITALIC,    state->pen.italic);
+-    setpenattr_bool(state, VTERM_ATTR_BLINK,     state->pen.blink);
+-    setpenattr_bool(state, VTERM_ATTR_REVERSE,   state->pen.reverse);
+-    setpenattr_bool(state, VTERM_ATTR_CONCEAL,   state->pen.conceal);
+-    setpenattr_bool(state, VTERM_ATTR_STRIKE,    state->pen.strike);
+-    setpenattr_int (state, VTERM_ATTR_FONT,      state->pen.font);
+-    setpenattr_bool(state, VTERM_ATTR_SMALL,     state->pen.small);
+-    setpenattr_int (state, VTERM_ATTR_BASELINE,  state->pen.baseline);
++    setpenattr_bool(state, VTERM_ATTR_BOLD,      state->pen.attrs.bold);
++    setpenattr_int (state, VTERM_ATTR_UNDERLINE, state->pen.attrs.underline);
++    setpenattr_bool(state, VTERM_ATTR_ITALIC,    state->pen.attrs.italic);
++    setpenattr_bool(state, VTERM_ATTR_BLINK,     state->pen.attrs.blink);
++    setpenattr_bool(state, VTERM_ATTR_REVERSE,   state->pen.attrs.reverse);
++    setpenattr_bool(state, VTERM_ATTR_CONCEAL,   state->pen.attrs.conceal);
++    setpenattr_bool(state, VTERM_ATTR_STRIKE,    state->pen.attrs.strike);
++    setpenattr_int (state, VTERM_ATTR_FONT,      state->pen.attrs.font);
++    setpenattr_bool(state, VTERM_ATTR_SMALL,     state->pen.attrs.small);
++    setpenattr_int (state, VTERM_ATTR_BASELINE,  state->pen.attrs.baseline);
+
+     setpenattr_col( state, VTERM_ATTR_FOREGROUND, state->pen.fg);
+     setpenattr_col( state, VTERM_ATTR_BACKGROUND, state->pen.bg);
+@@ -294,116 +303,116 @@
+
+     case 1: { // Bold on
+       const VTermColor *fg = &state->pen.fg;
+-      state->pen.bold = 1;
++      state->pen.attrs.bold = 1;
+       setpenattr_bool(state, VTERM_ATTR_BOLD, 1);
+       if(!VTERM_COLOR_IS_DEFAULT_FG(fg) && VTERM_COLOR_IS_INDEXED(fg) && fg->indexed.idx < 8 && state->bold_is_highbright)
+-        set_pen_col_ansi(state, VTERM_ATTR_FOREGROUND, fg->indexed.idx + (state->pen.bold ? 8 : 0));
++        set_pen_col_ansi(state, VTERM_ATTR_FOREGROUND, fg->indexed.idx + (state->pen.attrs.bold ? 8 : 0));
+       break;
+     }
+
+     case 3: // Italic on
+-      state->pen.italic = 1;
++      state->pen.attrs.italic = 1;
+       setpenattr_bool(state, VTERM_ATTR_ITALIC, 1);
+       break;
+
+     case 4: // Underline
+-      state->pen.underline = VTERM_UNDERLINE_SINGLE;
++      state->pen.attrs.underline = VTERM_UNDERLINE_SINGLE;
+       if(CSI_ARG_HAS_MORE(args[argi])) {
+         argi++;
+         switch(CSI_ARG(args[argi])) {
+           case 0:
+-            state->pen.underline = 0;
++            state->pen.attrs.underline = 0;
+             break;
+           case 1:
+-            state->pen.underline = VTERM_UNDERLINE_SINGLE;
++            state->pen.attrs.underline = VTERM_UNDERLINE_SINGLE;
+             break;
+           case 2:
+-            state->pen.underline = VTERM_UNDERLINE_DOUBLE;
++            state->pen.attrs.underline = VTERM_UNDERLINE_DOUBLE;
+             break;
+           case 3:
+-            state->pen.underline = VTERM_UNDERLINE_CURLY;
++            state->pen.attrs.underline = VTERM_UNDERLINE_CURLY;
+             break;
+         }
+       }
+-      setpenattr_int(state, VTERM_ATTR_UNDERLINE, state->pen.underline);
++      setpenattr_int(state, VTERM_ATTR_UNDERLINE, state->pen.attrs.underline);
+       break;
+
+     case 5: // Blink
+-      state->pen.blink = 1;
++      state->pen.attrs.blink = 1;
+       setpenattr_bool(state, VTERM_ATTR_BLINK, 1);
+       break;
+
+     case 7: // Reverse on
+-      state->pen.reverse = 1;
++      state->pen.attrs.reverse = 1;
+       setpenattr_bool(state, VTERM_ATTR_REVERSE, 1);
+       break;
+
+     case 8: // Conceal on
+-      state->pen.conceal = 1;
++      state->pen.attrs.conceal = 1;
+       setpenattr_bool(state, VTERM_ATTR_CONCEAL, 1);
+       break;
+
+     case 9: // Strikethrough on
+-      state->pen.strike = 1;
++      state->pen.attrs.strike = 1;
+       setpenattr_bool(state, VTERM_ATTR_STRIKE, 1);
+       break;
+
+     case 10: case 11: case 12: case 13: case 14:
+     case 15: case 16: case 17: case 18: case 19: // Select font
+-      state->pen.font = CSI_ARG(args[argi]) - 10;
+-      setpenattr_int(state, VTERM_ATTR_FONT, state->pen.font);
++      state->pen.attrs.font = CSI_ARG(args[argi]) - 10;
++      setpenattr_int(state, VTERM_ATTR_FONT, state->pen.attrs.font);
+       break;
+
+     case 21: // Underline double
+-      state->pen.underline = VTERM_UNDERLINE_DOUBLE;
+-      setpenattr_int(state, VTERM_ATTR_UNDERLINE, state->pen.underline);
++      state->pen.attrs.underline = VTERM_UNDERLINE_DOUBLE;
++      setpenattr_int(state, VTERM_ATTR_UNDERLINE, state->pen.attrs.underline);
+       break;
+
+     case 22: // Bold off
+-      state->pen.bold = 0;
++      state->pen.attrs.bold = 0;
+       setpenattr_bool(state, VTERM_ATTR_BOLD, 0);
+       break;
+
+     case 23: // Italic and Gothic (currently unsupported) off
+-      state->pen.italic = 0;
++      state->pen.attrs.italic = 0;
+       setpenattr_bool(state, VTERM_ATTR_ITALIC, 0);
+       break;
+
+     case 24: // Underline off
+-      state->pen.underline = 0;
++      state->pen.attrs.underline = 0;
+       setpenattr_int(state, VTERM_ATTR_UNDERLINE, 0);
+       break;
+
+     case 25: // Blink off
+-      state->pen.blink = 0;
++      state->pen.attrs.blink = 0;
+       setpenattr_bool(state, VTERM_ATTR_BLINK, 0);
+       break;
+
+     case 27: // Reverse off
+-      state->pen.reverse = 0;
++      state->pen.attrs.reverse = 0;
+       setpenattr_bool(state, VTERM_ATTR_REVERSE, 0);
+       break;
+
+     case 28: // Conceal off (Reveal)
+-      state->pen.conceal = 0;
++      state->pen.attrs.conceal = 0;
+       setpenattr_bool(state, VTERM_ATTR_CONCEAL, 0);
+       break;
+
+     case 29: // Strikethrough off
+-      state->pen.strike = 0;
++      state->pen.attrs.strike = 0;
+       setpenattr_bool(state, VTERM_ATTR_STRIKE, 0);
+       break;
+
+     case 30: case 31: case 32: case 33:
+     case 34: case 35: case 36: case 37: // Foreground colour palette
+       value = CSI_ARG(args[argi]) - 30;
+-      if(state->pen.bold && state->bold_is_highbright)
++      if(state->pen.attrs.bold && state->bold_is_highbright)
+         value += 8;
+       set_pen_col_ansi(state, VTERM_ATTR_FOREGROUND, value);
+       break;
+
+     case 38: // Foreground colour alternative palette
+-      if(argcount - argi < 1)
++      if(argcount - argi < 2)
+         return;
+       argi += 1 + lookup_colour(state, CSI_ARG(args[argi+1]), args+argi+2, argcount-argi-2, &state->pen.fg);
+       setpenattr_col(state, VTERM_ATTR_FOREGROUND, state->pen.fg);
+@@ -421,7 +430,7 @@
+       break;
+
+     case 48: // Background colour alternative palette
+-      if(argcount - argi < 1)
++      if(argcount - argi < 2)
+         return;
+       argi += 1 + lookup_colour(state, CSI_ARG(args[argi+1]), args+argi+2, argcount-argi-2, &state->pen.bg);
+       setpenattr_col(state, VTERM_ATTR_BACKGROUND, state->pen.bg);
+@@ -435,13 +444,13 @@
+     case 73: // Superscript
+     case 74: // Subscript
+     case 75: // Superscript/subscript off
+-      state->pen.small = (arg != 75);
+-      state->pen.baseline =
++      state->pen.attrs.small = (arg != 75);
++      state->pen.attrs.baseline =
+         (arg == 73) ? VTERM_BASELINE_RAISE :
+         (arg == 74) ? VTERM_BASELINE_LOWER :
+                       VTERM_BASELINE_NORMAL;
+-      setpenattr_bool(state, VTERM_ATTR_SMALL,    state->pen.small);
+-      setpenattr_int (state, VTERM_ATTR_BASELINE, state->pen.baseline);
++      setpenattr_bool(state, VTERM_ATTR_SMALL,    state->pen.attrs.small);
++      setpenattr_int (state, VTERM_ATTR_BASELINE, state->pen.attrs.baseline);
+       break;
+
+     case 90: case 91: case 92: case 93:
+@@ -505,43 +514,43 @@
+ {
+   int argi = 0;
+
+-  if(state->pen.bold)
++  if(state->pen.attrs.bold)
+     args[argi++] = 1;
+
+-  if(state->pen.italic)
++  if(state->pen.attrs.italic)
+     args[argi++] = 3;
+
+-  if(state->pen.underline == VTERM_UNDERLINE_SINGLE)
++  if(state->pen.attrs.underline == VTERM_UNDERLINE_SINGLE)
+     args[argi++] = 4;
+-  if(state->pen.underline == VTERM_UNDERLINE_CURLY)
++  if(state->pen.attrs.underline == VTERM_UNDERLINE_CURLY)
+     args[argi++] = 4 | CSI_ARG_FLAG_MORE, args[argi++] = 3;
+
+-  if(state->pen.blink)
++  if(state->pen.attrs.blink)
+     args[argi++] = 5;
+
+-  if(state->pen.reverse)
++  if(state->pen.attrs.reverse)
+     args[argi++] = 7;
+
+-  if(state->pen.conceal)
++  if(state->pen.attrs.conceal)
+     args[argi++] = 8;
+
+-  if(state->pen.strike)
++  if(state->pen.attrs.strike)
+     args[argi++] = 9;
+
+-  if(state->pen.font)
+-    args[argi++] = 10 + state->pen.font;
+-
+-  if(state->pen.underline == VTERM_UNDERLINE_DOUBLE)
++  if(state->pen.attrs.font)
++    args[argi++] = 10 + state->pen.attrs.font;
++
++  if(state->pen.attrs.underline == VTERM_UNDERLINE_DOUBLE)
+     args[argi++] = 21;
+
+   argi = vterm_state_getpen_color(&state->pen.fg, argi, args, true);
+
+   argi = vterm_state_getpen_color(&state->pen.bg, argi, args, false);
+
+-  if(state->pen.small) {
+-    if(state->pen.baseline == VTERM_BASELINE_RAISE)
++  if(state->pen.attrs.small) {
++    if(state->pen.attrs.baseline == VTERM_BASELINE_RAISE)
+       args[argi++] = 73;
+-    else if(state->pen.baseline == VTERM_BASELINE_LOWER)
++    else if(state->pen.attrs.baseline == VTERM_BASELINE_LOWER)
+       args[argi++] = 74;
+   }
+
+@@ -552,35 +561,35 @@
+ {
+   switch(attr) {
+   case VTERM_ATTR_BOLD:
+-    val->boolean = state->pen.bold;
++    val->boolean = state->pen.attrs.bold;
+     return 1;
+
+   case VTERM_ATTR_UNDERLINE:
+-    val->number = state->pen.underline;
++    val->number = state->pen.attrs.underline;
+     return 1;
+
+   case VTERM_ATTR_ITALIC:
+-    val->boolean = state->pen.italic;
++    val->boolean = state->pen.attrs.italic;
+     return 1;
+
+   case VTERM_ATTR_BLINK:
+-    val->boolean = state->pen.blink;
++    val->boolean = state->pen.attrs.blink;
+     return 1;
+
+   case VTERM_ATTR_REVERSE:
+-    val->boolean = state->pen.reverse;
++    val->boolean = state->pen.attrs.reverse;
+     return 1;
+
+   case VTERM_ATTR_CONCEAL:
+-    val->boolean = state->pen.conceal;
++    val->boolean = state->pen.attrs.conceal;
+     return 1;
+
+   case VTERM_ATTR_STRIKE:
+-    val->boolean = state->pen.strike;
++    val->boolean = state->pen.attrs.strike;
+     return 1;
+
+   case VTERM_ATTR_FONT:
+-    val->number = state->pen.font;
++    val->number = state->pen.attrs.font;
+     return 1;
+
+   case VTERM_ATTR_FOREGROUND:
+@@ -592,11 +601,11 @@
+     return 1;
+
+   case VTERM_ATTR_SMALL:
+-    val->boolean = state->pen.small;
++    val->boolean = state->pen.attrs.small;
+     return 1;
+
+   case VTERM_ATTR_BASELINE:
+-    val->number = state->pen.baseline;
++    val->number = state->pen.attrs.baseline;
+     return 1;
+
+   case VTERM_N_ATTRS:
 --- a/src/vterm_internal.h
 +++ b/src/vterm_internal.h
-@@ -86,7 +86,7 @@
+@@ -35,22 +35,6 @@
+   // This size should be increased if required by other stateful encodings
+   char           data[4*sizeof(uint32_t)];
+ } VTermEncodingInstance;
+-
+-struct VTermPen
+-{
+-  VTermColor fg;
+-  VTermColor bg;
+-  unsigned int bold:1;
+-  unsigned int underline:2;
+-  unsigned int italic:1;
+-  unsigned int blink:1;
+-  unsigned int reverse:1;
+-  unsigned int conceal:1;
+-  unsigned int strike:1;
+-  unsigned int font:4; /* To store 0-9 */
+-  unsigned int small:1;
+-  unsigned int baseline:2;
+-};
+
+ struct VTermState
+ {
+@@ -86,7 +70,7 @@
 
    /* lineinfo will == lineinfos[0] or lineinfos[1], depending on altscreen */
    VTermLineInfo *lineinfo;
@@ -656,7 +1212,7 @@
  #define THISROWWIDTH(state) ROWWIDTH(state, (state)->pos.row)
 
    /* Mouse state */
-@@ -100,8 +100,7 @@
+@@ -100,8 +84,7 @@
    enum { MOUSE_X10, MOUSE_UTF8, MOUSE_SGR, MOUSE_RXVT } mouse_protocol;
 
    /* Last glyph output, for Unicode recombining purposes */
@@ -666,7 +1222,7 @@
    int combine_width; // The width of the glyph above
    VTermPos combine_pos;   // Position before movement
 
-@@ -138,6 +137,7 @@
+@@ -138,6 +121,7 @@
    /* Saved state under DEC mode 1048/1049 */
    struct {
      VTermPos pos;
@@ -674,7 +1230,7 @@
      struct VTermPen pen;
 
      struct {
-@@ -289,6 +289,7 @@
+@@ -289,6 +273,7 @@
 
  void vterm_screen_free(VTermScreen *screen);
 

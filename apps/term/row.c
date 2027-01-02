@@ -5,7 +5,7 @@
 
 struct dot {
 	uint32_t code;
-	struct pen pen;
+	struct VTermPen pen;
 	uint32_t *tail;
 };
 
@@ -94,9 +94,9 @@ void line_cut(struct line *l, int cols) {
 	}
 }
 
-VTermScreenCell line_cell(const struct line *l, int col, const struct pen *normal) {
+VTermScreenCell line_cell(const struct line *l, int col, const struct VTermPen *normal) {
 	VTermScreenCell c = {.width = 1};
-	const struct pen *p = normal;
+	const struct VTermPen *p = normal;
 	if (l && col < l->cols) {
 		c.chars[0] = code(l, col);
 		if (col + 1 < l->cols && code(l, col + 1) == UINT32_MAX) {
@@ -164,7 +164,7 @@ static struct line *reserve(struct line **slot, int end, enum layout kind, int r
 	return next;
 }
 
-static struct dot *expand(struct line **slot, int end, const struct pen *normal) {
+static struct dot *expand(struct line **slot, int end, const struct VTermPen *normal) {
 	struct line *l = *slot;
 	if (!l || l->layout != rich) {
 		struct line *next = NULL;
@@ -206,7 +206,7 @@ static void clear_code(struct line *l, int col) {
 /* Only overlapping style edits need random access. Adjacent writes with
  * the same pen extend one run, even across input buffers. */
 static struct line *prepare(struct line **slot, int col, int end, enum layout kind,
-		const struct pen *pen, const struct pen *normal) {
+		const struct VTermPen *pen, const struct VTermPen *normal) {
 	struct line *l = *slot;
 	if (l && l->layout != ascii) {
 		if (col && col < l->cols && code(l, col) == UINT32_MAX) {
@@ -250,8 +250,8 @@ static struct line *prepare(struct line **slot, int col, int end, enum layout ki
 	return l;
 }
 
-void line_write(struct line **slot, int col, const char *bytes, int n, const struct pen *pen,
-		const struct pen *normal) {
+void line_write(struct line **slot, int col, const char *bytes, int n, const struct VTermPen *pen,
+		const struct VTermPen *normal) {
 	struct line *l = *slot;
 	/* A recycled row usually has room for the entire next line. */
 	if (!col && l && !l->cols && l->layout == ascii && n <= l->capacity &&
@@ -277,7 +277,7 @@ void line_write(struct line **slot, int col, const char *bytes, int n, const str
 }
 
 void line_codes(struct line **slot, int col, const uint32_t *chars, int n, int width,
-		const struct pen *pen, const struct pen *normal) {
+		const struct VTermPen *pen, const struct VTermPen *normal) {
 	struct line *l = prepare(slot, col, col + n * width, unicode, pen, normal);
 	if (l->layout == rich) {
 		struct dot *cells = (struct dot *)l->data + col;
@@ -300,8 +300,8 @@ void line_codes(struct line **slot, int col, const uint32_t *chars, int n, int w
 	}
 }
 
-void line_put(struct line **slot, int col, const VTermScreenCell *c, const struct pen *normal) {
-	struct pen pen = {c->attrs, c->fg, c->bg};
+void line_put(struct line **slot, int col, const VTermScreenCell *c, const struct VTermPen *normal) {
+	struct VTermPen pen = {c->attrs, c->fg, c->bg};
 	enum layout kind = c->chars[1] ? rich : (c->width == 2 || c->chars[0] > 127) ? unicode : ascii;
 	struct line *l = prepare(slot, col, col + c->width, kind, &pen, normal);
 	if (l->layout == ascii) {

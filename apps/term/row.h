@@ -18,11 +18,11 @@ const struct text_run *line_styles(const struct line *l);
 size_t line_bytes(const struct line *l);
 void line_free(struct line *l);
 void line_clear(struct line **slot);
-void line_write(struct line **slot, int col, const char *bytes, int n, const struct pen *pen, const struct pen *normal);
+void line_write(struct line **slot, int col, const char *bytes, int n, const struct VTermPen *pen, const struct VTermPen *normal);
 void line_codes(struct line **slot, int col, const uint32_t *chars, int n, int width,
-		const struct pen *pen, const struct pen *normal);
-void line_put(struct line **slot, int col, const VTermScreenCell *cell, const struct pen *normal);
-VTermScreenCell line_cell(const struct line *l, int col, const struct pen *normal);
+		const struct VTermPen *pen, const struct VTermPen *normal);
+void line_put(struct line **slot, int col, const VTermScreenCell *cell, const struct VTermPen *normal);
+VTermScreenCell line_cell(const struct line *l, int col, const struct VTermPen *normal);
 bool line_equal(const struct line *a, const struct line *b);
 void line_cut(struct line *l, int cols);
 #endif

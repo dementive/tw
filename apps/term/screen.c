@@ -173,11 +173,10 @@ static struct line *marked(struct line *l, bool wrap, bool prompt) {
 	return l;
 }
 
-static void save(struct terminal *t, int row) {
-	struct line **out = live(t, row);
-	const VTermLineInfo *info = vterm_state_get_lineinfo(t->state, row);
-	bool wraps = row + 1 < t->rows && info[1].continuation;
-	*out = append(t, marked(*out, wraps, info->prompt));
+static void save(struct terminal *t, struct line **out, const VTermLineInfo *info, int row) {
+	bool wraps = row + 1 < t->rows && info[row + 1].continuation;
+	bool prompt = row < t->rows && info[row].prompt;
+	*out = append(t, marked(*out, wraps, prompt));
 	t->pushed++;
 	if (t->offset || t->anchor >= 0) {
 		if (t->offset < t->count) {
@@ -189,30 +188,28 @@ static void save(struct terminal *t, int row) {
 	}
 }
 
-static void reset_pen(void *data) {
+/* Each line follows a full scroll. Metadata still describes the original
+ * grid, so only the first screenful can carry a prompt or soft wrap. */
+static void putlines(const char *text, const int *lengths, int count,
+		const VTermLineInfo *info, void *data) {
 	struct terminal *t = data;
-	t->pen = t->normal;
-}
-
-static int pen_change(VTermAttr attr, VTermValue *v, void *data) {
-	struct terminal *t = data;
-	struct pen *p = &t->pen;
-	switch (attr) {
-	case VTERM_ATTR_BOLD: p->attrs.bold = v->boolean; break;
-	case VTERM_ATTR_UNDERLINE: p->attrs.underline = v->number; break;
-	case VTERM_ATTR_ITALIC: p->attrs.italic = v->boolean; break;
-	case VTERM_ATTR_BLINK: p->attrs.blink = v->boolean; break;
-	case VTERM_ATTR_REVERSE: p->attrs.reverse = v->boolean; break;
-	case VTERM_ATTR_CONCEAL: p->attrs.conceal = v->boolean; break;
-	case VTERM_ATTR_STRIKE: p->attrs.strike = v->boolean; break;
-	case VTERM_ATTR_FONT: p->attrs.font = v->number; break;
-	case VTERM_ATTR_FOREGROUND: p->fg = v->color; break;
-	case VTERM_ATTR_BACKGROUND: p->bg = v->color; break;
-	case VTERM_ATTR_SMALL: p->attrs.small = v->boolean; break;
-	case VTERM_ATTR_BASELINE: p->attrs.baseline = v->number; break;
-	default: return 0;
+	struct grid *g = active(t);
+	for (int i = 0; i < count; i++) {
+		struct line **out = &g->lines[g->first];
+		if (!t->alternate) {
+			save(t, out, info, i);
+		}
+		if (++g->first == t->rows) {
+			g->first = 0;
+		}
+		line_clear(out);
+		int n = lengths[i];
+		if (n) {
+			line_write(out, 0, text, n, t->pen, &t->normal);
+		}
+		text += n + 2;
 	}
-	return 1;
+	changed(t, t->offset, t->rows);
 }
 
 static void putrun(const char *bytes, int n, VTermPos pos, void *data) {
@@ -220,7 +217,7 @@ static void putrun(const char *bytes, int n, VTermPos pos, void *data) {
 	if (pos.row < 0 || pos.row >= t->rows || pos.col < 0 || n > t->cols - pos.col) {
 		return;
 	}
-	line_write(live(t, pos.row), pos.col, bytes, n, &t->pen, &t->normal);
+	line_write(live(t, pos.row), pos.col, bytes, n, t->pen, &t->normal);
 	changed(t, pos.row + t->offset, pos.row + t->offset + 1);
 }
 
@@ -229,7 +226,7 @@ static void putcodes(const uint32_t *chars, int n, int width, VTermPos pos, void
 	if (pos.row < 0 || pos.row >= t->rows || pos.col < 0 || n * width > t->cols - pos.col) {
 		return;
 	}
-	line_codes(live(t, pos.row), pos.col, chars, n, width, &t->pen, &t->normal);
+	line_codes(live(t, pos.row), pos.col, chars, n, width, t->pen, &t->normal);
 	changed(t, pos.row + t->offset, pos.row + t->offset + 1);
 }
 
@@ -238,7 +235,7 @@ static int putglyph(VTermGlyphInfo *info, VTermPos pos, void *data) {
 	if (pos.row < 0 || pos.row >= t->rows || pos.col < 0 || info->width > t->cols - pos.col) {
 		return 0;
 	}
-	VTermScreenCell c = {.attrs = t->pen.attrs, .fg = t->pen.fg, .bg = t->pen.bg, .width = info->width};
+	VTermScreenCell c = {.attrs = t->pen->attrs, .fg = t->pen->fg, .bg = t->pen->bg, .width = info->width};
 	c.attrs.protected_cell = info->protected_cell;
 	for (int i = 0; i < VTERM_MAX_CHARS_PER_CELL && info->chars[i]; i++) {
 		c.chars[i] = info->chars[i];
@@ -250,7 +247,7 @@ static int putglyph(VTermGlyphInfo *info, VTermPos pos, void *data) {
 
 static void erase_line(struct terminal *t, int row, int first, int end, bool selective) {
 	struct line **p = live(t, row);
-	VTermScreenCell blank = {.width = 1, .fg = t->normal.fg, .bg = t->pen.bg};
+	VTermScreenCell blank = {.width = 1, .fg = t->normal.fg, .bg = t->pen->bg};
 	if (!selective && end == t->cols) {
 		if (!first) {
 			line_clear(p);
@@ -330,7 +327,7 @@ static int scroll(VTermRect r, int down, int right, void *data) {
 		int n = abs(down);
 		if (!start && down > 0 && !t->alternate) {
 			for (int i = 0; i < n; i++) {
-				save(t, i);
+				save(t, live(t, i), vterm_state_get_lineinfo(t->state, 0), i);
 			}
 		}
 		if (!start && end == t->rows) {
@@ -376,8 +373,9 @@ void term_open(struct terminal *t, int rows, int cols) {
 		exit(EXIT_FAILURE);
 	}
 	static const VTermStateCallbacks callbacks = {
-		.putrun = putrun, .putcodes = putcodes, .putglyph = putglyph, .movecursor = cursor, .settermprop = property,
-		.scrollrect = scroll, .erase = erase, .resetpen = reset_pen, .setpenattr = pen_change, .setlineinfo = lineinfo,
+		.putlines = putlines, .putrun = putrun, .putcodes = putcodes, .putglyph = putglyph,
+		.movecursor = cursor, .settermprop = property,
+		.scrollrect = scroll, .erase = erase, .setlineinfo = lineinfo,
 		.resize = resize, .bell = bell, .sb_clear = clear,
 	};
 	t->anchor = -1;
@@ -387,6 +385,7 @@ void term_open(struct terminal *t, int rows, int cols) {
 	t->vt = vterm_new(rows, cols);
 	vterm_set_utf8(t->vt, 1);
 	t->state = vterm_obtain_state(t->vt);
+	t->pen = vterm_state_pen(t->state);
 	static const VTermStateFallbacks fallback = {.csi = csi};
 	vterm_state_set_unrecognised_fallbacks(t->state, &fallback, t);
 	vterm_state_set_callbacks(t->state, &callbacks, t);
@@ -459,7 +458,7 @@ const char *term_ascii(struct terminal *t, int row, int *length,
 	*runs = line_styles(l);
 	*count = l ? l->runs : 0;
 	for (int i = 0; i < *count; i++) {
-		const struct pen *p = &(*runs)[i].pen;
+		const struct VTermPen *p = &(*runs)[i].pen;
 		if (memcmp(&p->attrs, &t->normal.attrs, sizeof(p->attrs)) || !VTERM_COLOR_IS_DEFAULT_BG(&p->bg)) {
 			return NULL;
 		}

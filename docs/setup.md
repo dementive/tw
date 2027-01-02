@@ -736,7 +736,7 @@ file and `tw.patch` in `subprojects/packagefiles/libvterm/` and the copy of its 
 `data/libvterm.LICENSE` too.
 
 If an older build already extracted libvterm and a rebuild reports missing
-`putcodes` or `saved_pending` fields, run `meson subprojects update --reset libvterm`
+`putlines`, `putcodes` or `saved_pending` fields, run `meson subprojects update --reset libvterm`
 from the repository root and rebuild. Meson applies the patch at extraction.
 
 **Moving wlroots, libdisplay-info or md4c to a new version.** Each is pinned to

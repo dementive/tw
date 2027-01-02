@@ -24,6 +24,35 @@ static void titled(const char *value) {
 	snprintf(title, sizeof(title), "%s", value);
 }
 
+/* One byte per read forces the ordinary control, SGR and scroll paths.
+ * Compare all cells, including the rows that went into history. */
+static int check_reads(const char *sample, size_t size) {
+	struct terminal t = {0}, split = {0};
+	term_open(&t, 5, 16);
+	term_open(&split, 5, 16);
+	term_feed(&t, sample, size);
+	for (size_t i = 0; i < size; i++) {
+		term_feed(&split, sample + i, 1);
+	}
+	CHECK(t.count == split.count && t.pushed == split.pushed && t.alternate == split.alternate);
+	CHECK(t.cursor.row == split.cursor.row && t.cursor.col == split.cursor.col);
+	for (int i = -t.count; i < t.rows; i++) {
+		for (int j = 0; j < t.cols; j++) {
+			VTermScreenCell cell = term_cell(&t, i, j);
+			VTermScreenCell other = term_cell(&split, i, j);
+			CHECK(!memcmp(cell.chars, other.chars, sizeof(cell.chars)) && cell.width == other.width);
+			CHECK(!memcmp(&cell.attrs, &other.attrs, sizeof(cell.attrs)));
+			CHECK(vterm_color_is_equal(&cell.fg, &other.fg) && vterm_color_is_equal(&cell.bg, &other.bg));
+		}
+	}
+	term_prompt(&t, true);
+	term_prompt(&split, true);
+	CHECK(t.offset == split.offset);
+	term_close(&split);
+	term_close(&t);
+	return 0;
+}
+
 int main(void) {
 	struct terminal t = {.title_changed = titled};
 	term_open(&t, 3, 12);
@@ -317,27 +346,23 @@ int main(void) {
 	CHECK(term_cell(&t, 1, 0).chars[0] == '!');
 	term_close(&t);
 
-	/* Feeding the same mix byte by byte must give the same grid. */
-	struct terminal split = {0};
-	t = (struct terminal){0};
-	term_open(&t, 5, 7);
-	term_open(&split, 5, 7);
-	const char sample[] = "1234567\r\nab12345678\r\n\033[32m界語字\u0301\033[m\ta\r\nπΩë\r\nend";
-	feed(sample);
-	for (size_t i = 0; i < sizeof(sample) - 1; i++) {
-		term_feed(&split, sample + i, 1);
+	const char sample[] = "1234567890123456\r\nab1234567890123456\r\n\033[32m界語字\u0301\033[m\ta\r\nπΩë\r\nend"
+		"\033[31mred\033[1mB\033[m!\033[42mG\033[0m\tZ\r\n\033[32m+\033[m\033[32mtext\033[m\r\n"
+		"a\033[1;34mb\033[38;2;30;50;60mc\033[38md\033[48me\033[m\r\n"
+		"1234567\1778\033[90mA\033[100mB\033[39mC\033[49mD\033[m\r\n"
+		"1234567890123456\033[33mW\033[m\r\n\033]133;A\007prompt\r\n"
+		"one\r\ntwo\r\n\r\nfour\r\nfive\r\nsix\r\nseven\r\neight\r\n\033[2b!";
+	CHECK(!check_reads(sample, sizeof(sample) - 1));
+	const char modes[] = "\033[?1049hA\r\nB\r\nC\r\nD\r\nE\r\nF\r\nG\r\nH\r\nI\r\nJ\r\n"
+		"\033[2;4r\033[4;1Ha\r\nb\r\nc\r\nd\r\n\033[r\033[44m"
+		"a\r\nb\r\nc\r\nd\r\ne\r\nf\r\ng\r\n\033[mend";
+	CHECK(!check_reads(modes, sizeof(modes) - 1));
+	char many[4 * (history_lines + 200)];
+	for (size_t i = 0; i < sizeof(many); i += 4) {
+		many[i] = 'A' + i / 4 % 26;
+		memcpy(many + i + 1, "!\r\n", 3);
 	}
-	CHECK(t.count == split.count && t.cursor.row == split.cursor.row && t.cursor.col == split.cursor.col);
-	for (int i = -t.count; i < t.rows; i++) {
-		for (int j = 0; j < t.cols; j++) {
-			cell = term_cell(&t, i, j);
-			VTermScreenCell other = term_cell(&split, i, j);
-			CHECK(!memcmp(cell.chars, other.chars, sizeof(cell.chars)) && cell.width == other.width);
-			CHECK(vterm_color_is_equal(&cell.fg, &other.fg));
-		}
-	}
-	term_close(&split);
-	term_close(&t);
+	CHECK(!check_reads(many, sizeof(many)));
 	char paste[] = "a\r\nb\t\033[201~\003!";
 	size_t n = term_clean(paste, sizeof(paste) - 1);
 	paste[n] = 0;

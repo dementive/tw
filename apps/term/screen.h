@@ -10,14 +10,9 @@
 enum { query_limit = 256 };
 
 struct line;
-struct pen {
-	VTermScreenCellAttrs attrs;
-	VTermColor fg, bg;
-};
-
 struct text_run {
 	uint16_t start, end;
-	struct pen pen;
+	struct VTermPen pen;
 };
 
 struct grid {
@@ -29,7 +24,8 @@ struct terminal {
 	VTerm *vt;
 	VTermState *state;
 	struct grid primary, alt;
-	struct pen pen, normal;
+	const struct VTermPen *pen;
+	struct VTermPen normal;
 	bool reverse;
 	int first_dirty, end_dirty;
 	int rows, cols;

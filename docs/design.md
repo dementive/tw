@@ -3328,10 +3328,24 @@ new width. A height change moves rows by pointer. On a width change,
 complete lines that already fit can also move by pointer. Reflow keeps
 wide cells together and tracks the cursor, a pending wrap and prompt
 marks even while the primary screen is hidden. The alternate screen
-keeps its rectangular layout. The patch in `subprojects/packagefiles/libvterm/`
-exposes the cursor and line metadata, passes ASCII runs across soft wraps
-and CRLF, and groups ordinary Unicode characters of equal width. Each
-pty read reports the combined span of changed rows.
+keeps its rectangular layout.
+
+The patch in `subprojects/packagefiles/libvterm/` exposes the cursor, line
+metadata and a read-only view of the current pen. The screen copies the
+pen when storing a style. The parser scans printable ASCII eight bytes
+at a time within the read buffer, handles tabs, soft wraps, CRLF and
+complete single-parameter SGRs between runs, and groups ordinary Unicode
+characters of equal width. Split and compound escape sequences go through
+the usual parser. Empty non-final string fragments leave the initial
+flag for the first payload byte, so an OSC 133 prompt mark can cross reads.
+
+At the bottom of a full scrolling region with the default background,
+a CRLF exposes an empty row. The parser passes up to 128 complete ASCII
+lines that fit their rows to `putlines` together. The grid rotates and
+applies both history limits for every line. Only the rows present before
+the batch can carry prompt and continuation marks. The parser moves
+their metadata once per batch and remembers the last glyph for repeat
+and combining characters. Each pty read reports one span of changed rows.
 
 The parser uses utf8proc to group characters across reads, with room for
 ten code points per cell. Single characters go directly to the shared
