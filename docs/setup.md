@@ -172,7 +172,8 @@ Pick "tw" in the login screen's session list, or log in on a text console
 and type `tw-session`. The screen is black with a cursor until you open
 something: there is no wallpaper and no bar. Mod is the Super key; Mod+T
 opens a terminal, Mod+Shift+E quits, and Ctrl+Alt+F3 is a text console if
-something goes wrong. The keys are in the [README](../README.md#keys).
+something goes wrong. The keys are in
+[src/config.h](../src/config.h).
 
 To try tw without logging out, run it in a window inside the current
 session, where Mod is Alt: `./build-release/tw -s foot`. Do not run
@@ -445,7 +446,7 @@ Logging out, restarting and powering off ask for Return twice.
 ### The mouse: a G502's own buttons
 
 With Mod held, the wheel, the thumb buttons and the middle and right
-buttons drive the strip; the README's "Mouse" table has them all. That
+buttons drive the strip; `src/config.h` has them all. That
 needs no setup. A Logitech G502 HERO's sniper button (G6) and the button
 behind its wheel (G9) do too, but only once the mouse has been told to send
 them to the computer: out of the box it handles them itself (G6 slows the
