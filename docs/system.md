@@ -374,7 +374,7 @@ Thunderbolt dock.
 | Goes | In its place |
 | --- | --- |
 | Dolphin | Thunar (`sudo pacman -S thunar`). Its settings daemon (`xfconfd`, 9 MB in `btop`) stays after the first use until you log out |
-| Konsole, Kate | foot, your editor |
+| Konsole, Kate | tw-term, your editor |
 | Gwenview | nothing installed; `imv` is a small one |
 | Spectacle | Print, alone and with Ctrl or Shift (`tw-shot`), and with Mod a video (`tw-clip`) |
 | Haruna | mpv |

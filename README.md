@@ -8,8 +8,8 @@ stay small, in that order.
 
 ![tw with three columns: the file manager, source code in the viewer, and a terminal stacked on a 3D model](docs/screenshot.png)
 
-There are no bars, borders or gaps. Everything in the screenshot except the
-terminal (foot) is part of tw.
+There are no bars, borders or gaps. The screenshot predates
+`tw-term`, which has since replaced foot as the default terminal.
 
 ## How it works
 
@@ -36,7 +36,7 @@ with the arrow keys, or drag windows between workspaces.
 
 ### Processes
 
-![Chart of an example session. tw and the foot server run throughout. tw-monitors runs briefly at login, tw-launch until a program is picked, xwayland-satellite until 30 seconds after the last X11 program closes, tw-notify while a notification shows, and tw-lock while the screen is locked.](docs/processes.svg)
+![Chart of an example session. tw runs throughout and tw-term while its window is open. tw-monitors runs briefly at login, tw-launch until a program is picked, xwayland-satellite until 30 seconds after the last X11 program closes, tw-notify while a notification shows, and tw-lock while the screen is locked.](docs/processes.svg)
 
 The compositor only manages windows, input and screens. Everything else is a
 separate program that starts when it is needed and exits afterwards. Laptop
@@ -67,6 +67,7 @@ does.
 | Program | What it does |
 | --- | --- |
 | [`tw-launch`](apps/launch/) | Launcher |
+| [`tw-term`](apps/term/) | Terminal with searchable scrollback, prompt navigation and partial redraws (Mod+T) |
 | [`tw-files`](apps/files/) | File manager with tabs, thumbnails, trash and undo |
 | [`tw-view`](apps/view/) | Viewer for text, Markdown, images, video, 3D models and DXF drawings, with basic text editing |
 | [`tw-shot`](apps/shot/) | Screenshots of a screen, window, area or whole scrolling page, with an editor |
@@ -93,7 +94,7 @@ sudo meson install -C build-release --no-rebuild --skip-subprojects
 Pick "tw" at the login screen, or run `tw-session` from a text console.
 
 To try it in a window inside your current session, run
-`./build-release/tw -s foot`. Mod is Alt there.
+`./build-release/tw -s ./build-release/tw-term`. Mod is Alt there.
 
 The screen starts out black. Mod is the Super key: Mod+T opens a terminal,
 Mod+D the launcher, and Mod+Shift+E quits.

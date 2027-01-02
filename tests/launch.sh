@@ -48,7 +48,7 @@ name=$(printf 'a%.0s' $(seq 255))
 mkdir -p "$data/$name/$name/$name/$name"
 
 # Stand-ins that write down their arguments, one in brackets each.
-for program in firefox tool footclient tw-gpu; do
+for program in firefox tool tw-term tw-gpu; do
 	fake_program "$program" "{ printf '$program'; for a; do printf ' [%s]' \"\$a\"; done; echo; } >>'$started'"
 done
 
@@ -143,7 +143,7 @@ press Escape
 finished "$launcher" 1
 
 # A program that wants the discrete GPU goes through tw-gpu, quoted
-# arguments kept whole; one that wants a terminal gets foot's.
+# arguments kept whole; one that wants a terminal gets tw-term.
 launch godot
 press g o d o t Return
 finished "$launcher" 0
@@ -151,7 +151,7 @@ finished "$launcher" 0
 launch htop
 press h t o p Return
 finished "$launcher" 0
-[ "$(last_started)" = "footclient [-E] [-N] [--] [htop]" ] || fail "started '$(last_started)'"
+[ "$(last_started)" = "tw-term [--] [htop]" ] || fail "started '$(last_started)'"
 
 # The key that opened it closes it: a second launcher ends the first.
 launch first

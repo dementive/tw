@@ -55,17 +55,22 @@ static inline void watch_ready_all(const struct watch *list, size_t count,
 enum { watch_base = 3 };
 static inline int watch_wait(struct wl_display *connection, int timer, const struct watch *list,
 		size_t count, struct pollfd *fds, size_t total) {
-	if (wl_display_flush(connection) < 0 && errno != EAGAIN) {
-		return -1;
+	short events = POLLIN;
+	if (wl_display_flush(connection) < 0) {
+		if (errno != EAGAIN) {
+			return -1;
+		}
+		events |= POLLOUT;
 	}
-	fds[0] = (struct pollfd){wl_display_get_fd(connection), POLLIN, 0};
+	fds[0] = (struct pollfd){wl_display_get_fd(connection), events, 0};
 	fds[1] = (struct pollfd){keys_fd(), POLLIN, 0};
 	fds[2] = (struct pollfd){timer, POLLIN, 0};
 	watch_poll(list, count, fds + watch_base);
 	if (poll(fds, total, -1) < 0) {
 		return errno == EINTR ? 0 : -1;
 	}
-	return fds[0].revents != 0 && wl_display_dispatch(connection) < 0 ? -1 : 1;
+	/* A writable socket only needs another flush, dispatch would block. */
+	return (fds[0].revents & ~POLLOUT) && wl_display_dispatch(connection) < 0 ? -1 : 1;
 }
 
 /* After the app has handled a close from the compositor. A callback can

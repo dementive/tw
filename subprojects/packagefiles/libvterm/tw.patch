@@ -1,0 +1,865 @@
+--- a/include/vterm.h
++++ b/include/vterm.h
+@@ -21,7 +21,7 @@
+ /* Any cell can contain at most one basic printing character and 5 combining
+  * characters. This number could be changed but will be ABI-incompatible if
+  * you do */
+-#define VTERM_MAX_CHARS_PER_CELL 6
++#define VTERM_MAX_CHARS_PER_CELL 10
+ 
+ typedef struct VTerm VTerm;
+ typedef struct VTermState VTermState;
+@@ -300,6 +300,7 @@
+ typedef struct {
+   unsigned int    doublewidth:1;     /* DECDWL or DECDHL line */
+   unsigned int    doubleheight:2;    /* DECDHL line (1=top 2=bottom) */
++  unsigned int    prompt:1;
+   unsigned int    continuation:1;    /* Line is a flow continuation of the previous */
+ } VTermLineInfo;
+ 
+@@ -425,6 +426,7 @@
+ // -----------
+ 
+ typedef struct {
++  void (*putrun)(const char *chars, int len, VTermPos pos, void *user);
+   int (*putglyph)(VTermGlyphInfo *info, VTermPos pos, void *user);
+   int (*movecursor)(VTermPos pos, VTermPos oldpos, int visible, void *user);
+   int (*scrollrect)(VTermRect rect, int downward, int rightward, void *user);
+@@ -541,6 +543,9 @@
+   int (*sb_pushline)(int cols, const VTermScreenCell *cells, void *user);
+   int (*sb_popline)(int cols, VTermScreenCell *cells, void *user);
+   int (*sb_clear)(void* user);
++  int (*reflow)(int rows, int cols, const VTermLineInfo *old, VTermLineInfo *lines,
++                VTermPos *cursor, int *pending, void *user);
++  void (*save_line)(int cols, const VTermScreenCell *cells, const unsigned char *ascii, int wraps, int prompt, void *user);
+ } VTermScreenCallbacks;
+ 
+ VTermScreen *vterm_obtain_screen(VTerm *vt);
+@@ -595,6 +600,8 @@
+ 
+ int vterm_screen_get_attrs_extent(const VTermScreen *screen, VTermRect *extent, VTermPos pos, VTermAttrMask attrs);
+ 
++const char *vterm_screen_ascii(const VTermScreen *screen, int row, int *len, VTermColor *fg, VTermColor *bg);
++int vterm_screen_same_rows(const VTermScreen *screen, int a, int b);
+ int vterm_screen_get_cell(const VTermScreen *screen, VTermPos pos, VTermScreenCell *cell);
+ 
+ int vterm_screen_is_eol(const VTermScreen *screen, VTermPos pos);
+--- a/src/state.c
++++ b/src/state.c
+@@ -1,6 +1,7 @@
+ #include "vterm_internal.h"
+ 
+ #include <stdio.h>
++#include <utf8proc.h>
+ #include <string.h>
+ 
+ #define strneq(a,b,n) (strncmp(a,b,n)==0)
+@@ -82,9 +83,6 @@
+ 
+   state->bold_is_highbright = 0;
+ 
+-  state->combine_chars_size = 16;
+-  state->combine_chars = vterm_allocator_malloc(state->vt, state->combine_chars_size * sizeof(state->combine_chars[0]));
+-
+   state->tabstops = vterm_allocator_malloc(state->vt, (state->cols + 7) / 8);
+ 
+   state->lineinfos[BUFIDX_PRIMARY]   = vterm_allocator_malloc(state->vt, state->rows * sizeof(VTermLineInfo));
+@@ -105,7 +103,6 @@
+   vterm_allocator_free(state->vt, state->lineinfos[BUFIDX_PRIMARY]);
+   if(state->lineinfos[BUFIDX_ALTSCREEN])
+     vterm_allocator_free(state->vt, state->lineinfos[BUFIDX_ALTSCREEN]);
+-  vterm_allocator_free(state->vt, state->combine_chars);
+   vterm_allocator_free(state->vt, state);
+ }
+ 
+@@ -125,6 +122,10 @@
+     rightward = cols;
+   else if(rightward < -cols)
+     rightward = -cols;
++
++  /* Give the screen the departing rows' original line metadata. */
++  int handled = state->callbacks && state->callbacks->scrollrect &&
++    (*state->callbacks->scrollrect)(rect, downward, rightward, state->cbdata);
+ 
+   // Update lineinfo if full line
+   if(rect.start_col == 0 && rect.end_col == state->cols && rightward == 0) {
+@@ -146,11 +147,7 @@
+     }
+   }
+ 
+-  if(state->callbacks && state->callbacks->scrollrect)
+-    if((*state->callbacks->scrollrect)(rect, downward, rightward, state->cbdata))
+-      return;
+-
+-  if(state->callbacks)
++  if(!handled && state->callbacks)
+     vterm_scroll_rect(rect, downward, rightward,
+         state->callbacks->moverect, state->callbacks->erase, state->cbdata);
+ }
+@@ -171,19 +168,6 @@
+     state->pos.row++;
+ }
+ 
+-static void grow_combine_buffer(VTermState *state)
+-{
+-  size_t    new_size = state->combine_chars_size * 2;
+-  uint32_t *new_chars = vterm_allocator_malloc(state->vt, new_size * sizeof(new_chars[0]));
+-
+-  memcpy(new_chars, state->combine_chars, state->combine_chars_size * sizeof(new_chars[0]));
+-
+-  vterm_allocator_free(state->vt, state->combine_chars);
+-
+-  state->combine_chars = new_chars;
+-  state->combine_chars_size = new_size;
+-}
+-
+ static void set_col_tabstop(VTermState *state, int col)
+ {
+   unsigned char mask = 1 << (col & 7);
+@@ -269,6 +253,17 @@
+     state->lineinfo[row] = info;
+ }
+ 
++static void write_glyph(VTermState *state, uint32_t *chars, int width)
++{
++  putglyph(state, chars, width, state->pos);
++  state->combine_width = width;
++  state->combine_pos = state->pos;
++  if(state->pos.col + width >= THISROWWIDTH(state))
++    state->at_phantom = state->mode.autowrap;
++  else
++    state->pos.col += width;
++}
++
+ static int on_text(const char bytes[], size_t len, void *user)
+ {
+   VTermState *state = user;
+@@ -287,6 +282,32 @@
+     state->vt->mode.utf8   ? &state->encoding_utf8 :
+                              &state->encoding[state->gr_set];
+ 
++  /* Hand the screen a slice of the input, retaining the last glyph
++   * for REP and combining marks. Leave wrapping to the usual path. */
++  if(!state->gsingle_set && !state->at_phantom && !state->mode.insert &&
++     !state->protected_cell && !state->lineinfo[state->pos.row].doublewidth &&
++     !state->lineinfo[state->pos.row].doubleheight && state->combine_chars[0] < 128 &&
++     state->callbacks && state->callbacks->putrun && vterm_ascii_ready(encoding)) {
++    int room = state->cols - state->pos.col;
++    int n = 0;
++    while(n < room && (size_t)n < len && bytes[n] >= 0x20 && bytes[n] < 0x7f)
++      n++;
++    if(n) {
++      state->callbacks->putrun(bytes, n, state->pos, state->cbdata);
++      state->combine_chars[0] = bytes[n-1];
++      state->combine_chars[1] = 0;
++      state->combine_width = 1;
++      state->pos.col += n-1;
++      state->combine_pos = state->pos;
++      if(n < room)
++        state->pos.col++;
++      else
++        state->at_phantom = state->mode.autowrap;
++      updatecursor(state, &oldpos, 0);
++      return n;
++    }
++  }
++
+   (*encoding->enc->decode)(encoding->enc, encoding->data,
+       codepoints, &npoints, state->gsingle_set ? 1 : maxpoints,
+       bytes, &eaten, len);
+@@ -300,89 +321,48 @@
+   if(state->gsingle_set && npoints)
+     state->gsingle_set = 0;
+ 
+-  int i = 0;
+-
+-  /* This is a combining char. that needs to be merged with the previous
+-   * glyph output */
+-  if(vterm_unicode_is_combining(codepoints[i])) {
+-    /* See if the cursor has moved since */
+-    if(state->pos.row == state->combine_pos.row && state->pos.col == state->combine_pos.col + state->combine_width) {
+-#ifdef DEBUG_GLYPH_COMBINE
+-      int printpos;
+-      printf("DEBUG: COMBINING SPLIT GLYPH of chars {");
+-      for(printpos = 0; state->combine_chars[printpos]; printpos++)
+-        printf("U+%04x ", state->combine_chars[printpos]);
+-      printf("} + {");
+-#endif
+-
+-      /* Find where we need to append these combining chars */
+-      int saved_i = 0;
+-      while(state->combine_chars[saved_i])
+-        saved_i++;
+-
+-      /* Add extra ones */
+-      while(i < npoints && vterm_unicode_is_combining(codepoints[i])) {
+-        if(saved_i >= state->combine_chars_size)
+-          grow_combine_buffer(state);
+-        state->combine_chars[saved_i++] = codepoints[i++];
++  /* Segment even across input buffers. ASCII runs take the simple path. */
++  for(int i = 0; i < npoints; i++) {
++    uint32_t c = codepoints[i];
++    uint32_t *chars = state->combine_chars;
++    int width = c < 128 ? 1 : utf8proc_charwidth(c);
++    int join = 0, n = 0;
++    if((c >= 128 || chars[0] >= 128) && chars[0] &&
++       state->pos.row == state->combine_pos.row &&
++       (state->at_phantom ? state->pos.col == state->combine_pos.col :
++        state->pos.col == state->combine_pos.col + state->combine_width)) {
++      int32_t context = 0;
++      n = 1;
++      while(chars[n]) {
++        utf8proc_grapheme_break_stateful(chars[n-1], chars[n], &context);
++        n++;
+       }
+-      if(saved_i >= state->combine_chars_size)
+-        grow_combine_buffer(state);
+-      state->combine_chars[saved_i] = 0;
+-
+-#ifdef DEBUG_GLYPH_COMBINE
+-      for(; state->combine_chars[printpos]; printpos++)
+-        printf("U+%04x ", state->combine_chars[printpos]);
+-      printf("}\n");
+-#endif
+-
+-      /* Now render it */
+-      putglyph(state, state->combine_chars, state->combine_width, state->combine_pos);
++      join = !utf8proc_grapheme_break_stateful(chars[n-1], c, &context);
++    }
++    if(join) {
++      if(n >= VTERM_MAX_CHARS_PER_CELL)
++        continue;
++      chars[n] = c;
++      chars[n+1] = 0;
++      if(width < state->combine_width)
++        width = state->combine_width;
++      if(c == 0xfe0f || c == 0x20e3 || (c >= 0x1f1e6 && c <= 0x1f1ff))
++        width = 2;
++      state->pos = state->combine_pos;
++      state->at_phantom = 0;
++      if(state->pos.col + width > THISROWWIDTH(state)) {
++        VTermRect last = {state->pos.row, state->pos.row+1, state->pos.col, state->pos.col+1};
++        erase(state, last, 0);
++      }
+     }
+     else {
+-      DEBUG_LOG("libvterm: TODO: Skip over split char+combining\n");
+-    }
+-  }
+-
+-  for(; i < npoints; i++) {
+-    // Try to find combining characters following this
+-    int glyph_starts = i;
+-    int glyph_ends;
+-    for(glyph_ends = i + 1;
+-        (glyph_ends < npoints) && (glyph_ends < glyph_starts + VTERM_MAX_CHARS_PER_CELL);
+-        glyph_ends++)
+-      if(!vterm_unicode_is_combining(codepoints[glyph_ends]))
+-        break;
+-
+-    int width = 0;
+-
+-    uint32_t chars[VTERM_MAX_CHARS_PER_CELL + 1];
+-
+-    for( ; i < glyph_ends; i++) {
+-      chars[i - glyph_starts] = codepoints[i];
+-      int this_width = vterm_unicode_width(codepoints[i]);
+-#ifdef DEBUG
+-      if(this_width < 0) {
+-        fprintf(stderr, "Text with negative-width codepoint U+%04x\n", codepoints[i]);
+-        abort();
+-      }
+-#endif
+-      width += this_width;
+-    }
+-
+-    while(i < npoints && vterm_unicode_is_combining(codepoints[i]))
+-      i++;
+-
+-    chars[glyph_ends - glyph_starts] = 0;
+-    i--;
+-
+-#ifdef DEBUG_GLYPH_COMBINE
+-    int printpos;
+-    printf("DEBUG: COMBINED GLYPH of %d chars {", glyph_ends - glyph_starts);
+-    for(printpos = 0; printpos < glyph_ends - glyph_starts; printpos++)
+-      printf("U+%04x ", chars[printpos]);
+-    printf("}, onscreen width %d\n", width);
+-#endif
++      if(width < 1)
++        continue;
++      chars[0] = c;
++      chars[1] = 0;
++    }
++    if(width > THISROWWIDTH(state))
++      width = 1;
+ 
+     if(state->at_phantom || state->pos.col + width > THISROWWIDTH(state)) {
+       linefeed(state);
+@@ -391,7 +371,7 @@
+       state->lineinfo[state->pos.row].continuation = 1;
+     }
+ 
+-    if(state->mode.insert) {
++    if(state->mode.insert && !join) {
+       /* TODO: This will be a little inefficient for large bodies of text, as
+        * it'll have to 'ICH' effectively before every glyph. We should scan
+        * ahead and ICH as many times as required
+@@ -405,31 +385,7 @@
+       scroll(state, rect, 0, -1);
+     }
+ 
+-    putglyph(state, chars, width, state->pos);
+-
+-    if(i == npoints - 1) {
+-      /* End of the buffer. Save the chars in case we have to combine with
+-       * more on the next call */
+-      int save_i;
+-      for(save_i = 0; chars[save_i]; save_i++) {
+-        if(save_i >= state->combine_chars_size)
+-          grow_combine_buffer(state);
+-        state->combine_chars[save_i] = chars[save_i];
+-      }
+-      if(save_i >= state->combine_chars_size)
+-        grow_combine_buffer(state);
+-      state->combine_chars[save_i] = 0;
+-      state->combine_width = width;
+-      state->combine_pos = state->pos;
+-    }
+-
+-    if(state->pos.col + width >= THISROWWIDTH(state)) {
+-      if(state->mode.autowrap)
+-        state->at_phantom = 1;
+-    }
+-    else {
+-      state->pos.col += width;
+-    }
++    write_glyph(state, chars, width);
+   }
+ 
+   updatecursor(state, &oldpos, 0);
+@@ -835,6 +791,10 @@
+     break;
+ 
+   default:
++    if(state->fallbacks && state->fallbacks->csi) {
++      long arg = num;
++      (*state->fallbacks->csi)("?", &arg, 1, NULL, val ? 'h' : 'l', state->fbdata);
++    }
+     DEBUG_LOG("libvterm: Unknown DEC mode %d\n", num);
+     return;
+   }
+@@ -910,6 +870,11 @@
+       break;
+ 
+     default:
++      if(state->fallbacks && state->fallbacks->csi) {
++        long arg = num;
++        if((*state->fallbacks->csi)("?", &arg, 1, "$", 'p', state->fbdata))
++          return;
++      }
+       vterm_push_output_sprintf_ctrl(state->vt, C1_CSI, "?%d;%d$y", num, 0);
+       return;
+   }
+@@ -926,6 +891,9 @@
+ static int on_csi(const char *leader, const long args[], int argcount, const char *intermed, char command, void *user)
+ {
+   VTermState *state = user;
++  if(command == 'u' && leader && leader[0] && !leader[1] && !intermed &&
++      state->fallbacks && state->fallbacks->csi)
++    return (*state->fallbacks->csi)(leader, args, argcount, intermed, command, state->fbdata);
+   int leader_byte = 0;
+   int intermed_byte = 0;
+   int cancel_phantom = 1;
+@@ -1230,20 +1198,18 @@
+     break;
+ 
+   case 0x62: { // REP - ECMA-48 8.3.103
+-    const int row_width = THISROWWIDTH(state);
++    /* Repeat whole glyphs only, up to the right margin. */
+     count = CSI_ARG_COUNT(args[0]);
+-    col = state->pos.col + count;
+-    UBOUND(col, row_width);
+-    while (state->pos.col < col) {
+-      putglyph(state, state->combine_chars, state->combine_width, state->pos);
+-      state->pos.col += state->combine_width;
+-    }
+-    if (state->pos.col + state->combine_width >= row_width) {
+-      if (state->mode.autowrap) {
+-        state->at_phantom = 1;
+-        cancel_phantom = 0;
+-      }
+-    }
++    int width = state->combine_width;
++    if(!state->combine_chars[0] || width < 1)
++      break;
++    while(count-- > 0 && !state->at_phantom && state->pos.col + width <= THISROWWIDTH(state)) {
++      int last = state->pos.col + width == THISROWWIDTH(state);
++      write_glyph(state, state->combine_chars, width);
++      if(last)
++        break;
++    }
++    cancel_phantom = 0;
+     break;
+   }
+ 
+@@ -1792,6 +1758,11 @@
+       settermprop_string(state, VTERM_PROP_TITLE, frag);
+       return 1;
+ 
++    case 133:
++      if(frag.initial && frag.len && frag.str[0] == 'A')
++        state->lineinfo[state->pos.row].prompt = 1;
++      return 1;
++
+     case 52:
+       if(state->selection.callbacks)
+         osc_selection(state, frag);
+@@ -1976,6 +1947,7 @@
+     state->tabstops = newtabstops;
+   }
+ 
++  state->combine_chars[0] = 0;
+   state->rows = rows;
+   state->cols = cols;
+ 
+@@ -2038,7 +2010,7 @@
+   if(state->pos.col >= cols)
+     state->pos.col = cols - 1;
+ 
+-  updatecursor(state, &oldpos, 1);
++  updatecursor(state, &oldpos, 0);
+ 
+   return 1;
+ }
+@@ -2071,6 +2043,7 @@
+ 
+ void vterm_state_reset(VTermState *state, int hard)
+ {
++  state->combine_chars[0] = 0;
+   state->scrollregion_top = 0;
+   state->scrollregion_bottom = -1;
+   state->scrollregion_left = 0;
+--- a/src/screen.c
++++ b/src/screen.c
+@@ -41,6 +41,14 @@
+   ScreenPen pen;
+ } ScreenCell;
+ 
++/* A freshly erased row and the ASCII written into it need only a
++ * common pen and a byte per column. A negative length means full cells. */
++typedef struct {
++  ScreenPen pen;
++  int len;
++  char *text;
++} AsciiRow;
++
+ struct VTermScreen
+ {
+   VTerm *vt;
+@@ -57,6 +65,9 @@
+ 
+   int rows;
+   int cols;
++  int origin;
++  AsciiRow *ascii;
++  bool allow_alt;
+ 
+   unsigned int global_reverse : 1;
+   unsigned int reflow : 1;
+@@ -79,13 +90,48 @@
+   cell->pen = screen->pen;
+ }
+ 
++static void rows_init(VTermScreen *screen)
++{
++  int rows = screen->rows;
++  screen->ascii = vterm_allocator_malloc(screen->vt, rows * (sizeof(AsciiRow) + screen->cols));
++  if(!screen->ascii)
++    return;
++  char *text = (char *)(screen->ascii + rows);
++  for(int i = 0; i < rows; i++)
++    screen->ascii[i] = (AsciiRow){ .len = -1, .text = text + i * screen->cols };
++}
++
++static inline int physical(const VTermScreen *screen, int row)
++{
++  if(screen->buffer == screen->buffers[BUFIDX_PRIMARY]) {
++    row += screen->origin;
++    if(row >= screen->rows)
++      row -= screen->rows;
++  }
++  return row;
++}
++
++static inline AsciiRow *compact(const VTermScreen *screen, int row)
++{
++  return screen->ascii && row >= 0 && row < screen->rows && screen->buffer == screen->buffers[BUFIDX_PRIMARY] ?
++      &screen->ascii[physical(screen, row)] : NULL;
++}
++
+ static inline ScreenCell *getcell(const VTermScreen *screen, int row, int col)
+ {
+-  if(row < 0 || row >= screen->rows)
++  if(row < 0 || row >= screen->rows || col < 0 || col >= screen->cols)
+     return NULL;
+-  if(col < 0 || col >= screen->cols)
+-    return NULL;
+-  return screen->buffer + (screen->cols * row) + col;
++  AsciiRow *line = compact(screen, row);
++  ScreenCell *cells = screen->buffer + screen->cols * physical(screen, row);
++  if(line && line->len >= 0) {
++    for(int i = 0; i < screen->cols; i++) {
++      cells[i].chars[0] = i < line->len ? line->text[i] : 0;
++      cells[i].chars[1] = 0;
++      cells[i].pen = line->pen;
++    }
++    line->len = -1;
++  }
++  return cells + col;
+ }
+ 
+ static ScreenCell *alloc_buffer(VTermScreen *screen, int rows, int cols)
+@@ -170,6 +216,40 @@
+   damagerect(screen, rect);
+ }
+ 
++/* Replacing either half of a wide glyph also clears its other half. */
++static void split_wide(VTermScreen *screen, ScreenCell *cell, int col, int width)
++{
++  if(col && cell->chars[0] == (uint32_t)-1)
++    cell[-1].chars[0] = 0;
++  if(col+width < screen->cols && cell[width].chars[0] == (uint32_t)-1)
++    cell[width].chars[0] = 0;
++}
++
++static void putrun(const char *chars, int len, VTermPos pos, void *user)
++{
++  VTermScreen *screen = user;
++  if(pos.col < 0 || len > screen->cols - pos.col)
++    return;
++  AsciiRow *line = compact(screen, pos.row);
++  if(line && line->len >= pos.col && !memcmp(&line->pen, &screen->pen, sizeof(ScreenPen))) {
++    memcpy(line->text + pos.col, chars, len);
++    if(line->len < pos.col+len)
++      line->len = pos.col+len;
++  }
++  else {
++    ScreenCell *cell = getcell(screen, pos.row, pos.col);
++    if(!cell)
++      return;
++    split_wide(screen, cell, pos.col, len);
++    for(int i = 0; i < len; i++) {
++      cell[i].chars[0] = chars[i];
++      cell[i].chars[1] = 0;
++      cell[i].pen = screen->pen;
++    }
++  }
++  damagerect(screen, (VTermRect){pos.row, pos.row+1, pos.col, pos.col+len});
++}
++
+ static int putglyph(VTermGlyphInfo *info, VTermPos pos, void *user)
+ {
+   VTermScreen *screen = user;
+@@ -178,6 +258,7 @@
+   if(!cell)
+     return 0;
+ 
++  split_wide(screen, cell, pos.col, info->width);
+   int i;
+   for(i = 0; i < VTERM_MAX_CHARS_PER_CELL && info->chars[i]; i++) {
+     cell->chars[i] = info->chars[i];
+@@ -186,7 +267,7 @@
+   if(i < VTERM_MAX_CHARS_PER_CELL)
+     cell->chars[i] = 0;
+ 
+-  for(int col = 1; col < info->width; col++)
++  for(int col = 1; col < info->width && pos.col + col < screen->cols; col++)
+     getcell(screen, pos.row, pos.col + col)->chars[0] = (uint32_t)-1;
+ 
+   VTermRect rect = {
+@@ -207,23 +288,40 @@
+ 
+ static void sb_pushline_from_row(VTermScreen *screen, int row)
+ {
++  const VTermLineInfo *info = vterm_state_get_lineinfo(screen->state, row);
++  int wraps = row+1 < screen->rows && info[1].continuation;
++  AsciiRow *line = compact(screen, row);
++  if(screen->callbacks->save_line && line && line->len >= 0 && !screen->global_reverse &&
++     VTERM_COLOR_IS_DEFAULT_FG(&line->pen.fg) && VTERM_COLOR_IS_DEFAULT_BG(&line->pen.bg)) {
++    screen->callbacks->save_line(line->len, NULL, (const unsigned char *)line->text,
++                                 wraps, info->prompt, screen->cbdata);
++    return;
++  }
+   VTermPos pos = { .row = row };
+   for(pos.col = 0; pos.col < screen->cols; pos.col++)
+     vterm_screen_get_cell(screen, pos, screen->sb_buffer + pos.col);
+ 
+-  (screen->callbacks->sb_pushline)(screen->cols, screen->sb_buffer, screen->cbdata);
++  if(screen->callbacks->save_line)
++    screen->callbacks->save_line(screen->cols, screen->sb_buffer, NULL, wraps, info->prompt, screen->cbdata);
++  else
++    screen->callbacks->sb_pushline(screen->cols, screen->sb_buffer, screen->cbdata);
+ }
+ 
+ static int moverect_internal(VTermRect dest, VTermRect src, void *user)
+ {
+   VTermScreen *screen = user;
+ 
+-  if(screen->callbacks && screen->callbacks->sb_pushline &&
++  if(screen->callbacks && (screen->callbacks->sb_pushline || screen->callbacks->save_line) &&
+      dest.start_row == 0 && dest.start_col == 0 &&        // starts top-left corner
+      dest.end_col == screen->cols &&                      // full width
+      screen->buffer == screen->buffers[BUFIDX_PRIMARY]) { // not altscreen
+     for(int row = 0; row < src.start_row; row++)
+       sb_pushline_from_row(screen, row);
++    /* Whole-screen scroll: only the newly exposed lines need clearing. */
++    if(src.end_row == screen->rows && screen->callbacks->reflow) {
++      screen->origin = (screen->origin + src.start_row) % screen->rows;
++      return 1;
++    }
+   }
+ 
+   int cols = src.end_col - src.start_col;
+@@ -271,23 +369,29 @@
+ {
+   VTermScreen *screen = user;
+ 
++  const ScreenPen blank = { .fg = screen->pen.fg, .bg = screen->pen.bg };
++  int end = rect.end_col < screen->cols ? rect.end_col : screen->cols;
+   for(int row = rect.start_row; row < screen->state->rows && row < rect.end_row; row++) {
+     const VTermLineInfo *info = vterm_state_get_lineinfo(screen->state, row);
+-
+-    for(int col = rect.start_col; col < rect.end_col; col++) {
+-      ScreenCell *cell = getcell(screen, row, col);
+-
++    AsciiRow *line = compact(screen, row);
++    if(line && !selective && !rect.start_col && end == screen->cols &&
++       !info->doublewidth && !info->doubleheight) {
++      line->len = 0;
++      line->pen = blank;
++      continue;
++    }
++    ScreenCell *cell = getcell(screen, row, rect.start_col);
++    if(!cell)
++      continue;
++    for(int col = rect.start_col; col < end; col++, cell++) {
+       if(selective && cell->pen.protected_cell)
+         continue;
+-
+       cell->chars[0] = 0;
+-      cell->pen = (ScreenPen){
+-        /* Only copy .fg and .bg; leave things like rv in reset state */
+-        .fg = screen->pen.fg,
+-        .bg = screen->pen.bg,
+-      };
+-      cell->pen.dwl = info->doublewidth;
+-      cell->pen.dhl = info->doubleheight;
++      cell->pen = blank;
++      if(info->doublewidth || info->doubleheight) {
++        cell->pen.dwl = info->doublewidth;
++        cell->pen.dhl = info->doubleheight;
++      }
+     }
+   }
+ 
+@@ -458,8 +562,11 @@
+ 
+   switch(prop) {
+   case VTERM_PROP_ALTSCREEN:
+-    if(val->boolean && !screen->buffers[BUFIDX_ALTSCREEN])
+-      return 0;
++    if(val->boolean && !screen->buffers[BUFIDX_ALTSCREEN]) {
++      if(!screen->allow_alt)
++        return 0;
++      screen->buffers[BUFIDX_ALTSCREEN] = alloc_buffer(screen, screen->rows, screen->cols);
++    }
+ 
+     screen->buffer = val->boolean ? screen->buffers[BUFIDX_ALTSCREEN] : screen->buffers[BUFIDX_PRIMARY];
+     /* only send a damage event on disable; because during enable there's an
+@@ -530,11 +637,28 @@
+    * spare space we have for scrolling into
+    */
+   int final_blank_row = new_rows;
++  int imported = 0;
++  if(bufidx == BUFIDX_PRIMARY && screen->callbacks && screen->callbacks->reflow) {
++    ScreenCell *shown = screen->buffer;
++    screen->buffer = old_buffer;
++    new_cursor = active ? old_cursor : screen->state->saved.pos;
++    int pending = active && screen->state->at_phantom;
++    imported = screen->callbacks->reflow(new_rows, new_cols, old_lineinfo, new_lineinfo,
++                                         &new_cursor, &pending, screen->cbdata);
++    screen->buffer = shown;
++    if(imported) {
++      if(active)
++        screen->state->at_phantom = pending;
++      else
++        screen->state->saved.pos = new_cursor;
++      goto backfill;
++    }
++  }
+ 
+   while(old_row >= 0) {
+     int old_row_end = old_row;
+     /* TODO: Stop if dwl or dhl */
+-    while(REFLOW && old_lineinfo && old_row >= 0 && old_lineinfo[old_row].continuation)
++    while(REFLOW && old_lineinfo && old_row > 0 && old_lineinfo[old_row].continuation)
+       old_row--;
+     int old_row_start = old_row;
+ 
+@@ -667,21 +791,23 @@
+ 
+   if(old_row >= 0 && bufidx == BUFIDX_PRIMARY) {
+     /* Push spare lines to scrollback buffer */
+-    if(screen->callbacks && screen->callbacks->sb_pushline)
++    if(screen->callbacks && (screen->callbacks->sb_pushline || screen->callbacks->save_line))
+       for(int row = 0; row <= old_row; row++)
+         sb_pushline_from_row(screen, row);
+     if(active)
+       statefields->pos.row -= (old_row + 1);
+   }
++backfill:
+   if(new_row >= 0 && bufidx == BUFIDX_PRIMARY &&
+       screen->callbacks && screen->callbacks->sb_popline) {
+     /* Try to backfill rows by popping scrollback buffer */
+     while(new_row >= 0) {
+-      if(!(screen->callbacks->sb_popline(old_cols, screen->sb_buffer, screen->cbdata)))
++      int source_cols = imported ? new_cols : old_cols;
++      if(!(screen->callbacks->sb_popline(source_cols, screen->sb_buffer, screen->cbdata)))
+         break;
+ 
+       VTermPos pos = { .row = new_row };
+-      for(pos.col = 0; pos.col < old_cols && pos.col < new_cols; pos.col += screen->sb_buffer[pos.col].width) {
++      for(pos.col = 0; pos.col < source_cols && pos.col < new_cols; pos.col += screen->sb_buffer[pos.col].width) {
+         VTermScreenCell *src = &screen->sb_buffer[pos.col];
+         ScreenCell *dst = &new_buffer[pos.row * new_cols + pos.col];
+ 
+@@ -732,6 +858,8 @@
+   }
+ 
+   vterm_allocator_free(screen->vt, old_buffer);
++  if(bufidx == BUFIDX_PRIMARY)
++    screen->origin = 0;
+   screen->buffers[bufidx] = new_buffer;
+ 
+   vterm_allocator_free(screen->vt, old_lineinfo);
+@@ -779,6 +907,8 @@
+ 
+   screen->rows = new_rows;
+   screen->cols = new_cols;
++  vterm_allocator_free(screen->vt, screen->ascii);
++  rows_init(screen);
+ 
+   if(new_cols <= old_cols) {
+     if(screen->sb_buffer)
+@@ -838,6 +968,7 @@
+ }
+ 
+ static VTermStateCallbacks state_cbs = {
++  .putrun      = &putrun,
+   .putglyph    = &putglyph,
+   .movecursor  = &movecursor,
+   .scrollrect  = &scrollrect,
+@@ -877,6 +1008,7 @@
+   screen->callbacks = NULL;
+   screen->cbdata    = NULL;
+ 
++  rows_init(screen);
+   screen->buffers[BUFIDX_PRIMARY] = alloc_buffer(screen, rows, cols);
+ 
+   screen->buffer = screen->buffers[BUFIDX_PRIMARY];
+@@ -890,6 +1022,7 @@
+ 
+ INTERNAL void vterm_screen_free(VTermScreen *screen)
+ {
++  vterm_allocator_free(screen->vt, screen->ascii);
+   vterm_allocator_free(screen->vt, screen->buffers[BUFIDX_PRIMARY]);
+   if(screen->buffers[BUFIDX_ALTSCREEN])
+     vterm_allocator_free(screen->vt, screen->buffers[BUFIDX_ALTSCREEN]);
+@@ -967,7 +1100,33 @@
+   return _get_chars(screen, 1, str, len, rect);
+ }
+ 
+-/* Copy internal to external representation of a screen cell */
++const char *vterm_screen_ascii(const VTermScreen *screen, int row, int *len, VTermColor *fg, VTermColor *bg)
++{
++  if(row < 0 || row >= screen->rows || screen->global_reverse)
++    return NULL;
++  AsciiRow *line = compact(screen, row);
++  if(!line || line->len < 0)
++    return NULL;
++  *len = line->len;
++  *fg = line->pen.fg;
++  *bg = line->pen.bg;
++  return line->text;
++}
++
++/* A byte match is sufficient. Stale bytes past a terminator can only
++ * cause an extra repaint. */
++int vterm_screen_same_rows(const VTermScreen *screen, int a, int b)
++{
++  if(a < 0 || b < 0 || a >= screen->rows || b >= screen->rows)
++    return 0;
++  AsciiRow *x = compact(screen, a), *y = compact(screen, b);
++  if(x && (x->len >= 0 || y->len >= 0))
++    return x->len == y->len && !memcmp(&x->pen, &y->pen, sizeof(ScreenPen)) &&
++        !memcmp(x->text, y->text, x->len);
++  const ScreenCell *left = getcell(screen, a, 0), *right = getcell(screen, b, 0);
++  return left && right && !memcmp(left, right, screen->cols * sizeof(*left));
++}
++
+ int vterm_screen_get_cell(const VTermScreen *screen, VTermPos pos, VTermScreenCell *cell)
+ {
+   ScreenCell *intcell = getcell(screen, pos.row, pos.col);
+@@ -1042,12 +1201,7 @@
+ 
+ void vterm_screen_enable_altscreen(VTermScreen *screen, int altscreen)
+ {
+-  if(!screen->buffers[BUFIDX_ALTSCREEN] && altscreen) {
+-    int rows, cols;
+-    vterm_get_size(screen->vt, &rows, &cols);
+-
+-    screen->buffers[BUFIDX_ALTSCREEN] = alloc_buffer(screen, rows, cols);
+-  }
++  screen->allow_alt = altscreen;
+ }
+ 
+ void vterm_screen_set_callbacks(VTermScreen *screen, const VTermScreenCallbacks *callbacks, void *user)
+--- a/src/encoding.c
++++ b/src/encoding.c
+@@ -179,6 +179,15 @@
+   .decode = &decode_usascii,
+ };
+ 
++/* A run of printable bytes needs no translation in these two encodings.
++ * A split UTF-8 sequence must first go back through its decoder. */
++int vterm_ascii_ready(const VTermEncodingInstance *encoding)
++{
++  return encoding->enc == &encoding_usascii ||
++      (encoding->enc == &encoding_utf8 &&
++       !((const struct UTF8DecoderData *)encoding->data)->bytes_remaining);
++}
++
+ struct StaticTableEncoding {
+   const VTermEncoding enc;
+   const uint32_t chars[128];
+--- a/src/vterm_internal.h
++++ b/src/vterm_internal.h
+@@ -100,8 +100,7 @@
+   enum { MOUSE_X10, MOUSE_UTF8, MOUSE_SGR, MOUSE_RXVT } mouse_protocol;
+ 
+   /* Last glyph output, for Unicode recombining purposes */
+-  uint32_t *combine_chars;
+-  size_t combine_chars_size; // Number of ELEMENTS in the above
++  uint32_t combine_chars[VTERM_MAX_CHARS_PER_CELL + 1];
+   int combine_width; // The width of the glyph above
+   VTermPos combine_pos;   // Position before movement
+ 
+@@ -289,6 +288,7 @@
+ 
+ void vterm_screen_free(VTermScreen *screen);
+ 
++int vterm_ascii_ready(const VTermEncodingInstance *encoding);
+ VTermEncoding *vterm_lookup_encoding(VTermEncodingType type, char designation);
+ 
+ int vterm_unicode_width(uint32_t codepoint);

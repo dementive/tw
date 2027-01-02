@@ -37,12 +37,8 @@ static const uint32_t colour_hint = 0x5c6370;    /* a program's kind: "Web Brows
 static const uint32_t colour_selected = 0x373b41; /* behind the match Return starts */
 static const uint32_t colour_selected_text = 0xffffff;
 
-/*
- * How a program that runs in a terminal (Terminal=true: htop, btop) is
- * started, by /bin/sh with the program and its arguments as "$@". The same
- * terminal as tw's Mod+T: a window of foot's server, or a foot of its own.
- */
-static const char terminal[] = "footclient -E -N -- \"$@\" || exec foot -- \"$@\"";
+/* Prefix for Terminal=true entries, preserving the argument vector. */
+static const char *const terminal[] = {"tw-term", "--"};
 
 /*
  * A program whose desktop entry asks for the discrete GPU

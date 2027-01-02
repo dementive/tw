@@ -57,7 +57,7 @@ jobs:
         run: |
           pacman -Syu --noconfirm --needed meson ninja gcc git pkgconf \
             wayland wayland-protocols libxkbcommon libinput pixman libdrm \
-            mesa libglvnd systemd-libs seatd hwdata freetype2 fontconfig \
+            mesa libglvnd systemd-libs seatd hwdata freetype2 fontconfig libutf8proc harfbuzz \
             noto-fonts pam libpng libjpeg-turbo libwebp giflib libheif libraw \
             mpv ffmpeg librsvg dbus python pipewire pipewire-audio wireplumber \
             vulkan-headers vulkan-icd-loader glslang
@@ -77,7 +77,10 @@ jobs:
             # leaves behind would pass for downloaded, so it is removed.
             for try in 1 2 3; do
               meson subprojects download && exit 0
-              for wrap in subprojects/*.wrap; do rm -rf "${wrap%.wrap}"; done
+              for wrap in subprojects/*.wrap; do
+                dir=$(sed -n "s/^directory *= *//p" "$wrap")
+                if [ -n "$dir" ]; then rm -rf "subprojects/$dir"; else rm -rf "${wrap%.wrap}"; fi
+              done
               sleep 60
             done
             exit 1
@@ -107,7 +110,7 @@ jobs:
         run: |
           pacman -Syu --noconfirm --needed meson ninja gcc clang compiler-rt git pkgconf \
             wayland wayland-protocols libxkbcommon libinput pixman libdrm \
-            mesa libglvnd systemd-libs seatd hwdata freetype2 fontconfig \
+            mesa libglvnd systemd-libs seatd hwdata freetype2 fontconfig libutf8proc harfbuzz \
             noto-fonts pam libpng libjpeg-turbo libwebp giflib libheif libraw \
             mpv ffmpeg librsvg dbus python pipewire pipewire-audio wireplumber \
             vulkan-headers vulkan-icd-loader glslang
@@ -119,7 +122,10 @@ jobs:
             git fetch -q --depth 1 "$0" "$1" && git checkout -q FETCH_HEAD
             for try in 1 2 3; do
               meson subprojects download && exit 0
-              for wrap in subprojects/*.wrap; do rm -rf "${wrap%.wrap}"; done
+              for wrap in subprojects/*.wrap; do
+                dir=$(sed -n "s/^directory *= *//p" "$wrap")
+                if [ -n "$dir" ]; then rm -rf "subprojects/$dir"; else rm -rf "${wrap%.wrap}"; fi
+              done
               sleep 60
             done
             exit 1
@@ -161,7 +167,7 @@ jobs:
         run: |
           pacman -Syu --noconfirm --needed meson ninja gcc git pkgconf \
             wayland wayland-protocols libxkbcommon libinput pixman libdrm \
-            mesa libglvnd systemd-libs seatd hwdata freetype2 fontconfig \
+            mesa libglvnd systemd-libs seatd hwdata freetype2 fontconfig libutf8proc harfbuzz \
             noto-fonts pam libpng libjpeg-turbo libwebp giflib libheif libraw \
             mpv ffmpeg librsvg dbus python pipewire pipewire-audio wireplumber patchelf \
             vulkan-headers vulkan-icd-loader glslang
@@ -177,7 +183,10 @@ jobs:
             git fetch -q --depth 1 "$0" "$1" && git checkout -q FETCH_HEAD
             for try in 1 2 3; do
               meson subprojects download && exit 0
-              for wrap in subprojects/*.wrap; do rm -rf "${wrap%.wrap}"; done
+              for wrap in subprojects/*.wrap; do
+                dir=$(sed -n "s/^directory *= *//p" "$wrap")
+                if [ -n "$dir" ]; then rm -rf "subprojects/$dir"; else rm -rf "${wrap%.wrap}"; fi
+              done
               sleep 60
             done
             exit 1

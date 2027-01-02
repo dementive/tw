@@ -90,13 +90,13 @@ static const struct custom_action {
 	unsigned mods;
 	xkb_keysym_t sym; /* 0: no key */
 } custom_actions[] = {
-	{"Open Terminal Here", "footclient --working-directory %f || exec foot --working-directory %f",
+	{"Open Terminal Here", "tw-term --working-directory %f",
 		true, false, true, KEYS_ALT, XKB_KEY_t},
 };
 
 /* What runs a program that wants a terminal ("Terminal=true" in its desktop
  * entry) for Open With: the program and its arguments go after these. */
-static const char *const terminal_command[] = {"foot", "-e", NULL};
+static const char *const terminal_command[] = {"tw-term", "-e", NULL};
 
 /* Colours, as 0xRRGGBB. Dark, near the owner's GTK theme. */
 static const uint32_t colour_background = 0x1e1e1e;

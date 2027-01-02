@@ -8,4 +8,5 @@
 !/subprojects/wlroots.wrap
 !/subprojects/libdisplay-info.wrap
 !/subprojects/md4c.wrap
+!/subprojects/libvterm.wrap
 !/subprojects/packagefiles/

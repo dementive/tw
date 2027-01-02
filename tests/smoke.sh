@@ -42,7 +42,8 @@ fi
 rm -f "$run_dir/start.log"
 
 # --- Autostart -----------------------------------------------------------------
-# config.h's autostart list starts foot's terminal server and nothing else.
+# The terminal starts only on demand.
+fake_program foot "echo foot >>'$run_dir/autostart.log'"
 # These two are installed and must not be started. D-Bus starts a
 # notification service when a notification arrives, and tw keeps what was
 # copied itself (tests/clipboard.sh).
@@ -54,15 +55,8 @@ fake_program tw-launch "echo launched >>'$run_dir/launched.log'"
 fake_program tw-control "echo control >>'$run_dir/launched.log'"
 fake_program tw-files "echo files >>'$run_dir/files-started.log'"
 launched() { [ -e "$run_dir/launched.log" ] && [ "$(grep -c . "$run_dir/launched.log")" = "$1" ]; }
-fake_program foot "[ ! -e /proc/\$\$/fd/9 ] || echo 'fd 9' >>'$run_dir/leaked.log'
-case \$1 in
---server) echo 'foot --server' >>'$run_dir/autostart.log' ;;
-*) echo opened >>'$run_dir/terminal.log' ;;
-esac"
-# foot's terminal server: answers unless told there is none.
-fake_program footclient "[ ! -e /proc/\$\$/fd/9 ] || echo 'fd 9' >>'$run_dir/leaked.log'
-[ ! -e '$run_dir/no-server' ] || exit 1
-echo \"client \$*\" >>'$run_dir/terminal.log'"
+fake_program tw-term "[ ! -e /proc/\$\$/fd/9 ] || echo 'fd 9' >>'$run_dir/leaked.log'
+echo \"opened \$*\" >>'$run_dir/terminal.log'"
 # The laptop keys change a level and show it.
 fake_program wpctl "case \$1 in get-volume) echo 'Volume: 0.45 [MUTED]';; esac"
 fake_program tw-light "echo \"tw-light \$*\" >>'$run_dir/levels.log'
@@ -85,11 +79,9 @@ wait_until "Mod+Escape to start tw-control" grep -qx control "$run_dir/launched.
 press super+e
 wait_until "Mod+E to start the file manager" grep -qx files "$run_dir/files-started.log"
 press super+t
-wait_until "Mod+T to open a terminal through foot's server" grep -qx 'client -E -N' "$run_dir/terminal.log"
-! grep -qx opened "$run_dir/terminal.log" || fail "Mod+T started a foot of its own while the server answered"
-touch "$run_dir/no-server"
-press super+t
-wait_until "Mod+T with no terminal server to start a foot of its own" grep -qx opened "$run_dir/terminal.log"
+wait_until "Mod+T to open tw-term" grep -qx 'opened ' "$run_dir/terminal.log"
+press super+shift+t
+wait_until "Mod+Shift+T to open the scratch terminal" grep -qx 'opened -a scratch' "$run_dir/terminal.log"
 [ ! -e "$run_dir/leaked.log" ] || fail "a program tw started inherited a file tw was given"
 press XF86KbdBrightnessUp
 wait_until "the keyboard-light key to raise it" levels 'tw-light keyboard 1+ --print'
@@ -99,9 +91,7 @@ press XF86KbdBrightnessDown
 wait_until "the keyboard-light key to lower it" levels 'tw-light keyboard 1- --print'
 press XF86AudioRaiseVolume
 wait_until "the volume to show" levels 'notify-send --app-name=tw --urgency=low --expire-time=1500 --hint=string:x-canonical-private-synchronous:volume Volume 45%, muted'
-# By now tw has long been through its startup: it started what the keys
-# asked for, and by itself only the terminal server.
-[ "$(cat "$run_dir/autostart.log" 2>/dev/null)" = "foot --server" ] ||
+[ ! -s "$run_dir/autostart.log" ] ||
 	fail "tw started with the session: $(cat "$run_dir/autostart.log" 2>/dev/null)"
 
 # --- Columns -------------------------------------------------------------------

@@ -19,7 +19,7 @@ fail() {
 }
 
 cp "$data/tw-check" "$bin/tw-check"
-for file in "$bin/tw" "$bin/tw-view" "$bin/tw-lock" "$bin/tw-other" "$modules/view-raw.so"; do
+for file in "$bin/tw" "$bin/tw-view" "$bin/tw-term" "$bin/tw-lock" "$bin/tw-other" "$modules/view-raw.so"; do
 	: >"$file"
 done
 # ldd says what $tmp/says/<name> holds of a file, and notes how it was asked.
@@ -60,6 +60,7 @@ said() { grep -q "$1" "$tmp/out"; }
 check
 [ "$status" -eq 0 ] && [ ! -s "$tmp/out" ] || fail "it had something to say although nothing is broken"
 grep -qx -- "-r $bin/tw" "$tmp/asked" || fail "tw was not asked about its symbols"
+grep -qx -- "-r $bin/tw-term" "$tmp/asked" || fail "the terminal was skipped"
 grep -q "view-raw.so" "$tmp/asked" || fail "the modules were not looked at"
 ! grep -q -- "-r .*view-raw" "$tmp/asked" || fail "a module was asked about symbols it takes from tw-view"
 ! grep -q tw-other "$tmp/asked" || fail "it looked at a program that is not tw's"

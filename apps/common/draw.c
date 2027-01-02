@@ -3,6 +3,7 @@
 #include <fontconfig/fontconfig.h>
 #include <ft2build.h>
 #include FT_FREETYPE_H
+#include <malloc.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -106,13 +107,17 @@ struct mask {
 };
 static struct mask *masks[128];
 
+/* A terminal commonly needs only its primary face. While detached from
+ * the font list, it still owns the face and its size and glyph caches. */
+static FT_Face primary;
+static const char *deferred;
 static bool freetype_ready;
 static FT_Library library;
 static struct fontset sets[fonts_max];
 static int set_count;
 static struct fontset *current = &sets[0];
 
-static void fontset_free(struct fontset *set) {
+static void faces_free(struct fontset *set) {
 	for (int i = 0; set->fonts != NULL && set->faces != NULL && i < set->fonts->nfont; i++) {
 		if (set->faces[i] != NULL) {
 			FT_Done_Face(set->faces[i]);
@@ -123,10 +128,35 @@ static void fontset_free(struct fontset *set) {
 	if (set->fonts != NULL) {
 		FcFontSetDestroy(set->fonts);
 	}
+	set->fonts = NULL;
+	set->faces = NULL;
+	set->unusable = NULL;
+}
+
+static void fontset_free(struct fontset *set) {
+	faces_free(set);
 	memset(set, 0, sizeof(*set));
 }
 
+void font_defer_fallback(const char *name) {
+	struct fontset *set = &sets[0];
+	if (set_count != 1 || !set->fonts || !set->faces[0]) {
+		return;
+	}
+	primary = set->faces[0];
+	set->faces[0] = NULL;
+	deferred = name;
+	faces_free(set);
+	FcFini();
+	malloc_trim(0);
+}
+
 void font_close(void) {
+	if (primary) {
+		FT_Done_Face(primary);
+		primary = NULL;
+		deferred = NULL;
+	}
 	for (size_t i = 0; i < LENGTH(masks); i++) {
 		free(masks[i]);
 		masks[i] = NULL;
@@ -242,10 +272,24 @@ void font_size_set(int size) {
 	set->ascent = size;
 	set->line_height = size * 4 / 3;
 	FT_Face first = set->fonts != NULL ? face_get(0) : NULL;
+	if (set == sets && primary) {
+		first = primary;
+		FT_Set_Pixel_Sizes(first, 0, (FT_UInt)size);
+	}
 	if (first != NULL) {
 		set->ascent = (int)((first->size->metrics.ascender + 63) >> 6);
 		set->line_height = (int)((first->size->metrics.height + 32) >> 6);
 	}
+}
+
+int font_cell_width(void) {
+	FT_Face face = primary ? primary : current->fonts ? face_get(0) : NULL;
+	/* The advance of a fixed-pitch outline is already in its metrics.
+	 * Opening the autohinter can wait until there is a glyph to draw. */
+	if (face && FT_IS_FIXED_WIDTH(face) && face->size->metrics.max_advance > 0) {
+		return (int)(face->size->metrics.max_advance + 32) / 64;
+	}
+	return (text_advance('M') + 32) / 64;
 }
 
 int font_ascent(void) {
@@ -263,20 +307,26 @@ int font_line_height(void) {
  */
 static FT_GlyphSlot glyph_load(uint32_t code, bool render) {
 	struct fontset *set = current;
-	if (set->fonts == NULL) {
-		return NULL;
+	FT_Face face = set == sets ? primary : NULL;
+	FT_UInt index = face ? FT_Get_Char_Index(face, code) : 0;
+	if (face && !index && deferred) {
+		struct fontset fallback = {0};
+		if (fontset_open(&fallback, deferred)) {
+			set->fonts = fallback.fonts;
+			set->faces = fallback.faces;
+			set->unusable = fallback.unusable;
+		}
+		deferred = NULL;
 	}
-	FT_Face face = NULL;
-	FT_UInt index = 0;
-	for (int i = 0; i < set->fonts->nfont && index == 0; i++) {
+	for (int i = 0; !index && set->fonts && i < set->fonts->nfont; i++) {
 		FcCharSet *charset;
 		if (FcPatternGetCharSet(set->fonts->fonts[i], FC_CHARSET, 0, &charset) == FcResultMatch &&
 				FcCharSetHasChar(charset, code) && (face = face_get(i)) != NULL) {
 			index = FT_Get_Char_Index(face, code);
 		}
 	}
-	if (index == 0) {
-		face = face_get(0);
+	if (!index) {
+		face = set == sets && primary ? primary : set->fonts ? face_get(0) : NULL;
 	}
 	/* Outlines only: a scalable font may also carry pictures of its
 	 * characters at a few sizes, in one bit per pixel, which glyph_draw()
@@ -339,7 +389,7 @@ size_t text_fit(const char *text, int width, bool words) {
 }
 
 /* Draws one character with its pen at x, and returns its advance. */
-static int glyph_draw(struct picture *picture, uint32_t code, int x, int baseline,
+int glyph_draw(struct picture *picture, uint32_t code, int x, int baseline,
 		uint32_t colour) {
 	size_t slot = code % LENGTH(masks);
 	struct mask *mask = masks[slot];

@@ -1,0 +1,270 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "screen.h"
+#include "paste.h"
+
+#define CHECK(test) do { if (!(test)) { fprintf(stderr, "%d: %s\n", __LINE__, #test); return 1; } } while (0)
+#define feed(str) term_feed(&t, str, sizeof(str) - 1)
+
+static char title[512], reply[64];
+static int titles, repaints;
+
+static void damaged(int first, int end) {
+	repaints++;
+}
+
+static void responded(const char *bytes, size_t n, void *data) {
+	snprintf(reply, sizeof(reply), "%.*s", (int)n, bytes);
+}
+
+static void titled(const char *value) {
+	titles++;
+	snprintf(title, sizeof(title), "%s", value);
+}
+
+int main(void) {
+	struct terminal t = {.title_changed = titled};
+	term_open(&t, 3, 12);
+	VTermColor blue;
+	vterm_state_get_palette_color(vterm_obtain_state(t.vt), 4, &blue);
+	CHECK(blue.rgb.red == palette[4] >> 16);
+	int len;
+	VTermColor fg, bg;
+	feed("ab");
+	const char *text = vterm_screen_ascii(t.screen, 0, &len, &fg, &bg);
+	CHECK(text && len == 2 && !memcmp(text, "ab", 2));
+	feed("c\033[2D\033[38;2;1;2;3mX\033[0m");
+	VTermScreenCell cell = term_cell(&t, 0, 1);
+	CHECK(cell.chars[0] == 'X' && cell.fg.rgb.red == 1 && cell.fg.rgb.blue == 3);
+	feed("\033]2;hel");
+	feed("lo\007");
+	CHECK(!strcmp(title, "hello"));
+	feed("\033]2;hello\007");
+	CHECK(titles == 1);
+	feed("\033]2;hell\007");
+	CHECK(titles == 2 && !strcmp(title, "hell"));
+	feed("\033[?1049haway");
+	CHECK(t.alternate);
+	feed("\033[?1049l");
+	CHECK(!t.alternate && term_cell(&t, 0, 1).chars[0] == 'X');
+	feed("\r\n\xe7");
+	feed("\x95\x8c" "e\xcc\x81");
+	CHECK(term_cell(&t, 1, 0).width == 2);
+	t.anchor = 0;
+	t.tip = 23;
+	char *copy = term_copy(&t);
+	CHECK(copy && !strcmp(copy, "aXc\n界é"));
+	free(copy);
+	feed("\rQ");
+	CHECK(term_cell(&t, 1, 0).width == 1 && !term_cell(&t, 1, 1).chars[0]);
+	feed("\r界\r\033[Cxy");
+	CHECK(!term_cell(&t, 1, 0).chars[0] && term_cell(&t, 1, 1).chars[0] == 'x');
+	feed("\r\nthree\r\nfour");
+	CHECK(t.count == 1);
+	term_scroll(&t, 1);
+	CHECK(term_cell(&t, 0, 1).chars[0] == 'X');
+	term_resize(&t, 4, 12);
+	CHECK(!t.offset && !t.count && term_cell(&t, 0, 1).chars[0] == 'X');
+	feed("\033[2J\033[Habcdefghijklmnop");
+	term_resize(&t, 4, 8);
+	CHECK(term_cell(&t, 1, 0).chars[0] == 'i');
+	for (int i = 0; i < history_lines + 20; i++) {
+		feed("\r\nline");
+	}
+	CHECK(t.count == history_lines && t.bytes < 16 * history_lines);
+	size_t bytes = t.bytes;
+	term_resize(&t, 4, 14);
+	CHECK(t.count == history_lines && t.bytes == bytes);
+	t.anchor = 0;
+	t.tip = history_lines * t.cols - 1;
+	copy = term_copy(&t);
+	CHECK(copy && strlen(copy) == history_lines * 5 - 1);
+	CHECK(!strncmp(copy, "line\nline", 9));
+	free(copy);
+	term_resize(&t, 4, 8);
+	CHECK(term_find(&t, "line", false, false) && t.anchor == 0);
+	feed("\r\nline");
+	CHECK(t.anchor == -1);
+	term_scroll(&t, history_lines);
+	feed("\r\nnext");
+	CHECK(t.offset == history_lines);
+	feed("\033[3J");
+	CHECK(!t.count && !t.offset && !t.bytes);
+	term_close(&t);
+	t = (struct terminal){0};
+	term_open(&t, 3, 8);
+	feed("abcdefghijk\r\nabc def");
+	CHECK(term_find(&t, "GhI", true, false));
+	copy = term_copy(&t);
+	CHECK(copy && !strcmp(copy, "ghi"));
+	free(copy);
+	CHECK(!term_find(&t, "kabc", true, false));
+	feed("\r\nlast\r\nmore");
+	CHECK(t.count == 2 && term_find(&t, "ghij", true, false));
+	CHECK(t.offset == 2);
+	copy = term_copy(&t);
+	CHECK(copy && !strcmp(copy, "ghij"));
+	free(copy);
+	CHECK(term_find(&t, "abc", true, false) && t.anchor == 16);
+	CHECK(term_find(&t, "abc", true, true) && t.anchor == 0);
+	CHECK(term_find(&t, "abc", true, true) && t.anchor == 16);
+	CHECK(term_find(&t, "abc", false, true) && t.anchor == 0);
+	feed("\r\nnew");
+	CHECK(t.offset == 3 && term_top(&t) == 0);
+	term_select(&t, 21, 2);
+	copy = term_copy(&t);
+	CHECK(copy && !strcmp(copy, "def"));
+	free(copy);
+	term_select(&t, 21, 3);
+	copy = term_copy(&t);
+	CHECK(copy && !strcmp(copy, "abc def"));
+	free(copy);
+	feed("\r\n界é");
+	CHECK(term_find(&t, "界é", true, false));
+	copy = term_copy(&t);
+	CHECK(copy && !strcmp(copy, "界é"));
+	free(copy);
+	feed("\033[?1049h");
+	CHECK(!term_find(&t, "abc", true, false));
+	feed("\033[?1049l");
+	term_resize(&t, 4, 10);
+	CHECK(term_find(&t, "abc", true, false));
+	term_close(&t);
+	t = (struct terminal){0};
+	term_open(&t, 3, 12);
+	feed("plain text\r\n\033[1;31mred\033[0m\r\n界é\r\nend\r\nend\r\nend");
+	CHECK(t.count == 3);
+	term_scroll(&t, 3);
+	CHECK(term_cell(&t, 0, 1).chars[0] == 'l');
+	cell = term_cell(&t, 1, 0);
+	CHECK(cell.attrs.bold && VTERM_COLOR_IS_INDEXED(&cell.fg) && cell.fg.indexed.idx == 1);
+	CHECK(term_cell(&t, 2, 0).width == 2 && term_cell(&t, 2, 2).chars[1] == 0x301);
+	term_resize(&t, 6, 12);
+	CHECK(!t.count && term_cell(&t, 0, 1).chars[0] == 'l');
+	CHECK(term_cell(&t, 1, 0).attrs.bold && term_cell(&t, 2, 0).width == 2);
+	term_close(&t);
+	t = (struct terminal){.write = responded};
+	term_open(&t, 3, 10);
+	feed("\033[?20");
+	feed("26h");
+	CHECK(t.sync);
+	feed("\033[?2026$p");
+	CHECK(!strcmp(reply, "\033[?2026;1$y"));
+	feed("\033[?2026l");
+	CHECK(!t.sync);
+	feed("\033[>3u\033[=4;2u\033[?u");
+	CHECK(!strcmp(reply, "\033[?7u"));
+	feed("\033[?1049h\033[?u");
+	CHECK(!strcmp(reply, "\033[?0u"));
+	feed("\033[?1049l\033[<u\033[?u");
+	CHECK(!strcmp(reply, "\033[?0u"));
+	feed("\033]133;A\007https://example.org/path\r\n");
+	feed("second\r\n\033]133;A\007third\r\nlast\r\n");
+	term_prompt(&t, true);
+	CHECK(t.offset > 0);
+	term_prompt(&t, true);
+	CHECK(term_top(&t) == 0);
+	char *url = term_url(&t, 12);
+	CHECK(url && !strcmp(url, "https://example.org/path"));
+	free(url);
+	term_resize(&t, 3, 6);
+	CHECK(term_find(&t, "https://example.org/path", true, false));
+	copy = term_copy(&t);
+	CHECK(copy && !strcmp(copy, "https://example.org/path"));
+	free(copy);
+	term_resize(&t, 6, 24);
+	CHECK(term_find(&t, "second", true, false));
+	CHECK(term_find(&t, "example.org/path", true, false));
+	CHECK(!term_find(&t, "pathsecond", true, false));
+	term_close(&t);
+
+	t = (struct terminal){0};
+	term_open(&t, 4, 12);
+	feed("👩");
+	feed("‍💻");
+	feed("🇬");
+	feed("🇧");
+	feed("👍🏽é❤️");
+	CHECK(t.cursor.col == 9);
+	CHECK(term_cell(&t, 0, 0).chars[2] == 0x1f4bb);
+	CHECK(term_cell(&t, 0, 2).chars[1] == 0x1f1e7);
+	CHECK(term_cell(&t, 0, 4).chars[1] == 0x1f3fd);
+	term_resize(&t, 4, 5);
+	CHECK(term_find(&t, "👩‍💻🇬🇧👍🏽é❤️", true, false));
+	copy = term_copy(&t);
+	CHECK(copy && !strcmp(copy, "👩‍💻🇬🇧👍🏽é❤️"));
+	free(copy);
+	term_resize(&t, 4, 16);
+	feed("!");
+	CHECK(term_cell(&t, 0, 9).chars[0] == '!');
+	term_close(&t);
+	/* A resize before first use of the alternate grid, and rows that
+	 * look alike until a style, the last cell or a combining mark differs. */
+	t = (struct terminal){0};
+	term_open(&t, 2, 5);
+	term_resize(&t, 5, 10);
+	feed("\033[?1049hfoo\r\nfoo\r\n\033[1mfoo\033[0m\r\nfoó\r\nfoo      !");
+	CHECK(t.alternate && vterm_screen_same_rows(t.screen, 0, 1));
+	for (int row = 2; row < 5; row++) {
+		CHECK(!vterm_screen_same_rows(t.screen, 0, row));
+	}
+	feed("\033[?1049l");
+	CHECK(!t.alternate && !term_cell(&t, 0, 0).chars[0]);
+	/* Selective erase keeps protected cells. A normal erase uses the
+	 * background but drops the previous text attributes. */
+	feed("\033[1\"qA\033[0\"qB\033[?2J");
+	CHECK(term_cell(&t, 0, 0).chars[0] == 'A' && !term_cell(&t, 0, 1).chars[0]);
+	feed("\033[1;44m\033[2J");
+	cell = term_cell(&t, 0, 0);
+	CHECK(!cell.chars[0] && !cell.attrs.bold && VTERM_COLOR_IS_INDEXED(&cell.bg) && cell.bg.indexed.idx == 4);
+	feed("\033#6\033[2K");
+	CHECK(term_cell(&t, 0, 0).attrs.dwl);
+	term_close(&t);
+	/* Repetition needs a preceding glyph, respects its width and leaves
+	 * the last column available until it has actually been filled. */
+	t = (struct terminal){0};
+	term_open(&t, 3, 6);
+	feed("\033[3ba\033[4bZ!");
+	CHECK(term_cell(&t, 0, 4).chars[0] == 'a' && term_cell(&t, 0, 5).chars[0] == 'Z');
+	CHECK(term_cell(&t, 1, 0).chars[0] == '!');
+	feed("界\033[3b");
+	CHECK(term_cell(&t, 1, 3).width == 2 && !term_cell(&t, 1, 5).chars[0]);
+	feed("\033c\033[2b");
+	CHECK(!term_cell(&t, 0, 0).chars[0]);
+	term_close(&t);
+	/* Split writes, overwrites and a gap. A hidden cursor moving
+	 * alone changes no pixels. */
+	t = (struct terminal){0};
+	term_open(&t, 3, 12);
+	feed("\033[?25l");
+	t.damage = damaged;
+	feed("\033[2;1H");
+	CHECK(!repaints);
+	feed("ab");
+	feed("cd\rXY");
+	text = vterm_screen_ascii(t.screen, 1, &len, &fg, &bg);
+	CHECK(repaints && text && len == 4 && !memcmp(text, "XYcd", 4));
+	feed("\033[7Gz");
+	CHECK(!term_cell(&t, 1, 5).chars[0] && term_cell(&t, 1, 6).chars[0] == 'z');
+	feed("\r\nabc");
+	feed("\xcc");
+	feed("\x81\033(0qq\033(B");
+	CHECK(term_cell(&t, 2, 2).chars[1] == 0x301 && term_cell(&t, 2, 3).chars[0] == 0x2500);
+	feed("\033[0m\033[2J\033[Hfirst\r\nsecond\r\nthird\r\nfourth");
+	feed("\033[?1049halt");
+	term_resize(&t, 4, 14);
+	feed("\033[?1049l");
+	CHECK(term_cell(&t, 0, 0).chars[0] == 'f' && term_cell(&t, 3, 1).chars[0] == 'o');
+	term_close(&t);
+	char paste[] = "a\r\nb\t\033[201~\003!";
+	size_t n = term_clean(paste, sizeof(paste) - 1);
+	paste[n] = 0;
+	CHECK(!strcmp(paste, "a\rb\t[201~!"));
+	char controls[] = "a\xc2\x9b界";
+	CHECK(term_clean(controls, sizeof(controls) - 1) == 4 && !memcmp(controls, "a界", 4));
+	char bad[] = "no\xff";
+	CHECK(!term_clean(bad, sizeof(bad) - 1));
+	return 0;
+}

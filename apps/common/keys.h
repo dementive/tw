@@ -19,6 +19,9 @@ struct keys_app {
 	 * are still putting together are not handed on; the character they make
 	 * comes as one. */
 	void (*key)(xkb_keysym_t sym, const char *text, unsigned mods);
+	/* Optional, for a terminal reporting key-up events. */
+	void (*released)(uint32_t code, unsigned mods);
+	void (*keyboard_left)(void);
 	/* The keyboard came to the app's surface. Optional. */
 	void (*entered)(void);
 };
@@ -36,6 +39,11 @@ void keys_repeat(void);
 bool keys_repeated(void);
 /* What is held now. */
 unsigned keys_mods(void);
+/* Physical code, unshifted symbol, shifted symbol and layout-zero symbol
+ * of the current press. Only looked up when requested. */
+uint32_t keys_code(void);
+xkb_keysym_t keys_level(bool base, int level);
+unsigned keys_locks(void);
 void keys_close(void);
 
 #endif

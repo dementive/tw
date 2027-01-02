@@ -377,9 +377,8 @@ static void entry_start(struct entry *entry, const char *token) {
 		say("nothing to run for %s", entry->id);
 		return;
 	}
-	const char *const shell[] = {"/bin/sh", "-c", terminal, "sh"};
 	size_t gpu = entry->gpu ? LENGTH(gpu_command) : 0;
-	size_t term = entry->terminal ? LENGTH(shell) : 0;
+	size_t term = entry->terminal ? LENGTH(terminal) : 0;
 	const char **wrapped = NULL;
 	const char *const *command = (const char *const *)argv;
 	if (gpu + term > 0) {
@@ -392,7 +391,7 @@ static void entry_start(struct entry *entry, const char *token) {
 			die("out of memory");
 		}
 		memcpy(wrapped, gpu_command, gpu * sizeof(*wrapped));
-		memcpy(wrapped + gpu, shell, term * sizeof(*wrapped));
+		memcpy(wrapped + gpu, terminal, term * sizeof(*wrapped));
 		memcpy(wrapped + gpu + term, argv, count * sizeof(*wrapped));
 		command = wrapped;
 	}

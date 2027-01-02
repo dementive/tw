@@ -25,7 +25,7 @@ To build:
 sudo pacman -S meson ninja gcc git pkgconf wayland wayland-protocols libxkbcommon \
     libinput pixman libdrm mesa libglvnd systemd-libs seatd hwdata \
     vulkan-headers vulkan-icd-loader glslang \
-    freetype2 fontconfig noto-fonts pam libpng \
+    freetype2 fontconfig libutf8proc harfbuzz noto-fonts pam libpng \
     libjpeg-turbo libwebp giflib libheif libraw mpv ffmpeg
 ```
 
@@ -55,7 +55,7 @@ Programs tw starts or works with. None is required to build, but each key
 or feature does nothing without its program:
 
 ```sh
-sudo pacman -S foot xwayland-satellite \
+sudo pacman -S xwayland-satellite \
     wl-clipboard wireplumber libnotify \
     xdg-desktop-portal xdg-desktop-portal-gtk xdg-desktop-portal-wlr librsvg \
     ffmpeg micro xdg-utils breeze-icons
@@ -64,7 +64,6 @@ sudo pacman -D --asexplicit librsvg ffmpeg micro xdg-utils breeze-icons
 
 | Program | What it is for |
 | --- | --- |
-| foot | terminal (Mod+T); one server process, started with the session, draws every terminal window |
 | xwayland-satellite | X11 programs; started when one runs, stopped when the last has gone |
 | wl-clipboard | `wl-copy` and `wl-paste`, the clipboard from a terminal |
 | wireplumber | volume keys |
@@ -128,9 +127,9 @@ files the earlier one put there for it, and says which.
 
 ### Build and install
 
-Meson downloads three pinned sources on the first `setup`, wlroots,
-libdisplay-info and md4c (which reads Markdown for `tw-view`), and builds
-them into tw. Everything else comes from the
+Meson downloads the pinned sources on the first `setup`. It builds wlroots
+and libdisplay-info into tw, md4c into `tw-view` for Markdown, and libvterm
+into `tw-term` for the terminal screen. Everything else comes from the
 packages above. If one is missing or older than wlroots needs (Wayland
 1.24, wayland-protocols 1.47, libdrm 2.4.129, xkbcommon 1.8, pixman 0.43),
 `setup` stops and names it: update the system and run it again. It never
@@ -176,8 +175,43 @@ something goes wrong. The keys are in
 [src/config.h](../src/config.h).
 
 To try tw without logging out, run it in a window inside the current
-session, where Mod is Alt: `./build-release/tw -s foot`. Do not run
+session, where Mod is Alt: `./build-release/tw -s ./build-release/tw-term`. Do not run
 `tw-session` there; it is for the real screen.
+
+### tw-term
+
+Mod+T opens `tw-term`. Mod+Shift+T opens the scratchpad terminal. The
+launcher, Open Terminal Here and the viewer's terminal editor use it too.
+No terminal server starts at login. Install `noto-fonts-emoji` for colour
+emoji. Ctrl+click needs `xdg-open` from `xdg-utils`.
+
+With no arguments it runs your shell. Try `tw-term -e vim` for a single
+program, `--working-directory DIR` to start in a folder or `-a NAME` to
+set the Wayland app ID.
+
+| Key or gesture | Action |
+| --- | --- |
+| Drag, double-click, triple-click | Select text, a word or a row. Hold Shift when a program takes the mouse. |
+| Ctrl+Shift+C / Ctrl+Shift+V | Copy the selection or paste from the clipboard |
+| Middle-click | Paste the primary selection made by dragging |
+| Ctrl+click | Open a visible HTTP or HTTPS link |
+| Ctrl+Shift+N | Open another shell in the current shell's folder |
+| Ctrl+Shift+Up / Down or Ctrl+Shift+Z / X | Jump to the previous / next marked prompt |
+| Mod+U | Focus the last background window that rang the bell |
+| Wheel or Shift+Page Up/Down | Scroll through history |
+| Ctrl+Plus / Ctrl+Minus / Ctrl+0 | Enlarge, shrink or reset the font in this window |
+| Ctrl+Shift+R or Ctrl+Shift+F | Search as you type, newest first. ASCII letters match either case. |
+| Enter / Shift+Enter or Up / Down | Previous / next match, wrapping at either end |
+| Ctrl+Shift+C while searching | Copy the highlighted match |
+| Ctrl+U / Escape while searching | Clear the query / close search and return to the original view |
+
+Prompt jumps use OSC 133 A. When starting the default shell, tw-term adds
+a fish prompt event handler or sets Bash's `PROMPT_COMMAND` if unset.
+For other shells, have the prompt print `printf '\033]133;A\007'` before
+its first character.
+
+A paste can include line breaks and can run commands in a shell that does
+not ask for bracketed paste. See [what it handles](design.md#tw-term).
 
 ## 2. What comes with tw
 
@@ -582,8 +616,8 @@ Each sends a notification only while every screen is off (no connector's
 `dpms` reads `On`), so a reply watched as it comes needs none.
 
 With the screen on, Mod+U goes to the terminal that rang its bell last,
-whichever workspace it is on. Claude Code rings none in foot until told to,
-in the same file:
+whichever workspace it is on. To have Claude Code ring the bell, set this
+in the same file.
 
 ```json
 "preferredNotifChannel": "terminal_bell"
@@ -681,8 +715,8 @@ like) costs that one format in `tw-view`, which says "This format needs tw
 rebuilt"; the rest works meanwhile.
 
 The two libraries under tw that change their names with every release,
-wlroots and libdisplay-info, are built into tw, and so is md4c under
-`tw-view`. A CachyOS that moves to a new wlroots changes nothing for tw: it
+wlroots and libdisplay-info, are built into tw, as are md4c under
+`tw-view` and libvterm under `tw-term`. A CachyOS that moves to a new wlroots changes nothing for tw: it
 never uses the system's.
 
 To build tw again from clean, in its source directory (from a text console if
@@ -694,9 +728,16 @@ meson compile -C build-release
 sudo meson install -C build-release --no-rebuild --skip-subprojects
 ```
 
-`--wipe` keeps the build's options and needs no network once the three
-sources are in `subprojects/`. The first build after md4c was added fetches
-it.
+`--wipe` keeps the build's options and needs no network once the four
+sources are in `subprojects/`. The first build with `tw-term` fetches
+libvterm. Its wrap pins a release archive by SHA-256. When changing that
+pin update the directory in `data/tw-gate` and `tests/upgrade.sh`, the Meson
+file and `tw.patch` in `subprojects/packagefiles/libvterm/` and the copy of its licence in
+`data/libvterm.LICENSE` too.
+
+If an older build already extracted libvterm and a rebuild cannot find
+`vterm_screen_ascii`, run `meson subprojects update --reset libvterm`
+from the repository root and rebuild. Meson applies the patch at extraction.
 
 **Moving wlroots, libdisplay-info or md4c to a new version.** Each is pinned to
 one commit in its `subprojects/*.wrap`, with the release's tag in the

@@ -73,12 +73,13 @@ void surface_open(struct surface *surface, void (*rescaled)(void *data), void *d
 	}
 }
 
-static void present(struct surface *surface, struct wl_buffer *drawn, int width, int height) {
+static void present(struct surface *surface, struct wl_buffer *drawn, int width, int height,
+		int top, int bottom) {
 	wl_surface_attach(surface->wl, drawn, 0, 0);
 	if (surface->viewport != NULL) {
 		wp_viewport_set_destination(surface->viewport, width, height);
 	}
-	wl_surface_damage_buffer(surface->wl, 0, 0, INT32_MAX, INT32_MAX);
+	wl_surface_damage_buffer(surface->wl, 0, top, INT32_MAX, bottom - top);
 	wl_surface_commit(surface->wl);
 	if (surface->buffer != NULL) {
 		wl_buffer_destroy(surface->buffer);
@@ -88,7 +89,7 @@ static void present(struct surface *surface, struct wl_buffer *drawn, int width,
 
 void surface_show(struct surface *surface, struct picture *picture, int width, int height) {
 	struct wl_buffer *drawn = picture_finish(picture, shm, WL_SHM_FORMAT_XRGB8888);
-	present(surface, drawn, width, height);
+	present(surface, drawn, width, height, 0, INT32_MAX);
 	surface->buffer = drawn;
 }
 
@@ -107,7 +108,7 @@ void frame_drop(struct frame *frame) {
 	}
 }
 
-struct picture *frame_get(struct frame *frame, int width, int height) {
+struct picture *frame_get(struct frame *frame, int width, int height, bool *fresh) {
 	struct picture *picture = &frame->picture;
 	if (frame->buffer && (picture->width != width || picture->height != height)) {
 		frame_drop(frame);
@@ -115,9 +116,9 @@ struct picture *frame_get(struct frame *frame, int width, int height) {
 	if (frame->busy) {
 		return NULL;
 	}
+	*fresh = !frame->buffer;
 	if (frame->buffer) {
 		say("reuse released frame");
-		memset(picture->pixels, 0, picture->size);
 		return picture;
 	}
 	if (!picture_open(picture, width, height)) {
@@ -133,9 +134,10 @@ struct picture *frame_get(struct frame *frame, int width, int height) {
 	return picture;
 }
 
-void frame_show(struct frame *frame, struct surface *surface, int width, int height) {
+void frame_show(struct frame *frame, struct surface *surface, int width, int height,
+		int top, int bottom) {
 	frame->busy = true;
-	present(surface, frame->buffer, width, height);
+	present(surface, frame->buffer, width, height, top, bottom);
 }
 
 void surface_close(struct surface *surface) {

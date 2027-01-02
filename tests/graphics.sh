@@ -47,6 +47,11 @@ sleep 0.3
 said "taken free taken free " || fail "a fullscreen browser was taken for a game"
 kill "$browser"
 
+TW_TEST_APP_ID=tw-term start_client terminal --fullscreen
+terminal=$last_client_pid
+expect_state terminal "fullscreen=1" "the terminal to be fullscreen"
+kill "$terminal"
+
 # Blender shares it, and is no game when it is fullscreen; a game over it
 # takes it, and gives it back to Blender.
 TW_TEST_APP_ID=blender start_client blender --fullscreen

@@ -1,0 +1,7 @@
+[wrap-file]
+directory = libvterm-0.3.3
+source_url = https://www.leonerd.org.uk/code/libvterm/libvterm-0.3.3.tar.gz
+source_filename = libvterm-0.3.3.tar.gz
+source_hash = 09156f43dd2128bd347cbeebe50d9a571d32c64e0cf18d211197946aff7226e0
+patch_directory = libvterm
+diff_files = libvterm/tw.patch

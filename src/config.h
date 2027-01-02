@@ -335,7 +335,7 @@ static const char *const graphics_commands[TW_GRAPHICS_STATES] = {
  * window that says it shows a video or a picture.
  */
 static const char *const not_games[] = {
-	"firefox", "mpv", "vlc", "tw-view", "tw-files", "foot", "scratch", "Alacritty",
+	"firefox", "mpv", "vlc", "tw-view", "tw-files", "tw-term", "foot", "scratch", "Alacritty",
 	"com.obsproject.Studio", "claude-desktop", "Claude",
 	"wlroots", /* a tw in a window */
 };
@@ -407,12 +407,7 @@ static const char battery_warn_command[] =
  * discrete GPU through `tw-gpu run`, which switches the NVIDIA GPU on for it.
  * Any layer-shell launcher does instead; fuzzel's is
  * "fuzzel --launch-prefix='tw-gpu launch'". */
-/* The terminal is a window of foot's server (started below, in autostart):
- * one process draws every terminal, so each after the first costs about
- * 10 MB less and opens sooner. -E gives the shell tw's environment, as a
- * foot started by tw would have. If the server is gone (it crashed, taking
- * its windows with it), a foot of its own. */
-static const char terminal[] = "footclient -E -N || foot";
+static const char terminal[] = "tw-term";
 static const char launcher[] = "tw-launch";
 /* The file manager is tw's own (apps/files): Thunar's layout and keys, with
  * the trash and thumbnails done by itself. Its settings are in
@@ -426,7 +421,7 @@ static const char control[] = "tw-control";
  * ext-session-lock client does instead; its name goes here. */
 static const char locker[] = "tw-lock";
 /* The scratchpad's terminal: the rule above sends app_id "scratch" there. */
-static const char scratch_terminal[] = "footclient -E -N -a scratch || foot -a scratch";
+static const char scratch_terminal[] = "tw-term -a scratch";
 
 /*
  * The volume, brightness and keyboard-light keys show the new level in a
@@ -500,16 +495,9 @@ static const char keyboard_light_down[] = LEVEL("keyboard 1-")
  * is not installed is skipped.
  *
  * D-Bus starts tw-notify when a program sends a notification, and tw keeps
- * what was copied itself (clipboard_keep_bytes). foot's terminal server is
- * the one here: about 10 MB from login, then the first terminal is no
- * dearer than a foot of its own and every further one cheaper. It listens
- * on a socket named after this tw's display, so a tw run nested has its
- * own. It draws each window with 4 threads rather than one per CPU (20 on
- * the G533ZW): about 1 MB less, and still quick on a 4K monitor. Its bell asks
- * for attention, for Mod+U to go to, whatever foot.ini says.
+ * what was copied itself (clipboard_keep_bytes). Terminals start on demand.
  */
 static const char *const autostart[] = {
-	"foot --server -o main.workers=4 -o bell.urgent=yes",
 	NULL,
 };
 

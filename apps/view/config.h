@@ -42,7 +42,7 @@ enum {
 
 /* The editor for what this one is too small for: `E` runs it on the file shown. A
  * terminal editor in the terminal, so that nothing heavy is started. */
-static const char *const editor_command[] = {"foot", "-e", "micro", NULL};
+static const char *const editor_command[] = {"tw-term", "-e", "micro", NULL};
 
 /* Pictures: how much decoded pictures may take of memory, and the biggest
  * file that is decoded ahead of being looked at (the ones either side of the

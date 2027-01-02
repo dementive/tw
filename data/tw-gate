@@ -65,7 +65,7 @@ copy_source() {
 	(
 		cd "$from" || exit 1
 		set -- meson.build meson.options LICENSE apps data protocols src tests subprojects/*.wrap
-		for part in packagefiles wlroots libdisplay-info md4c; do
+		for part in packagefiles wlroots libdisplay-info md4c libvterm-0.3.3; do
 			[ ! -d "subprojects/$part" ] || set -- "$@" "subprojects/$part"
 		done
 		tar -cf "$state/source.new.tar" --exclude=.git "$@"

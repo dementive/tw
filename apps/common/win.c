@@ -39,10 +39,12 @@ static struct wl_data_device_manager *data_manager;
 static struct wl_data_device *data_device;
 
 static struct surface window;
-static struct frame playback;
+static struct frame playback, second;
+static struct wl_callback *pending;
+
 static struct xdg_surface *xdg_surface;
 static struct xdg_toplevel *toplevel;
-static bool configured, dirty, running, closing;
+static bool configured, dirty, running, closing, held;
 static bool suspended; /* nobody can see the window, the compositor says */
 static bool painted;   /* a picture has been shown: the window is mapped */
 static int width, height; /* logical, as the compositor sized the window */
@@ -53,6 +55,14 @@ int win_px(int logical) {
 
 int win_scale(void) {
 	return (int)surface_scale(&window);
+}
+
+struct wl_surface *win_surface(void) {
+	return window.wl;
+}
+
+void win_hold(bool hold) {
+	held = hold;
 }
 
 void win_redraw(void) {
@@ -157,10 +167,26 @@ void win_title(const char *title) {
 
 /* --- The picture ------------------------------------------------------------- */
 
+static void frame_done(void *data, struct wl_callback *callback, uint32_t time) {
+	wl_callback_destroy(callback);
+	pending = NULL;
+}
+
+static const struct wl_callback_listener frame_listener = {.done = frame_done};
+
+static void frames_drop(void) {
+	if (pending) {
+		wl_callback_destroy(pending);
+		pending = NULL;
+	}
+	frame_drop(&playback);
+	frame_drop(&second);
+}
+
 static void paint(void) {
 	/* A window nobody sees stays to be painted until somebody does; but for the
 	 * first picture, without which it would never be shown. */
-	if (suspended && painted) {
+	if (pending || ((held || suspended) && painted)) {
 		return;
 	}
 	dirty = false;
@@ -168,7 +194,17 @@ static void paint(void) {
 		return;
 	}
 	struct picture once;
-	struct picture *picture = want_video ? frame_get(&playback, win_px(width), win_px(height)) : NULL;
+	bool fresh = true;
+	struct frame *frame = &playback;
+	struct picture *picture = NULL;
+	/* The first frame starts the pty and contains no output yet. Let
+	 * that buffer go when the first actual content replaces it. */
+	if ((app->draw_frame && painted) || want_video) {
+		if (app->draw_frame && playback.busy) {
+			frame = &second;
+		}
+		picture = frame_get(frame, win_px(width), win_px(height), &fresh);
+	}
 	if (picture) {
 		font_open(app->font);
 	} else {
@@ -178,11 +214,22 @@ static void paint(void) {
 		}
 		picture = &once;
 	}
-	app->draw(picture, width, height);
+	int top = 0, bottom = picture->height;
+	if (app->draw_frame) {
+		int slot = picture == &once ? 2 : frame == &second ? 1 : 0;
+		app->draw_frame(picture, slot, fresh, &top, &bottom);
+		pending = wl_surface_frame(window.wl);
+		wl_callback_add_listener(pending, &frame_listener, NULL);
+	} else {
+		if (!fresh) {
+			memset(picture->pixels, 0, picture->size);
+		}
+		app->draw(picture, width, height);
+	}
 	if (picture == &once) {
 		surface_show(&window, picture, width, height);
 	} else {
-		frame_show(&playback, &window, width, height);
+		frame_show(frame, &window, width, height, top, bottom);
 	}
 	painted = true;
 	say("draw %dx%d", win_px(width), win_px(height));
@@ -337,12 +384,16 @@ static struct wl_data_source *source;   /* the clipboard when it is ours */
 static struct win_mime *given;          /* what `source` offers */
 static size_t given_count;
 
-static void given_free(void) {
-	for (size_t i = 0; i < given_count; i++) {
-		free((char *)given[i].type);
-		free((char *)given[i].data);
+static void formats_free(struct win_mime *types, size_t count) {
+	for (size_t i = 0; i < count; i++) {
+		free((char *)types[i].type);
+		free((char *)types[i].data);
 	}
-	free(given);
+	free(types);
+}
+
+static void given_free(void) {
+	formats_free(given, given_count);
 	given = NULL;
 	given_count = 0;
 }
@@ -483,7 +534,7 @@ static void sending_write(struct sending *one) {
 	sending_end(one);
 }
 
-static void send_to(int fd, const char *text) {
+void win_send(int fd, const char *text) {
 	char *copy = strdup(text);
 	if (copy == NULL || fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK) != 0) {
 		free(copy);
@@ -503,13 +554,14 @@ static void send_to(int fd, const char *text) {
 	sending_write(place);
 }
 
-/* Before leaving: what is still being read is finished, and a reader that
- * takes nothing for half a second is left. */
+/* Give all outstanding readers together half a second at shutdown. */
 static void sending_finish(void) {
+	long long until = now_ms() + 500;
 	for (size_t i = 0; i < LENGTH(sending); i++) {
 		while (sending[i].data != NULL) {
 			struct pollfd wait = {sending[i].fd, POLLOUT, 0};
-			if (poll(&wait, 1, 500) <= 0) {
+			long long left = until - now_ms();
+			if (left <= 0 || poll(&wait, 1, (int)left) <= 0) {
 				sending_end(&sending[i]);
 			} else {
 				sending_write(&sending[i]);
@@ -521,7 +573,7 @@ static void sending_finish(void) {
 static void source_send(void *data, struct wl_data_source *from, const char *type, int32_t fd) {
 	for (size_t i = 0; i < given_count; i++) {
 		if (strcmp(given[i].type, type) == 0) {
-			send_to(fd, given[i].data);
+			win_send(fd, given[i].data);
 			return;
 		}
 	}
@@ -573,6 +625,10 @@ bool win_clipboard_set(const struct win_mime *types, size_t count) {
 	for (size_t i = 0; i < count; i++) {
 		copy[i].type = strdup(types[i].type);
 		copy[i].data = strdup(types[i].data);
+		if (!copy[i].type || !copy[i].data) {
+			formats_free(copy, i + 1);
+			return false;
+		}
 	}
 	struct wl_data_source *made = wl_data_device_manager_create_data_source(data_manager);
 	wl_data_source_add_listener(made, &source_listener, NULL);
@@ -637,6 +693,11 @@ char *win_clipboard_get(const char *type, size_t *length) {
 	}
 	wl_data_offer_receive(selection, type, fds[1]);
 	close(fds[1]);
+	return win_receive(fds[0], length);
+}
+
+char *win_receive(int fd, size_t *length) {
+	*length = 0;
 	wl_display_flush(display);
 	char *text = NULL;
 	size_t used = 0, room = 0;
@@ -644,21 +705,25 @@ char *win_clipboard_get(const char *type, size_t *length) {
 	long long until = now_ms() + paste_ms;
 	for (;;) {
 		long long left = until - now_ms();
-		struct pollfd wait = {fds[0], POLLIN, 0};
+		struct pollfd wait = {fd, POLLIN, 0};
 		/* A program that does not answer, or hands it over too slowly, is not
 		 * waited for. */
 		if (left <= 0 || poll(&wait, 1, (int)(left < paste_silence_ms ? left : paste_silence_ms)) <= 0) {
 			break;
 		}
-		if (used + 4096 + 1 > room) {
+		if (used + 1 >= room) {
 			room = room == 0 ? 8192 : room * 2;
+			/* One extra byte distinguishes EOF at the limit from overflow. */
+			if (room > paste_max + 2) {
+				room = paste_max + 2;
+			}
 			char *grown = realloc(text, room);
 			if (grown == NULL) {
 				break;
 			}
 			text = grown;
 		}
-		ssize_t got = read(fds[0], text + used, room - used - 1);
+		ssize_t got = read(fd, text + used, room - used - 1);
 		if (got <= 0) {
 			whole = got == 0;
 			break;
@@ -668,7 +733,7 @@ char *win_clipboard_get(const char *type, size_t *length) {
 			break;
 		}
 	}
-	close(fds[0]);
+	close(fd);
 	if (!whole || text == NULL) {
 		say("the clipboard could not be read");
 		free(text); /* never a part of it */
@@ -713,7 +778,8 @@ bool win_connect(const struct win_app *with) {
 	signal(SIGPIPE, SIG_IGN);
 	app = with;
 	static struct keys_app keys;
-	keys = (struct keys_app){.key = app->key, .entered = say_keyboard};
+	keys = (struct keys_app){.key = app->key, .entered = say_keyboard,
+		.released = app->released, .keyboard_left = app->keyboard_left};
 	if (!frontend_connect(&keys, &registry_listener)) {
 		return false;
 	}
@@ -750,11 +816,14 @@ void win_writable(int fd, bool on) {
 void win_run(void) {
 	running = true;
 	while (running) {
-		if (!want_video || suspended) {
-			frame_drop(&playback);
+		if ((!want_video && !app->draw_frame) || suspended) {
+			frames_drop();
 		}
 		if (dirty) {
 			paint();
+			if (!running) {
+				break;
+			}
 		}
 		struct pollfd fds[watch_base + LENGTH(watched) + LENGTH(sending)];
 		struct pollfd *readers = &fds[watch_base + LENGTH(watched)];
@@ -809,7 +878,7 @@ void win_disconnect(void) {
 			xdg_toplevel_destroy(toplevel);
 			xdg_surface_destroy(xdg_surface);
 		}
-		frame_drop(&playback);
+		frames_drop();
 		surface_close(&window);
 		inhibitor = NULL;
 		content_type = NULL;

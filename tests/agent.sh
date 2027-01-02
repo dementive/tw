@@ -523,8 +523,8 @@ said two 'b pasted copied in b' "the user to paste theirs when the agent has som
 ask release "$kit"
 
 # A window the user has a key of tw's open, in a program the agent works in.
-printf '#!/bin/sh\nPATH=%s\nsleep 1.5\necho none >"%s/calls"\n' "$PATH" "$run_dir" >"$bin_dir/footclient"
-chmod +x "$bin_dir/footclient"
+printf '#!/bin/sh\nPATH=%s\nsleep 1.5\necho none >"%s/calls"\n' "$PATH" "$run_dir" >"$bin_dir/tw-term"
+chmod +x "$bin_dir/tw-term"
 do_it click 1 300 200 272 1 0
 mark two
 press super+t

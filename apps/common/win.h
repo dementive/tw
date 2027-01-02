@@ -3,7 +3,7 @@
  * toplevel the compositor sizes, drawn through draw.h at the scale of the
  * screen it is on, handing the app its keys (repeated while held), the
  * mouse and the wheel. One window per program. Nothing runs while nothing
- * happens: no frame callbacks, no cursor blink, no timer but one-shots.
+ * happens: no cursor blink, no timer but one-shots.
  */
 #ifndef TW_WIN_H
 #define TW_WIN_H
@@ -26,9 +26,16 @@ struct win_app {
 	/* Paints the whole window. `width` and `height` are logical pixels; the
 	 * picture is win_px() of them. */
 	void (*draw)(struct picture *picture, int width, int height);
+	/* Instead of draw: repaint changed pixel rows [top,bottom) in a released
+	 * frame (slot 0 or 1). Paint all on fresh buffers, including a one-shot
+	 * fallback (slot 2). Paced by the compositor while output continues. */
+	void (*draw_frame)(struct picture *picture, int slot, bool fresh, int *top, int *bottom);
 	/* A key was pressed or repeats: its keysym (a letter in lower case), the
 	 * text it types ("" for none), and what is held. */
 	void (*key)(xkb_keysym_t sym, const char *text, unsigned mods);
+	/* Optional, for a terminal reporting key-up events. */
+	void (*released)(uint32_t code, unsigned mods);
+	void (*keyboard_left)(void);
 	/* A button (BTN_LEFT ...) went down or up at x,y, in logical pixels. */
 	void (*button)(int x, int y, uint32_t button, bool pressed, unsigned mods);
 	/* The pointer moved, entered (mods 0) or left (x and y -1). With a button
@@ -101,6 +108,13 @@ bool win_clipboard_has(const char *type);
 char *win_clipboard_get(const char *type, size_t *length);
 bool win_text_set(const char *text);
 char *win_text_get(size_t *length);
+
+/* A client with another Wayland data device can use the same bounded
+ * transfers as the clipboard. Both calls take ownership of the fd. */
+void win_send(int fd, const char *text);
+char *win_receive(int fd, size_t *length);
+struct wl_surface *win_surface(void);
+void win_hold(bool hold);
 
 /* Handles keys, the mouse and the compositor until win_quit(). */
 void win_run(void);

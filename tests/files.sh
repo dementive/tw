@@ -592,7 +592,7 @@ expect_after ops "$at" "go $work" "the work folder to be shown again"
 # Properties of the selected file, closed with Escape; and a custom action
 # ("Open Terminal Here", from config.h) in the menu of the empty space, which
 # runs its command through /bin/sh with the folder shown.
-fake_program footclient 'echo "$@" >"'"$run_dir"'/term-ran"'
+fake_program tw-term 'echo "$@" >"'"$run_dir"'/term-ran"'
 select_file renamed.txt r e n
 at=$(mark ops)
 press alt+Return

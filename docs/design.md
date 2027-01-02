@@ -143,7 +143,7 @@ A monitor that goes away takes its scratchpad along with its other workspaces
 (`desks_merge()`). Mod+Tab goes back to the window focused before the
 current one (`server->previous`, set by `focus_update()` as the focus
 changes, cleared as that window unmaps), on whichever workspace or monitor it
-is. The scratchpad terminal (Mod+Shift+T) is `footclient -a scratch`, which
+is. The scratchpad terminal (Mod+Shift+T) is `tw-term -a scratch`, which
 the `scratch` rule sends there at two thirds of the width and centred (the
 rule's `centered`: `column->centre`, set when the window is added and spent by
 `workspace_view_fit()` the first time the workspace is arranged on an output,
@@ -674,8 +674,7 @@ grows, so that the last to ask is known), and Mod+U goes to it
 (`action_focus_urgent()`): the last that asked, and pressed again the one
 before. Nothing is drawn, and nobody is woken. The mark goes when the window
 gets the focus or unmaps. A request made while the session is locked is kept
-the same way. foot asks when its terminal's bell rings (`bell.urgent=yes`,
-given to it by `autostart` in `config.h`), which is how a program in a
+the same way. `tw-term` asks when a program rings the bell in the background, which is how a program in a
 terminal says it is done.
 
 **The pointer.** A client may lock the pointer in place and read raw mouse
@@ -1627,7 +1626,7 @@ of query groups them by score in that order, or in input order for
 **Starting.** The `Exec` line is split as the specification says (double
 quotes, their four escapes), the field codes for files, URLs and the icon
 go, `%c` and `%k` become the name and the entry's file. A terminal program
-(`Terminal=true`) is started through `terminal` in its `config.h`, foot as
+(`Terminal=true`) is started through `terminal` in its `config.h`, `tw-term` as
 Mod+T has it. One whose entry asks for the discrete GPU
 (`PrefersNonDefaultGPU`, `X-KDE-RunOnDiscreteGpu`) is started through
 `tw-gpu run`, or as it is where that is not installed: the launcher knows
@@ -1974,7 +1973,7 @@ also checks that the selection still exists before acting on it.
 `apps/files/config.h`: a name, a command run by `/bin/sh` with `%f` (the one
 file or folder, or the folder shown when nothing is selected), `%F`, `%n` and
 `%d` filled in and quoted, and which selections it is offered for. The one
-the owner had, "Open Terminal Here", runs `footclient` (or `foot`) in the
+the owner had, "Open Terminal Here", runs `tw-term` in the
 folder, and has Alt+T: an action with a key runs on it for the folder shown,
 whatever is selected. Alt+Return (or Properties in the menus) shows a dialog: kind,
 location, size (a folder's item count), modified and accessed times,
@@ -3259,37 +3258,96 @@ beats another notification service's without that one being removed.
 
 ## The terminal
 
-The terminal is foot in server mode. `config.h` starts `foot --server`
-with the session, the one program in its autostart list, and Mod+T runs
-`footclient -E -N`: a new window of that one process. Each `foot` of its
-own is about 10 MB of its own memory (fonts, glyph caches, the parsed
-configuration) besides its window's buffers; the server has these once, so
-every terminal after the first is that much cheaper and opens sooner. The
-first costs the same as before, but the server's 10 MB are there from login,
-before any terminal is open. The server draws each window with 4 threads
-(`-o main.workers=4`) rather than foot's default of one per CPU: 20 threads
-a window on the G533ZW, each with its stack and its kernel stack, for about
-1 MB; measured headless with two windows, 41 threads and 5.9 MB against 9
-threads and 5.6 MB, the rest in the kernel.
+### tw-term
 
-- `-E` runs the shell with footclient's environment, which is tw's, rather
-  than the server's, which was tw's at login: `DISPLAY` and anything set
-  since reach the shell as they would a `foot` tw started.
-- `-N` returns at once, so `|| foot` starts a `foot` of its own only when
-  no server answered: the server crashed, or it is not installed.
-- The server listens on `$XDG_RUNTIME_DIR/foot-$WAYLAND_DISPLAY.sock`,
-  which footclient finds by the same name. A tw run nested has its own
-  server, and its terminals open in it rather than in the session around it.
-- It is started by tw, not by systemd's `foot-server.socket`: that unit
-  only starts once systemd has been told `WAYLAND_DISPLAY`, which the
-  session script does at the same moment tw starts its autostart list, and
-  a unit under systemd takes every program started from a terminal with it
-  when it stops.
+Mod+T, the scratchpad, the launcher, the file manager and the viewer use
+`tw-term` in `apps/term/`. Each window has one process with one
+thread, plus the shell or command. There is no server to start at login.
+The first picture gives `forkpty` the actual grid size, so the
+shell can lay out its first prompt immediately. Later sizes go through
+`TIOCSWINSZ`. The master is nonblocking. `main.c` reads up to 256 KiB per
+turn before checking Wayland again. A blocked write waits for POLLOUT.
+The queue can grow to 17 MiB to take the window library's largest paste
+(16 MiB) with its delimiters and is freed when empty. A pidfd tells the
+window when the command ends, even if a descendant still has the pty open.
 
-What it costs: a crash of the server closes every terminal, and all of
-them share one thread for input and output, so several terminals printing
-heavily at once (two builds side by side) are a little slower than they
-were in separate processes.
+`screen.c` uses the pinned libvterm for UTF-8, escape sequences, colours,
+the alternate screen and key and mouse modes.
+The alternate grid is allocated on first use. History is a ring of rows,
+allocated as they leave the screen with empty trailing cells omitted.
+An erased primary row starts with one pair of colours and space for one
+byte per column. Ordinary ASCII can go straight from the pty into that
+row, then to the glyph cache and history. A gap, a change of style, a
+complex character or a request for individual cells expands the row
+into its slot in the full grid. The next whole-row erase makes it
+compact again. History stores plain ASCII at one byte per cell and other
+rows as full cells. History holds up to 4096
+rows or 8 MiB of row data, whichever comes first. The program can change
+the window title. Repeated titles stay local. The terminal has no OSC
+clipboard callback. Only an explicit paste takes text from Wayland, checks UTF-8,
+removes control
+characters except tabs and line breaks and asks the terminal library for
+brackets if the program requested them. Copy grows the text as needed.
+The clipboard reader leaves room for one byte beyond the limit to tell
+an exact fit from an oversized paste. On exit, all clipboard readers
+together have half a second to finish.
+
+`win.c` lets this window ask for a frame callback with a commit. A burst
+of output before the callback changes the grid without drawing another
+picture. The initial picture that starts the pty is released when the
+first output replaces it. After that, up to two reusable buffers each
+remember which rows have changed since their last use. Only that span is
+painted and damaged. A fresh buffer or a one-use picture when both are busy
+takes a full repaint. Adjacent identical live rows can share the work of
+drawing glyphs. The window copies the preceding strip only when neither
+row has a cursor or selection. Moving an invisible cursor alone causes
+no repaint. While suspended the window drops both
+mappings and drains the pty without drawing. There is no blink timer or idle frame loop. The settings live
+in `apps/term/config.h`.
+
+Selection and search count cells from the oldest row. An incoming line
+holds the view still while a selection is made or history is being read.
+When a row is evicted, the selection moves with the text or ends if it
+lost an endpoint. Search scans the stored rows and the live grid on a
+query edit or a step, with one prefix table and one cell index per byte
+of the query (up to 256 bytes). It makes no copy of history. In the
+alternate screen only that screen is searched. The prompt overlays a
+row away from the match, so the pty keeps its size. Zoom changes the
+grid, invalidates both pictures and tells the pty the new size.
+
+Copy, search and Ctrl+click join soft wraps. On resize, `screen.c` reads
+the history and primary grid in order, breaking each logical line at the
+new width. A complete history line that fits moves by pointer. Reflow
+keeps wide cells together, tracks the cursor and prompt marks and takes the last screenful back out of the ring. The alternate
+screen stays a separate grid. The patch in `subprojects/packagefiles/libvterm/`
+exposes line metadata and the resize callbacks, rotates the primary grid
+on a full scroll and writes runs of ASCII with one damage report.
+
+The parser uses utf8proc to group characters across reads, with room for
+ten code points per cell. Single characters go directly to the shared
+glyph cache. A fixed-pitch face supplies the cell width from its metrics
+before the first glyph is loaded. After measuring the first face, the terminal releases the
+fontconfig lookup tables. The first character missing from that face
+reopens the fallback list. This saves memory on plain text and costs a
+lookup on first fallback.
+`cluster.c` opens HarfBuzz and FreeType faces on demand for combining
+characters and colour emoji. Shaping stays within one cell or wide pair.
+There is no IME or image protocol.
+
+The child sees `xterm-256color` and true colour. Applications can opt into
+the [Kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/).
+Each screen has a stack of flags. `keyboard.c` remembers presses to match
+releases. A keyboard switch can send the same layout again. The shared
+key handler maps only the latest pending layout. The first key or
+nonzero modifier state pays for compiling it. It keeps a copy of the
+compiled layout's source up to 256 KiB, so an exact match needs just
+a fresh modifier state. Changing layouts stops key repeat and compose.
+Synchronized output (DEC mode 2026) holds drawing while the
+pty keeps draining. A one-shot timer releases a forgotten hold after a
+second. `wayland.c` offers the selection on PRIMARY and requests activation
+on a bell. Ctrl+click passes a visible HTTP or HTTPS URL to `xdg-open`
+as one argument. Ctrl+Shift+N starts another instance in the child's
+working directory via procfs. [Terminal keys](setup.md#tw-term).
 
 ## The session script
 

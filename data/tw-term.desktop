@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=tw-term
+GenericName=Terminal Emulator
+Comment=Open a shell in a new window
+Keywords=terminal;shell;console;
+Exec=tw-term
+Icon=utilities-terminal
+Terminal=false
+Categories=System;TerminalEmulator;
+OnlyShowIn=tw;

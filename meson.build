@@ -654,6 +654,7 @@ tw_launch = disabler()
 tw_monitors = disabler()
 tw_control = disabler()
 tw_lock = disabler()
+tw_term = disabler()
 tw_files = disabler()
 tw_view = disabler()
 # The formats tw-view reads with a library are options, each on unless it is
@@ -796,12 +797,26 @@ if apps_draw
 		install: true,
 	)
 	install_data('data/tw-control.desktop', install_dir: datadir / 'applications')
+	install_data('data/tw-term.desktop', install_dir: datadir / 'applications')
 	install_data('data/tw-files.desktop', install_dir: datadir / 'applications')
 	install_data('data/tw-view.desktop', install_dir: datadir / 'applications')
 	# Thumbnails of models and source for the shared cache (tw-files, Thunar).
 	install_data('data/tw-view.thumbnailer', install_dir: datadir / 'thumbnailers')
 	# So that the launcher offers it, as "Monitors"; only in a tw session.
 	install_data('data/tw-monitors.desktop', install_dir: datadir / 'applications')
+	vterm = subproject('libvterm', default_options: ['werror=false', 'warning_level=0']).get_variable('vterm_dep')
+	install_data('data/libvterm.LICENSE', install_dir: datadir / 'licenses/tw-term')
+	tw_term = executable(
+		'tw-term', 'apps/term/main.c', 'apps/term/screen.c',
+		'apps/term/wayland.c', 'apps/term/keyboard.c', 'apps/term/cluster.c', 'apps/common/proc.c',
+		client_header['primary-selection-unstable-v1'], protocol_code['primary-selection-unstable-v1'],
+		'apps/common/win.c', 'apps/common/surface.c', 'apps/common/draw.c',
+		'apps/common/keys.c', 'apps/common/seat.c', 'apps/common/say.c',
+		app_protocols, client_header['xdg-shell'],
+		include_directories: 'apps/common',
+		dependencies: [wayland_client, xkbcommon, fontconfig, freetype, vterm, dependency('harfbuzz')],
+		install: true,
+	)
 	# tw-files: the file manager, laid out and behaving as Thunar does, with
 	# its own folder, thumbnail and trash handling; no daemon.
 	tw_files = executable(
@@ -981,6 +996,9 @@ if not apps_draw
 		prefix / bindir / 'tw-control',
 		prefix / datadir / 'applications/tw-control.desktop',
 		prefix / bindir / 'tw-files',
+		prefix / bindir / 'tw-term',
+		prefix / datadir / 'licenses/tw-term/libvterm.LICENSE',
+		prefix / datadir / 'applications/tw-term.desktop',
 		prefix / datadir / 'applications/tw-files.desktop',
 		prefix / bindir / 'tw-view',
 		prefix / datadir / 'applications/tw-view.desktop',
@@ -1077,8 +1095,10 @@ test('view-parts', executable(
 	export_dynamic: true,
 ), args: tw_view.found() ? [tw_view] : [], depends: view_modules)
 
-# The text field of tw-files and the viewer, as it is drawn.
 if apps_draw
+	test('term-screen', executable('tw-test-term', 'tests/term_test.c', 'apps/term/screen.c',
+		include_directories: ['apps/common', 'apps/term'], dependencies: vterm))
+	# The text field of tw-files and the viewer, as it is drawn.
 	test('ui-field', executable(
 		'ui-test',
 		'tests/ui_test.c',
@@ -1185,6 +1205,7 @@ if get_option('fuzz')
 	fuzzed = {
 		'exif': ['apps/view/exif.c'],
 		'json': ['apps/common/json.c'],
+		'paste': [],
 		'mesh': mesh_sources + files('apps/view/load.c', 'apps/common/path.c'),
 		'dxf': drawing_sources + files('apps/common/path.c'),
 		'markdown': markdown_sources + files('apps/common/path.c'),
@@ -1200,7 +1221,7 @@ if get_option('fuzz')
 		executable(
 			'fuzz-' + name,
 			['tests/fuzz/' + name + '.c'] + sources,
-			include_directories: ['tests/fuzz', 'apps/view', 'apps/files', 'apps/common', 'apps/control'],
+			include_directories: ['tests/fuzz', 'apps/term', 'apps/view', 'apps/files', 'apps/common', 'apps/control'],
 			c_args: fuzz_args,
 			link_args: fuzz_args,
 			dependencies: [libm, md4c],
@@ -1405,6 +1426,7 @@ headless_tests = {
 	# the volume keys, tw-control's sound rows and what tw-clip hears against the PipeWire and
 	# WirePlumber installed, with made-up devices; skipped where there are none
 	'sound': [tw, test_client, test_keys, tw_control] + clip_too,
+	'term': [tw, test_client, test_keys, tw_term, test_clip],
 	# tw-files: keys, the mouse and folders, against a made-up tree
 	'files': [tw, test_client, test_keys, tw_files, tw_view, test_clip],
 	# tw-view in a window of its own: files, arrows, search, information
@@ -1458,7 +1480,7 @@ endforeach
 test(
 	'hardening',
 	find_program('tests/hardening.sh'),
-	args: [tw, tw_lock, tw_view, agent_programs['tw-agent']],
+	args: [tw, tw_lock, tw_view, tw_term, agent_programs['tw-agent']],
 	timeout: 30,
 )
 

@@ -230,13 +230,14 @@ static void send_copy(struct wl_resource *window, const char *words) {
 }
 
 static unsigned listings, identities, observations, waits;
+static const char *terminal_app = "foot";
 static bool unchanged, cancelled;
 
 static void do_list(struct wl_client *client, struct wl_resource *resource) {
 	listings++;
 	tw_windows_v1_send_monitor(resource, "DP-1", 1);
 	tw_windows_v1_send_window(resource, 7, "DP-1", 1, TW_WINDOWS_V1_FLAGS_FOCUSED, "org.gimp", "A \"picture\"");
-	tw_windows_v1_send_window(resource, 9, "DP-1", 2, 0, "foot", "~");
+	tw_windows_v1_send_window(resource, 9, "DP-1", 2, 0, terminal_app, "~");
 	tw_windows_v1_send_window(resource, 5, "DP-1", 1, 0, "ai-desktop", "The heron at Lundeby is back");
 	if (firefox_runs) {
 		tw_windows_v1_send_window(resource, 12, "DP-1", 3, 0, "firefox", marked ? last_mark : "Page");
@@ -255,7 +256,7 @@ static void do_list(struct wl_client *client, struct wl_resource *resource) {
 
 static void do_identify(struct wl_client *client, struct wl_resource *resource, uint32_t serial, uint32_t id) {
 	identities++;
-	const char *app = id == 7 ? "org.gimp" : id == 9 ? "foot" : id == 5 ? "ai-desktop" :
+	const char *app = id == 7 ? "org.gimp" : id == 9 ? terminal_app : id == 5 ? "ai-desktop" :
 		(id == 12 && firefox_runs) || (id == 20 && private_window) ? "firefox" : NULL;
 	uint32_t workspace = locked || !app ? 0 : id == 9 ? 2 : id == 12 || id == 20 ? 3 : 1;
 	if (copy_on_identify != NULL) {
@@ -1366,6 +1367,7 @@ static void test_watched(void) {
 	/* A place in a window, and a program in a terminal. */
 	expect(ask("\"do\":\"watch\",\"window\":7,\"for\":\"change\",\"at\":[500,500]"), "a place that is to change");
 	double place = json_number(json_get(&answer, "watch"), 0);
+	terminal_app = "tw-term";
 	assert(write(to_terminal, "x", 1) == 1);
 	play(500);
 	expect(ask("\"do\":\"watch\",\"window\":9,\"for\":\"end\""), "a program in a terminal");

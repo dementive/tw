@@ -18,7 +18,7 @@ static const char *const firefox_apps[] = {"firefox", "org.mozilla.firefox"};
 static const char *const own_apps[] = {"ai-desktop"};
 /* Windows in which what is typed is a command. */
 static const char *const terminal_apps[] = {
-	"foot", "footclient", "Alacritty", "kitty", "org.wezfurlong.wezterm", "com.mitchellh.ghostty",
+	"tw-term", "scratch", "foot", "footclient", "Alacritty", "kitty", "org.wezfurlong.wezterm", "com.mitchellh.ghostty",
 	"org.kde.konsole", "xterm", "XTerm",
 };
 
@@ -194,7 +194,7 @@ static const char wrapping[] = "sudo doas env xargs timeout nohup nice ionice se
 static const char shells[] = "sh bash zsh fish dash ksh";
 static const char interpreters[] = "sh bash zsh fish dash ksh eval source python python3 perl ruby node deno bun php lua";
 /* Who says one of these wants the agent at a prompt; else it has a shell of its own, which the app shuts in. */
-static const char prompt_words[] = "terminal terminals shell console prompt tmux foot kitty alacritty vim nvim neovim emacs helix nano ssh repl here";
+static const char prompt_words[] = "terminal terminals shell console prompt tmux tw-term foot kitty alacritty vim nvim neovim emacs helix nano ssh repl here";
 /* What only shows something, at a prompt. */
 static const char shows_only[] = "ls cd pwd cat less more head tail wc stat file du df tree which type echo clear exit history date uptime free man true";
 /* And who says one of these wants a program started. */

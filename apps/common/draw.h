@@ -42,6 +42,9 @@ void picture_fill(struct picture *picture, int x, int y, int width, int height,
  * each face opened is said on stderr.
  */
 void font_open(const char *name);
+/* After measuring the first face, release the lookup tables until a
+ * character needs a second face. The name must remain valid. */
+void font_defer_fallback(const char *name);
 void font_close(void);
 /* Another font beside the first, for a bold or an italic or a monospace one: its place (1 and
  * up), 0 if there is none. Fonts open on first use. */
@@ -51,6 +54,7 @@ void font_use(int id);
 /* The size text is drawn at, in the picture's pixels. */
 void font_size_set(int size);
 /* Of the first font at that size, in pixels. */
+int font_cell_width(void);
 int font_ascent(void);
 int font_line_height(void);
 
@@ -59,6 +63,8 @@ int font_line_height(void);
 uint32_t text_character(const char **text);
 /* How far a character moves the pen, in 64ths of a pixel. */
 int text_advance(uint32_t code);
+/* One decoded character. Returns its advance in 64ths of a pixel. */
+int glyph_draw(struct picture *picture, uint32_t code, int x, int baseline, uint32_t colour);
 /*
  * How many bytes of `text` fit on one line of `width` (in 64ths of a pixel).
  * A line ends at a line break, and with `words` between two words where it
