@@ -74,7 +74,16 @@ finished() {
 	wait "$1" || code=$?
 	[ "$code" = "$2" ] || fail "the launcher left with status $code, not $2"
 }
-last_started() { tail -n 1 "$started"; }
+# The launcher may exit before its child has written even the first
+# argument. Count newlines so two identical starts need two complete records.
+starts=0
+start_logged() { [ "$(wc -l <"$started")" -ge "$starts" ]; }
+expect_start() {
+	starts=$((starts + 1))
+	wait_until "start $starts of $1" start_logged
+	actual=$(sed -n "${starts}p" "$started")
+	[ "$actual" = "$1" ] || fail "started '$actual', expected '$1'"
+}
 
 start_tw
 
@@ -83,13 +92,14 @@ launch one
 said one "matches 4: Firefox|Godot Engine|Htop|Tool" || fail "offered: $(grep '^matches' "$run_dir/one.log")"
 press f i r Return
 finished "$launcher" 0
-[ "$(last_started)" = "firefox" ] || fail "started '$(last_started)', not firefox without the %u"
+expect_start "firefox"
 grep -q "^1 firefox.desktop$" "$run_dir/cache/tw-launch" || fail "firefox's start was not counted"
 # Counted too where there is no cache folder yet, nor the one above it.
 cache=$run_dir/fresh/cache
 launch fresh
 press f i r Return
 finished "$launcher" 0
+expect_start "firefox"
 unset cache
 grep -qs "^1 firefox.desktop$" "$run_dir/fresh/cache/tw-launch" || fail "not counted without a cache folder"
 
@@ -99,7 +109,7 @@ for n in 1 2; do
 	launch tool$n
 	press t o o l Return
 	finished "$launcher" 0
-	[ "$(last_started)" = "tool [Tool] [100%]" ] || fail "started '$(last_started)'"
+	expect_start "tool [Tool] [100%]"
 done
 launch order
 said order "matches 4: Tool|Firefox|Godot Engine|Htop" ||
@@ -147,11 +157,11 @@ finished "$launcher" 1
 launch godot
 press g o d o t Return
 finished "$launcher" 0
-[ "$(last_started)" = "tw-gpu [run] [godot] [--flag] [a b]" ] || fail "started '$(last_started)'"
+expect_start "tw-gpu [run] [godot] [--flag] [a b]"
 launch htop
 press h t o p Return
 finished "$launcher" 0
-[ "$(last_started)" = "tw-term [--] [htop]" ] || fail "started '$(last_started)'"
+expect_start "tw-term [--] [htop]"
 
 # The key that opened it closes it: a second launcher ends the first.
 launch first
