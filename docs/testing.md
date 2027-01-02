@@ -2,9 +2,9 @@
 
 Three kinds of evidence stand behind tw, and this file keeps them apart:
 what the tests check on every run, what no test can reach, and what has
-been seen to work on a real machine (so far two ASUS ROG Strix laptops, the
-G533ZW and the G615LM, see [g533zw.md](g533zw.md) and
-[g615lm.md](g615lm.md)). Add to the last part whenever something is
+been seen to work on real machines (the ASUS ROG Strix laptops
+[G533ZW](g533zw.md) and [G615LM](g615lm.md), and the
+[desktop](desktop.md)). Add to the last part whenever something is
 seen for the first time, and take things off the "not seen yet" lists.
 
 ## Running the tests
@@ -20,7 +20,7 @@ the test that caused it. So does a window that hears of the keyboard before it h
 `x11`, which runs alone and first (the reasons are in `meson.build`); the
 suite takes about a minute, the longest of its tests (`files`, `gpu`).
 
-GitHub runs the same suite on every push to `main` and daily
+GitHub runs the suite without the budget test on every push to `main` and daily
 (`.github/workflows/test.yml`), on Arch Linux with the packages
 [setup.md](setup.md) names, as a user and not root, in three builds: the
 dev one, the optimized one, and one with every format of `tw-view` turned

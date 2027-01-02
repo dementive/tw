@@ -1,7 +1,8 @@
 # tw-shot
 
-Screenshots. Each one is saved as a PNG in your pictures folder and copied to
-the clipboard.
+Screenshots. Quick captures are saved as PNGs in your pictures folder and
+copied to the clipboard. In the editor you can save and copy separately, or
+choose another format.
 
 ![The screenshot editor, with an arrow and a box drawn on a screenshot](screenshot.png)
 

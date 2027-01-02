@@ -38,7 +38,7 @@ path { fill: none; stroke: #e6e6e6; stroke-width: 1.5 }
 <path d="M200 260H680V284H930"/>
 <text x="12" y="317">desktop, power</text>
 <text class="s" x="208" y="314">on</text>
-<text class="s" x="688" y="318">asleep</text>
+<text class="s" x="688" y="318">sleep when clear</text>
 <path d="M200 300H680V324H930"/>
 <text x="12" y="357">laptops, lock</text>
 <text class="s" x="208" y="354">unlocked</text>

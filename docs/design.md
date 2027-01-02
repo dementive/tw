@@ -2,31 +2,40 @@
 
 For whoever changes tw. What each part does, and the reasons that are not
 obvious from its code. The code's own comments have the detail; the rules a
-change has to keep are in [CLAUDE.md](../CLAUDE.md).
+change has to keep are in [AGENTS.md](../AGENTS.md).
 
 - [The strip](#the-strip): workspaces, columns, outputs, scrolling, focus
 - [Screen off and lock](#screen-off-and-lock)
 - [X11 programs](#x11-programs)
-- [The clipboard](#the-clipboard)
+- [HDR](#hdr)
 - [Recording a window](#recording-a-window)
+- [The clipboard](#the-clipboard)
+- [The agent](#the-agent)
 - [On battery](#on-battery)
-- [The lock screen: tw-lock](#the-lock-screen-tw-lock)
-- [The launcher: tw-launch](#the-launcher-tw-launch)
-- [Setting the screens: tw-monitors](#setting-the-screens-tw-monitors)
-- [What a bar would show: tw-control](#what-a-bar-would-show-tw-control)
-- [Notifications: tw-notify](#notifications-tw-notify)
+- [The lock screen](#the-lock-screen-tw-lock)
+- [The launcher](#the-launcher-tw-launch)
+- [The file manager](#the-file-manager-tw-files)
+- [The viewer](#the-viewer-tw-view)
+- [Monitor settings](#setting-the-screens-tw-monitors)
+- [The control box](#what-a-bar-would-show-tw-control)
+- [Screenshots](#pictures-of-the-screen-tw-shot)
+- [Screen recording](#videos-of-the-screen-tw-clip)
+- [Brightness](#the-screens-and-the-keyboards-light-tw-light)
+- [tw-agent](#between-the-agent-and-the-desktop-tw-agent)
+- [Notifications](#notifications-tw-notify)
 - [The terminal](#the-terminal)
 - [The session script](#the-session-script)
-- [The NVIDIA GPU: tw-gpu](#the-nvidia-gpu-tw-gpu)
-- [Bluetooth: tw-bluetooth](#bluetooth-tw-bluetooth)
-- [Power profiles: tw-power](#power-profiles-tw-power)
+- [The patches to wlroots](#the-patches-to-wlroots)
+- [System updates](#system-updates-tw-gate)
+- [The NVIDIA GPU](#the-nvidia-gpu-tw-gpu)
+- [Bluetooth](#bluetooth-tw-bluetooth)
+- [Power profiles](#power-profiles-tw-power)
 - [Thunderbolt](#thunderbolt)
+- [The built-in keyboard](#the-built-in-keyboard)
 
-What tw's C code does is in `src/`. tw's own programs are in `apps/`
-(`tw-lock`, `tw-launch`, `tw-monitors`, `tw-control`, `tw-notify`), sharing
-their drawing (`apps/common/`) but no code with tw. Everything else is shell
-scripts and unit files in `data/`, installed with tw but not part of the
-compositor: they would work under another one.
+The compositor's code is in `src/`; its separate programs are in `apps/`,
+sharing drawing and other utilities in `apps/common/`. Session scripts,
+helpers, units and installation files are in `data/`.
 
 ## The strip
 
@@ -1009,7 +1018,7 @@ seen.
 
 What a lock guarantees (no bindings but VT switching, input only to lock
 surfaces, locked until a new client unlocks) is a rule in
-[CLAUDE.md](../CLAUDE.md#rules).
+[AGENTS.md](../AGENTS.md#rules).
 
 ## X11 programs
 

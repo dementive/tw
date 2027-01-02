@@ -25,7 +25,8 @@ details about the file, and Escape closes it. The other keys depend on the type:
 - **3D models:** drag to turn, `1` to `7` pick a fixed view, `w` shows the
   wireframe.
 
-Image, video and RAW support are build options, all on by default; see
+JPEG, WebP, GIF, HEIF, RAW and video support are build options, enabled by
+default; see
 [meson.options](../../meson.options).
 
 - Settings: [config.h](config.h) (fonts, colors, memory limits, external editor)

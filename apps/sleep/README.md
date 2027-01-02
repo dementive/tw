@@ -18,8 +18,9 @@ To keep the machine awake while a command runs:
 systemd-inhibit --what=idle <command>
 ```
 
-If a timer or the network wakes the machine, the screens stay off and it goes
-back to sleep when the work is done. If a person wakes it, the screens turn on.
+If the clock alarm or a recognized network wake brings the machine up, the
+screens stay off and it goes back to sleep when the work is done. Other or
+unrecognized wake causes turn the screens on.
 
 It doesn't suspend a system that runs from a USB drive.
 

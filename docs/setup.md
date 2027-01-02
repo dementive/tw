@@ -132,8 +132,8 @@ and libdisplay-info into tw, md4c into `tw-view` for Markdown, and libvterm
 into `tw-term` for terminal parsing. Everything else comes from the
 packages above. If one is missing or older than wlroots needs (Wayland
 1.24, wayland-protocols 1.47, libdrm 2.4.129, xkbcommon 1.8, pixman 0.43),
-`setup` stops and names it: update the system and run it again. It never
-fetches a library of its own.
+`setup` stops and names it: update the system and run it again. It does not
+fetch replacements for those system dependencies.
 
 ```sh
 meson setup build-release --buildtype=release -Db_lto=true
@@ -225,9 +225,9 @@ without the hardware it is about.
 | Thunderbolt rule | lets a dock in without boltd | below |
 | `tw-power` | power-saver profile on battery, balanced on mains; plugged-in keyboards and mice asleep while the screen is off | `tw-power` says which profile is set |
 | `tw-notify` | shows notifications, and runs only while one shows | `notify-send Hello there` |
-| `tw-lock` | the lock screen: every screen covered, a box for the password, checked through PAM | Mod+Alt+L, then type your password |
+| `tw-lock` | the lock screen: every screen covered, password checked through PAM and shown as an animal filling in | Mod+Alt+L, then type your password |
 | `tw-shot`, `tw-shot-edit` | screenshots, saved in the pictures folder and copied, with an editor and scrolling through a whole page; `grim` and `slurp` are not needed any more (`sudo pacman -Rns grim slurp` removes them) but for a program that asks the desktop portal for a screenshot | Print, click a window, Enter, draw an arrow, Enter; or Shift+Print, click a window, paste it somewhere |
-| `tw-clip` | a video of the screen, a window or a part of it, saved in the videos folder and copied; the graphics card makes it | Mod+Print, wait, Mod+Print, and paste it into `tw-files`; `tw-clip -d screen` in a terminal says "by the card" |
+| `tw-clip` | a video of the screen, a window or a part of it, saved in the videos folder and copied; encoded on the graphics card when available, otherwise on the CPU | Mod+Print, wait, Mod+Print, and paste it into `tw-files`; `tw-clip -d screen` in a terminal says which encoder it used |
 | `tw-agent` | what the assistant on this computer works in your windows with, and its add-on for Firefox; nothing runs without the assistant | after a restart of Firefox `about:addons` lists tw-agent |
 | `tw-light` | the brightness and keyboard-light keys; `brightnessctl` is not needed any more (`sudo pacman -Rns brightnessctl` removes it, if nothing else wants it) | `tw-light screen` says how bright a laptop's screen is |
 | Keyboard rule | lets a laptop's built-in USB keyboard sleep two seconds after the last key | nothing to do |

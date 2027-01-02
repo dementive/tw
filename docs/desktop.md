@@ -15,8 +15,9 @@ What is particular to it, as [g533zw.md](g533zw.md) and
 
 ## Sleep
 
-It sleeps after ten minutes with nobody there, the only one of the owner's
-machines that does. They decided it on 2026-12-24: it runs a language model
+It becomes eligible to sleep after ten minutes with nobody there, the only
+one of the owner's machines that does. Sleep waits for inhibitors, CPU activity
+and sound to clear. They decided it on 2026-12-24: it runs a language model
 and assistants that have to be there at any time, and is not to run at full
 power all day for it. How it works is in
 [design.md](design.md#screen-off-and-lock).
