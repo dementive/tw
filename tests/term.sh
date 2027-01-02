@@ -129,11 +129,11 @@ result=0
 wait "$pid" || result=$?
 client_pids=$clip
 [ "$(cat "$run_dir/key")" = x ] || fail "search input reached the pty"
-{
-	printf '\033[200~'
-	awk 'BEGIN { for (i = 0; i < 4096; i++) printf "abcdefghijklmnopqrstuvwxyz" }'
-	printf '\033[201~'
-} | cmp - "$run_dir/paste" || fail "bracketed paste"
+python3 -I -c '
+import sys
+expected = b"\033[200~" + b"abcdefghijklmnopqrstuvwxyz" * 4096 + b"\033[201~"
+sys.exit(sys.stdin.buffer.read() != expected)
+' <"$run_dir/paste" || fail "bracketed paste"
 [ "$result" = 42 ] || fail "terminal exit status $result"
 if grep -Eq 'Sanitizer|runtime error:' "$run_dir/term.log"; then
 	fail "terminal sanitizer report"
