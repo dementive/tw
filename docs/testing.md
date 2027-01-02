@@ -844,11 +844,11 @@ must be empty.
 - **The lock being presented.** That `locked` waits for the curtain to be
   presented is seen only in that it still arrives: the headless backend
   presents every frame at once.
-- **A machine that really sleeps.** `sleep` has a made-up logind: that the
-  machine goes to sleep, that a key wakes it, and that the kernel says what
-  woke it where `tw-sleep` looks, is seen on the desktop only
-  ([desktop.md](desktop.md#sleep)). So is the model's service stopping before
-  sleep (`tw-model-sleep.service`).
+- **A machine that really sleeps.** `sleep` has a made-up logind. The desktop
+  has slept and woken by clock and network, but `tw-sleep` itself, a keyboard
+  wake and a sleep with the model loaded have not yet been seen there
+  ([desktop.md](desktop.md#sleep)). The tests do not prove that the model's
+  service stops on a real suspend (`tw-model-sleep.service`).
 - **logind's drop-in.** That the lid and the sleep keys do nothing is
   logind's doing (`data/tw-logind.conf`); no test reaches it.
 - **Switching VTs.** The headless backend has no session, so the idle clock
@@ -915,9 +915,9 @@ must be empty.
 ## Seen on a real machine
 
 What has been seen to work outside the tests, and what has not been seen
-yet, on CachyOS in November 2026. Everything was seen on the G533ZW unless
-it names the G615LM. Take a line out of the last column once it has been
-seen; the figures that go with these are in [g533zw.md](g533zw.md) and
+yet, on CachyOS. Entries are from the G533ZW unless they name another
+machine; dates are given where known. Take a line out of the last column
+once it has been seen; the figures that go with these are in [g533zw.md](g533zw.md) and
 [g615lm.md](g615lm.md).
 
 | Area | Seen | Not seen yet |
@@ -935,10 +935,10 @@ seen; the figures that go with these are in [g533zw.md](g533zw.md) and
 | Launcher and screen sharing | on the G615LM after an install and a new login: `tw-launch` from Mod+D starting programs; OBS's screen-sharing chooser through the portal and `tw-launch --dmenu`; Mod+Shift+E ending the session | a window recorded while scrolled off screen, and at what size; key repeat and the mouse in the launcher; a program started through `tw-gpu run` from it; explicit sync, VRR and tearing with a game on the NVIDIA GPU; a monitor picked by name from `monitors` |
 | Thunderbolt | udev accepts the rule; nothing more | any device at all; whether a dock's USB ports and display outputs work before it is approved |
 
-tw no longer suspends the machine (2026-11-26): sleep did not come back
-dependably on either laptop ([g533zw.md](g533zw.md#sleep),
-[g615lm.md](g615lm.md#sleep)). Not seen yet on a real machine: the lid
-closing and nothing sleeping under the new logind drop-in, and the screen
+tw does not suspend either laptop: sleep did not come back dependably
+([g533zw.md](g533zw.md#sleep), [g615lm.md](g615lm.md#sleep)). Sleep was
+enabled for the desktop later; see [desktop.md](desktop.md#sleep). Not seen
+yet on a real machine: the lid closing and nothing sleeping under the new logind drop-in, and the screen
 staying on under a fullscreen video in Firefox and a fullscreen game.
 
 The real runs found faults the made-up machines had not, and each is in a

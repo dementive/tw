@@ -6,10 +6,9 @@ sit in columns on a horizontal strip that scrolls.
 It is built to do no work when idle, use little memory, respond quickly and
 stay small, in that order.
 
-![tw with three columns: the file manager, source code in the viewer, and a terminal stacked on a 3D model](docs/screenshot.png)
+![tw with three columns: the file manager, source code in the viewer, and tw-term](docs/screenshot.png)
 
-There are no bars, borders or gaps. The screenshot predates
-`tw-term`, which has since replaced foot as the default terminal.
+There are no bars, borders or gaps in the normal window layout.
 
 ## How it works
 
@@ -39,29 +38,32 @@ with the arrow keys, or drag windows between workspaces.
 ![Chart of an example session. tw runs throughout and tw-term while its window is open. tw-monitors runs briefly at login, tw-launch until a program is picked, xwayland-satellite until 30 seconds after the last X11 program closes, tw-notify while a notification shows, and tw-lock while the screen is locked.](docs/processes.svg)
 
 The compositor manages windows, input and screens, and keeps clipboard contents
-after the copying program exits. Other desktop functions run in separate programs,
-started when needed. Laptop
-NVIDIA GPUs and Bluetooth work the same way: both are off until something uses
-them.
+after the copying program exits. Other desktop functions run in separate
+programs, started when needed. On a laptop, the NVIDIA GPU is normally off until a program needs it; Bluetooth
+is off until you turn it on.
 
 ### When you step away
 
 ![Timing diagram. OLED screen: dimmed at 90 s, off at 5 min. Other screens: off at 5 min. Apps: drawing paused at 5 min, on battery 2 frames a second from 5 s. Keyboard and mouse: may sleep from 5 min. Desktop: locked and eligible to sleep at 10 min. Laptops: locked at 15 min, never asleep.](docs/idle.svg)
 
-Times are counted from the last input. A visible fullscreen window, a window covered by an idle-inhibition rule, or
-a visible client that requests idle inhibition stops the dimming, screen-off
-and lock timers. Sleep is off unless a machine
-has it turned on in `src/machines.h`; "desktop" in the diagram is the one that
-does. Sleep waits for inhibitors, CPU activity and sound to clear.
+The diagram shows the defaults without an idle inhibitor. A visible fullscreen
+window, a window covered by an idle-inhibition rule, or a visible client that
+requests idle inhibition holds off dimming, blanking, locking and sleep. A
+notification can turn a blanked screen back on without resetting the lock
+timer. Sleep is enabled for the desktop in `src/machines.h` and waits for
+inhibitors, CPU activity and sound to clear. Locking requires an installed
+locker.
 
 ## Resource use
 
-- **CPU:** when nothing on screen is changing, tw doesn't run at all. The test
-  suite fails if it wakes up even once in 3 seconds with three windows open.
+- **CPU:** the release budget test requires zero wakeups in 3 seconds with
+  three idle clients. On a machine with a battery, kernel power-supply
+  notifications can also wake tw.
 - **Memory:** one headless measurement with the GPU renderer found 8.8 MB
   of tw’s own memory. A real login depends on the driver and screen; see
   [the measurements](docs/testing.md#the-budgets).
-- **Battery:** laptop screens drop to about 60 Hz on battery. On a 300 Hz
+- **Battery:** on battery, outputs use the slowest available mode at their
+  preferred size that is at least 60 Hz. On a 300 Hz
   laptop, that cut the power draw of the whole machine during an animation from
   16.5 W to about 12 W.
 
@@ -82,7 +84,7 @@ does. Sleep waits for inhibitors, CPU activity and sound to clear.
 | [`tw-agent`](apps/agent/) | Lets a desktop AI assistant work in windows alongside you |
 | [`tw-light`](apps/light/) | Screen and keyboard brightness |
 | [`tw-sleep`](apps/sleep/) | Puts an unused machine to sleep, where that is turned on |
-| [`tw-gpu`](docs/setup.md#the-nvidia-gpu-off-until-a-program-needs-it) | Runs a program on a laptop's NVIDIA GPU, then powers the GPU off again |
+| [`tw-gpu`](docs/setup.md#the-nvidia-gpu-off-until-a-program-needs-it) | Runs a program on a laptop's NVIDIA GPU, which can power off when no longer in use |
 
 ## Install
 
@@ -108,14 +110,15 @@ stops the update if tw would break.
 
 ## Configuration
 
-There is no config file to load at runtime. Edit the source, run
-`meson compile -C build-release`, and install again.
+The compositor and programs use compile-time settings. Edit the source, run
+`meson compile -C build-release`, and install again. Programs also keep user
+data such as saved monitor arrangements and launcher history.
 
 | File | Settings |
 | --- | --- |
 | [src/config.h](src/config.h) | Key and mouse bindings, layout, window rules, timeouts, default programs |
 | [src/machines.h](src/machines.h) | Monitor scale and position, OLED screens, and sleep, per machine |
-| `apps/*/config.h` | Settings for each of the included programs |
+| `apps/*/config.h` | Settings for included programs that have a config header |
 
 To start programs with the session without rebuilding, put them in
 `~/.config/tw/autostart`, an executable script.
