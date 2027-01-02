@@ -246,6 +246,9 @@ static int putglyph(VTermGlyphInfo *info, VTermPos pos, void *data) {
 }
 
 static void erase_line(struct terminal *t, int row, int first, int end, bool selective) {
+	if (first >= end) {
+		return;
+	}
 	struct line **p = live(t, row);
 	VTermScreenCell blank = {.width = 1, .fg = t->normal.fg, .bg = t->pen->bg};
 	if (!selective && end == t->cols) {
@@ -258,8 +261,13 @@ static void erase_line(struct terminal *t, int row, int first, int end, bool sel
 			return;
 		}
 	}
+	if (!selective) {
+		struct VTermPen pen = {.fg = blank.fg, .bg = blank.bg};
+		line_blank(p, first, end, &pen, &t->normal);
+		return;
+	}
 	for (int i = first; i < end; i++) {
-		if (!selective || !line_cell(*p, i, &t->normal).attrs.protected_cell) {
+		if (!line_cell(*p, i, &t->normal).attrs.protected_cell) {
 			line_put(p, i, &blank, &t->normal);
 		}
 	}
@@ -270,8 +278,14 @@ static int erase(VTermRect r, int selective, void *data) {
 	if (r.start_row < 0 || r.start_col < 0) {
 		return 0;
 	}
+	bool clear_rows = !selective && !r.start_col && r.end_col >= t->cols &&
+		VTERM_COLOR_IS_DEFAULT_BG(&t->pen->bg);
 	for (int y = r.start_row; y < r.end_row && y < t->rows; y++) {
-		erase_line(t, y, r.start_col, r.end_col < t->cols ? r.end_col : t->cols, selective);
+		if (clear_rows) {
+			line_clear(live(t, y));
+		} else {
+			erase_line(t, y, r.start_col, r.end_col < t->cols ? r.end_col : t->cols, selective);
+		}
 	}
 	changed(t, r.start_row + t->offset, r.end_row + t->offset);
 	return 1;
@@ -319,6 +333,12 @@ static int scroll(VTermRect r, int down, int right, void *data) {
 	int start = r.start_row, end = r.end_row;
 	if (start < 0 || end > t->rows || r.start_col < 0 || r.end_col > t->cols ||
 			start >= end || r.start_col >= r.end_col) {
+		return 1;
+	}
+	if (right && !down && end == start + 1 && r.end_col == t->cols &&
+			VTERM_COLOR_IS_DEFAULT_BG(&t->pen->bg) &&
+			line_shift(live(t, start), r.start_col, t->cols, right)) {
+		changed(t, start + t->offset, end + t->offset);
 		return 1;
 	}
 	if (right || r.start_col || r.end_col != t->cols) {

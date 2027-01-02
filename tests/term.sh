@@ -43,7 +43,7 @@ env XDG_RUNTIME_DIR="$run_dir" WAYLAND_DISPLAY=wayland-0 PATH="$bin_dir" SHELL="
 		/usr/bin/dd bs=1 count=4 of=status 2>/dev/null
 		: >held
 		read -r line <go
-		printf "\033[H\033[2Jhttps://example.org/test\r\n👩‍💻 é 🇬🇧 界\033[1mbold\033[0m\033[?2026l"
+		printf "\033[H\033[2Jhttps://example.org/test\r\n👩‍💻 é 🇬🇧 👩‍💻 é 🇬🇧 \033[44m👩‍💻 é\033[m 界\033[1mbold\033[0m\033[?2026l"
 		/usr/bin/dd bs=1 count=24 of=primary 2>/dev/null
 		# A program that forgets to end its update must not freeze the window.
 		printf "\033[?2026hforgotten"

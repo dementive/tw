@@ -346,6 +346,59 @@ int main(void) {
 	CHECK(term_cell(&t, 1, 0).chars[0] == '!');
 	term_close(&t);
 
+	/* Plain shifts overlap, extend through unwritten columns and clip at
+	 * the margin. A coloured erase must survive later writes and cuts. */
+	t = (struct terminal){0};
+	term_open(&t, 4, 40);
+	feed("abcdef\033[1;3H\033[3@XYZ");
+	text = term_ascii(&t, 0, &len, &runs, &count);
+	CHECK(text && len >= 9 && !memcmp(text, "abXYZcdef", 9) && !term_cell(&t, 0, 39).chars[0]);
+	feed("\033[1;3H\033[3P");
+	text = term_ascii(&t, 0, &len, &runs, &count);
+	CHECK(text && len >= 6 && !memcmp(text, "abcdef", 6) && !term_cell(&t, 0, 6).chars[0]);
+	feed("\033[1;37Habcd\033[1;37H\033[2@");
+	CHECK(!term_cell(&t, 0, 37).chars[0] && term_cell(&t, 0, 39).chars[0] == 'b');
+	feed("\033[99P");
+	CHECK(!term_cell(&t, 0, 36).chars[0] && !term_cell(&t, 0, 39).chars[0]);
+	feed("\033[44m\033[2J\033[2;6H\033[mX\033[41m\033[4X");
+	CHECK(term_cell(&t, 1, 4).bg.indexed.idx == 4 && term_cell(&t, 1, 5).chars[0] == 'X');
+	CHECK(term_cell(&t, 1, 6).bg.indexed.idx == 1 && term_cell(&t, 1, 9).bg.indexed.idx == 1);
+	CHECK(term_cell(&t, 1, 10).bg.indexed.idx == 4 && term_cell(&t, 3, 39).bg.indexed.idx == 4);
+	feed("\033[m\033[2J\033[H");
+	for (int i = 0; i < 17; i++) {
+		feed("\033[31mx\033[32my");
+	}
+	CHECK(term_cell(&t, 0, 30).fg.indexed.idx == 1 && term_cell(&t, 0, 33).fg.indexed.idx == 2);
+	feed("\033[m\033[2;1He\u0301\u0302\u0303\u0304\033[2;1H\033[@");
+	CHECK(term_cell(&t, 1, 1).chars[4] == 0x304);
+	feed("\033[P\033[2;1H!\033[2K");
+	CHECK(!term_cell(&t, 1, 0).chars[1]);
+	term_close(&t);
+
+	t = (struct terminal){0};
+	term_open(&t, 2, 600);
+	feed("A\033[999b\u0301!");
+	CHECK(term_cell(&t, 0, 256).chars[0] == 'A' && term_cell(&t, 0, 599).chars[1] == 0x301);
+	CHECK(term_cell(&t, 1, 0).chars[0] == '!');
+	char mixed[600];
+	for (int i = 0; i < (int)sizeof(mixed); i += 4) {
+		memcpy(mixed + i, "界a", 4);
+	}
+	term_feed(&t, mixed, sizeof(mixed));
+	CHECK(t.cursor.col == 451 && term_cell(&t, 1, 448).width == 2);
+	CHECK(term_cell(&t, 1, 450).chars[0] == 'a');
+	term_close(&t);
+
+	const char edits[] = "a\033[3;4Habcd\b\bXY\033[1;31mA\033[3;32mB\033[4;34mC\033[m"
+		"\033[1;1H界a界b✔ e\u0301👩‍💻🇬🇧👍🏽\r\n"
+		"界界abc\u0301界界\033[3b\033[2;2Hz\033[99b!\033[0;0HQ\033[99;99HW"
+		"\033[2;3r\033[?6hZ\033[1;1HQ\033[?6l";
+	CHECK(!check_reads(edits, sizeof(edits) - 1));
+	const char margin[] = "\033[?7lL\033[99b✔\u0301";
+	CHECK(!check_reads(margin, sizeof(margin) - 1));
+	const char blanks[] = "\r\n\r\n\r\n\r\n\r\n\r\n\r\nA\r\n\r\nB";
+	CHECK(!check_reads(blanks, sizeof(blanks) - 1));
+
 	const char sample[] = "1234567890123456\r\nab1234567890123456\r\n\033[32m界語字\u0301\033[m\ta\r\nπΩë\r\nend"
 		"\033[31mred\033[1mB\033[m!\033[42mG\033[0m\tZ\r\n\033[32m+\033[m\033[32mtext\033[m\r\n"
 		"a\033[1;34mb\033[38;2;30;50;60mc\033[38md\033[48me\033[m\r\n"

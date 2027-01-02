@@ -3276,14 +3276,20 @@ cursor, keyboard and mouse modes. Its state callbacks write directly to
 the grids in `screen.c`. The alternate grid is allocated on first use.
 Each grid is a ring of row pointers. A full scroll changes the first
 row and clears the incoming rows. A scroll inside vertical margins moves
-row pointers. Only edits that cut across columns copy individual cells.
+row pointers. Inserting or deleting characters through the right margin
+of a plain ASCII row shifts just the written bytes. Styled or rectangular
+moves still copy cells. A nonselective erase writes one blank span per
+row, including the background colour. Selective erase checks protection
+one cell at a time.
 
 `row.c` stores ASCII as bytes, with zero for an unwritten column, and
 ordinary Unicode as code points with a marker for the second column of
-a wide character. Up to eight non-default style ranges follow the text
+a wide character. Up to 32 non-default style ranges follow the text
 in the same allocation. Overlapping style edits, more ranges or a
-multi-code-point glyph switch that row to individual cells, with extra
-storage only for glyphs that need it. Looking at a row never expands it.
+multi-code-point glyph switch that row to individual cells. These hold
+three code points inline. Longer clusters allocate a tail. Only rows
+that have had such a tail need a scan to count or free the extra storage.
+Looking at a row never expands it.
 The drawing path reads ASCII with foreground changes straight from the
 row, looking up each colour once per range.
 
@@ -3333,11 +3339,16 @@ keeps its rectangular layout.
 The patch in `subprojects/packagefiles/libvterm/` exposes the cursor, line
 metadata and a read-only view of the current pen. The screen copies the
 pen when storing a style. The parser scans printable ASCII eight bytes
-at a time within the read buffer, handles tabs, soft wraps, CRLF and
-complete single-parameter SGRs between runs, and groups ordinary Unicode
-characters of equal width. Split and compound escape sequences go through
-the usual parser. Empty non-final string fragments leave the initial
-flag for the first payload byte, so an OSC 133 prompt mark can cross reads.
+at a time within the read buffer, handles tabs, soft wraps, CRLF,
+backspaces, short cursor addresses and one- or two-parameter SGRs
+between runs. Split or more complex sequences use the usual parser.
+ASCII repeats are bounded by the margin and written in blocks. Unicode
+runs of equal width use the decoder buffer directly. Mixed widths use
+up to 128 columns of scratch space with markers for wide tails. A cluster
+that fits can be written in one go. At a margin or a read boundary the
+parser can extend a glyph it has already written. Empty non-final string
+fragments leave the initial flag for the first payload byte, so an OSC 133
+prompt mark can cross reads.
 
 At the bottom of a full scrolling region with the default background,
 a CRLF exposes an empty row. The parser passes up to 128 complete ASCII
@@ -3356,7 +3367,11 @@ reopens the fallback list. This saves memory on plain text and costs a
 lookup on first fallback.
 `cluster.c` opens HarfBuzz and FreeType faces on demand for combining
 characters and colour emoji. Shaping stays within one cell or wide pair.
-There is no IME or image protocol.
+A 32-entry cache keeps the pixels before and after shaping, allocated on
+demand for cells of up to 1024 pixels (at most 256 KiB of pixel data).
+A hit requires the same characters, size, baseline, colour and original
+pixels, including any overhang from the previous cell. Larger glyphs
+draw directly. There is no IME or image protocol.
 
 The child sees `xterm-256color` and true colour. Applications can opt into
 the [Kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/).
